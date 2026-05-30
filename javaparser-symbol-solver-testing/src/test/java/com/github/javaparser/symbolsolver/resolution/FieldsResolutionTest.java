@@ -176,7 +176,8 @@ class FieldsResolutionTest extends AbstractResolutionTest {
         NameExpr expression = returnStmt.getExpression().get().asNameExpr();
 
         // resolve field access expression
-        ResolvedValueDeclaration resolvedValueDeclaration = expression.resolve();
+        // resolve() now returns ResolvedDeclaration; cast since this name is a value.
+        ResolvedValueDeclaration resolvedValueDeclaration = (ResolvedValueDeclaration) expression.resolve();
 
         // get expected field declaration
         VariableDeclarator variableDeclarator = Navigator.demandField(clazz, "foo");

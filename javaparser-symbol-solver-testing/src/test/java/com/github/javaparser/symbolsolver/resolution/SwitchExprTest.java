@@ -11,8 +11,8 @@ import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.ast.expr.SwitchExpr;
 import com.github.javaparser.resolution.Navigator;
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
+import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
@@ -44,7 +44,9 @@ public class SwitchExprTest {
 
         NameExpr name = Navigator.findNameExpression(cu, "s").get();
         // resolve() now returns ResolvedDeclaration; cast since this name is a value.
-        assertEquals("java.lang.String", ((ResolvedValueDeclaration) name.resolve()).getType().describe());
+        assertEquals(
+                "java.lang.String",
+                ((ResolvedValueDeclaration) name.resolve()).getType().describe());
     }
 
     @Test
@@ -63,7 +65,9 @@ public class SwitchExprTest {
                     // resolve() now returns ResolvedDeclaration; "s" is a value (parameter).
                     assertEquals(
                             "java.lang.String",
-                            ((ResolvedValueDeclaration) nameExpr.resolve()).getType().describe());
+                            ((ResolvedValueDeclaration) nameExpr.resolve())
+                                    .getType()
+                                    .describe());
                 });
     }
 
@@ -110,7 +114,9 @@ public class SwitchExprTest {
 
         NameExpr name = Navigator.findNameExpression(cu, "s").get();
         // resolve() now returns ResolvedDeclaration; cast since this name is a value.
-        assertEquals("java.lang.String", ((ResolvedValueDeclaration) name.resolve()).getType().describe());
+        assertEquals(
+                "java.lang.String",
+                ((ResolvedValueDeclaration) name.resolve()).getType().describe());
     }
 
     /**

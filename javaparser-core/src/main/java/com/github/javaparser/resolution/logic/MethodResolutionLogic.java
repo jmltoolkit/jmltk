@@ -1,11 +1,25 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.resolution.logic;
 
-import com.github.javaparser.ast.AccessSpecifier;
-import com.github.javaparser.ast.body.CallableDeclaration;
 import com.github.javaparser.resolution.MethodAmbiguityException;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
@@ -14,7 +28,6 @@ import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
-
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -120,7 +133,6 @@ public class MethodResolutionLogic {
         // The index of the final argument passed (on the method usage).
         int countOfNeedleArgumentsPassed = needleArgumentTypes.size();
         boolean methodIsDeclaredWithVariadicParameter = methodDeclaration.hasVariadicParameter();
-        boolean trailingArgumentsAreElements = false;
         if (!methodIsDeclaredWithVariadicParameter
                 && (countOfNeedleArgumentsPassed != countOfMethodParametersDeclared)) {
             // If it is not variadic, and the number of parameters/arguments are unequal -- this is not a match.
@@ -141,15 +153,12 @@ public class MethodResolutionLogic {
             for (ResolvedTypeParameterDeclaration tp : methodDeclaration.getTypeParameters()) {
                 expectedVariadicParameterType = replaceTypeParam(expectedVariadicParameterType, tp, typeSolver);
             }
-            int firstVariadicArgumentIndex = countOfMethodParametersDeclared - 1;
-            // The trailing arguments are elements of the variadic array unless a single argument is the array.
-            trailingArgumentsAreElements = countOfNeedleArgumentsPassed > countOfMethodParametersDeclared
-                    || (countOfNeedleArgumentsPassed == countOfMethodParametersDeclared
-                            && !expectedVariadicParameterType.isAssignableBy(
-                                    needleArgumentTypes.get(firstVariadicArgumentIndex)));
-            if (trailingArgumentsAreElements) {
-                // Each element is checked against the component type, which admits widening and boxing.
-                for (int variadicArgumentIndex = firstVariadicArgumentIndex;
+            if (countOfNeedleArgumentsPassed > countOfMethodParametersDeclared) {
+                // If it is variadic, and we have an "excess" of arguments, group the "trailing" arguments into an
+                // array.
+                // Confirm all of these grouped "trailing" arguments have the required type -- if not, this is not a
+                // valid type. (Maybe this is also done later..?)
+                for (int variadicArgumentIndex = countOfMethodParametersDeclared;
                         variadicArgumentIndex < countOfNeedleArgumentsPassed;
                         variadicArgumentIndex++) {
                     ResolvedType currentArgumentType = needleArgumentTypes.get(variadicArgumentIndex);
@@ -180,10 +189,6 @@ public class MethodResolutionLogic {
         Map<String, ResolvedType> matchedParameters = new HashMap<>();
         boolean needForWildCardTolerance = false;
         for (int i = 0; i < countOfMethodParametersDeclared; i++) {
-            if (trailingArgumentsAreElements && i == countOfMethodParametersDeclared - 1) {
-                // The elements of the variadic array are checked above.
-                continue;
-            }
             ResolvedType expectedDeclaredType = methodDeclaration.getParam(i).getType();
             ResolvedType actualArgumentType = needleArgumentTypes.get(i);
             if (actualArgumentType instanceof LambdaArgumentTypePlaceholder
@@ -275,74 +280,6 @@ public class MethodResolutionLogic {
 
     private static ResolvedArrayType convertToVariadicParameter(ResolvedType type) {
         return type.isArray() ? type.asArrayType() : new ResolvedArrayType(type);
-    }
-
-    /**
-     * Checks whether the number of arguments passed is compatible with the number of
-     * parameters declared on a method, taking variadic parameters into account.
-     *
-     * @param declaredCount the number of parameters declared on the method
-     * @param passedCount   the number of arguments passed at the call site
-     * @param isVariadic    whether the method has a variadic (varargs) last parameter
-     * @return true if the arity is compatible, false otherwise
-     */
-    private static boolean isArityCompatible(int declaredCount, int passedCount, boolean isVariadic) {
-        if (!isVariadic) {
-            return passedCount == declaredCount;
-        }
-        // Variadic methods allow omitting the vararg (treated as empty array),
-        // so being short by one is fine, but short by two or more is not.
-        return passedCount >= declaredCount - 1;
-    }
-
-    /**
-     * Replaces type variables in the given type using wildcard bounds derived from
-     * the type parameter declarations. Unbounded type parameters are replaced with
-     * {@code ? extends Object}, bounded ones with their declared bound direction.
-     */
-    private static ResolvedType replaceTypeVariablesWithWildcards(
-            ResolvedType type, List<ResolvedTypeParameterDeclaration> typeParameters, TypeSolver typeSolver) {
-        for (ResolvedTypeParameterDeclaration tp : typeParameters) {
-            if (tp.getBounds().isEmpty()) {
-                type = type.replaceTypeVariables(
-                        tp,
-                        ResolvedWildcard.extendsBound(new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_OBJECT))));
-            } else if (tp.getBounds().size() == 1) {
-                ResolvedTypeParameterDeclaration.Bound bound = tp.getBounds().get(0);
-                if (bound.isExtends()) {
-                    type = type.replaceTypeVariables(tp, ResolvedWildcard.extendsBound(bound.getType()));
-                } else {
-                    type = type.replaceTypeVariables(tp, ResolvedWildcard.superBound(bound.getType()));
-                }
-            } else {
-                throw new UnsupportedOperationException();
-            }
-        }
-        return type;
-    }
-
-    /**
-     * Replaces type variables in the given type using concrete bound types derived
-     * from the type parameter declarations. Unbounded type parameters are replaced
-     * with {@code Object}, bounded ones with their declared bound type directly.
-     */
-    private static ResolvedType replaceTypeVariablesWithBounds(
-            ResolvedType type, List<ResolvedTypeParameterDeclaration> typeParameters, TypeSolver typeSolver) {
-        for (ResolvedTypeParameterDeclaration tp : typeParameters) {
-            if (tp.getBounds().isEmpty()) {
-                type = type.replaceTypeVariables(tp, new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_OBJECT)));
-            } else if (tp.getBounds().size() == 1) {
-                ResolvedTypeParameterDeclaration.Bound bound = tp.getBounds().get(0);
-                if (bound.isExtends()) {
-                    type = type.replaceTypeVariables(tp, bound.getType());
-                } else {
-                    type = type.replaceTypeVariables(tp, new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_OBJECT)));
-                }
-            } else {
-                throw new UnsupportedOperationException();
-            }
-        }
-        return type;
     }
 
     /**
@@ -588,7 +525,198 @@ public class MethodResolutionLogic {
             String needleName,
             List<ResolvedType> needleParameterTypes,
             TypeSolver typeSolver) {
-        return isApplicable(methodUsage.getDeclaration(), needleName, needleParameterTypes, typeSolver, false);
+        if (!methodUsage.getName().equals(needleName)) {
+            return false;
+        }
+        // Before checking parameter compatibility, we need to substitute
+        // type variables from the declaring type into the method signature.
+        //
+        // Context: When a method is inherited from a generic ancestor interface/class,
+        // the method signature may contain type variables from that ancestor.
+        // For example:
+        // - Interface Iterable<T> declares: forEach(Consumer<? super T>)
+        // - Interface List<E> extends Collection<E> which extends Iterable<E>
+        // - When we retrieve forEach() from List<E>, the signature still references
+        // Iterable's type variable 'T' instead of List's type variable 'E'
+        //
+        // This substitution ensures that:
+        // - forEach(Consumer<? super T>) becomes forEach(Consumer<? super E>)
+        // - When List<E> is instantiated as List<String>, it becomes forEach(Consumer<?
+        // super String>)
+        //
+        // Without this substitution, type compatibility checks fail because we're
+        // comparing the wrong type variables.
+        methodUsage = substituteDeclaringTypeParameters(methodUsage, typeSolver);
+        // The index of the final method parameter (on the method declaration).
+        int countOfMethodUsageArgumentsPassed = methodUsage.getNoParams();
+        int lastMethodUsageArgumentIndex = getLastParameterIndex(countOfMethodUsageArgumentsPassed);
+        // The index of the final argument passed (on the method usage).
+        int needleParameterCount = needleParameterTypes.size();
+        // TODO: Does the method usage have a declaration at this point..?
+        boolean methodIsDeclaredWithVariadicParameter =
+                methodUsage.getDeclaration().hasVariadicParameter();
+        // If the counts do not match and the method is not variadic, this is not a match.
+        if (!methodIsDeclaredWithVariadicParameter && !(needleParameterCount == countOfMethodUsageArgumentsPassed)) {
+            return false;
+        }
+        // If the counts do not match and we have provided too few arguments, this is not a match. Note that variadic
+        // parameters
+        // allow you to omit the vararg, which would allow a difference of one, but a difference in count of 2 or more
+        // is not a match.
+        if (!(needleParameterCount == countOfMethodUsageArgumentsPassed)
+                && needleParameterCount < lastMethodUsageArgumentIndex) {
+            return false;
+        }
+        // Iterate over the arguments given to the method, and compare their types against the given method's declared
+        // parameter types
+        for (int i = 0; i < needleParameterCount; i++) {
+            ResolvedType actualArgumentType = needleParameterTypes.get(i);
+            // Check lambda parameter count compatibility with the expected functional interface.
+            // This mirrors the same check in isApplicable(ResolvedMethodDeclaration, ...) and is
+            // needed to disambiguate overloaded methods accepting different functional interfaces
+            // (e.g. File.listFiles(FileFilter) vs File.listFiles(FilenameFilter)).
+            if (actualArgumentType instanceof LambdaArgumentTypePlaceholder) {
+                ResolvedType expectedType = i < countOfMethodUsageArgumentsPassed
+                        ? methodUsage.getParamType(i)
+                        : methodUsage.getParamType(lastMethodUsageArgumentIndex);
+                if (isConflictingLambdaType((LambdaArgumentTypePlaceholder) actualArgumentType, expectedType)) {
+                    return false;
+                }
+            }
+            ResolvedType expectedArgumentType;
+            boolean reachedVariadicParam = methodIsDeclaredWithVariadicParameter && i >= lastMethodUsageArgumentIndex;
+            if (!reachedVariadicParam) {
+                // Not yet reached the variadic parameters -- the expected type is just whatever is at that position.
+                expectedArgumentType = methodUsage.getParamType(i);
+            } else {
+                // We have reached the variadic parameters -- the expected type is the type of the last declared
+                // parameter.
+                expectedArgumentType = methodUsage.getParamType(lastMethodUsageArgumentIndex);
+                // Note that the given variadic value might be an array - if so, use the array's component type rather.
+                // This is only valid if ONE argument has been given to the vararg parameter.
+                // Example: {@code void test(String... s) {}} and {@code test(stringArray)} -- {@code String... is
+                // assignable by stringArray}
+                // Example: {@code void test(String[]... s) {}} and {@code test(stringArrayArray)} -- {@code String[]...
+                // is assignable by stringArrayArray}
+                boolean argumentIsArray = (needleParameterCount == countOfMethodUsageArgumentsPassed)
+                        && expectedArgumentType.isAssignableBy(actualArgumentType);
+                if (!argumentIsArray) {
+                    // Get the component type of the declared parameter type.
+                    expectedArgumentType = expectedArgumentType.asArrayType().getComponentType();
+                }
+            }
+            // Consider type parameters directly on the method declaration, and ALSO on the enclosing type (e.g. a
+            // class)
+            List<ResolvedTypeParameterDeclaration> typeParameters =
+                    methodUsage.getDeclaration().getTypeParameters();
+            typeParameters.addAll(methodUsage.declaringType().getTypeParameters());
+            ResolvedType expectedTypeWithoutSubstitutions = expectedArgumentType;
+            ResolvedType expectedTypeWithInference = expectedArgumentType;
+            Map<ResolvedTypeParameterDeclaration, ResolvedType> derivedValues = new HashMap<>();
+            // For each declared parameter, infer the types that will replace generics (type parameters)
+            for (int j = 0; j < countOfMethodUsageArgumentsPassed; j++) {
+                ResolvedParameterDeclaration parameter =
+                        methodUsage.getDeclaration().getParam(j);
+                ResolvedType parameterType = parameter.getType();
+                if (parameter.isVariadic()) {
+                    // Don't continue if a vararg parameter is reached and there are no arguments left
+                    if (needleParameterCount == j) {
+                        break;
+                    }
+                    parameterType = parameterType.asArrayType().getComponentType();
+                }
+                inferTypes(needleParameterTypes.get(j), parameterType, derivedValues);
+            }
+            for (Map.Entry<ResolvedTypeParameterDeclaration, ResolvedType> entry : derivedValues.entrySet()) {
+                ResolvedTypeParameterDeclaration tp = entry.getKey();
+                expectedTypeWithInference = expectedTypeWithInference.replaceTypeVariables(tp, entry.getValue());
+            }
+            // Consider cases where type variables can be replaced (e.g. add(E element) vs add(String element))
+            for (ResolvedTypeParameterDeclaration tp : typeParameters) {
+                if (tp.getBounds().isEmpty()) {
+                    // expectedArgumentType = expectedArgumentType.replaceTypeVariables(tp.getName(), new
+                    // ReferenceTypeUsageImpl(typeSolver.solveType(JAVA_LANG_OBJECT), typeSolver));
+                    expectedArgumentType = expectedArgumentType.replaceTypeVariables(
+                            tp,
+                            ResolvedWildcard.extendsBound(
+                                    new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_OBJECT))));
+                } else if (tp.getBounds().size() == 1) {
+                    ResolvedTypeParameterDeclaration.Bound bound =
+                            tp.getBounds().get(0);
+                    if (bound.isExtends()) {
+                        // expectedArgumentType = expectedArgumentType.replaceTypeVariables(tp.getName(),
+                        // bound.getType());
+                        expectedArgumentType = expectedArgumentType.replaceTypeVariables(
+                                tp, ResolvedWildcard.extendsBound(bound.getType()));
+                    } else {
+                        // expectedArgumentType = expectedArgumentType.replaceTypeVariables(tp.getName(), new
+                        // ReferenceTypeUsageImpl(typeSolver.solveType(JAVA_LANG_OBJECT), typeSolver));
+                        expectedArgumentType = expectedArgumentType.replaceTypeVariables(
+                                tp, ResolvedWildcard.superBound(bound.getType()));
+                    }
+                } else {
+                    throw new UnsupportedOperationException();
+                }
+            }
+            // Consider cases where type variables involve bounds e.g. super/extends
+            ResolvedType expectedTypeWithSubstitutions = expectedTypeWithoutSubstitutions;
+            for (ResolvedTypeParameterDeclaration tp : typeParameters) {
+                if (tp.getBounds().isEmpty()) {
+                    expectedTypeWithSubstitutions = expectedTypeWithSubstitutions.replaceTypeVariables(
+                            tp, new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_OBJECT)));
+                } else if (tp.getBounds().size() == 1) {
+                    ResolvedTypeParameterDeclaration.Bound bound =
+                            tp.getBounds().get(0);
+                    if (bound.isExtends()) {
+                        expectedTypeWithSubstitutions =
+                                expectedTypeWithSubstitutions.replaceTypeVariables(tp, bound.getType());
+                    } else {
+                        expectedTypeWithSubstitutions = expectedTypeWithSubstitutions.replaceTypeVariables(
+                                tp, new ReferenceTypeImpl(typeSolver.solveType(JAVA_LANG_OBJECT)));
+                    }
+                } else {
+                    throw new UnsupportedOperationException();
+                }
+            }
+            // If the given argument still isn't applicable even after considering type arguments/generics, this is not
+            // a match.
+            // Check if the given argument is applicable, considering:
+            // 1. Direct type assignability
+            // 2. Type substitutions with bounds
+            // 3. Type inference
+            // 4. Boxing/unboxing conversions (especially important for varargs)
+            boolean isApplicable = expectedArgumentType.isAssignableBy(actualArgumentType)
+                    || expectedTypeWithSubstitutions.isAssignableBy(actualArgumentType)
+                    || expectedTypeWithInference.isAssignableBy(actualArgumentType)
+                    || expectedTypeWithoutSubstitutions.isAssignableBy(actualArgumentType);
+            // If none of the above checks passed, check if the types
+            // are compatible through boxing or unboxing conversion.
+            // This is particularly important for varargs methods where primitive arguments
+            // might be passed to boxed type parameters (or vice versa).
+            //
+            // Example cases:
+            // - void method(Integer... args) called with method(1, 2, 3)
+            //   Here: expectedArgumentType = Integer, actualArgumentType = int
+            //   Should succeed via boxing conversion
+            //
+            // - void method(int... args) called with method(Integer.valueOf(1))
+            //   Here: expectedArgumentType = int, actualArgumentType = Integer
+            //   Should succeed via unboxing conversion
+            if (!isApplicable) {
+                // Check boxing/unboxing compatibility with all type variations
+                isApplicable = isBoxingCompatibleWithTypeSolver(expectedArgumentType, actualArgumentType, typeSolver)
+                        || isBoxingCompatibleWithTypeSolver(
+                                expectedTypeWithSubstitutions, actualArgumentType, typeSolver)
+                        || isBoxingCompatibleWithTypeSolver(expectedTypeWithInference, actualArgumentType, typeSolver)
+                        || isBoxingCompatibleWithTypeSolver(
+                                expectedTypeWithoutSubstitutions, actualArgumentType, typeSolver);
+            }
+            if (!isApplicable) {
+                return false;
+            }
+        }
+        // If the checks above haven't failed, then we've found a match.
+        return true;
     }
 
     /**
@@ -659,10 +787,11 @@ public class MethodResolutionLogic {
                 return false;
             }
         }
-        // Two primitive types are compatible only if equal. Array element types require equality
-        // (JLS 5.2), and widening of a single argument is covered by isAssignableBy.
+        // Unboxing (primitive expected, reference type provided)
         if (expectedType.isPrimitive() && actualType.isPrimitive()) {
-            return expectedType.asPrimitive().equals(actualType.asPrimitive());
+            ResolvedPrimitiveType expectedPrimitive = expectedType.asPrimitive();
+            ResolvedPrimitiveType actualPrimitive = actualType.asPrimitive();
+            return expectedPrimitive.isAssignableBy(actualPrimitive);
         }
         // Both are reference types but one might be a constrained/wildcard type
         // This can happen after type variable substitution
@@ -864,80 +993,19 @@ public class MethodResolutionLogic {
     }
 
     /**
-     * Returns whether a method is accessible in a class (JLS 6.6.1, 6.6.2.1). A private method is accessible in the
-     * whole top-level type that contains its declaration. A method with package access is accessible in its package.
-     * A protected method is accessible in its package and in the body of a subclass of its class, which includes the
-     * classes nested in the subclass. A member of an interface without access modifier is public.
-     *
-     * @param declaration the declaration of the method
-     * @param containerType the type that declares the method
-     * @param invocationContext the class that contains the call
-     * @param typeSolver the type solver, used to find the types that enclose {@code invocationContext}
-     * @return true if the method is accessible
-     */
-    private static boolean isAccessible(
-            CallableDeclaration<?> declaration,
-            ResolvedReferenceTypeDeclaration containerType,
-            ResolvedReferenceTypeDeclaration invocationContext,
-            TypeSolver typeSolver) {
-        if (declaration.isPrivate()) {
-            return topLevelTypeName(containerType).equals(topLevelTypeName(invocationContext));
-        }
-        if (declaration.isPublic()
-                || declaration.getAccessSpecifier() == AccessSpecifier.NONE && containerType.isInterface()
-                || containerType.getPackageName().equals(invocationContext.getPackageName())) {
-            return true;
-        }
-        if (!declaration.isProtected()) {
-            return false;
-        }
-        final String topLevel = topLevelTypeName(invocationContext);
-        String name = invocationContext.getQualifiedName();
-        ResolvedReferenceTypeDeclaration type = invocationContext;
-        while (!containerType.isAssignableBy(type)) {
-            if (name.equals(topLevel)) {
-                return false;
-            }
-            name = name.substring(0, name.lastIndexOf('.'));
-            final SymbolReference<ResolvedReferenceTypeDeclaration> enclosing = typeSolver.tryToSolveType(name);
-            if (!enclosing.isSolved()) {
-                return false;
-            }
-            type = enclosing.getCorrespondingDeclaration();
-        }
-        return true;
-    }
-
-    /**
-     * Returns the qualified name of the top-level type that lexically encloses a type. The qualified name of a nested
-     * type consists of the package name, the name of the top-level type and the names of the nested types.
-     *
-     * @param type a type
-     * @return the qualified name of the outermost type that contains {@code type}
-     */
-    private static String topLevelTypeName(ResolvedReferenceTypeDeclaration type) {
-        final String qualifiedName = type.getQualifiedName();
-        final String packageName = type.getPackageName();
-        final int start = packageName.isEmpty() ? 0 : packageName.length() + 1;
-        final int end = qualifiedName.indexOf('.', start);
-        return end < 0 ? qualifiedName : qualifiedName.substring(0, end);
-    }
-
-    /**
      * @param methods we expect the methods to be ordered such that inherited methods are later in the list
      */
     public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
             List<ResolvedMethodDeclaration> methods,
             String name,
             List<ResolvedType> argumentsTypes,
-            TypeSolver typeSolver,
-            ResolvedReferenceTypeDeclaration invocationContext) {
+            TypeSolver typeSolver) {
         SymbolReference<ResolvedMethodDeclaration> res =
-                findMostApplicable(methods, name, argumentsTypes, typeSolver, false, invocationContext);
+                findMostApplicable(methods, name, argumentsTypes, typeSolver, false);
         if (res.isSolved()) {
             return res;
         }
-        return findMostApplicable(methods, name, argumentsTypes, typeSolver, true, invocationContext);
+        return findMostApplicable(methods, name, argumentsTypes, typeSolver, true);
     }
 
     public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
@@ -945,18 +1013,7 @@ public class MethodResolutionLogic {
             String name,
             List<ResolvedType> argumentsTypes,
             TypeSolver typeSolver,
-            boolean wildcardTolerance,
-            ResolvedReferenceTypeDeclaration invocationContext) {
-        if (invocationContext != null) {
-            List<ResolvedMethodDeclaration> resolvedMethods = new ArrayList<>(methods);
-            for (ResolvedMethodDeclaration method : resolvedMethods) {
-                final CallableDeclaration<?> declaration =
-                        (CallableDeclaration<?>) method.toAst().orElseThrow();
-                if (!isAccessible(declaration, method.declaringType(), invocationContext, typeSolver)) {
-                    methods.remove(method);
-                }
-            }
-        }
+            boolean wildcardTolerance) {
         // Only consider methods with a matching name
         // Filters out duplicate ResolvedMethodDeclaration by their signature.
         // Checks if ResolvedMethodDeclaration is applicable to argumentsTypes.
@@ -1269,13 +1326,9 @@ public class MethodResolutionLogic {
         return true;
     }
 
-    // TODO: Replace TypeDeclaration.solveMethod
     public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
-            ResolvedTypeDeclaration typeDeclaration,
-            String name,
-            List<ResolvedType> argumentsTypes,
-            ResolvedReferenceTypeDeclaration invocationContext) {
-        return solveMethodInType(typeDeclaration, name, argumentsTypes, false, invocationContext);
+            ResolvedTypeDeclaration typeDeclaration, String name, List<ResolvedType> argumentsTypes) {
+        return solveMethodInType(typeDeclaration, name, argumentsTypes, false);
     }
 
     // TODO: Replace TypeDeclaration.solveMethod
@@ -1283,11 +1336,9 @@ public class MethodResolutionLogic {
             ResolvedTypeDeclaration typeDeclaration,
             String name,
             List<ResolvedType> argumentsTypes,
-            boolean staticOnly,
-            ResolvedReferenceTypeDeclaration invocationContext) {
+            boolean staticOnly) {
         if (typeDeclaration instanceof MethodResolutionCapability) {
-            return ((MethodResolutionCapability) typeDeclaration)
-                    .solveMethod(name, argumentsTypes, staticOnly, invocationContext);
+            return ((MethodResolutionCapability) typeDeclaration).solveMethod(name, argumentsTypes, staticOnly);
         }
         throw new UnsupportedOperationException(typeDeclaration.getClass().getCanonicalName());
     }
@@ -1395,42 +1446,5 @@ public class MethodResolutionLogic {
                 return;
             }
         }
-    }
-
-    /**
-     * When null arguments are present, filter out candidates that have array parameters
-     * at those positions, since non-array overloads are preferred for null values.
-     */
-    private static <T> List<T> filterByNullArgs(
-            List<T> applicableMethods,
-            List<ResolvedType> argumentsTypes,
-            Function<T, ResolvedMethodDeclaration> toDeclaration) {
-        List<Integer> nullParamIndexes = new ArrayList<>();
-        for (int i = 0; i < argumentsTypes.size(); i++) {
-            if (argumentsTypes.get(i).isNull()) {
-                nullParamIndexes.add(i);
-            }
-        }
-        if (nullParamIndexes.isEmpty()) {
-            return applicableMethods;
-        }
-        Set<T> removeCandidates = new HashSet<>();
-        for (Integer nullParamIndex : nullParamIndexes) {
-            for (T candidate : applicableMethods) {
-                if (toDeclaration
-                        .apply(candidate)
-                        .getParam(nullParamIndex)
-                        .getType()
-                        .isArray()) {
-                    removeCandidates.add(candidate);
-                }
-            }
-        }
-        if (!removeCandidates.isEmpty() && removeCandidates.size() < applicableMethods.size()) {
-            List<T> filtered = new ArrayList<>(applicableMethods);
-            filtered.removeAll(removeCandidates);
-            return filtered;
-        }
-        return applicableMethods;
     }
 }

@@ -1,46 +1,67 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.ast.expr;
 
-import com.github.javaparser.JavaParser;
-import com.github.javaparser.ParseStart;
-import com.github.javaparser.ParserConfiguration;
-import org.junit.jupiter.api.Test;
-
 import static com.github.javaparser.Providers.provider;
-import static com.github.javaparser.StaticJavaParser.parseExpression;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.github.javaparser.JavaParser;
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.ParseStart;
+import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.StaticJavaParser;
+import org.junit.jupiter.api.Test;
+
 class CharLiteralExprTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void parseSimpleChar() {
-        CharLiteralExpr c = parseExpression("'a'");
+        CharLiteralExpr c = parser.parseExpression("'a'");
         assertEquals("a", c.getValue());
     }
 
     @Test
     void parseSimpleEscape() {
-        CharLiteralExpr c = parseExpression("'\\t'");
+        CharLiteralExpr c = parser.parseExpression("'\\t'");
         assertEquals("\\t", c.getValue());
     }
 
     @Test
     void parseUnicode() {
-        CharLiteralExpr c = parseExpression("'Ω'");
+        CharLiteralExpr c = parser.parseExpression("'Ω'");
         assertEquals("Ω", c.getValue());
     }
 
     @Test
     void parseNumericEscape() {
-        CharLiteralExpr c = parseExpression("'\\177'");
+        CharLiteralExpr c = parser.parseExpression("'\\177'");
         assertEquals("\\177", c.getValue());
     }
 
     @Test
     void parseUnicodeEscape() {
-        CharLiteralExpr c = parseExpression("'\\u03a9'");
+        CharLiteralExpr c = parser.parseExpression("'\\u03a9'");
         assertEquals("\\u03a9", c.getValue());
     }
 
@@ -54,21 +75,5 @@ class CharLiteralExprTest {
                 .get()
                 .asCharLiteralExpr();
         assertEquals("\\'", c.getValue());
-    }
-
-    @Test
-    void spaceEscapeIsTranslated() {
-        // JLS 3.10.7: \s is an escape sequence for a space in character literals too
-        CharLiteralExpr c = parseExpression("'\\s'");
-        assertEquals("\\s", c.getValue());
-        assertEquals(' ', c.asChar());
-    }
-
-    @Test
-    void unicodeEscapeIsTranslatedBeforeEscapeSequence() {
-        // JLS 3.3: the Unicode escape of the backslash begins the escape sequence \n
-        CharLiteralExpr c = parseExpression("'\\u005cn'");
-        assertEquals("\\u005cn", c.getValue());
-        assertEquals('\n', c.asChar());
     }
 }

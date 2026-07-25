@@ -1,31 +1,44 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.ast.expr;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.stmt.AssertStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.Statement;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static com.github.javaparser.StaticJavaParser.parseExpression;
-import static com.github.javaparser.StaticJavaParser.parseStatement;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-
 class UnaryExprTest {
-    @BeforeEach
-    void initParser() {
-        StaticJavaParser.setConfiguration(new ParserConfiguration());
-    }
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
 
     @Test
     void unaryPlusTest() {
-        Expression e = parseExpression("+x");
+        Expression e = parser.parseExpression("+x");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.PLUS, unary.getOperator());
@@ -36,7 +49,7 @@ class UnaryExprTest {
 
     @Test
     void unaryMinusTest() {
-        Expression e = parseExpression("-x");
+        Expression e = parser.parseExpression("-x");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.MINUS, unary.getOperator());
@@ -47,7 +60,7 @@ class UnaryExprTest {
 
     @Test
     void prefixIncrementTest() {
-        Expression e = parseExpression("++x");
+        Expression e = parser.parseExpression("++x");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.PREFIX_INCREMENT, unary.getOperator());
@@ -58,7 +71,7 @@ class UnaryExprTest {
 
     @Test
     void prefixDecrementTest() {
-        Expression e = parseExpression("--x");
+        Expression e = parser.parseExpression("--x");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.PREFIX_DECREMENT, unary.getOperator());
@@ -69,7 +82,7 @@ class UnaryExprTest {
 
     @Test
     void logicalComplementTest() {
-        Expression e = parseExpression("!flag");
+        Expression e = parser.parseExpression("!flag");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.LOGICAL_COMPLEMENT, unary.getOperator());
@@ -80,7 +93,7 @@ class UnaryExprTest {
 
     @Test
     void bitwiseComplementTest() {
-        Expression e = parseExpression("~x");
+        Expression e = parser.parseExpression("~x");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.BITWISE_COMPLEMENT, unary.getOperator());
@@ -91,7 +104,7 @@ class UnaryExprTest {
 
     @Test
     void postfixIncrementTest() {
-        Expression e = parseExpression("x++");
+        Expression e = parser.parseExpression("x++");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.POSTFIX_INCREMENT, unary.getOperator());
@@ -102,7 +115,7 @@ class UnaryExprTest {
 
     @Test
     void postfixDecrementTest() {
-        Expression e = parseExpression("x--");
+        Expression e = parser.parseExpression("x--");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.POSTFIX_DECREMENT, unary.getOperator());
@@ -113,7 +126,7 @@ class UnaryExprTest {
 
     @Test
     void nestedUnaryTest() {
-        Expression e = parseExpression("!!flag");
+        Expression e = parser.parseExpression("!!flag");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr outerUnary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.LOGICAL_COMPLEMENT, outerUnary.getOperator());
@@ -128,7 +141,7 @@ class UnaryExprTest {
 
     @Test
     void unaryWithMethodCallTest() {
-        Expression e = parseExpression("!obj.isValid()");
+        Expression e = parser.parseExpression("!obj.isValid()");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.LOGICAL_COMPLEMENT, unary.getOperator());
@@ -143,7 +156,7 @@ class UnaryExprTest {
 
     @Test
     void unaryWithArrayAccessTest() {
-        Expression e = parseExpression("++array[i]");
+        Expression e = parser.parseExpression("++array[i]");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.PREFIX_INCREMENT, unary.getOperator());
@@ -160,7 +173,7 @@ class UnaryExprTest {
 
     @Test
     void unaryWithFieldAccessTest() {
-        Expression e = parseExpression("-obj.value");
+        Expression e = parser.parseExpression("-obj.value");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr unary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.MINUS, unary.getOperator());
@@ -175,7 +188,7 @@ class UnaryExprTest {
 
     @Test
     void mixedPrefixAndPostfixTest() {
-        Expression e = parseExpression("++(x--)");
+        Expression e = parser.parseExpression("++(x--)");
         assertInstanceOf(UnaryExpr.class, e);
         UnaryExpr prefixUnary = e.asUnaryExpr();
         assertEquals(UnaryExpr.Operator.PREFIX_INCREMENT, prefixUnary.getOperator());
@@ -193,7 +206,7 @@ class UnaryExprTest {
 
     @Test
     void unaryInBinaryExprTest() {
-        Expression e = parseExpression("-x + y");
+        Expression e = parser.parseExpression("-x + y");
         assertInstanceOf(BinaryExpr.class, e);
         BinaryExpr binary = e.asBinaryExpr();
         assertEquals(BinaryExpr.Operator.PLUS, binary.getOperator());
@@ -209,7 +222,7 @@ class UnaryExprTest {
 
     @Test
     void unaryInAssertStatementTest() {
-        Statement stmt = parseStatement("assert ++counter == 1 : \"Counter should be incremented\";");
+        Statement stmt = parser.parseStatement("assert ++counter == 1 : \"Counter should be incremented\";");
         assertInstanceOf(AssertStmt.class, stmt);
         AssertStmt assertStmt = stmt.asAssertStmt();
 
@@ -238,9 +251,10 @@ class UnaryExprTest {
         // Note: "assert" as an identifier is only valid in Java < 1.4 In modern Java,
         // "assert" is a keyword. However, "assert" as an identifier is still supported
         // for backward compatibility
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_1_0);
+        JavaParserAdapter parser = StaticJavaParser.newParserAdapter(
+                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_1_0));
 
-        Statement stmt = parseStatement("assert++;");
+        Statement stmt = parser.parseStatement("assert++;");
         assertInstanceOf(ExpressionStmt.class, stmt);
         ExpressionStmt exprStmt = stmt.asExpressionStmt();
 
@@ -257,9 +271,10 @@ class UnaryExprTest {
         // Note: "assert" as an identifier is only valid in Java < 1.4 In modern Java,
         // "assert" is a keyword. However, "assert" as an identifier is still supported
         // for backward compatibility
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_1_0);
+        JavaParserAdapter parser = StaticJavaParser.newParserAdapter(
+                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_1_0));
 
-        Statement stmt = parseStatement("++assert;");
+        Statement stmt = parser.parseStatement("++assert;");
         assertInstanceOf(ExpressionStmt.class, stmt);
         ExpressionStmt exprStmt = stmt.asExpressionStmt();
 

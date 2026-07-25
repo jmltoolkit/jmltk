@@ -1,11 +1,35 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.ast;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.Position;
 import com.github.javaparser.Range;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
@@ -19,21 +43,17 @@ import com.github.javaparser.ast.expr.SimpleName;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.type.PrimitiveType;
 import com.github.javaparser.utils.LineSeparator;
-import org.junit.jupiter.api.Nested;
-import org.junit.jupiter.api.Test;
-
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
-
-import static com.github.javaparser.StaticJavaParser.parse;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
 
 class NodeTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void removeOrphanCommentPositiveCase() {
         ClassOrInterfaceDeclaration decl = new ClassOrInterfaceDeclaration(new NodeList<>(), false, "A");
@@ -96,7 +116,7 @@ class NodeTest {
 
     @Test
     void findCompilationUnitOfCommentNode() {
-        CompilationUnit cu = parse(
+        CompilationUnit cu = parser.parse(
                 "class X {\n" + "  void x() {\n" + "    // this is a comment\n" + "    foo();\n" + "  }\n" + "}\n");
 
         Comment comment = cu.getType(0)
@@ -113,7 +133,7 @@ class NodeTest {
 
     @Test
     void findCompilationUnitOfOrphanCommentNode() {
-        CompilationUnit cu = parse("class X {\n" + "  void x() {\n" + "    // this is a comment\n" + "  }\n" + "}\n");
+        CompilationUnit cu = parser.parse("class X {\n" + "  void x() {\n" + "    // this is a comment\n" + "  }\n" + "}\n");
 
         Comment comment = cu.getType(0)
                 .getMember(0)
@@ -128,7 +148,7 @@ class NodeTest {
 
     @Test
     void removeAllOnRequiredProperty() {
-        CompilationUnit cu = parse("class X{ void x(){}}");
+        CompilationUnit cu = parser.parse("class X{ void x(){}}");
         MethodDeclaration methodDeclaration = cu.getType(0).getMethods().get(0);
         methodDeclaration.getName().removeForced();
         // Name is required, so to remove it the whole method is removed.
@@ -137,7 +157,7 @@ class NodeTest {
 
     @Test
     void removingTheSecondOfAListOfIdenticalStatementsDoesNotMessUpTheParents() {
-        CompilationUnit unit = parse(String.format(
+        CompilationUnit unit = parser.parse(String.format(
                 "public class Example {%1$s" + "  public static void example() {%1$s"
                         + "    boolean swapped;%1$s"
                         + "    swapped=false;%1$s"
@@ -154,7 +174,7 @@ class NodeTest {
 
     @Test
     void findNodeByRange() {
-        CompilationUnit cu = parse("class X {\n" + "  void x() {\n" + "  }\n" + "}\n");
+        CompilationUnit cu = parser.parse("class X {\n" + "  void x() {\n" + "  }\n" + "}\n");
         ClassOrInterfaceDeclaration coid =
                 cu.findFirst(ClassOrInterfaceDeclaration.class).get();
         MethodDeclaration md = cu.findFirst(MethodDeclaration.class).get();
@@ -206,7 +226,7 @@ class NodeTest {
 
         @Test
         void astHasMultipleLeafs() {
-            Node root = parse("package com;" + "import com.*;" + "import org.*;" + "abstract class Foo {}");
+            Node root = parser.parse("package com;" + "import com.*;" + "import org.*;" + "abstract class Foo {}");
             List<Node> nodes = root.findAll(Node.class, Node.TreeTraversal.PREORDER);
             assertEquals(
                     Arrays.asList(
@@ -246,7 +266,7 @@ class NodeTest {
 
         @Test
         void astHasMultipleLeafs() {
-            Node root = parse("package com;" + "import com.*;" + "import org.*;" + "abstract class Foo {}");
+            Node root = parser.parse("package com;" + "import com.*;" + "import org.*;" + "abstract class Foo {}");
             List<Node> nodes = root.findAll(Node.class, Node.TreeTraversal.POSTORDER);
             assertEquals(
                     Arrays.asList(

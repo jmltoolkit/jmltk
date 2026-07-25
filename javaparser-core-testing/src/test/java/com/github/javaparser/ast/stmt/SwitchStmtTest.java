@@ -1,42 +1,47 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.ast.stmt;
 
+import static com.github.javaparser.ast.stmt.SwitchEntry.Type.EXPRESSION;
+import static com.github.javaparser.ast.stmt.SwitchEntry.Type.STATEMENT_GROUP;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.NullLiteralExpr;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-
-import static com.github.javaparser.StaticJavaParser.parseStatement;
-import static com.github.javaparser.ast.stmt.SwitchEntry.Type.EXPRESSION;
-import static com.github.javaparser.ast.stmt.SwitchEntry.Type.STATEMENT_GROUP;
-import static org.junit.jupiter.api.Assertions.*;
 
 class SwitchStmtTest {
 
-    private static final ParserConfiguration.LanguageLevel storedLanguageLevel =
-            StaticJavaParser.getParserConfiguration().getLanguageLevel();
-
-    @BeforeAll
-    public static void setLanguageLevel() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
-    }
-
-    @AfterAll
-    public static void resetLanguageLevel() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(storedLanguageLevel);
-    }
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter(
+            new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE));
 
     @Test
     void classicSwitch() {
-        SwitchStmt switchStmt = parseStatement("switch (day) {\n" + "    case TUESDAY: System.out.println(7); break;\n"
+        SwitchStmt switchStmt = parser.parseStatement("switch (day) {\n" + "    case TUESDAY: System.out.println(7); break;\n"
                         + "    case FRIDAY: System.out.println(8); break;\n"
                         + "    default: System.out.println(-1); \n"
                         + "}")
@@ -53,7 +58,7 @@ class SwitchStmtTest {
 
     @Test
     void jep325Example1() {
-        SwitchStmt switchStmt = parseStatement("switch (day) {\n" +
+        SwitchStmt switchStmt = parser.parseStatement("switch (day) {\n" +
                         //                "    case MONDAY, FRIDAY, SUNDAY -> System.out.println(6);\n" +
                         "    case TUESDAY                -> System.out.println(7);\n"
                         +
@@ -67,7 +72,7 @@ class SwitchStmtTest {
 
     @Test
     void jep441Example1() {
-        SwitchStmt switchStmt = parseStatement(
+        SwitchStmt switchStmt = parser.parseStatement(
                         "switch (day) {\n" + "    case null, default -> System.out.println(-1); \n" + "}")
                 .asSwitchStmt();
 
@@ -78,7 +83,7 @@ class SwitchStmtTest {
 
     @Test
     void issue4455Test() {
-        SwitchStmt switchStmt = parseStatement(
+        SwitchStmt switchStmt = parser.parseStatement(
                         "switch (column) {\n" + "  case CustomDeployTableModel.ARTIFACT_NAME:\n" + "}")
                 .asSwitchStmt();
 
@@ -93,7 +98,7 @@ class SwitchStmtTest {
 
     @Test
     void issue4607Test() {
-        SwitchStmt switchStmt = parseStatement("switch (o) { case String s when s.length() == 1 -> 0; }")
+        SwitchStmt switchStmt = parser.parseStatement("switch (o) { case String s when s.length() == 1 -> 0; }")
                 .asSwitchStmt();
         assertEquals(switchStmt.toString(), switchStmt.clone().toString());
     }

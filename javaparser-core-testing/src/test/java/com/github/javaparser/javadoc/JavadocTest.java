@@ -1,8 +1,34 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.javadoc;
+
+import static com.github.javaparser.javadoc.description.JavadocInlineTag.Type.*;
+
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.StaticJavaParser;
+import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
+import static java.util.stream.Collectors.toList;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.comments.TraditionalJavadocComment;
@@ -11,19 +37,13 @@ import com.github.javaparser.javadoc.description.JavadocDescriptionElement;
 import com.github.javaparser.javadoc.description.JavadocInlineTag;
 import com.github.javaparser.javadoc.description.JavadocSnippet;
 import com.github.javaparser.utils.LineSeparator;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
-import static com.github.javaparser.StaticJavaParser.parse;
-import static com.github.javaparser.StaticJavaParser.parseJavadoc;
-import static com.github.javaparser.javadoc.description.JavadocInlineTag.Type.*;
-import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
-import static java.util.stream.Collectors.toList;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 class JavadocTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
 
     @Test
     void toTextForEmptyJavadoc() {
@@ -79,7 +99,7 @@ class JavadocTest {
 
     @Test
     void descriptionAndBlockTagsAreRetrievable() {
-        Javadoc javadoc = parseJavadoc(
+        Javadoc javadoc = parser.parseJavadoc(
                 "first line" + LineSeparator.SYSTEM + "second line" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "@param node a node" + LineSeparator.SYSTEM + "@return result the result",
                 false);
@@ -99,7 +119,7 @@ class JavadocTest {
                 + LineSeparator.SYSTEM
                 + "@throws InvalidIDException if the {@link IPersistence} doesn't recognize the given versionID."
                 + LineSeparator.SYSTEM;
-        Javadoc javadoc = parseJavadoc(docText, false);
+        Javadoc javadoc = parser.parseJavadoc(docText, false);
 
         List<JavadocInlineTag> inlineTags = javadoc.getDescription().getElements().stream()
                 .filter(element -> element instanceof JavadocInlineTag)
@@ -130,7 +150,7 @@ class JavadocTest {
                 + LineSeparator.SYSTEM + " * "
                 + LineSeparator.SYSTEM + " * @param <T>"
                 + LineSeparator.SYSTEM;
-        Javadoc javadoc = parseJavadoc(comment, false);
+        Javadoc javadoc = parser.parseJavadoc(comment, false);
         assertEquals(2, javadoc.getBlockTags().size());
     }
 
@@ -144,7 +164,7 @@ class JavadocTest {
                 + LineSeparator.SYSTEM + "    /// "
                 + LineSeparator.SYSTEM + "    /// @param <T>"
                 + LineSeparator.SYSTEM;
-        Javadoc javadoc = parseJavadoc(comment, true);
+        Javadoc javadoc = parser.parseJavadoc(comment, true);
         assertEqualsStringIgnoringEol(
                 "The type of the Object to be mapped.\n"
                         + "This interface maps the given Objects to existing ones in the database and\n"
@@ -189,7 +209,7 @@ class JavadocTest {
     @Test
     void issue1533() {
         CompilationUnit compilationUnit =
-                parse("/** hallo {@link Foo} welt */ public interface Foo extends Comparable { }");
+                parser.parse("/** hallo {@link Foo} welt */ public interface Foo extends Comparable { }");
         List<JavadocDescriptionElement> elements =
                 compilationUnit.getType(0).getJavadoc().get().getDescription().getElements();
         assertEquals(3, elements.size());

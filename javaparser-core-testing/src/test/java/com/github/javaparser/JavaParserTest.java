@@ -1,8 +1,33 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser;
+
+import static com.github.javaparser.ParseStart.COMPILATION_UNIT;
+import static com.github.javaparser.ParserConfiguration.LanguageLevel.BLEEDING_EDGE;
+import static com.github.javaparser.ParserConfiguration.LanguageLevel.CURRENT;
+import static com.github.javaparser.Providers.provider;
+import static com.github.javaparser.Range.range;
+import static com.github.javaparser.utils.TestUtils.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.NodeList;
@@ -19,38 +44,18 @@ import com.github.javaparser.ast.type.IntersectionType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.printer.YamlPrinter;
 import com.github.javaparser.utils.LineSeparator;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
 import java.util.Optional;
-
-import static com.github.javaparser.ParseStart.COMPILATION_UNIT;
-import static com.github.javaparser.ParserConfiguration.LanguageLevel.BLEEDING_EDGE;
-import static com.github.javaparser.ParserConfiguration.LanguageLevel.CURRENT;
-import static com.github.javaparser.Providers.provider;
-import static com.github.javaparser.Range.range;
-import static com.github.javaparser.StaticJavaParser.*;
-import static com.github.javaparser.utils.TestUtils.assertInstanceOf;
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.Test;
 
 class JavaParserTest {
 
-    @BeforeEach
-    void setToLatestJava() {
-        StaticJavaParser.getConfiguration().setLanguageLevel(BLEEDING_EDGE);
-    }
-
-    @AfterEach
-    void resetJavaLevel() {
-        StaticJavaParser.getConfiguration().setLanguageLevel(CURRENT);
-    }
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter(
+            new ParserConfiguration().setLanguageLevel(BLEEDING_EDGE));
 
     @Test
     void rangeOfAnnotationMemberDeclarationIsCorrect() {
         String code = "@interface AD { String foo(); }";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         AnnotationMemberDeclaration memberDeclaration =
                 cu.getAnnotationDeclarationByName("AD").get().getMember(0).asAnnotationMemberDeclaration();
         assertTrue(memberDeclaration.hasRange());
@@ -93,7 +98,7 @@ class JavaParserTest {
     @Test
     void rangeOfAnnotationMemberDeclarationWithArrayTypeIsCorrect() {
         String code = "@interface AD { String[] foo(); }";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         AnnotationMemberDeclaration memberDeclaration =
                 cu.getAnnotationDeclarationByName("AD").get().getMember(0).asAnnotationMemberDeclaration();
         assertTrue(memberDeclaration.hasRange());
@@ -106,7 +111,7 @@ class JavaParserTest {
     void annotationMemberDeclarationWithArrayDimsAfterParentheses() {
         // https://github.com/javaparser/javaparser/issues/3649
         String code = "public @interface Foo { int value()[]; }";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         AnnotationMemberDeclaration memberDeclaration =
                 cu.getAnnotationDeclarationByName("Foo").get().getMember(0).asAnnotationMemberDeclaration();
         assertTrue(memberDeclaration.getType().isArrayType());
@@ -118,7 +123,7 @@ class JavaParserTest {
     @Test
     void rangeOfArrayCreationLevelWithExpressionIsCorrect() {
         String code = "new int[123][456]";
-        ArrayCreationExpr expression = parseExpression(code);
+        ArrayCreationExpr expression = parser.parseExpression(code);
         Optional<Range> range;
 
         range = expression.getLevels().get(0).getRange();
@@ -133,7 +138,7 @@ class JavaParserTest {
     @Test
     void rangeOfArrayCreationLevelWithoutExpressionIsCorrect() {
         String code = "new int[][]";
-        ArrayCreationExpr expression = parseExpression(code);
+        ArrayCreationExpr expression = parser.parseExpression(code);
         Optional<Range> range;
 
         range = expression.getLevels().get(0).getRange();
@@ -151,14 +156,16 @@ class JavaParserTest {
 
         Problem problem = result.getProblem(0);
         assertEquals(range(1, 9, 1, 17), problem.getLocation().get().toRange().get());
-        assertThat(problem.getMessage()).startsWith("Parse error. Found <EOF>");
+        assertEquals(
+                "Parse error. Found <EOF>, expected one of  \";\" \"<\" \"@\" \"_\" \"abstract\" \"assert\" \"boolean\" \"byte\" \"char\" \"class\" \"default\" \"double\" \"enum\" \"exports\" \"final\" \"float\" \"int\" \"interface\" \"long\" \"module\" \"native\" \"non-sealed\" \"open\" \"opens\" \"permits\" \"private\" \"protected\" \"provides\" \"public\" \"record\" \"requires\" \"sealed\" \"short\" \"static\" \"strictfp\" \"synchronized\" \"to\" \"transient\" \"transitive\" \"uses\" \"void\" \"volatile\" \"when\" \"with\" \"yield\" \"{\" \"}\" <IDENTIFIER>",
+                problem.getMessage());
         assertInstanceOf(ParseException.class, problem.getCause().get());
     }
 
     @Test
     void parseIntersectionType() {
         String code = "(Runnable & Serializable) (() -> {})";
-        Expression expression = parseExpression(code);
+        Expression expression = parser.parseExpression(code);
         Type type = expression.asCastExpr().getType();
 
         assertTrue(type instanceof IntersectionType);
@@ -177,7 +184,7 @@ class JavaParserTest {
     @Test
     void parseArrayInitialization() {
         String code = "{1,2,3}";
-        ArrayInitializerExpr expression = parseArrayInitializerExpr(code);
+        ArrayInitializerExpr expression = parser.parseArrayInitializerExpr(code);
 
         assertEquals(3, expression.getValues().size());
     }
@@ -189,7 +196,7 @@ class JavaParserTest {
                 + "    return (Comparator<Map.Entry<K, V>> & Serializable)(c1, c2) -> c1.getKey().compareTo(c2.getKey()); "
                 + LineSeparator.SYSTEM
                 + "}}";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         MethodDeclaration methodDeclaration =
                 cu.getClassByName("A").get().getMember(0).asMethodDeclaration();
         ReturnStmt returnStmt =
@@ -206,7 +213,7 @@ class JavaParserTest {
                 + "    return (Comparator<Map.Entry<K, V>> & Serializable)(c1, c2) -> c1.getKey().compareTo(c2.getKey()); "
                 + LineSeparator.SYSTEM
                 + "}}";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         MethodDeclaration methodDeclaration =
                 cu.getClassByName("A").get().getMember(0).asMethodDeclaration();
         ReturnStmt returnStmt =
@@ -222,7 +229,7 @@ class JavaParserTest {
                 + "    return (Comparator<Map.Entry<K, V>>               )(c1, c2) -> c1.getKey().compareTo(c2.getKey()); "
                 + LineSeparator.SYSTEM
                 + "}}";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         MethodDeclaration methodDeclaration =
                 cu.getClassByName("A").get().getMember(0).asMethodDeclaration();
         ReturnStmt returnStmt =
@@ -238,7 +245,7 @@ class JavaParserTest {
                 + "    return (Comparator<Map.Entry<K, V>> & Serializable)(c1, c2) -> c1.getKey().compareTo(c2.getKey()); "
                 + LineSeparator.SYSTEM
                 + "}}";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         MethodDeclaration methodDeclaration =
                 cu.getClassByName("A").get().getMember(0).asMethodDeclaration();
         ReturnStmt returnStmt =
@@ -261,7 +268,7 @@ class JavaParserTest {
                 + "    return (Comparator<Map.Entry<K, V>> & Serializable)(c1, c2) -> c1.getKey().compareTo(c2.getKey()); "
                 + LineSeparator.SYSTEM
                 + "}}";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         MethodDeclaration methodDeclaration =
                 cu.getClassByName("A").get().getMember(0).asMethodDeclaration();
         ReturnStmt returnStmt =
@@ -281,18 +288,18 @@ class JavaParserTest {
 
     @Test
     void trailingCodeIsAnError() {
-        assertThrows(ParseProblemException.class, () -> parseBlock("{} efijqoifjqefj"));
+        assertThrows(ParseProblemException.class, () -> parser.parseBlock("{} efijqoifjqefj"));
     }
 
     @Test
     void trailingWhitespaceIsIgnored() {
-        BlockStmt blockStmt = parseBlock("{} // hello");
+        BlockStmt blockStmt = parser.parseBlock("{} // hello");
         assertEquals("{}", blockStmt.getTokenRange().get().toString());
     }
 
     @Test
     void parsingInitializedAndUnitializedVarsInForStmt() {
-        ForStmt forStmt = parseStatement("for(int a,b=0;;){}").asForStmt();
+        ForStmt forStmt = parser.parseStatement("for(int a,b=0;;){}").asForStmt();
         assertEquals(1, forStmt.getInitialization().size());
         assertTrue(forStmt.getInitialization().get(0).isVariableDeclarationExpr());
         assertEquals(
@@ -338,7 +345,7 @@ class JavaParserTest {
     void parsingInitializedAndUnitializedVarsInForStmtComplexCase() {
         // See issue 1281
         ForStmt forStmt =
-                parseStatement("for(int i, j = array2.length - 1;;){}").asForStmt();
+                parser.parseStatement("for(int i, j = array2.length - 1;;){}").asForStmt();
         assertEquals(1, forStmt.getInitialization().size());
         assertTrue(forStmt.getInitialization().get(0).isVariableDeclarationExpr());
         assertEquals(
@@ -383,40 +390,40 @@ class JavaParserTest {
     @Test
     void creatingNewObjectCreationExprShouldDefaultToParsing() {
         String className = String.class.getCanonicalName();
-        ClassOrInterfaceType type = parseClassOrInterfaceType(className);
-        ObjectCreationExpr expected = parseExpression("new " + className + "()");
+        ClassOrInterfaceType type = parser.parseClassOrInterfaceType(className);
+        ObjectCreationExpr expected = parser.parseExpression("new " + className + "()");
         ObjectCreationExpr actual = new ObjectCreationExpr(null, type, NodeList.nodeList());
         assertEquals(expected, actual);
     }
 
     @Test
     void parseModuleDeclaration() {
-        StaticJavaParser.parseModuleDeclaration("module X {}");
+        parser.parseModuleDeclaration("module X {}");
     }
 
     @Test
     void parseModuleDirective() {
-        StaticJavaParser.parseModuleDirective("opens C;");
+        parser.parseModuleDirective("opens C;");
     }
 
     @Test
     void parseTypeParameter() {
-        StaticJavaParser.parseTypeParameter("T extends Serializable & AttachableListener");
+        parser.parseTypeParameter("T extends Serializable & AttachableListener");
     }
 
     @Test
     void parseTypeDeclaration() {
-        StaticJavaParser.parseTypeDeclaration("enum Z {A, B}");
+        parser.parseTypeDeclaration("enum Z {A, B}");
     }
 
     @Test
     void xxx() {
-        YamlPrinter.print(StaticJavaParser.parse("class X{}"));
+        YamlPrinter.print(parser.parse("class X{}"));
     }
 
     @Test
     void issue2879() {
-        StaticJavaParser.parse("public class Test {" + "    public void method(int @MyAnno ... param) {}"
+        parser.parse("public class Test {" + "    public void method(int @MyAnno ... param) {}"
                 + "}"
                 + "@Target(java.lang.annotation.ElementType.TYPE_USE) @interface MyAnno {}");
     }

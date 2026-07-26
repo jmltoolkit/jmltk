@@ -1,13 +1,34 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.printer.lexicalpreservation;
+
+import static com.github.javaparser.ast.Modifier.Keyword.PUBLIC;
+import static com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinter.NODE_TEXT_DATA;
+import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
+import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.javaparser.GeneratedJavaParserConstants;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.*;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.comments.LineComment;
@@ -21,18 +42,11 @@ import com.github.javaparser.ast.visitor.ModifierVisitor;
 import com.github.javaparser.ast.visitor.Visitable;
 import com.github.javaparser.utils.LineSeparator;
 import com.github.javaparser.utils.TestUtils;
-import org.junit.jupiter.api.Test;
-
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
-
-import static com.github.javaparser.StaticJavaParser.parseClassOrInterfaceType;
-import static com.github.javaparser.ast.Modifier.DefaultKeyword.PUBLIC;
-import static com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinter.NODE_TEXT_DATA;
-import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
-import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.Test;
 
 class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     private NodeText getTextForNode(Node node) {
@@ -707,15 +721,14 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 + LineSeparator.SYSTEM + "   protected void initializePage() {}"
                 + LineSeparator.SYSTEM + "}");
 
-        cu.getTypes()
-                .forEach(type -> type.getMembers().forEach(member -> {
-                    if (member instanceof MethodDeclaration) {
-                        MethodDeclaration methodDeclaration = (MethodDeclaration) member;
-                        if (!methodDeclaration.getAnnotationByName("Override").isPresent()) {
-                            methodDeclaration.addAnnotation("Override");
-                        }
-                    }
-                }));
+        cu.getTypes().forEach(type -> type.getMembers().forEach(member -> {
+            if (member instanceof MethodDeclaration) {
+                MethodDeclaration methodDeclaration = (MethodDeclaration) member;
+                if (!methodDeclaration.getAnnotationByName("Override").isPresent()) {
+                    methodDeclaration.addAnnotation("Override");
+                }
+            }
+        }));
         assertEquals(
                 "public class TestPage extends Page {" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "   @Override"
@@ -964,7 +977,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 .get()
                 .getStatements()
                 .add(new ExpressionStmt(new VariableDeclarationExpr(new VariableDeclarator(
-                        parseClassOrInterfaceType("String"), "test2", new StringLiteralExpr("")))));
+                        parser.parseClassOrInterfaceType("String"), "test2", new StringLiteralExpr("")))));
         TestUtils.assertEqualsStringIgnoringEol(
                 "public void someMethod() {" + LineSeparator.SYSTEM
                         + "        String test = \"\";" + LineSeparator.SYSTEM
@@ -986,22 +999,19 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 + "   protected @Override void initializePage() {}"
                 + LineSeparator.SYSTEM + "}");
 
-        cu.getTypes()
-                .forEach(type -> type.getMembers()
-                        .forEach(member -> member.ifMethodDeclaration(methodDeclaration -> {
-                            if (methodDeclaration
-                                    .getAnnotationByName("Override")
-                                    .isPresent()) {
+        cu.getTypes().forEach(type -> type.getMembers()
+                .forEach(member -> member.ifMethodDeclaration(methodDeclaration -> {
+                    if (methodDeclaration.getAnnotationByName("Override").isPresent()) {
 
-                                while (methodDeclaration.getAnnotations().isNonEmpty()) {
-                                    AnnotationExpr annotationExpr =
-                                            methodDeclaration.getAnnotations().get(0);
-                                    annotationExpr.remove();
-                                }
+                        while (methodDeclaration.getAnnotations().isNonEmpty()) {
+                            AnnotationExpr annotationExpr =
+                                    methodDeclaration.getAnnotations().get(0);
+                            annotationExpr.remove();
+                        }
 
-                                methodDeclaration.addMarkerAnnotation("Override");
-                            }
-                        })));
+                        methodDeclaration.addMarkerAnnotation("Override");
+                    }
+                })));
         assertEquals(
                 "public class TestPage extends Page {" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "   protected void test() {}"
@@ -1021,21 +1031,20 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 + "   protected @Override void initializePage() {}"
                 + LineSeparator.SYSTEM + "}");
 
-        cu.getTypes()
-                .forEach(type -> type.getMembers().forEach(member -> {
-                    if (member instanceof MethodDeclaration) {
-                        MethodDeclaration methodDeclaration = (MethodDeclaration) member;
-                        if (methodDeclaration.getAnnotationByName("Override").isPresent()) {
+        cu.getTypes().forEach(type -> type.getMembers().forEach(member -> {
+            if (member instanceof MethodDeclaration) {
+                MethodDeclaration methodDeclaration = (MethodDeclaration) member;
+                if (methodDeclaration.getAnnotationByName("Override").isPresent()) {
 
-                            while (methodDeclaration.getAnnotations().isNonEmpty()) {
-                                AnnotationExpr annotationExpr =
-                                        methodDeclaration.getAnnotations().get(0);
-                                annotationExpr.remove();
-                            }
-                        }
-                        methodDeclaration.addMarkerAnnotation("Override");
+                    while (methodDeclaration.getAnnotations().isNonEmpty()) {
+                        AnnotationExpr annotationExpr =
+                                methodDeclaration.getAnnotations().get(0);
+                        annotationExpr.remove();
                     }
-                }));
+                }
+                methodDeclaration.addMarkerAnnotation("Override");
+            }
+        }));
         assertEquals(
                 "public class TestPage extends Page {" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "   @Override"
@@ -1057,15 +1066,14 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 + LineSeparator.SYSTEM + "   protected void initializePage() {}"
                 + LineSeparator.SYSTEM + "}");
 
-        cu.getTypes()
-                .forEach(type -> type.getMembers().forEach(member -> {
-                    if (member instanceof MethodDeclaration) {
-                        MethodDeclaration methodDeclaration = (MethodDeclaration) member;
-                        if (!methodDeclaration.getAnnotationByName("Override").isPresent()) {
-                            methodDeclaration.addMarkerAnnotation("Override");
-                        }
-                    }
-                }));
+        cu.getTypes().forEach(type -> type.getMembers().forEach(member -> {
+            if (member instanceof MethodDeclaration) {
+                MethodDeclaration methodDeclaration = (MethodDeclaration) member;
+                if (!methodDeclaration.getAnnotationByName("Override").isPresent()) {
+                    methodDeclaration.addMarkerAnnotation("Override");
+                }
+            }
+        }));
         assertEquals(
                 "public class TestPage extends Page {" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "   @Override"
@@ -1086,10 +1094,9 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 + "   protected void initializePage() {}"
                 + LineSeparator.SYSTEM + "}");
 
-        cu.getTypes()
-                .forEach(type -> type.getMembers()
-                        .forEach(member -> member.ifMethodDeclaration(
-                                methodDeclaration -> methodDeclaration.addMarkerAnnotation("Override"))));
+        cu.getTypes().forEach(type -> type.getMembers()
+                .forEach(member -> member.ifMethodDeclaration(
+                        methodDeclaration -> methodDeclaration.addMarkerAnnotation("Override"))));
         assertEquals(
                 "public class TestPage extends Page {" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "   @Override"
@@ -1110,10 +1117,9 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 + "   protected void initializePage() {}"
                 + LineSeparator.SYSTEM + "}");
 
-        cu.getTypes()
-                .forEach(type -> type.getMembers()
-                        .forEach(member -> member.ifMethodDeclaration(
-                                methodDeclaration -> methodDeclaration.addAnnotation("Override"))));
+        cu.getTypes().forEach(type -> type.getMembers()
+                .forEach(member ->
+                        member.ifMethodDeclaration(methodDeclaration -> methodDeclaration.addAnnotation("Override"))));
         assertEquals(
                 "public class TestPage extends Page {" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "   @Override"
@@ -1330,14 +1336,14 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         considerExample("IndentOfInsertedCodeBlocks");
 
         IfStmt ifStmt = new IfStmt();
-        ifStmt.setCondition(StaticJavaParser.parseExpression("name.equals(\"foo\")"));
+        ifStmt.setCondition(parser.parseExpression("name.equals(\"foo\")"));
         BlockStmt blockStmt = new BlockStmt();
-        blockStmt.addStatement(StaticJavaParser.parseStatement("int i = 0;"));
-        blockStmt.addStatement(StaticJavaParser.parseStatement("System.out.println(i);"));
+        blockStmt.addStatement(parser.parseStatement("int i = 0;"));
+        blockStmt.addStatement(parser.parseStatement("System.out.println(i);"));
         blockStmt.addStatement(new IfStmt()
-                .setCondition(StaticJavaParser.parseExpression("i < 0"))
-                .setThenStmt(new BlockStmt().addStatement(StaticJavaParser.parseStatement("i = 0;"))));
-        blockStmt.addStatement(StaticJavaParser.parseStatement("new Object(){};"));
+                .setCondition(parser.parseExpression("i < 0"))
+                .setThenStmt(new BlockStmt().addStatement(parser.parseStatement("i = 0;"))));
+        blockStmt.addStatement(parser.parseStatement("new Object(){};"));
         ifStmt.setThenStmt(blockStmt);
         ifStmt.setElseStmt(new BlockStmt());
 
@@ -1818,7 +1824,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     @Test
     void checkLPPIsAvailableOnNode() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        CompilationUnit cu = parser.parse(code);
         MethodDeclaration md = cu.findFirst(MethodDeclaration.class).get();
         LexicalPreservingPrinter.setup(md);
 
@@ -1858,16 +1864,16 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     @Test
     void checkLPPIsDefaultPrinter() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        StaticJavaParser.getParserConfiguration().setLexicalPreservationEnabled(true);
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        parser.getParserConfiguration().setLexicalPreservationEnabled(true);
+        CompilationUnit cu = parser.parse(code);
         assertEquals(code, cu.toString());
     }
 
     @Test
     void checkLegacyLPPExecution() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        StaticJavaParser.getParserConfiguration().setLexicalPreservationEnabled(true);
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        parser.getParserConfiguration().setLexicalPreservationEnabled(true);
+        CompilationUnit cu = parser.parse(code);
         LexicalPreservingPrinter.setup(cu);
         assertEquals(cu.toString(), LexicalPreservingPrinter.print(cu));
     }
@@ -1875,7 +1881,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     @Test
     void checkLPPIsNotDefaultPrinter() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        CompilationUnit cu = parser.parse(code);
         assertNotEquals(code, cu.toString());
     }
 
@@ -1907,8 +1913,8 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     // that, combined with issue #4781, caused toString() to re-enter LPP during PrimitiveType init)
     @Test
     void issue4781_addIntFieldWithLPPAsDefaultPrinterPreservesTypeKeyword() {
-        StaticJavaParser.getParserConfiguration().setLexicalPreservationEnabled(true);
-        CompilationUnit cu = StaticJavaParser.parse("class Foo {}");
+        parser.getParserConfiguration().setLexicalPreservationEnabled(true);
+        CompilationUnit cu = parser.parse("class Foo {}");
         cu.getClassByName("Foo").get().addField(PrimitiveType.intType(), "foo");
         String printed = LexicalPreservingPrinter.print(cu);
         assertTrue(printed.contains("int foo"), "Type keyword 'int' missing — got: " + printed);

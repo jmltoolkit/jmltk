@@ -1,8 +1,30 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.printer.lexicalpreservation.transformations.ast.body;
+
+import static com.github.javaparser.ast.Modifier.Keyword.PROTECTED;
+import static com.github.javaparser.ast.Modifier.Keyword.PUBLIC;
+import static com.github.javaparser.ast.Modifier.createModifierList;
+import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
 
 import com.github.javaparser.ast.Modifier;
 import com.github.javaparser.ast.NodeList;
@@ -23,13 +45,6 @@ import com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinte
 import com.github.javaparser.utils.LineSeparator;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-
-import static com.github.javaparser.StaticJavaParser.parseExpression;
-import static com.github.javaparser.StaticJavaParser.parseStatement;
-import static com.github.javaparser.ast.Modifier.DefaultKeyword.PROTECTED;
-import static com.github.javaparser.ast.Modifier.DefaultKeyword.PUBLIC;
-import static com.github.javaparser.ast.Modifier.createModifierList;
-import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
 
 /**
  * Transforming MethodDeclaration and verifying the LexicalPreservation works as expected.
@@ -146,8 +161,8 @@ class MethodDeclarationTransformationsTest extends AbstractLexicalPreservingTest
                 + LineSeparator.SYSTEM + "  ///"
                 + LineSeparator.SYSTEM + "  public void oneMethod() {"
                 + LineSeparator.SYSTEM + "  }"
-                + LineSeparator.SYSTEM
-                + LineSeparator.SYSTEM + "  ///"
+                + LineSeparator.SYSTEM + LineSeparator.SYSTEM
+                + "  ///"
                 + LineSeparator.SYSTEM + "  /// Comment A"
                 + LineSeparator.SYSTEM + "  ///"
                 + LineSeparator.SYSTEM + "  public void anotherMethod() {"
@@ -299,7 +314,7 @@ class MethodDeclarationTransformationsTest extends AbstractLexicalPreservingTest
     @Test
     void removingPublicModifierFromPublicStaticMethod() {
         MethodDeclaration it = consider("public static void a(){}");
-        it.removeModifier(Modifier.DefaultKeyword.PUBLIC);
+        it.removeModifier(Modifier.Keyword.PUBLIC);
         assertTransformedToString("static void a(){}", it);
     }
 
@@ -524,14 +539,14 @@ class MethodDeclarationTransformationsTest extends AbstractLexicalPreservingTest
 
     @Test
     public void parseAndPrintAnonymousClassExpression() {
-        Expression expression = parseExpression("new Object() {" + LineSeparator.SYSTEM + "}");
+        Expression expression = parser.parseExpression("new Object() {" + LineSeparator.SYSTEM + "}");
         String expected = "new Object() {" + LineSeparator.SYSTEM + "}";
         assertTransformedToString(expected, expression);
     }
 
     @Test
     public void parseAndPrintAnonymousClassStatement() {
-        Statement statement = parseStatement("Object anonymous = new Object() {" + LineSeparator.SYSTEM + "};");
+        Statement statement = parser.parseStatement("Object anonymous = new Object() {" + LineSeparator.SYSTEM + "};");
         String expected = "Object anonymous = new Object() {" + LineSeparator.SYSTEM + "};";
         assertTransformedToString(expected, statement);
     }
@@ -540,7 +555,7 @@ class MethodDeclarationTransformationsTest extends AbstractLexicalPreservingTest
     public void replaceBodyShouldNotBreakAnonymousClasses() {
         MethodDeclaration it = consider("public void method() { }");
         it.getBody().ifPresent(body -> {
-            Statement statement = parseStatement("Object anonymous = new Object() {" + LineSeparator.SYSTEM + "};");
+            Statement statement = parser.parseStatement("Object anonymous = new Object() {" + LineSeparator.SYSTEM + "};");
             NodeList<Statement> statements = new NodeList<>();
             statements.add(statement);
             body.setStatements(statements);

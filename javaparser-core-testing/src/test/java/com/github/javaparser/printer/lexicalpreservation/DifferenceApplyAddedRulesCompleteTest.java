@@ -1,18 +1,33 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.printer.lexicalpreservation;
 
-import com.github.javaparser.StaticJavaParser;
+import static org.junit.jupiter.api.Assertions.*;
+
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.stmt.BlockStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
 import com.github.javaparser.ast.stmt.IfStmt;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Test suite for remaining ADDED rules in Difference.apply()
@@ -93,7 +108,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
         BlockStmt body = method.getBody().get();
 
         // Add statement (should be positioned correctly relative to comment)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int y = 2;").asExpressionStmt();
         body.getStatements().add(0, newStmt);
 
         String result = print();
@@ -118,7 +133,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
         BlockStmt body = method.getBody().get();
 
         // Add statement after line with trailing comment
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int y = 2;").asExpressionStmt();
         body.getStatements().add(newStmt);
 
         String expected = "class X {\n" + "    void method() {\n"
@@ -142,7 +157,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
         BlockStmt body = method.getBody().get();
 
         // Add statement (should skip newline and add with proper indentation)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int y = 2;").asExpressionStmt();
         body.getStatements().add(newStmt);
 
         String result = print();
@@ -164,7 +179,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
         BlockStmt body = method.getBody().get();
 
         // Add statement at beginning (special case)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int x = 1;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int x = 1;").asExpressionStmt();
         body.getStatements().add(0, newStmt);
 
         String expected = "class X {\n" + "    void method() {\n"
@@ -184,7 +199,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
         BlockStmt body = method.getBody().get();
 
         // Add statement (should handle multiple newlines)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int x = 1;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int x = 1;").asExpressionStmt();
         body.getStatements().add(0, newStmt);
 
         String result = print();
@@ -227,7 +242,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
         BlockStmt body = method.getBody().get();
 
         // Add statement (creates newline)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int y = 2;").asExpressionStmt();
         body.getStatements().add(newStmt);
 
         String result = print();
@@ -250,7 +265,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
         BlockStmt body = method.getBody().get();
 
         // Add statement (should handle closing brace properly)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int y = 2;").asExpressionStmt();
         body.getStatements().add(newStmt);
 
         String result = print();
@@ -273,7 +288,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
 
         // Add nested if statements
         IfStmt ifStmt =
-                StaticJavaParser.parseStatement("if (true) { int x = 1; }").asIfStmt();
+                parser.parseStatement("if (true) { int x = 1; }").asIfStmt();
         body.addStatement(ifStmt);
 
         String result = print();
@@ -297,7 +312,7 @@ class DifferenceApplyAddedRulesCompleteTest extends AbstractLexicalPreservingTes
 
         // Add nested if inside existing if
         IfStmt nestedIf =
-                StaticJavaParser.parseStatement("if (false) { int x = 1; }").asIfStmt();
+                parser.parseStatement("if (false) { int x = 1; }").asIfStmt();
         thenBlock.addStatement(nestedIf);
 
         String result = print();

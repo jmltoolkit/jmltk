@@ -1,8 +1,28 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.ast.visitor;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.BodyDeclaration;
@@ -14,11 +34,6 @@ import com.github.javaparser.printer.lexicalpreservation.AbstractLexicalPreservi
 import com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinter;
 import com.github.javaparser.utils.LineSeparator;
 import org.junit.jupiter.api.Test;
-
-import static com.github.javaparser.StaticJavaParser.parseBodyDeclaration;
-import static com.github.javaparser.StaticJavaParser.parseExpression;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ModifierVisitorTest extends AbstractLexicalPreservingTest {
     @Test
@@ -35,7 +50,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
                     public Visitable visit(final StringLiteralExpr n, final Void arg) {
                         String v = n.getValue();
 
-                        list.addNFirst(new StringLiteralExpr("extra " + v));
+                        list.addFirst(new StringLiteralExpr("extra " + v));
                         list.remove(new StringLiteralExpr("t"));
 
                         if (v.equals("a")) {
@@ -61,7 +76,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void binaryExprReturnsLeftExpressionWhenRightSideIsRemoved() {
-        Expression expression = parseExpression("1+2");
+        Expression expression = parser.parseExpression("1+2");
         Visitable result = expression.accept(
                 new ModifierVisitor<Void>() {
                     public Visitable visit(IntegerLiteralExpr integerLiteralExpr, Void arg) {
@@ -77,7 +92,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void binaryExprReturnsRightExpressionWhenLeftSideIsRemoved() {
-        final Expression expression = parseExpression("1+2");
+        final Expression expression = parser.parseExpression("1+2");
         final Visitable result = expression.accept(
                 new ModifierVisitor<Void>() {
                     public Visitable visit(IntegerLiteralExpr integerLiteralExpr, Void arg) {
@@ -93,7 +108,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void fieldDeclarationCantSurviveWithoutVariables() {
-        final BodyDeclaration<?> bodyDeclaration = parseBodyDeclaration("int x=1;");
+        final BodyDeclaration<?> bodyDeclaration = parser.parseBodyDeclaration("int x=1;");
 
         final Visitable result = bodyDeclaration.accept(
                 new ModifierVisitor<Void>() {
@@ -108,7 +123,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void variableDeclarationCantSurviveWithoutVariables() {
-        final BodyDeclaration<?> bodyDeclaration = parseBodyDeclaration("void x() {int x=1;}");
+        final BodyDeclaration<?> bodyDeclaration = parser.parseBodyDeclaration("void x() {int x=1;}");
 
         final Visitable result = bodyDeclaration.accept(
                 new ModifierVisitor<Void>() {

@@ -1,12 +1,31 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.printer.lexicalpreservation.transformations.ast.body;
+
+import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.Range;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.*;
@@ -18,30 +37,18 @@ import com.github.javaparser.printer.lexicalpreservation.AbstractLexicalPreservi
 import com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinter;
 import org.junit.jupiter.api.*;
 
-import static com.github.javaparser.StaticJavaParser.parseStatement;
-import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-
 /**
  * Transforming Statement and verifying the LexicalPreservation works as expected.
  */
 class StatementTransformationsTest extends AbstractLexicalPreservingTest {
 
-    private static final ParserConfiguration.LanguageLevel storedLanguageLevel =
-            StaticJavaParser.getParserConfiguration().getLanguageLevel();
-
     @BeforeEach
     public void setLanguageLevel() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
-    }
-
-    @AfterEach
-    public void resetLanguageLevel() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(storedLanguageLevel);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
     }
 
     Statement consider(String code) {
-        Statement statement = parseStatement(code);
+        Statement statement = parser.parseStatement(code);
         LexicalPreservingPrinter.setup(statement);
         return statement;
     }
@@ -142,10 +149,7 @@ class StatementTransformationsTest extends AbstractLexicalPreservingTest {
                 + "				case Box(_) -> new Object();\n"
                 + "				default -> throw new IllegalStateException(\"Cant create for year\");\n"
                 + "			}";
-        ParserConfiguration config = new ParserConfiguration();
-        config.setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
-        StaticJavaParser.setConfiguration(config);
-        CompilationUnit cu = LexicalPreservingPrinter.setup(StaticJavaParser.parse(originalCode));
+        CompilationUnit cu = LexicalPreservingPrinter.setup(parser.parse(originalCode));
         SwitchExpr switchExpr = cu.findFirst(SwitchExpr.class).get();
         NodeList<SwitchEntry> entries = switchExpr.getEntries();
 
@@ -172,10 +176,7 @@ class StatementTransformationsTest extends AbstractLexicalPreservingTest {
                 + "				case Box(String _) -> new Object();\n"
                 + "				default -> throw new IllegalStateException(\"Cant create for year\");\n"
                 + "			}";
-        ParserConfiguration config = new ParserConfiguration();
-        config.setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
-        StaticJavaParser.setConfiguration(config);
-        CompilationUnit cu = LexicalPreservingPrinter.setup(StaticJavaParser.parse(originalCode));
+        CompilationUnit cu = LexicalPreservingPrinter.setup(parser.parse(originalCode));
         SwitchExpr switchExpr = cu.findFirst(SwitchExpr.class).get();
         NodeList<SwitchEntry> entries = switchExpr.getEntries();
 
@@ -203,10 +204,7 @@ class StatementTransformationsTest extends AbstractLexicalPreservingTest {
                 + "				case 2024 -> new java.lang.Object();\n"
                 + "				default -> throw new IllegalStateException(\"Cant create for year\");\n"
                 + "			}";
-        ParserConfiguration config = new ParserConfiguration();
-        config.setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
-        StaticJavaParser.setConfiguration(config);
-        CompilationUnit cu = LexicalPreservingPrinter.setup(StaticJavaParser.parse(originalCode));
+        CompilationUnit cu = LexicalPreservingPrinter.setup(parser.parse(originalCode));
         SwitchExpr switchExpr = cu.findFirst(SwitchExpr.class).get();
         NodeList<SwitchEntry> entries = switchExpr.getEntries();
         NodeList<Expression> labels = NodeList.nodeList(new IntegerLiteralExpr("2024"));

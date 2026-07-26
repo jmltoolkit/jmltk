@@ -5,7 +5,6 @@
 package com.github.javaparser.printer.lexicalpreservation.transformations.ast.body;
 
 import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.ConstructorDeclaration;
 import com.github.javaparser.ast.body.Parameter;
@@ -114,7 +113,7 @@ class ConstructorDeclarationTransformationsTest extends AbstractLexicalPreservin
 
     @Test
     void modifyingConstructorInvocationAsSecondStatement() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         ConstructorDeclaration cd = consider("public A() { int x; super(); }");
         cd.getBody()
                 .get()
@@ -127,7 +126,7 @@ class ConstructorDeclarationTransformationsTest extends AbstractLexicalPreservin
 
     @Test
     void removingConstructorInvocationAsSecondStatement() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         ConstructorDeclaration cd = consider("public A() { int x; super(); }");
         cd.getBody().get().getStatements().remove(1);
         assertTransformedToString("public A() { int x; }", cd);

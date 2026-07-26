@@ -1,17 +1,32 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.printer.lexicalpreservation;
 
-import com.github.javaparser.StaticJavaParser;
+import static org.junit.jupiter.api.Assertions.*;
+
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.stmt.BlockStmt;
 import com.github.javaparser.ast.stmt.ExpressionStmt;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Test suite for LEFTOVER rules in Difference.apply()
@@ -53,7 +68,7 @@ class DifferenceApplyLeftoverRulesTest extends AbstractLexicalPreservingTest {
         BlockStmt body = method.getBody().get();
 
         // Add statement at end (may have leftover indent directive)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int y = 2;").asExpressionStmt();
         body.getStatements().add(newStmt);
 
         String expected = "class X {\n" + "    void method() {\n"
@@ -82,7 +97,7 @@ class DifferenceApplyLeftoverRulesTest extends AbstractLexicalPreservingTest {
         BlockStmt body = method.getBody().get();
 
         // Add statement after if (may have leftover unindent)
-        ExpressionStmt newStmt = StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt();
+        ExpressionStmt newStmt = parser.parseStatement("int y = 2;").asExpressionStmt();
         body.getStatements().add(newStmt);
 
         String expected = "class X {\n" + "    void method() {\n"
@@ -108,8 +123,8 @@ class DifferenceApplyLeftoverRulesTest extends AbstractLexicalPreservingTest {
         BlockStmt body = method.getBody().get();
 
         // Add multiple statements (some may be leftover)
-        body.getStatements().add(StaticJavaParser.parseStatement("int y = 2;").asExpressionStmt());
-        body.getStatements().add(StaticJavaParser.parseStatement("int z = 3;").asExpressionStmt());
+        body.getStatements().add(parser.parseStatement("int y = 2;").asExpressionStmt());
+        body.getStatements().add(parser.parseStatement("int z = 3;").asExpressionStmt());
 
         String expected = "class X {\n" + "    void method() {\n"
                 + "        int x = 1;\n"
@@ -269,7 +284,7 @@ class DifferenceApplyLeftoverRulesTest extends AbstractLexicalPreservingTest {
         BlockStmt body = method.getBody().get();
 
         // Add statement at end
-        body.getStatements().add(StaticJavaParser.parseStatement("int z = 3;").asExpressionStmt());
+        body.getStatements().add(parser.parseStatement("int z = 3;").asExpressionStmt());
 
         String result = print();
 

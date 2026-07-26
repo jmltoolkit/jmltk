@@ -1,9 +1,8 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
- */
 package com.github.javaparser.printer.lexicalpreservation;
 
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ParserConfiguration.LanguageLevel;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
@@ -14,16 +13,16 @@ import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.type.*;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.*;
-
 /**
  * Tests for TokenOwnerDetector and its strategies.
  */
 class TokenOwnerDetectorTest {
 
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     // Helper method to parse and find nodes
     private CompilationUnit parse(String code) {
-        return StaticJavaParser.parse(code);
+        return parser.parse(code);
     }
 
     // =========================================================================
@@ -164,8 +163,8 @@ class TokenOwnerDetectorTest {
 
     @Test
     void typeInRecordImplementsClause() {
-        StaticJavaParser.getConfiguration().setLanguageLevel(LanguageLevel.BLEEDING_EDGE);
-        CompilationUnit cu = StaticJavaParser.parse("record X() implements List<String> {}");
+        parser.getParserConfiguration().setLanguageLevel(LanguageLevel.BLEEDING_EDGE);
+        CompilationUnit cu = parser.parse("record X() implements List<String> {}");
         ClassOrInterfaceType type = cu.findFirst(
                         ClassOrInterfaceType.class, t -> t.getNameAsString().equals("List"))
                 .get();
@@ -217,8 +216,8 @@ class TokenOwnerDetectorTest {
 
     @Test
     void typeInRecordPatternExpression() {
-        StaticJavaParser.getConfiguration().setLanguageLevel(LanguageLevel.BLEEDING_EDGE);
-        CompilationUnit cu = StaticJavaParser.parse("class X { void m() { switch (a) { case Box(String s) -> {} } } }");
+        parser.getParserConfiguration().setLanguageLevel(LanguageLevel.BLEEDING_EDGE);
+        CompilationUnit cu = parser.parse("class X { void m() { switch (a) { case Box(String s) -> {} } } }");
         ClassOrInterfaceType type = cu.findFirst(
                         ClassOrInterfaceType.class, t -> t.getNameAsString().equals("Box"))
                 .get();

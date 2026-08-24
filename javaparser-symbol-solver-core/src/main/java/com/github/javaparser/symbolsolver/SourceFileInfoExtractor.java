@@ -1,10 +1,32 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver;
 
-import com.github.javaparser.StaticJavaParser;
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
+import static java.util.Comparator.comparing;
+
+import com.github.javaparser.JavaParser;
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Node;
@@ -23,7 +45,6 @@ import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
-
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.FileVisitResult;
@@ -34,10 +55,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 
-import static com.github.javaparser.StaticJavaParser.parse;
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
-import static java.util.Comparator.comparing;
-
 /**
  * Resolves resolvable nodes from one or more source files, and reports the results.
  * It is mainly intended as an example usage of JavaSymbolSolver.
@@ -47,6 +64,7 @@ import static java.util.Comparator.comparing;
 public class SourceFileInfoExtractor {
 
     private final TypeSolver typeSolver;
+    private final JavaParserAdapter parser;
 
     private int successes = 0;
     private int failures = 0;
@@ -58,8 +76,14 @@ public class SourceFileInfoExtractor {
 
     public SourceFileInfoExtractor(TypeSolver typeSolver) {
         this.typeSolver = typeSolver;
-        // We must initialise the symbol resolver in the parser configuration in order to resolve expressions.
-        StaticJavaParser.getParserConfiguration().setSymbolResolver(new JavaSymbolSolver(typeSolver));
+        // Each extractor owns its own parser/config instead of mutating the shared
+        // StaticJavaParser state, so it doesn't depend on (or leak into) global config.
+        this.parser = JavaParserAdapter.of(
+                new JavaParser(new ParserConfiguration().setSymbolResolver(new JavaSymbolSolver(typeSolver))));
+    }
+
+    public ParserConfiguration getParserConfiguration() {
+        return parser.getParserConfiguration();
     }
 
     public void setVerbose(boolean verbose) {
@@ -181,7 +205,7 @@ public class SourceFileInfoExtractor {
                     if (printFileName) {
                         out.println("- parsing " + file.toAbsolutePath());
                     }
-                    CompilationUnit cu = parse(file);
+                    CompilationUnit cu = parser.parse(file);
                     List<Node> nodes = collectAllNodes(cu);
                     nodes.forEach(n -> solve(n));
                 }
@@ -198,7 +222,7 @@ public class SourceFileInfoExtractor {
                     if (printFileName) {
                         out.println("- parsing " + file.toAbsolutePath());
                     }
-                    CompilationUnit cu = parse(file);
+                    CompilationUnit cu = parser.parse(file);
                     solveMethodCalls(cu);
                 }
                 return FileVisitResult.CONTINUE;

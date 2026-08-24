@@ -1,7 +1,24 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver;
 
 import com.github.javaparser.ParserConfiguration;
@@ -11,21 +28,28 @@ import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.github.javaparser.utils.CodeGenerationUtils;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 
 public abstract class AbstractSymbolResolutionTest {
 
+    @BeforeEach
+    public void resetBefore() {
+        // Plain, blank configuration — deliberately without a symbol resolver,
+        // so tests that need one are forced to configure it themselves
+        // instead of silently inheriting one from here.
+        StaticJavaParser.setConfiguration(new ParserConfiguration());
+    }
+
     @AfterEach
-    public void reset() {
-        // reset configuration to not potentially disturb others tests.
-        // So we have to set specific configuration between each test.
-        StaticJavaParser.setConfiguration(
-                new ParserConfiguration().setSymbolResolver(symbolResolver(defaultTypeSolver())));
+    public void resetAfter() {
+        // Same plain reset, so this test doesn't leak its own configuration
+        // into whatever runs next.
+        StaticJavaParser.setConfiguration(new ParserConfiguration());
     }
 
     @AfterAll
@@ -102,7 +126,7 @@ public abstract class AbstractSymbolResolutionTest {
                 return JDK18;
             }
 
-            return JDK18;
+            throw new IllegalStateException("Unable to determine the current version of java running");
         }
 
         /**

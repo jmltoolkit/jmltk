@@ -1,11 +1,37 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.resolution.javaparser.contexts;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.github.javaparser.ParseException;
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.expr.FieldAccessExpr;
+import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
@@ -17,23 +43,19 @@ import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.model.typesystem.NullType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.CompilationUnitContext;
 import com.github.javaparser.symbolsolver.resolution.AbstractResolutionTest;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JarTypeSolver;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.MemoryTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.google.common.collect.ImmutableList;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
 import java.io.IOException;
 import java.util.Optional;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 /**
  * @author Federico Tomassetti
@@ -211,7 +233,7 @@ class CompilationUnitContextResolutionTest extends AbstractResolutionTest {
         Context context = new CompilationUnitContext(cu, typeSolver);
 
         SymbolReference<ResolvedMethodDeclaration> ref =
-                context.solveMethod("assertFalse", ImmutableList.of(ResolvedPrimitiveType.BOOLEAN), false, null);
+                context.solveMethod("assertFalse", ImmutableList.of(ResolvedPrimitiveType.BOOLEAN), false);
         assertEquals(true, ref.isSolved());
         assertEquals("assertFalse", ref.getCorrespondingDeclaration().getName());
         assertEquals(1, ref.getCorrespondingDeclaration().getNumberOfParams());
@@ -232,8 +254,8 @@ class CompilationUnitContextResolutionTest extends AbstractResolutionTest {
 
         Context context = new CompilationUnitContext(cu, typeSolver);
 
-        SymbolReference<ResolvedMethodDeclaration> ref = context.solveMethod(
-                "assertEquals", ImmutableList.of(NullType.INSTANCE, NullType.INSTANCE), false, null);
+        SymbolReference<ResolvedMethodDeclaration> ref =
+                context.solveMethod("assertEquals", ImmutableList.of(NullType.INSTANCE, NullType.INSTANCE), false);
         assertEquals(true, ref.isSolved());
         assertEquals("assertEquals", ref.getCorrespondingDeclaration().getName());
         assertEquals(2, ref.getCorrespondingDeclaration().getNumberOfParams());
@@ -251,5 +273,57 @@ class CompilationUnitContextResolutionTest extends AbstractResolutionTest {
                         .getType()
                         .asReferenceType()
                         .getQualifiedName());
+    }
+
+    /**
+     * The fixture's static imports form a cycle (CycleA imports CycleB, CycleB imports CycleA), which
+     * used to recurse forever while resolving a name that none of those types declares. See issue 4450.
+     */
+    @Test
+    void resolveNameInCompilationUnitWithCyclicStaticImportsWithoutStackOverflow() throws IOException {
+        CombinedTypeSolver combinedTypeSolver = new CombinedTypeSolver();
+        combinedTypeSolver.add(new ReflectionTypeSolver());
+        combinedTypeSolver.add(new JavaParserTypeSolver(adaptPath("src/test/resources/static_import_cycle_fixture")));
+
+        CompilationUnit cu =
+                parseSampleWithStandardExtension("static_import_cycle_fixture/cycle/EntryPoint", combinedTypeSolver);
+
+        // Resolving the qualifier as a name is what follows the static imports into the cycle.
+        NameExpr targetRef = cu.findFirst(
+                        NameExpr.class, n -> n.getNameAsString().equals("Target"))
+                .get();
+        assertDoesNotThrow(() -> JavaParserFacade.get(combinedTypeSolver).solve(targetRef));
+
+        FieldAccessExpr objCode = cu.findFirst(
+                        FieldAccessExpr.class, f -> f.getNameAsString().equals("OBJCODE"))
+                .get();
+        assertEquals(
+                "java.lang.String",
+                JavaParserFacade.get(combinedTypeSolver).getType(objCode).describe());
+    }
+
+    /**
+     * Static imports are not transitive (JLS 7.5.3, 7.5.4): EntryPoint statically imports CycleA, and
+     * CycleA statically imports SolvableConstants, but that does not make SolvableConstants.ID a member
+     * of CycleA. A reference to ID in EntryPoint does not compile, so it must not resolve either.
+     */
+    @Test
+    void doesNotResolveNameReachableOnlyThroughTransitiveStaticImport() throws IOException {
+        CombinedTypeSolver combinedTypeSolver = new CombinedTypeSolver();
+        combinedTypeSolver.add(new ReflectionTypeSolver());
+        combinedTypeSolver.add(new JavaParserTypeSolver(adaptPath("src/test/resources/static_import_cycle_fixture")));
+
+        CompilationUnit entryPoint =
+                parseSampleWithStandardExtension("static_import_cycle_fixture/cycle/EntryPoint", combinedTypeSolver);
+        assertFalse(new CompilationUnitContext(entryPoint, combinedTypeSolver)
+                .solveSymbol("ID")
+                .isSolved());
+
+        // Control: the same name resolves from the compilation unit that imports it directly.
+        CompilationUnit cycleA =
+                parseSampleWithStandardExtension("static_import_cycle_fixture/cycle/CycleA", combinedTypeSolver);
+        assertTrue(new CompilationUnitContext(cycleA, combinedTypeSolver)
+                .solveSymbol("ID")
+                .isSolved());
     }
 }

@@ -1,11 +1,30 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.resolution.typeinference;
 
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.github.javaparser.JavaParser;
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.EnumDeclaration;
@@ -19,8 +38,6 @@ import com.github.javaparser.resolution.types.ResolvedWildcard;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.google.common.collect.Lists;
-import org.junit.jupiter.api.*;
-
 import java.io.FileNotFoundException;
 import java.io.IOError;
 import java.io.IOException;
@@ -28,20 +45,17 @@ import java.io.Serializable;
 import java.net.URISyntaxException;
 import java.util.*;
 import java.util.stream.Collectors;
-
-import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.*;
 
 class LeastUpperBoundTest {
 
     private TypeSolver typeSolver;
 
-    @BeforeAll
-    static void setUpBeforeClass() throws Exception {
-        ParserConfiguration configuration =
-                new ParserConfiguration().setSymbolResolver(new JavaSymbolSolver(new ReflectionTypeSolver()));
-        // Setup parser
-        StaticJavaParser.setConfiguration(configuration);
-    }
+    // Each test class owns its own parser/config instead of mutating the shared
+    // StaticJavaParser state, so it doesn't depend on (or leak into) global config.
+    private static final JavaParserAdapter parser = JavaParserAdapter.of(
+            new JavaParser(new ParserConfiguration().setSymbolResolver(new JavaSymbolSolver(new ReflectionTypeSolver()))));
+
 
     @AfterAll
     static void tearDownAfterClass() throws Exception {}
@@ -419,6 +433,6 @@ class LeastUpperBoundTest {
         for (String line : lines) {
             builder.append(line).append(System.lineSeparator());
         }
-        return StaticJavaParser.parse(builder.toString());
+        return parser.parse(builder.toString());
     }
 }

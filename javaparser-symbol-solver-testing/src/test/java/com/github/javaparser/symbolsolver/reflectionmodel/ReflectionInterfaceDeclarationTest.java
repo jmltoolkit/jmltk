@@ -1,8 +1,29 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.reflectionmodel;
+
+import static java.util.Comparator.comparing;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedDeclaration;
@@ -15,16 +36,14 @@ import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.AbstractSymbolResolutionTest;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.google.common.collect.ImmutableList;
-import org.junit.jupiter.api.Test;
-
 import java.nio.Buffer;
 import java.nio.CharBuffer;
-import java.util.*;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
-
-import static java.util.Comparator.comparing;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.Test;
 
 class ReflectionInterfaceDeclarationTest extends AbstractSymbolResolutionTest {
 
@@ -63,7 +82,8 @@ class ReflectionInterfaceDeclarationTest extends AbstractSymbolResolutionTest {
         ResolvedInterfaceDeclaration list = new ReflectionInterfaceDeclaration(List.class, typeResolver);
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         list.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(3, ancestors.size());
+        // JDK 21 inserts java.util.SequencedCollection into the List/Collection hierarchy
+        assertEquals(currentHostJdkMajor() >= 21 ? 3 : 2, ancestors.size());
 
         // Since List is an interface, Object cannot be an ancestor of List
         ResolvedTypeVariable typeVariable =
@@ -78,11 +98,6 @@ class ReflectionInterfaceDeclarationTest extends AbstractSymbolResolutionTest {
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver),
                         ImmutableList.of(typeVariable)),
                 ancestors.get("java.lang.Iterable"));
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(typeVariable)),
-                ancestors.get("java.util.SequencedCollection"));
     }
 
     @Test
@@ -90,25 +105,27 @@ class ReflectionInterfaceDeclarationTest extends AbstractSymbolResolutionTest {
         TypeSolver typeResolver = new ReflectionTypeSolver();
         ResolvedInterfaceDeclaration list = new ReflectionInterfaceDeclaration(List.class, typeResolver);
         List<ResolvedReferenceType> ancestors = list.getAllAncestors(ResolvedReferenceTypeDeclaration.breadthFirstFunc);
-        assertEquals(3, ancestors.size());
+        // JDK 21 inserts java.util.SequencedCollection into the List/Collection hierarchy
+        assertEquals(currentHostJdkMajor() >= 21 ? 3 : 2, ancestors.size());
+        List<String> names =
+                ancestors.stream().map(ResolvedReferenceType::getQualifiedName).collect(Collectors.toList());
+        assertTrue(names.indexOf("java.util.Collection") < names.indexOf("java.lang.Iterable"));
+
+        Map<String, ResolvedReferenceType> byName = new HashMap<>();
+        ancestors.forEach(a -> byName.put(a.getQualifiedName(), a));
 
         ResolvedTypeVariable typeVariable =
                 new ResolvedTypeVariable(list.getTypeParameters().get(0));
         assertEquals(
                 new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(typeVariable)),
-                ancestors.get(0));
-        assertEquals(
-                new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Collection.class, typeResolver),
                         ImmutableList.of(typeVariable)),
-                ancestors.get(1));
+                byName.get("java.util.Collection"));
         assertEquals(
                 new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver),
                         ImmutableList.of(typeVariable)),
-                ancestors.get(2));
+                byName.get("java.lang.Iterable"));
     }
 
     @Test

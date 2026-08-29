@@ -1,8 +1,35 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.model.typesystem;
+
+import static org.hamcrest.CoreMatchers.equalTo;
+import static org.hamcrest.CoreMatchers.hasItem;
+import static org.hamcrest.CoreMatchers.not;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.collection.IsIterableContainingInAnyOrder.containsInAnyOrder;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
@@ -22,9 +49,6 @@ import com.github.javaparser.symbolsolver.reflectionmodel.ReflectionInterfaceDec
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-
 import java.io.IOException;
 import java.io.Serializable;
 import java.net.ProtocolException;
@@ -34,16 +58,8 @@ import java.nio.file.FileSystemException;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-
-import static org.hamcrest.CoreMatchers.equalTo;
-import static org.hamcrest.CoreMatchers.hasItem;
-import static org.hamcrest.CoreMatchers.not;
-import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.collection.IsIterableContainingInAnyOrder.containsInAnyOrder;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
@@ -632,7 +648,8 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         rawArrayList.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(10, ancestors.size());
+        // JDK 21 inserts java.util.SequencedCollection into the List/Collection hierarchy
+        assertEquals(currentHostJdkMajor() >= 21 ? 10 : 9, ancestors.size());
 
         ResolvedTypeVariable tv =
                 new ResolvedTypeVariable(arraylist.getTypeParameters().get(0));
@@ -668,9 +685,6 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
         assertEquals(
                 new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(Serializable.class, typeResolver)),
                 ancestors.get("java.io.Serializable"));
-        assertEquals(
-                new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver)),
-                ancestors.get("java.util.SequencedCollection"));
     }
 
     @Test
@@ -682,7 +696,8 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         listOfString.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(3, ancestors.size());
+        // JDK 21 inserts java.util.SequencedCollection into the List/Collection hierarchy
+        assertEquals(currentHostJdkMajor() >= 21 ? 3 : 2, ancestors.size());
 
         assertEquals(
                 new ReferenceTypeImpl(
@@ -692,11 +707,6 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
                 new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver), ImmutableList.of(string)),
                 ancestors.get("java.lang.Iterable"));
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(string)),
-                ancestors.get("java.util.SequencedCollection"));
     }
 
     @Test
@@ -734,6 +744,8 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         abstractListOfString.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
+        // JDK 21 inserts java.util.SequencedCollection into the List/Collection hierarchy
+        assertEquals(currentHostJdkMajor() >= 21 ? 6 : 5, ancestors.size());
 
         assertEquals(
                 new ReferenceTypeImpl(
@@ -755,13 +767,6 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
                 new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver), ImmutableList.of(string)),
                 ancestors.get("java.lang.Iterable"));
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(string)),
-                ancestors.get("java.util.SequencedCollection"));
-
-        assertEquals(6, ancestors.size());
     }
 
     @Test
@@ -773,13 +778,9 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         arrayListOfString.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(10, ancestors.size());
+        // JDK 21 inserts java.util.SequencedCollection into the List/Collection hierarchy
+        assertEquals(currentHostJdkMajor() >= 21 ? 10 : 9, ancestors.size());
 
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(string)),
-                ancestors.get("java.util.SequencedCollection"));
         assertEquals(
                 new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(RandomAccess.class, typeResolver)),
                 ancestors.get("java.util.RandomAccess"));
@@ -949,8 +950,7 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         // FIXME: Remove this temporary fix which varies the test based on the detected JDK which is running these
         // tests.
-        TestJdk currentJdk = TestJdk.getCurrentHostJdk();
-        if (currentJdk.getMajorVersion() < 12) {
+        if (currentHostJdkMajor() < 12) {
             // JDK 12 introduced "java.lang.constant.Constable"
             assertThat(
                     ancestors,

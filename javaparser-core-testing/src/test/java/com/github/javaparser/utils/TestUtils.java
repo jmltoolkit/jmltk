@@ -1,17 +1,39 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.utils;
+
+import static com.github.javaparser.ParserConfiguration.LanguageLevel.JAVA_9;
+import static com.github.javaparser.Providers.provider;
+import static com.github.javaparser.utils.CodeGenerationUtils.f;
+import static com.github.javaparser.utils.Utils.normalizeEolInTextBlock;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.Arrays.asList;
+import static java.util.stream.Collectors.toList;
+import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.javaparser.*;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.Expression;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-
 import java.io.*;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -25,15 +47,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
-
-import static com.github.javaparser.ParserConfiguration.LanguageLevel.JAVA_9;
-import static com.github.javaparser.Providers.provider;
-import static com.github.javaparser.utils.CodeGenerationUtils.f;
-import static com.github.javaparser.utils.Utils.normalizeEolInTextBlock;
-import static java.nio.charset.StandardCharsets.UTF_8;
-import static java.util.Arrays.asList;
-import static java.util.stream.Collectors.toList;
-import static org.junit.jupiter.api.Assertions.*;
 
 public class TestUtils {
 
@@ -179,17 +192,6 @@ public class TestUtils {
         Log.info("Unzipped %s to %s", () -> zipFile, () -> outputFolder);
     }
 
-    /**
-     * Download a file from a URL to disk.
-     */
-    public static void download(URL url, Path destination) throws IOException {
-        OkHttpClient client = new OkHttpClient();
-        Request request = new Request.Builder().url(url).build();
-
-        Response response = client.newCall(request).execute();
-        Files.write(destination, response.body().bytes());
-    }
-
     public static String temporaryDirectory() {
         return System.getProperty("java.io.tmpdir");
     }
@@ -236,7 +238,6 @@ public class TestUtils {
 
     /**
      * Assert that "actual" equals "expected", ignoring line separators.
-     *
      * @deprecated Use {@link #assertEqualsStringIgnoringEol(String, String)}
      */
     @Deprecated
@@ -246,7 +247,6 @@ public class TestUtils {
 
     /**
      * Assert that "actual" equals "expected", ignoring line separators.
-     *
      * @deprecated Use {@link #assertEqualsStringIgnoringEol(String, String, String)}
      */
     @Deprecated
@@ -258,7 +258,7 @@ public class TestUtils {
      * Assert that "actual" equals "expected".
      * <br>First checks if the content is equal ignoring line separators.
      * <br>If this passes, then we check if the content is equal - if this fails then we can
-     * advise that the difference is <em>only</em> in the line separators.
+     *  advise that the difference is <em>only</em> in the line separators.
      */
     public static void assertEqualsString(String expected, String actual) {
         assertEqualsString(expected, actual, "");
@@ -268,7 +268,7 @@ public class TestUtils {
      * Assert that "actual" equals "expected".
      * <br>First checks if the content is equal ignoring line separators.
      * <br>If this passes, then we check if the content is equal - if this fails then we can
-     * advise that the difference is <em>only</em> in the line separators.
+     *  advise that the difference is <em>only</em> in the line separators.
      */
     public static void assertEqualsString(String expected, String actual, String message) {
         // First test equality ignoring EOL chars

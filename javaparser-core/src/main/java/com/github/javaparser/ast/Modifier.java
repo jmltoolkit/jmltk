@@ -1,8 +1,27 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.ast;
+
+import static com.github.javaparser.ast.NodeList.toNodeList;
+import static com.github.javaparser.utils.Utils.assertNotNull;
 
 import com.github.javaparser.TokenRange;
 import com.github.javaparser.ast.observer.ObservableProperty;
@@ -11,124 +30,74 @@ import com.github.javaparser.ast.visitor.GenericVisitor;
 import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.ModifierMetaModel;
-import org.jspecify.annotations.NonNull;
-import org.jspecify.annotations.Nullable;
-
+import com.github.javaparser.printer.Stringable;
 import java.util.Arrays;
-import java.util.Objects;
-
-import static com.github.javaparser.ast.NodeList.toNodeList;
-import static com.github.javaparser.utils.Utils.assertNotNull;
 
 /**
  * A modifier, like private, public, or volatile.
  */
-@SuppressWarnings("unused")
 public class Modifier extends Node {
 
     public static Modifier publicModifier() {
-        return new Modifier(DefaultKeyword.PUBLIC);
+        return new Modifier(Keyword.PUBLIC);
     }
 
     public static Modifier protectedModifier() {
-        return new Modifier(DefaultKeyword.PROTECTED);
+        return new Modifier(Keyword.PROTECTED);
     }
 
     public static Modifier privateModifier() {
-        return new Modifier(DefaultKeyword.PRIVATE);
+        return new Modifier(Keyword.PRIVATE);
     }
 
     public static Modifier abstractModifier() {
-        return new Modifier(DefaultKeyword.ABSTRACT);
+        return new Modifier(Keyword.ABSTRACT);
     }
 
     public static Modifier staticModifier() {
-        return new Modifier(DefaultKeyword.STATIC);
+        return new Modifier(Keyword.STATIC);
     }
 
     public static Modifier finalModifier() {
-        return new Modifier(DefaultKeyword.FINAL);
+        return new Modifier(Keyword.FINAL);
     }
 
     public static Modifier transientModifier() {
-        return new Modifier(DefaultKeyword.TRANSIENT);
+        return new Modifier(Keyword.TRANSIENT);
     }
 
     public static Modifier volatileModifier() {
-        return new Modifier(DefaultKeyword.VOLATILE);
+        return new Modifier(Keyword.VOLATILE);
     }
 
     public static Modifier synchronizedModifier() {
-        return new Modifier(DefaultKeyword.SYNCHRONIZED);
+        return new Modifier(Keyword.SYNCHRONIZED);
     }
 
     public static Modifier nativeModifier() {
-        return new Modifier(DefaultKeyword.NATIVE);
+        return new Modifier(Keyword.NATIVE);
     }
 
     public static Modifier strictfpModifier() {
-        return new Modifier(DefaultKeyword.STRICTFP);
+        return new Modifier(Keyword.STRICTFP);
     }
 
     public static Modifier transitiveModifier() {
-        return new Modifier(DefaultKeyword.TRANSITIVE);
-    }
-
-    public static Modifier jmlModelModifier() {
-        return new Modifier(DefaultKeyword.JML_MODEL);
-    }
-
-    public static Modifier jmlGhostModifier() {
-        return new Modifier(DefaultKeyword.JML_GHOST);
-    }
-
-    public static Modifier jmlSpecPublicModifier() {
-        return new Modifier(DefaultKeyword.JML_SPEC_PUBLIC);
-    }
-
-    public static Modifier jmlHelperModifier() {
-        return new Modifier(DefaultKeyword.JML_HELPER);
-    }
-
-    public static Modifier jmlNullableModifier() {
-        return new Modifier(DefaultKeyword.JML_NULLABLE);
-    }
-
-    public static Modifier jmlNonNullModifier() {
-        return new Modifier(DefaultKeyword.JML_NON_NULL);
-    }
-
-    public static Modifier jmlSpecPackageModifier() {
-        return new Modifier(DefaultKeyword.JML_SPEC_PACKAGE);
-    }
-
-    public static Modifier jmlSpecProtectedModifier() {
-        return new Modifier(DefaultKeyword.JML_SPEC_PROTECTED);
-    }
-
-    public static Modifier jmlSpecPrivateModifier() {
-        return new Modifier(DefaultKeyword.JML_SPEC_PRIVATE);
+        return new Modifier(Keyword.TRANSITIVE);
     }
 
     public static Modifier sealedModifier() {
-        return new Modifier(DefaultKeyword.SEALED);
+        return new Modifier(Keyword.SEALED);
     }
 
     public static Modifier nonSealedModifier() {
-        return new Modifier(DefaultKeyword.NON_SEALED);
-    }
-
-    public interface Keyword {
-
-        String name();
-
-        String asString();
+        return new Modifier(Keyword.NON_SEALED);
     }
 
     /**
      * The Java modifier keywords.
      */
-    public enum DefaultKeyword implements Keyword {
+    public enum Keyword implements Stringable {
         DEFAULT("default"),
         PUBLIC("public"),
         PROTECTED("protected"),
@@ -143,41 +112,11 @@ public class Modifier extends Node {
         STRICTFP("strictfp"),
         TRANSITIVE("transitive"),
         SEALED("sealed"),
-        NON_SEALED("non-sealed"),
-        // KEY
-        JML_PACKAGE("package"),
-        JML_PURE("pure"),
-        JML_STRICTLY_PURE("strictly_pure"),
-        JML_HELPER("helper"),
-        JML_INSTANCE("instance"),
-        JML_NULLABLE_BY_DEFAULT("nullable_by_default"),
-        JML_NON_NULL("non_null"),
-        JML_NULLABLE("nullable"),
-        JML_GHOST("ghost"),
-        JML_MODEL("model"),
-        JML_SPEC_PUBLIC("spec_public"),
-        JML_SPEC_PACKAGE("spec_package"),
-        JML_SPEC_PROTECTED("spec_protected"),
-        JML_SPEC_PRIVATE("spec_private"),
-        JML_NO_STATE("no_state"),
-        JML_TWO_STATE("two_state"),
-        JML_NON_NULL_BY_DEFAULT("non_null_by_default"),
-        JML_NON_NULL_ELEMENTS("nonnullelements"),
-        JML_UNPARSABLE_MODIFIERS("<unparsable>"),
-        JML_CODE_BIGINT_MATH("code_bigint_math"),
-        JML_CODE_JAVA_MATH("code_java_math"),
-        JML_CODE_SAFE_MATH("code_safe_math"),
-        JML_SPEC_BIGINT_MATH("spec_bigint_math"),
-        JML_SPEC_JAVA_MATH("spec_java_math"),
-        JML_SPEC_SAFE_MATH("spec_safe_math"),
-        JML_CODE("code"),
-        JML_OT_PEER("peer"),
-        JML_OT_REP("rep"),
-        JML_OT_READ_ONLY("read_only");
+        NON_SEALED("non-sealed");
 
         private final String codeRepresentation;
 
-        DefaultKeyword(String codeRepresentation) {
+        Keyword(String codeRepresentation) {
             this.codeRepresentation = codeRepresentation;
         }
 
@@ -193,7 +132,7 @@ public class Modifier extends Node {
     private Keyword keyword;
 
     public Modifier() {
-        this(DefaultKeyword.PUBLIC);
+        this(Keyword.PUBLIC);
     }
 
     @AllFieldsConstructor
@@ -229,11 +168,22 @@ public class Modifier extends Node {
         return keyword;
     }
 
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public Modifier setKeyword(final Keyword keyword) {
+        assertNotNull(keyword);
+        if (keyword == this.keyword) {
+            return this;
+        }
+        notifyPropertyChange(ObservableProperty.KEYWORD, this.keyword, keyword);
+        this.keyword = keyword;
+        return this;
+    }
+
     /**
      * Utility method that instantiaties "Modifier"s for the keywords,
      * and puts them in a NodeList.
      */
-    public static NodeList<Modifier> createModifierList(Keyword... modifiers) {
+    public static NodeList<Modifier> createModifierList(Modifier.Keyword... modifiers) {
         return Arrays.stream(modifiers).map(Modifier::new).collect(toNodeList());
     }
 
@@ -247,31 +197,5 @@ public class Modifier extends Node {
     @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public ModifierMetaModel getMetaModel() {
         return JavaParserMetaModel.modifierMetaModel;
-    }
-
-    @com.github.javaparser.ast.key.IgnoreLexPrinting()
-    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
-    public @NonNull() Keyword keyword() {
-        return Objects.requireNonNull(keyword);
-    }
-
-    /**
-     * This constructor is used by the parser and is considered private.
-     */
-    @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public Modifier(TokenRange tokenRange) {
-        super(tokenRange);
-        customInitialization();
-    }
-
-    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
-    public Modifier setKeyword(final @NonNull() Keyword keyword) {
-        assertNotNull(keyword);
-        if (keyword == this.keyword) {
-            return this;
-        }
-        notifyPropertyChange(ObservableProperty.KEYWORD, this.keyword, keyword);
-        this.keyword = keyword;
-        return this;
     }
 }

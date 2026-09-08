@@ -1,6 +1,22 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.printer.lexicalpreservation;
 
@@ -20,7 +36,6 @@ import com.github.javaparser.printer.Stringable;
 import com.github.javaparser.printer.concretesyntaxmodel.*;
 import com.github.javaparser.printer.lexicalpreservation.changes.*;
 import com.github.javaparser.utils.LineSeparator;
-
 import java.util.*;
 
 class LexicalDifferenceCalculator {
@@ -345,54 +360,22 @@ class LexicalDifferenceCalculator {
         }
     }
 
+    /**
+     * The token that spells out the given modifier.
+     * <p>
+     * The mapping is derived from {@link Modifier.Keyword#asString()} rather than hand-written, so a
+     * keyword added to the language cannot be forgotten here. It was: {@code default}, {@code sealed}
+     * and {@code non-sealed} all threw {@link UnsupportedOperationException}.
+     */
     public static int toToken(Modifier modifier) {
-        return switch ((Modifier.DefaultKeyword) modifier.getKeyword()) {
-            case DEFAULT -> GeneratedJavaParserConstants.DEFAULT;
-            case PUBLIC -> GeneratedJavaParserConstants.PUBLIC;
-            case PRIVATE -> GeneratedJavaParserConstants.PRIVATE;
-            case PROTECTED -> GeneratedJavaParserConstants.PROTECTED;
-            case STATIC -> GeneratedJavaParserConstants.STATIC;
-            case FINAL -> GeneratedJavaParserConstants.FINAL;
-            case ABSTRACT -> GeneratedJavaParserConstants.ABSTRACT;
-            case TRANSIENT -> GeneratedJavaParserConstants.TRANSIENT;
-            case SYNCHRONIZED -> GeneratedJavaParserConstants.SYNCHRONIZED;
-            case VOLATILE -> GeneratedJavaParserConstants.VOLATILE;
-            case NATIVE -> GeneratedJavaParserConstants.NATIVE;
-            case STRICTFP -> GeneratedJavaParserConstants.STRICTFP;
-            case TRANSITIVE -> GeneratedJavaParserConstants.TRANSITIVE;
-            case SEALED -> GeneratedJavaParserConstants.SEALED;
-            case NON_SEALED -> GeneratedJavaParserConstants.NON_SEALED;
-            case JML_PACKAGE -> GeneratedJavaParserConstants.PACKAGE;
-            case JML_PURE -> GeneratedJavaParserConstants.PURE;
-            case JML_STRICTLY_PURE -> GeneratedJavaParserConstants.STRICTLY_PURE;
-            case JML_HELPER -> GeneratedJavaParserConstants.HELPER;
-            case JML_INSTANCE -> GeneratedJavaParserConstants.INSTANCE;
-            case JML_NULLABLE_BY_DEFAULT -> GeneratedJavaParserConstants.NULLABLE_BY_DEFAULT;
-            case JML_NON_NULL -> GeneratedJavaParserConstants.NON_NULL;
-            case JML_NULLABLE -> GeneratedJavaParserConstants.NULLABLE;
-            case JML_GHOST -> GeneratedJavaParserConstants.GHOST;
-            case JML_MODEL -> GeneratedJavaParserConstants.MODEL;
-            case JML_SPEC_PUBLIC -> GeneratedJavaParserConstants.SPEC_PUBLIC;
-            case JML_SPEC_PACKAGE -> GeneratedJavaParserConstants.SPEC_PACKAGE;
-            case JML_SPEC_PROTECTED -> GeneratedJavaParserConstants.SPEC_PROTECTED;
-            case JML_SPEC_PRIVATE -> GeneratedJavaParserConstants.SPEC_PRIVATE;
-            case JML_NO_STATE -> GeneratedJavaParserConstants.NO_STATE;
-            case JML_TWO_STATE -> GeneratedJavaParserConstants.TWO_STATE;
-            case JML_NON_NULL_BY_DEFAULT -> GeneratedJavaParserConstants.NON_NULL_BY_DEFAULT;
-            case JML_CODE_BIGINT_MATH -> GeneratedJavaParserConstants.CODE_BIGINT_MATH;
-            case JML_CODE_JAVA_MATH -> GeneratedJavaParserConstants.CODE_JAVA_MATH;
-            case JML_CODE_SAFE_MATH -> GeneratedJavaParserConstants.CODE_SAFE_MATH;
-            case JML_SPEC_BIGINT_MATH -> GeneratedJavaParserConstants.SPEC_BIGINT_MATH;
-            case JML_SPEC_JAVA_MATH -> GeneratedJavaParserConstants.SPEC_JAVA_MATH;
-            case JML_SPEC_SAFE_MATH -> GeneratedJavaParserConstants.SPEC_SAFE_MATH;
-            case JML_CODE -> GeneratedJavaParserConstants.CODE;
-            case JML_OT_PEER -> GeneratedJavaParserConstants.PEER;
-            case JML_OT_REP -> GeneratedJavaParserConstants.REP;
-            case JML_OT_READ_ONLY -> GeneratedJavaParserConstants.READ_ONLY;
-            default ->
-                throw new UnsupportedOperationException(
-                        "Not supported keyword" + modifier.getKeyword().name());
-        };
+        String expectedImage = "\"" + modifier.getKeyword().asString() + "\"";
+        for (int i = 0; i < GeneratedJavaParserConstants.tokenImage.length; i++) {
+            if (GeneratedJavaParserConstants.tokenImage[i].equals(expectedImage)) {
+                return i;
+            }
+        }
+        throw new UnsupportedOperationException(
+                "Not supported keyword " + modifier.getKeyword().name());
     }
 
     // /

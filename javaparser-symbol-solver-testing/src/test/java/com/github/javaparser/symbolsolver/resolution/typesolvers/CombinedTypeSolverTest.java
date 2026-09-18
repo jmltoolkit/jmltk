@@ -1,8 +1,28 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.resolution.typesolvers;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.cache.Cache;
@@ -11,19 +31,17 @@ import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.symbolsolver.cache.InMemoryCache;
 import com.github.javaparser.symbolsolver.reflectionmodel.ReflectionClassDeclaration;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver.ExceptionHandlers;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
-import org.mockito.Mockito;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.InOrder;
+import org.mockito.Mockito;
 
 class CombinedTypeSolverTest extends AbstractTypeSolverTest<CombinedTypeSolver> {
 
@@ -142,6 +160,104 @@ class CombinedTypeSolverTest extends AbstractTypeSolverTest<CombinedTypeSolver> 
         assertTrue(reference.isSolved());
         verify(cache).get("java.lang.String");
         verifyNoMoreInteractions(cache);
+    }
+
+    @ParameterizedTest
+    @EnumSource(LookupMode.class)
+    void lookupUsesFirstSolvedResultAndCachesIt(LookupMode mode) {
+        TypeSolver first = mock(TypeSolver.class);
+        TypeSolver second = mock(TypeSolver.class);
+        TypeSolver third = mock(TypeSolver.class);
+        SymbolReference<ResolvedReferenceTypeDeclaration> solved =
+                SymbolReference.solved(mock(ResolvedReferenceTypeDeclaration.class));
+        when(lookup(first, mode)).thenReturn(SymbolReference.unsolved());
+        when(lookup(second, mode)).thenReturn(solved);
+        CombinedTypeSolver combined = new CombinedTypeSolver(first, second, third);
+
+        assertSame(solved, lookup(combined, mode));
+        assertSame(solved, lookup(combined, mode));
+
+        InOrder order = inOrder(first, second);
+        lookup(order.verify(first), mode);
+        lookup(order.verify(second), mode);
+        lookup(verify(third, never()), mode);
+        order.verifyNoMoreInteractions();
+    }
+
+    @ParameterizedTest
+    @EnumSource(LookupMode.class)
+    void unsolvedLookupIsCachedUntilSolverIsAdded(LookupMode mode) {
+        TypeSolver first = mock(TypeSolver.class);
+        when(lookup(first, mode)).thenReturn(SymbolReference.unsolved());
+        CombinedTypeSolver combined = new CombinedTypeSolver(first);
+
+        SymbolReference<ResolvedReferenceTypeDeclaration> missing = lookup(combined, mode);
+        assertFalse(missing.isSolved());
+        assertSame(missing, lookup(combined, mode));
+        lookup(verify(first, times(1)), mode);
+
+        TypeSolver second = mock(TypeSolver.class);
+        SymbolReference<ResolvedReferenceTypeDeclaration> solved =
+                SymbolReference.solved(mock(ResolvedReferenceTypeDeclaration.class));
+        when(lookup(second, mode)).thenReturn(solved);
+        combined.add(second);
+
+        assertSame(solved, lookup(combined, mode));
+        lookup(verify(first, times(2)), mode);
+    }
+
+    @Test
+    void moduleLookupAppliesExceptionPolicy() {
+        LookupMode mode = LookupMode.MODULE;
+        TypeSolver first = mock(TypeSolver.class);
+        TypeSolver second = mock(TypeSolver.class);
+        RuntimeException failure = new UnsupportedOperationException("unsupported lookup");
+        when(lookup(first, mode)).thenThrow(failure);
+        SymbolReference<ResolvedReferenceTypeDeclaration> solved =
+                SymbolReference.solved(mock(ResolvedReferenceTypeDeclaration.class));
+        when(lookup(second, mode)).thenReturn(solved);
+        CombinedTypeSolver combined = new CombinedTypeSolver(first, second);
+
+        assertSame(failure, assertThrows(UnsupportedOperationException.class, () -> lookup(combined, mode)));
+        lookup(verify(second, never()), mode);
+
+        combined.setExceptionHandler(ExceptionHandlers.IGNORE_UNSUPPORTED_OPERATION);
+        assertSame(solved, lookup(combined, mode));
+    }
+
+    @Test
+    void ordinaryAndModuleLookupsHaveSeparateCacheEntries() {
+        TypeSolver child = mock(TypeSolver.class);
+        SymbolReference<ResolvedReferenceTypeDeclaration> ordinary =
+                SymbolReference.solved(mock(ResolvedReferenceTypeDeclaration.class));
+        SymbolReference<ResolvedReferenceTypeDeclaration> module =
+                SymbolReference.solved(mock(ResolvedReferenceTypeDeclaration.class));
+        when(child.tryToSolveType("Example")).thenReturn(ordinary);
+        when(child.tryToSolveTypeInModule("first.module", "Example")).thenReturn(module);
+        when(child.tryToSolveTypeInModule("second.module", "Example")).thenReturn(SymbolReference.unsolved());
+        CombinedTypeSolver combined = new CombinedTypeSolver(child);
+
+        for (int i = 0; i < 2; i++) {
+            assertSame(ordinary, combined.tryToSolveType("Example"));
+            assertSame(module, combined.tryToSolveTypeInModule("first.module", "Example"));
+            assertFalse(
+                    combined.tryToSolveTypeInModule("second.module", "Example").isSolved());
+        }
+        verify(child).tryToSolveType("Example");
+        verify(child).tryToSolveTypeInModule("first.module", "Example");
+        verify(child).tryToSolveTypeInModule("second.module", "Example");
+    }
+
+    private enum LookupMode {
+        ORDINARY,
+        MODULE
+    }
+
+    // Reused for lookup calls, Mockito stubbing, and verification in both modes.
+    private static SymbolReference<ResolvedReferenceTypeDeclaration> lookup(TypeSolver solver, LookupMode mode) {
+        return mode == LookupMode.MODULE
+                ? solver.tryToSolveTypeInModule("example.module", "Example")
+                : solver.tryToSolveType("Example");
     }
 
     /**

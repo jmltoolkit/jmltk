@@ -1,15 +1,40 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
+
+import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
+import com.github.javaparser.ast.body.EnumDeclaration;
+import com.github.javaparser.ast.body.RecordDeclaration;
 import com.github.javaparser.ast.expr.EnclosedExpr;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
 import com.github.javaparser.ast.expr.NameExpr;
+import com.github.javaparser.ast.expr.ObjectCreationExpr;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
@@ -23,9 +48,9 @@ import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
+import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
 import com.github.javaparser.utils.Pair;
-
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -66,18 +91,17 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
     }
 
     @Override
-    public Optional<MethodUsage> solveMethodAsUsage(
-            String name, List<ResolvedType> argumentsTypes, ResolvedReferenceTypeDeclaration invocationContext) {
+    public Optional<MethodUsage> solveMethodAsUsage(String name, List<ResolvedType> argumentsTypes) {
         ResolvedType typeOfScope;
         if (wrappedNode.hasScope()) {
             Expression scope = wrappedNode.getScope().get();
             // Consider static method calls
             if (scope instanceof NameExpr) {
-                Optional<ResolvedReferenceTypeDeclaration> type =
-                        JavaParserFacade.get(typeSolver).typeDenotedBy(scope);
-                if (type.isPresent()) {
+                String className = ((NameExpr) scope).getName().getId();
+                SymbolReference<ResolvedTypeDeclaration> ref = solveType(className);
+                if (ref.isSolved()) {
                     SymbolReference<ResolvedMethodDeclaration> m = MethodResolutionLogic.solveMethodInType(
-                            type.get(), name, argumentsTypes, invocationContext);
+                            ref.getCorrespondingDeclaration(), name, argumentsTypes);
                     if (m.isSolved()) {
                         MethodUsage methodUsage = new MethodUsage(m.getCorrespondingDeclaration());
                         methodUsage = resolveMethodTypeParametersFromExplicitList(typeSolver, methodUsage);
@@ -88,7 +112,8 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
                         return Optional.of(methodUsage);
                     }
                     throw new UnsolvedSymbolException(
-                            type.get().toString(), "Method '" + name + "' with parameterTypes " + argumentsTypes);
+                            ref.getCorrespondingDeclaration().toString(),
+                            "Method '" + name + "' with parameterTypes " + argumentsTypes);
                 }
             }
 
@@ -115,7 +140,33 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
             argumentsTypes.set(i, updatedArgumentType);
         }
 
-        return solveMethodAsUsage(typeOfScope, name, argumentsTypes, this, invocationContext);
+        Optional<MethodUsage> ref = solveMethodAsUsage(typeOfScope, name, argumentsTypes, this);
+        if (!ref.isPresent() && !wrappedNode.hasScope()) {
+            // A call without a receiver is a lexical lookup, so when the type it is written in has no such
+            // member the enclosing scopes still apply -- including that file's static imports. See
+            // solveMethod for why this starts at the enclosing type rather than at the parent context.
+            ref = JavaParserFactory.getContext(enclosingTypeOf(wrappedNode), typeSolver)
+                    .solveMethodAsUsage(name, argumentsTypes);
+        }
+        return ref;
+    }
+
+    /**
+     * The node whose type provides {@code this} for a call written at {@code node}: the type declaration
+     * enclosing it, or the anonymous class body it is written in. The compilation unit acts as the stop
+     * condition for a call written outside any type.
+     */
+    private static Node enclosingTypeOf(Node node) {
+        Node parent = demandParentNode(node);
+        if (parent instanceof ClassOrInterfaceDeclaration
+                || parent instanceof RecordDeclaration
+                || parent instanceof EnumDeclaration
+                || parent instanceof CompilationUnit
+                || (parent instanceof ObjectCreationExpr
+                        && ((ObjectCreationExpr) parent).getAnonymousClassBody().isPresent())) {
+            return parent;
+        }
+        return enclosingTypeOf(parent);
     }
 
     private MethodUsage resolveMethodTypeParametersFromExplicitList(TypeSolver typeSolver, MethodUsage methodUsage) {
@@ -140,10 +191,16 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
 
     @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
-            String name,
-            List<ResolvedType> argumentsTypes,
-            boolean staticOnly,
-            ResolvedReferenceTypeDeclaration invocationContext) {
+            String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+        // A call without a receiver is a lexical lookup, not a member lookup: besides the members of the
+        // type it is written in, it can reach the enclosing types and that file's static imports. Start it
+        // at the enclosing type, whose context searches exactly those, rather than at the parent context:
+        // the expressions a call is nested in resolve calls of their own and do not relay such a lookup.
+        if (!wrappedNode.hasScope()) {
+            return JavaParserFactory.getContext(enclosingTypeOf(wrappedNode), typeSolver)
+                    .solveMethod(name, argumentsTypes, staticOnly);
+        }
+
         Collection<ResolvedReferenceTypeDeclaration> rrtds = findTypeDeclarations(wrappedNode.getScope());
 
         if (rrtds.isEmpty()) {
@@ -156,7 +213,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
 
         for (ResolvedReferenceTypeDeclaration rrtd : rrtds) {
             SymbolReference<ResolvedMethodDeclaration> res =
-                    MethodResolutionLogic.solveMethodInType(rrtd, name, argumentsTypes, false, invocationContext);
+                    MethodResolutionLogic.solveMethodInType(rrtd, name, argumentsTypes, false);
             if (res.isSolved()) {
                 return res;
             }
@@ -170,11 +227,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
     ///
 
     private Optional<MethodUsage> solveMethodAsUsage(
-            ResolvedReferenceType refType,
-            String name,
-            List<ResolvedType> argumentsTypes,
-            Context invokationContext,
-            ResolvedReferenceTypeDeclaration callContext) {
+            ResolvedReferenceType refType, String name, List<ResolvedType> argumentsTypes, Context invokationContext) {
         if (!refType.getTypeDeclaration().isPresent()) {
             return Optional.empty();
         }
@@ -184,8 +237,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
                 name,
                 argumentsTypes,
                 invokationContext,
-                refType.typeParametersValues(),
-                callContext);
+                refType.typeParametersValues());
         if (ref.isPresent()) {
             MethodUsage methodUsage = ref.get();
 
@@ -665,11 +717,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
     }
 
     private Optional<MethodUsage> solveMethodAsUsage(
-            ResolvedTypeVariable tp,
-            String name,
-            List<ResolvedType> argumentsTypes,
-            Context invokationContext,
-            ResolvedReferenceTypeDeclaration callContext) {
+            ResolvedTypeVariable tp, String name, List<ResolvedType> argumentsTypes, Context invokationContext) {
         List<ResolvedTypeParameterDeclaration.Bound> bounds =
                 tp.asTypeParameter().getBounds();
 
@@ -685,7 +733,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
 
         for (ResolvedTypeParameterDeclaration.Bound bound : bounds) {
             Optional<MethodUsage> methodUsage =
-                    solveMethodAsUsage(bound.getType(), name, argumentsTypes, invokationContext, callContext);
+                    solveMethodAsUsage(bound.getType(), name, argumentsTypes, invokationContext);
             if (methodUsage.isPresent()) {
                 return methodUsage;
             }
@@ -695,42 +743,33 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
     }
 
     private Optional<MethodUsage> solveMethodAsUsage(
-            ResolvedType type,
-            String name,
-            List<ResolvedType> argumentsTypes,
-            Context invokationContext,
-            ResolvedReferenceTypeDeclaration callContext) {
+            ResolvedType type, String name, List<ResolvedType> argumentsTypes, Context invokationContext) {
         if (type instanceof ResolvedReferenceType) {
-            return solveMethodAsUsage(
-                    (ResolvedReferenceType) type, name, argumentsTypes, invokationContext, callContext);
+            return solveMethodAsUsage((ResolvedReferenceType) type, name, argumentsTypes, invokationContext);
         }
         if (type instanceof LazyType) {
-            return solveMethodAsUsage(type.asReferenceType(), name, argumentsTypes, invokationContext, callContext);
+            return solveMethodAsUsage(type.asReferenceType(), name, argumentsTypes, invokationContext);
         }
         if (type instanceof ResolvedTypeVariable) {
-            return solveMethodAsUsage(
-                    (ResolvedTypeVariable) type, name, argumentsTypes, invokationContext, callContext);
+            return solveMethodAsUsage((ResolvedTypeVariable) type, name, argumentsTypes, invokationContext);
         }
         if (type instanceof ResolvedWildcard) {
             ResolvedWildcard wildcardUsage = (ResolvedWildcard) type;
             if (wildcardUsage.isSuper()) {
-                return solveMethodAsUsage(
-                        wildcardUsage.getBoundedType(), name, argumentsTypes, invokationContext, callContext);
+                return solveMethodAsUsage(wildcardUsage.getBoundedType(), name, argumentsTypes, invokationContext);
             }
             if (wildcardUsage.isExtends()) {
-                return solveMethodAsUsage(
-                        wildcardUsage.getBoundedType(), name, argumentsTypes, invokationContext, callContext);
+                return solveMethodAsUsage(wildcardUsage.getBoundedType(), name, argumentsTypes, invokationContext);
             }
             return solveMethodAsUsage(
                     new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject()),
                     name,
                     argumentsTypes,
-                    invokationContext,
-                    callContext);
+                    invokationContext);
         }
         if (type instanceof ResolvedLambdaConstraintType) {
             ResolvedLambdaConstraintType constraintType = (ResolvedLambdaConstraintType) type;
-            return solveMethodAsUsage(constraintType.getBound(), name, argumentsTypes, invokationContext, callContext);
+            return solveMethodAsUsage(constraintType.getBound(), name, argumentsTypes, invokationContext);
         }
         if (type instanceof ResolvedArrayType) {
             // An array inherits methods from Object not from it's component type
@@ -738,13 +777,12 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
                     new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject()),
                     name,
                     argumentsTypes,
-                    invokationContext,
-                    callContext);
+                    invokationContext);
         }
         if (type instanceof ResolvedUnionType) {
             Optional<ResolvedReferenceType> commonAncestor = type.asUnionType().getCommonAncestor();
             if (commonAncestor.isPresent()) {
-                return solveMethodAsUsage(commonAncestor.get(), name, argumentsTypes, invokationContext, callContext);
+                return solveMethodAsUsage(commonAncestor.get(), name, argumentsTypes, invokationContext);
             }
             throw new UnsupportedOperationException("no common ancestor available for " + type.describe());
         }

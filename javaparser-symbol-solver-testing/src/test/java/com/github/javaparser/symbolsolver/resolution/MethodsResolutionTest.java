@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class MethodsResolutionTest extends AbstractResolutionTest {
 
     @AfterEach
-    void resetConfiguration() {
+    void resetLog() {
         Log.setAdapter(new Log.SilentAdapter());
     }
 

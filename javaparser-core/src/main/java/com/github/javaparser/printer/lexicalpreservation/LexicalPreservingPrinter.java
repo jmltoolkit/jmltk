@@ -1,8 +1,31 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.printer.lexicalpreservation;
+
+import static com.github.javaparser.GeneratedJavaParserConstants.*;
+import static com.github.javaparser.TokenTypes.eolTokenKind;
+import static com.github.javaparser.utils.Utils.assertNotNull;
+import static com.github.javaparser.utils.Utils.decapitalize;
+import static java.util.Comparator.comparing;
+import static java.util.stream.Collectors.toList;
 
 import com.github.javaparser.JavaToken;
 import com.github.javaparser.Range;
@@ -12,8 +35,6 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.comments.*;
-import com.github.javaparser.ast.key.IgnoreLexPrinting;
-import com.github.javaparser.ast.nodeTypes.NodeWithVariables;
 import com.github.javaparser.ast.observer.AstObserver;
 import com.github.javaparser.ast.observer.ObservableProperty;
 import com.github.javaparser.ast.observer.PropagatingAstObserver;
@@ -25,18 +46,10 @@ import com.github.javaparser.printer.concretesyntaxmodel.*;
 import com.github.javaparser.printer.lexicalpreservation.LexicalDifferenceCalculator.CsmChild;
 import com.github.javaparser.utils.LineSeparator;
 import com.github.javaparser.utils.Pair;
-
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.util.*;
-
-import static com.github.javaparser.GeneratedJavaParserConstants.*;
-import static com.github.javaparser.TokenTypes.eolTokenKind;
-import static com.github.javaparser.utils.Utils.assertNotNull;
-import static com.github.javaparser.utils.Utils.decapitalize;
-import static java.util.Comparator.comparing;
-import static java.util.stream.Collectors.toList;
 
 /**
  * The LexicalPreservingPrinter is responsible for maintaining the original formatting
@@ -147,8 +160,12 @@ public class LexicalPreservingPrinter {
                         // Regenerate the token owner's NodeText instead of the observed node
                         LEXICAL_DIFFERENCE_CALCULATOR.calculatePropertyChange(
                                 tokenOwnerText, tokenOwner, property, oldValue, newValue);
-                        // Early exit - we've handled the change
-                        return;
+                        // Early exit - we've handled the change, unless the observed node also prints part of
+                        // the type: a variable declarator prints the brackets written after its name (int a[]),
+                        // so its own text must be updated as well when its type changes
+                        if (!(observedNode instanceof VariableDeclarator && property == ObservableProperty.TYPE)) {
+                            return;
+                        }
                     }
                 }
             }
@@ -564,19 +581,6 @@ public class LexicalPreservingPrinter {
                             index, new TokenTextElement(tokenElement.getTokenKind(), tokenElement.getText()));
                 }
             }
-            // If there is no newline or if the newline is just before the index, do nothing.
-            if (lastNewlineIndex == -1 || lastNewlineIndex == index - 1) {
-                return;
-            }
-            // Apply the computed indentation
-            // The indentation elements are inserted at the given index.
-            for (TextElement indentElement : existingIndent) {
-                if (indentElement instanceof TokenTextElement) {
-                    TokenTextElement tokenElement = (TokenTextElement) indentElement;
-                    nodeText.addElement(
-                            index, new TokenTextElement(tokenElement.getTokenKind(), tokenElement.getText()));
-                }
-            }
         }
 
         @Override
@@ -821,23 +825,6 @@ public class LexicalPreservingPrinter {
                 }
             }
         }
-        // Array brackets are a pain... we do not have a way to represent them explicitly in the AST
-        // so they have to be handled in a special way
-        if (node instanceof VariableDeclarator) {
-            VariableDeclarator variableDeclarator = (VariableDeclarator) node;
-            variableDeclarator
-                    .getParentNode()
-                    .ifPresent(parent -> ((NodeWithVariables<?>) parent)
-                            .getMaximumCommonType()
-                            .ifPresent(mct -> {
-                                int extraArrayLevels =
-                                        variableDeclarator.getType().getArrayLevel() - mct.getArrayLevel();
-                                for (int i = 0; i < extraArrayLevels; i++) {
-                                    nodeText.addElement(new TokenTextElement(LBRACKET));
-                                    nodeText.addElement(new TokenTextElement(RBRACKET));
-                                }
-                            }));
-        }
         return nodeText;
     }
 
@@ -905,9 +892,6 @@ public class LexicalPreservingPrinter {
     private static ObservableProperty findNodeListName(NodeList<?> nodeList) {
         Node parent = nodeList.getParentNodeForChildren();
         for (Method m : parent.getClass().getMethods()) {
-            if (m.getDeclaredAnnotation(IgnoreLexPrinting.class) != null) {
-                continue;
-            }
             if (m.getParameterCount() == 0
                     && m.getReturnType().getCanonicalName().equals(JAVAPARSER_AST_NODELIST)) {
                 try {

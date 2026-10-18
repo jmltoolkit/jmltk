@@ -1,6 +1,22 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.utils;
 
@@ -55,22 +71,11 @@ public final class StringEscapeUtils {
      * @return a new unescaped {@code String}, {@code null} if null string input
      */
     public static String unescapeJava(final String input) {
-        return UNESCAPE_JAVA.translate(unescapeUnicode(input));
+        return UNESCAPE_JAVA.translate(input);
     }
 
-    /**
-     * Interprets the escape sequences of a text block whose Unicode escapes are already translated (JLS 3.10.7).
-     */
     public static String unescapeJavaTextBlock(final String input) {
         return UNESCAPE_JAVA_TEXT_BLOCK.translate(input);
-    }
-
-    /**
-     * Translates the Unicode escapes of a {@code String}. They are translated before the other escape sequences, and the
-     * second of two backslashes does not begin a Unicode escape (JLS 3.3).
-     */
-    public static String unescapeUnicode(final String input) {
-        return UNESCAPE_UNICODE.translate(input);
     }
 
     private static final LookupTranslator JAVA_CTRL_CHARS_UNESCAPE = new LookupTranslator(
@@ -82,18 +87,20 @@ public final class StringEscapeUtils {
     private static final CharSequenceTranslator ESCAPE_JAVA = new AggregateTranslator(
             new LookupTranslator(new String[][] {{"\"", "\\\""}, {"\\", "\\\\"}}), JAVA_CTRL_CHARS_ESCAPE);
 
-    private static final CharSequenceTranslator UNESCAPE_UNICODE =
-            new AggregateTranslator(new LookupTranslator(new String[][] {{"\\\\", "\\\\"}}), new UnicodeUnescaper());
-
     private static final CharSequenceTranslator UNESCAPE_JAVA = new AggregateTranslator(
-            new OctalUnescaper(), JAVA_CTRL_CHARS_UNESCAPE, new LookupTranslator(new String[][] {
-                {"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}, {"\\s", " "}
-            }));
+            new OctalUnescaper(),
+            new UnicodeUnescaper(),
+            JAVA_CTRL_CHARS_UNESCAPE,
+            new LookupTranslator(
+                    new String[][] {{"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}, {"\\s", " "}}));
 
     private static final CharSequenceTranslator UNESCAPE_JAVA_TEXT_BLOCK = new AggregateTranslator(
-            new OctalUnescaper(), JAVA_CTRL_CHARS_UNESCAPE, new LookupTranslator(new String[][] {
-                {"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}, {"\\s", " "}, {"\\\n", ""}
-            }));
+            new OctalUnescaper(),
+            new UnicodeUnescaper(),
+            JAVA_CTRL_CHARS_UNESCAPE,
+            new LookupTranslator(
+                    new String[][] {{"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}, {"\\s", " "}, {"\\\n", ""}
+                    }));
 
     /**
      * Adapted from apache commons-lang3 project.

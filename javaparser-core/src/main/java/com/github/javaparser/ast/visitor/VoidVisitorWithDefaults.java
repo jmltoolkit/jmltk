@@ -1,22 +1,32 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.ast.visitor;
 
 import com.github.javaparser.ast.*;
 import com.github.javaparser.ast.body.*;
-import com.github.javaparser.ast.comments.*;
+import com.github.javaparser.ast.comments.BlockComment;
+import com.github.javaparser.ast.comments.LineComment;
+import com.github.javaparser.ast.comments.MarkdownComment;
+import com.github.javaparser.ast.comments.TraditionalJavadocComment;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.jml.body.*;
-import com.github.javaparser.ast.jml.clauses.*;
-import com.github.javaparser.ast.jml.doc.*;
-import com.github.javaparser.ast.jml.doc.JmlDoc;
-import com.github.javaparser.ast.jml.expr.*;
-import com.github.javaparser.ast.jml.proof.*;
-import com.github.javaparser.ast.jml.stmt.*;
-import com.github.javaparser.ast.key.*;
-import com.github.javaparser.ast.key.sv.*;
 import com.github.javaparser.ast.modules.*;
 import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.type.*;
@@ -36,11 +46,6 @@ public abstract class VoidVisitorWithDefaults<A> implements VoidVisitor<A> {
      * This will be called by the NodeList visit method when it is not overridden.
      */
     public void defaultAction(NodeList n, A arg) {}
-
-    @Override
-    public void visit(final LocalRecordDeclarationStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
 
     @Override
     public void visit(final AnnotationDeclaration n, final A arg) {
@@ -393,6 +398,16 @@ public abstract class VoidVisitorWithDefaults<A> implements VoidVisitor<A> {
     }
 
     @Override
+    public void visit(final LocalRecordDeclarationStmt n, final A arg) {
+        defaultAction(n, arg);
+    }
+
+    @Override
+    public void visit(final LocalEnumDeclarationStmt n, final A arg) {
+        defaultAction(n, arg);
+    }
+
+    @Override
     public void visit(final TypeParameter n, final A arg) {
         defaultAction(n, arg);
     }
@@ -414,11 +429,6 @@ public abstract class VoidVisitorWithDefaults<A> implements VoidVisitor<A> {
 
     @Override
     public void visit(final VariableDeclarator n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlQuantifiedVariable n, final A arg) {
         defaultAction(n, arg);
     }
 
@@ -453,7 +463,7 @@ public abstract class VoidVisitorWithDefaults<A> implements VoidVisitor<A> {
     }
 
     @Override
-    public void visit(NodeList<?> n, A arg) {
+    public void visit(NodeList n, A arg) {
         defaultAction(n, arg);
     }
 
@@ -531,121 +541,6 @@ public abstract class VoidVisitorWithDefaults<A> implements VoidVisitor<A> {
     }
 
     @Override
-    public void visit(final JmlQuantifiedExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlLabeledClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlExpressionStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlLabelExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlLetExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlMultiCompareExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlSimpleExprClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlSignalsClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlSignalsOnlyClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlUnreachableStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlCallableClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlForallClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlRefiningStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlConditionalClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlClassExprDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlClassAccessibleDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlRepresentsDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlContract n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlSetComprehensionExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlGhostStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlProofCmdStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlProofArg n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlProofCaseStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
     public void visit(final RecordDeclaration n, final A arg) {
         defaultAction(n, arg);
     }
@@ -667,291 +562,6 @@ public abstract class VoidVisitorWithDefaults<A> implements VoidVisitor<A> {
 
     @Override
     public void visit(final MarkdownComment n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyCcatchBreak n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyCcatchContinue n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyCcatchParameter n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyCcatchReturn n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyCatchAllStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyEscapeExpression n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyExecStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyExecutionContext n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyLoopScopeBlockStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyMethodBodyStatement n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyMethodCallStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyMethodSignature n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyTransactionStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyContextStatementBlock n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyExecCtxtSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyExpressionSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyJumpLabelSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyMetaConstruct n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyMetaConstructType n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyMethodSignatureSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyPassiveExpression n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyProgramVariableSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyStatementSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyTypeSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyCcatchSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyExecutionContextSV n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlMethodDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlBinaryInfixExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDocDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDocStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDocType n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlFieldDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlOldClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlTypeExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlMultiExprClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlBeginStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlEndStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlLabelStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlMethodSignature n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDoc n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final KeyMarkerStatement n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlInfFlowClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlProofObtainStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlBodyClauseKind n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlClauseKind n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlContractBehavior n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlMergePointStmt n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlLemmaDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDatatypeConstructor n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDatatypeDeclaration n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDatatypeFunctionClause n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlDatatypeFunction n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlConstructorPattern n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlMatchArm n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlMatchExpr n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlVariablePattern n, final A arg) {
-        defaultAction(n, arg);
-    }
-
-    @Override
-    public void visit(final JmlWildcardPattern n, final A arg) {
         defaultAction(n, arg);
     }
 }

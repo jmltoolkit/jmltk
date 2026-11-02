@@ -144,7 +144,8 @@ public class JavaParserTypeAdapter<T extends TypeDeclaration<T>> {
      */
     public Set<ResolvedAnnotationDeclaration> getDeclaredAnnotations() {
         return wrappedNode.getAnnotations().stream()
-                .map(annotation -> annotation.resolve())
+                .map(annotation -> new JavaSymbolSolver(typeSolver)
+                        .resolveDeclaration(annotation, ResolvedAnnotationDeclaration.class))
                 .collect(Collectors.toSet());
     }
 

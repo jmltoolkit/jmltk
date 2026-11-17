@@ -1,8 +1,29 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.javaparsermodel;
+
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
+import static com.github.javaparser.resolution.model.SymbolReference.solved;
+import static com.github.javaparser.resolution.model.SymbolReference.unsolved;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.DataKey;
@@ -10,12 +31,9 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.key.KeyExecutionContext;
-import com.github.javaparser.ast.key.KeyMethodCallStmt;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.stmt.ForEachStmt;
 import com.github.javaparser.ast.stmt.ReturnStmt;
-import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
@@ -30,17 +48,12 @@ import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.MethodReferenceExprContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
+import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserEnumDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.github.javaparser.utils.Log;
-
-import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.stream.Collectors;
-
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
-import static com.github.javaparser.resolution.model.SymbolReference.solved;
-import static com.github.javaparser.resolution.model.SymbolReference.unsolved;
 
 /**
  * Class to be used by final users to solve symbols for JavaParser ASTs.
@@ -54,18 +67,7 @@ public class JavaParserFacade {
     private static final DataKey<ResolvedType> TYPE_WITH_LAMBDAS_RESOLVED = new DataKey<ResolvedType>() {};
     private static final DataKey<ResolvedType> TYPE_WITHOUT_LAMBDAS_RESOLVED = new DataKey<ResolvedType>() {};
 
-    /**
-     * Cache of facades, keyed by the root {@link TypeSolver}.
-     *
-     * <p>The keys are held weakly. The values <strong>must</strong> be held weakly as well: a
-     * {@link JavaParserFacade} stores its own {@code typeSolver} (the map key) in several final
-     * fields, so a strongly-held value would keep its own weak key permanently reachable. That
-     * self-cycle prevents the {@link WeakHashMap} from ever expiring the entry, pinning the type
-     * solver (and everything reachable from it) for the lifetime of the JVM. Wrapping the value in a
-     * {@link WeakReference} breaks the cycle: once no caller strongly references the facade it can be
-     * collected, the key then becomes weakly reachable, and the entry is evicted.</p>
-     */
-    private static final Map<TypeSolver, WeakReference<JavaParserFacade>> instances = new WeakHashMap<>();
+    private static final Map<TypeSolver, JavaParserFacade> instances = new WeakHashMap<>();
 
     private static final String JAVA_LANG_STRING = String.class.getCanonicalName();
 
@@ -80,17 +82,7 @@ public class JavaParserFacade {
      * @see <a href="https://github.com/javaparser/javaparser/issues/2671">https://github.com/javaparser/javaparser/issues/2671</a>
      */
     public static synchronized JavaParserFacade get(TypeSolver typeSolver) {
-        TypeSolver root = typeSolver.getRoot();
-        WeakReference<JavaParserFacade> ref = instances.get(root);
-        JavaParserFacade facade = ref == null ? null : ref.get();
-        if (facade == null) {
-            // Either no entry yet, or the previously cached facade has been collected (its value is
-            // held only weakly, see #instances). Rebuild it; resolution results are recomputed on
-            // demand, so a fresh facade is functionally equivalent.
-            facade = new JavaParserFacade(root);
-            instances.put(root, new WeakReference<>(facade));
-        }
-        return facade;
+        return instances.computeIfAbsent(typeSolver.getRoot(), JavaParserFacade::new);
     }
 
     /**
@@ -144,20 +136,8 @@ public class JavaParserFacade {
                 .orElseThrow(() -> new IllegalArgumentException(expr.getClass().getCanonicalName()));
     }
 
-    public static ResolvedReferenceTypeDeclaration find(Expression methodCallExpr) {
-        Optional<Node> parent = methodCallExpr.getParentNode();
-        while (parent.isPresent() && !(parent.get() instanceof ClassOrInterfaceType)) {
-            parent = parent.get().getParentNode();
-        }
-        if (parent.isPresent() && parent.get() instanceof ClassOrInterfaceType typeDecl) {
-            final ResolvedReferenceType refType = typeDecl.resolve().asReferenceType();
-            return refType.getTypeDeclaration().orElse(null);
-        }
-        return null;
-    }
-
     public SymbolReference<ResolvedMethodDeclaration> solve(MethodCallExpr methodCallExpr) {
-        return solve(methodCallExpr, true, find(methodCallExpr));
+        return solve(methodCallExpr, true);
     }
 
     public SymbolReference<ResolvedMethodDeclaration> solve(MethodReferenceExpr methodReferenceExpr) {
@@ -230,12 +210,6 @@ public class JavaParserFacade {
         if (node.getTypeName().isPresent()) {
             // Get the class name
             String className = node.getTypeName().get().asString();
-            // The class name denotes a lexically enclosing class (JLS 15.8.4)
-            try {
-                return solved(getTypeDeclaration(findContainingTypeDecl(node, className)));
-            } catch (IllegalStateException e) {
-                // no enclosing declaration has this name, try the other approaches
-            }
             // Attempt to resolve using a typeSolver
             SymbolReference<ResolvedReferenceTypeDeclaration> clazz = typeSolver.tryToSolveType(className);
             if (clazz.isSolved()) {
@@ -268,7 +242,8 @@ public class JavaParserFacade {
         if (objectCreationExpr.getAnonymousClassBody().isPresent()) {
             typeDecl = new JavaParserAnonymousClassDeclaration(objectCreationExpr, typeSolver);
         } else {
-            ResolvedType classDecl = convertToUsage(objectCreationExpr.getType());
+            ResolvedType classDecl =
+                    JavaParserFacade.get(typeSolver).convert(objectCreationExpr.getType(), objectCreationExpr);
             if (classDecl.isReferenceType()
                     && classDecl.asReferenceType().getTypeDeclaration().isPresent()) {
                 typeDecl = classDecl.asReferenceType().getTypeDeclaration().get();
@@ -347,15 +322,14 @@ public class JavaParserFacade {
     /**
      * Given a method call find out to which method declaration it corresponds.
      */
-    public SymbolReference<ResolvedMethodDeclaration> solve(
-            MethodCallExpr methodCallExpr, boolean solveLambdas, ResolvedReferenceTypeDeclaration invocationContext) {
+    public SymbolReference<ResolvedMethodDeclaration> solve(MethodCallExpr methodCallExpr, boolean solveLambdas) {
         List<ResolvedType> argumentTypes = new LinkedList<>();
         List<LambdaArgumentTypePlaceholder> placeholders = new LinkedList<>();
 
         solveArguments(methodCallExpr, methodCallExpr.getArguments(), solveLambdas, argumentTypes, placeholders);
 
         SymbolReference<ResolvedMethodDeclaration> res = JavaParserFactory.getContext(methodCallExpr, typeSolver)
-                .solveMethod(methodCallExpr.getName().getId(), argumentTypes, false, invocationContext);
+                .solveMethod(methodCallExpr.getName().getId(), argumentTypes, false);
         for (LambdaArgumentTypePlaceholder placeholder : placeholders) {
             placeholder.setMethod(res);
         }
@@ -370,7 +344,7 @@ public class JavaParserFacade {
         // pass empty argument list to be populated
         List<ResolvedType> argumentTypes = new LinkedList<>();
         return JavaParserFactory.getContext(methodReferenceExpr, typeSolver)
-                .solveMethod(methodReferenceExpr.getIdentifier(), argumentTypes, false, find(methodReferenceExpr));
+                .solveMethod(methodReferenceExpr.getIdentifier(), argumentTypes, false);
     }
 
     /**
@@ -400,77 +374,6 @@ public class JavaParserFacade {
     public SymbolReference<ResolvedValueDeclaration> solve(FieldAccessExpr fieldAccessExpr) {
         return ((FieldAccessContext) JavaParserFactory.getContext(fieldAccessExpr, typeSolver))
                 .solveField(fieldAccessExpr.getName().getId());
-    }
-
-    /**
-     * Returns the type that an expression in front of a dot or {@code ::} denotes. The result is empty if the expression
-     * denotes a value.
-     *
-     * @throws UnsolvedSymbolException if the expression is a name that denotes neither a variable nor a type
-     */
-    public Optional<ResolvedReferenceTypeDeclaration> typeDenotedBy(Expression expr) {
-        if (expr instanceof TypeExpr typeExpr && typeExpr.getType() instanceof ClassOrInterfaceType type) {
-            String name = type.getNameWithScope();
-            boolean isConstructorReference = demandParentNode(expr) instanceof MethodReferenceExpr reference
-                    && reference.getIdentifier().equals("new");
-            if (isConstructorReference || !type.asString().equals(name)) {
-                // a name in front of ::new and a name with type arguments do not denote a variable (JLS 15.13)
-                return Optional.of(convertToUsage(type)
-                        .asReferenceType()
-                        .getTypeDeclaration()
-                        .get());
-            }
-            return typeDenotedBy(name, type);
-        }
-        return nameOf(expr).flatMap(name -> typeDenotedBy(name, expr));
-    }
-
-    private static Optional<String> nameOf(Expression expr) {
-        if (expr.isFieldAccessExpr()) {
-            FieldAccessExpr name = expr.asFieldAccessExpr();
-            return nameOf(name.getScope()).map(qualifier -> qualifier + "." + name.getNameAsString());
-        }
-        return expr.toNameExpr().map(NameExpr::getNameAsString);
-    }
-
-    /**
-     * Returns the type that a name denotes. The result is empty if the name denotes a variable. The meaning of the
-     * identifiers is determined from left to right. A variable has precedence over a type and a type over a package.
-     * Behind the name of a type, a field has precedence over a member type (JLS 6.4.2, 6.5.2).
-     *
-     * @param name the simple or qualified name
-     * @param node the node that contains the name
-     * @throws UnsolvedSymbolException if the name denotes neither a variable nor a type
-     */
-    public Optional<ResolvedReferenceTypeDeclaration> typeDenotedBy(String name, Node node) {
-        Context context = JavaParserFactory.getContext(node, typeSolver);
-        String[] identifiers = name.split("\\.");
-        if (context.solveSymbol(identifiers[0]).isSolved()) {
-            return Optional.empty();
-        }
-        Optional<ResolvedReferenceTypeDeclaration> type =
-                context.solveType(identifiers[0], null).getDeclaration().map(ResolvedTypeDeclaration::asReferenceType);
-        String qualifiedName = identifiers[0];
-        for (int i = 1; i < identifiers.length; i++) {
-            qualifiedName += "." + identifiers[i];
-            if (!type.isPresent()) {
-                // the identifiers in front of this one denote a package
-                type = typeSolver.tryToSolveType(qualifiedName).getDeclaration();
-            } else if (FieldAccessContext.denotesField(identifiers[i], type.get(), node)) {
-                return Optional.empty();
-            } else {
-                type = context.solveType(qualifiedName, null)
-                        .getDeclaration()
-                        .map(ResolvedTypeDeclaration::asReferenceType);
-                if (!type.isPresent()) {
-                    break;
-                }
-            }
-        }
-        if (!type.isPresent()) {
-            throw new UnsolvedSymbolException(name);
-        }
-        return type;
     }
 
     /**
@@ -562,6 +465,48 @@ public class JavaParserFacade {
         });
     }
 
+    /**
+     * The member methods of the type to search for a method reference (JLS §15.13.1).
+     * <ul>
+     *   <li>reference type: its declared and inherited methods;</li>
+     *   <li>type variable: the methods of the intersection of its bounds (JLS §4.4), or of Object if it has none;</li>
+     *   <li>array type: the methods of Object, where clone() is public and returns the array type (JLS §10.7).</li>
+     * </ul>
+     */
+    private Set<MethodUsage> getMethodsOfScopeType(ResolvedType type) {
+        if (type.isReferenceType()) {
+            return type.asReferenceType().getAllMethodsAsUsages();
+        }
+        if (type.isTypeVariable()) {
+            Set<MethodUsage> methods = new LinkedHashSet<>();
+            boolean hasBound = false;
+            for (ResolvedTypeParameterDeclaration.Bound bound :
+                    type.asTypeVariable().asTypeParameter().getBounds()) {
+                if (bound.isExtends()) {
+                    hasBound = true;
+                    methods.addAll(getMethodsOfScopeType(bound.getType()));
+                }
+            }
+            if (!hasBound) {
+                methods.addAll(new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject()).getAllMethodsAsUsages());
+            }
+            return methods;
+        }
+        if (type.isArray()) {
+            Set<MethodUsage> methods = new LinkedHashSet<>();
+            for (MethodUsage method :
+                    new ReferenceTypeImpl(typeSolver.getSolvedJavaLangObject()).getAllMethodsAsUsages()) {
+                methods.add(
+                        method.getName().equals("clone") && method.getNoParams() == 0
+                                ? method.replaceReturnType(type)
+                                : method);
+            }
+            return methods;
+        }
+        throw new UnsupportedOperationException("Cannot resolve method reference on non-reference type: "
+                + type.getClass().getCanonicalName());
+    }
+
     public MethodUsage toMethodUsage(MethodReferenceExpr methodReferenceExpr, List<ResolvedType> paramTypes) {
         // JLS §15.13.1: "A method reference expression consists of a ReferenceType or Primary,
         // followed by :: and a method name."
@@ -569,8 +514,19 @@ public class JavaParserFacade {
         Expression scope = methodReferenceExpr.getScope();
         ResolvedType typeOfScope = getType(scope);
 
-        // JLS §15.13.1: The scope must be a reference type
-        if (!typeOfScope.isReferenceType()) {
+        /**
+         * MethodReference:
+         *   ExpressionName :: [TypeArguments] Identifier
+         *   Primary :: [TypeArguments] Identifier
+         *   ReferenceType :: [TypeArguments] Identifier
+         *   super :: [TypeArguments] Identifier
+         *   TypeName . super :: [TypeArguments] Identifier
+         *   ClassType :: [TypeArguments] new
+         *   ArrayType :: new
+         *
+         * The type of scope must therefore be a reference type, type variable, or array type.
+         */
+        if (!typeOfScope.isReferenceType() && !typeOfScope.isTypeVariable() && !typeOfScope.isArray()) {
             throw new UnsupportedOperationException("Cannot resolve method reference on non-reference type: "
                     + typeOfScope.getClass().getCanonicalName());
         }
@@ -583,7 +539,7 @@ public class JavaParserFacade {
         // arguments already substituted, so e.g. Class<Sub>::cast reports Sub rather than the type
         // variable T. This lets poly inference for pipelines like list.stream().map(Sub.class::cast)
         // refine Stream<Base> to Stream<Sub> without any consumer-side compensation (see #4989, #5080).
-        Set<MethodUsage> allMethods = typeOfScope.asReferenceType().getAllMethodsAsUsages();
+        Set<MethodUsage> allMethods = getMethodsOfScopeType(typeOfScope);
         String methodName = methodReferenceExpr.getIdentifier();
 
         // Filter methods by name.
@@ -619,7 +575,7 @@ public class JavaParserFacade {
         //            → The receiver is foo (already bound at reference creation time)
         Optional<MethodUsage> result;
 
-        if (typeDenotedBy(scope).isPresent()) {
+        if (scope.isTypeExpr() && !methodReferenceExpr.isScopePrimaryExpr()) {
             // JLS §15.13.1: "If the method reference expression has the form ReferenceType ::
             // [TypeArguments] Identifier, the potentially applicable methods are:"
             //
@@ -840,11 +796,7 @@ public class JavaParserFacade {
         boolean detachFlag = false;
         while (true) {
             parent = demandParentNode(parent);
-            if (parent instanceof KeyMethodCallStmt) { // weigl: fun with KeY name resolution.
-                Type type = ((KeyExecutionContext) ((KeyMethodCallStmt) parent).getContext()).getContext();
-                ResolvedReferenceTypeDeclaration rt = typeSolver.solveType(type.asString());
-                return rt.toAst().get();
-            } else if (parent instanceof BodyDeclaration) {
+            if (parent instanceof BodyDeclaration) {
                 if (parent instanceof TypeDeclaration) {
                     return parent;
                 }
@@ -859,28 +811,35 @@ public class JavaParserFacade {
     }
 
     /**
-     * Returns true if the type name denotes the type declaration. A simple name is compared with the simple name of
-     * the declaration. A qualified name is compared with the fully qualified name of the declaration or with a
-     * suffix of it that starts with a complete identifier.
+     * Where a node has an interface/class/enum declaration -- or an object creation expression in an inner class
+     * references an outer class -- as its ancestor, return the declaration corresponding to the class name specified.
      */
-    private static boolean isNamed(TypeDeclaration<?> declaration, String typeName) {
-        if (declaration.getNameAsString().equals(typeName)) {
-            return true;
+    protected Node findContainingTypeDeclOrObjectCreationExpr(Node node, String className) {
+        Node parent = node;
+        boolean detachFlag = false;
+        while (true) {
+            parent = demandParentNode(parent);
+            if (parent instanceof BodyDeclaration) {
+                if (parent instanceof TypeDeclaration
+                        && ((TypeDeclaration<?>) parent)
+                                .getFullyQualifiedName()
+                                .orElse("")
+                                .endsWith(className)) {
+                    return parent;
+                }
+                detachFlag = true;
+            }
+            if (parent instanceof ObjectCreationExpr
+                    && ((ObjectCreationExpr) parent)
+                            .getType()
+                            .getName()
+                            .asString()
+                            .equals(className)) {
+                if (detachFlag) {
+                    return parent;
+                }
+            }
         }
-        String qualifiedName = declaration.getFullyQualifiedName().orElse("");
-        return qualifiedName.equals(typeName) || qualifiedName.endsWith("." + typeName);
-    }
-
-    /**
-     * Return the nearest type declaration with the given name that encloses the node. This is the type of a qualified this
-     * expression (JLS 15.8.4). An anonymous class {@code new A() { ... }} does not have the name {@code A}.
-     */
-    protected TypeDeclaration<?> findContainingTypeDecl(Node node, String typeName) {
-        TypeDeclaration<?> declaration = findContainingTypeDecl(node);
-        while (!isNamed(declaration, typeName)) {
-            declaration = findContainingTypeDecl(declaration);
-        }
-        return declaration;
     }
 
     /**
@@ -946,7 +905,7 @@ public class JavaParserFacade {
         }
         Context context = JavaParserFactory.getContext(call, typeSolver);
         Optional<MethodUsage> methodUsage =
-                context.solveMethodAsUsage(call.getName().getId(), params, null);
+                context.solveMethodAsUsage(call.getName().getId(), params);
         if (!methodUsage.isPresent()) {
             throw new UnsolvedSymbolException("Method '" + call.getName() + "' cannot be resolved in context " + call
                     + " (line: " + call.getRange().map(r -> "" + r.begin.line).orElse("??") + ") " + context
@@ -975,8 +934,24 @@ public class JavaParserFacade {
      */
     public ResolvedType getTypeOfThisIn(Node node) {
         // TODO consider static methods
-        return new ReferenceTypeImpl(getTypeDeclaration(
-                node instanceof TypeDeclaration ? node : findContainingTypeDeclOrObjectCreationExpr(node)));
+        if (node instanceof ClassOrInterfaceDeclaration) {
+            return new ReferenceTypeImpl(getTypeDeclaration((ClassOrInterfaceDeclaration) node));
+        }
+        if (node instanceof RecordDeclaration) {
+            return new ReferenceTypeImpl(getTypeDeclaration((RecordDeclaration) node));
+        }
+        if (node instanceof EnumDeclaration) {
+            JavaParserEnumDeclaration enumDeclaration =
+                    new JavaParserEnumDeclaration((EnumDeclaration) node, typeSolver);
+            return new ReferenceTypeImpl(enumDeclaration);
+        }
+        if (node instanceof ObjectCreationExpr
+                && ((ObjectCreationExpr) node).getAnonymousClassBody().isPresent()) {
+            JavaParserAnonymousClassDeclaration anonymousDeclaration =
+                    new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) node, typeSolver);
+            return new ReferenceTypeImpl(anonymousDeclaration);
+        }
+        return getTypeOfThisIn(demandParentNode(node));
     }
 
     public ResolvedReferenceTypeDeclaration getTypeDeclaration(TypeDeclaration<?> typeDeclaration) {

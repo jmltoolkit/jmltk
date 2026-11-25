@@ -1,36 +1,42 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2015-2016 Federico Tomassetti
+ * Copyright (C) 2017-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
+
 package com.github.javaparser.symbolsolver.javaparsermodel;
+
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration;
-import com.github.javaparser.ast.jml.clauses.JmlContract;
-import com.github.javaparser.ast.jml.clauses.JmlForallClause;
-import com.github.javaparser.ast.jml.clauses.JmlSignalsClause;
-import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause;
-import com.github.javaparser.ast.jml.expr.JmlLetExpr;
-import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr;
-import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
-import com.github.javaparser.ast.key.KeyCcatchParameter;
-import com.github.javaparser.ast.key.KeyCcatchReturn;
-import com.github.javaparser.ast.key.KeyMethodCallStmt;
+import com.github.javaparser.ast.nodeTypes.NodeWithExtends;
+import com.github.javaparser.ast.nodeTypes.NodeWithImplements;
 import com.github.javaparser.ast.stmt.*;
-import com.github.javaparser.ast.type.Type;
+import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.SymbolDeclarator;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.*;
-import com.github.javaparser.symbolsolver.javaparsermodel.contexts.jml.*;
-import com.github.javaparser.symbolsolver.javaparsermodel.contexts.key.KeyCcatchParameterContext;
-import com.github.javaparser.symbolsolver.javaparsermodel.contexts.key.KeyCcatchReturnContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarators.*;
-
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
+import java.util.Optional;
 
 /**
  * @author Federico Tomassetti
@@ -40,50 +46,6 @@ public class JavaParserFactory {
     public static Context getContext(Node node, TypeSolver typeSolver) {
         if (node == null) {
             throw new NullPointerException("Node should not be null");
-        }
-
-        if (node instanceof KeyCcatchReturn kcr) {
-            return new KeyCcatchReturnContext(kcr, typeSolver);
-        }
-
-        if (node instanceof KeyCcatchParameter kcp) {
-            return new KeyCcatchParameterContext(kcp, typeSolver);
-        }
-
-        if (node instanceof KeyMethodCallStmt kcr) {
-            return new KeyMethodCallStmtContext(kcr, typeSolver);
-        }
-
-        if (node instanceof JmlQuantifiedExpr) {
-            return new JmlQuantifiedExprContext((JmlQuantifiedExpr) node, typeSolver);
-        }
-
-        if (node instanceof JmlContract) {
-            return new JmlContractContext((JmlContract) node, typeSolver);
-        }
-
-        if (node instanceof JmlLetExpr) {
-            return new JmlLetExprContext((JmlLetExpr) node, typeSolver);
-        }
-
-        if (node instanceof JmlSignalsClause) {
-            return new JmlSignalsClauseContext((JmlSignalsClause) node, typeSolver);
-        }
-
-        if (node instanceof JmlForallClause) {
-            return new JmlForallClauseContext((JmlForallClause) node, typeSolver);
-        }
-
-        if (node instanceof JmlSimpleExprClause) {
-            return new JmlSimpleExprClauseContext((JmlSimpleExprClause) node, typeSolver);
-        }
-
-        if (node instanceof JmlLemmaDeclaration) {
-            return new JmlLemmaDeclarationContext((JmlLemmaDeclaration) node, typeSolver);
-        }
-
-        if (node instanceof JmlRefiningStmt) {
-            return new JmlRefiningStmtContext((JmlRefiningStmt) node, typeSolver);
         }
 
         if (node instanceof ArrayAccessExpr) {
@@ -119,8 +81,8 @@ public class JavaParserFactory {
         if (node instanceof DoStmt) {
             return new DoStatementContext((DoStmt) node, typeSolver);
         }
-        if (node instanceof LabeledStmt) {
-            return new LabeledStatementContext((LabeledStmt) node, typeSolver);
+        if (node instanceof InstanceOfExpr) {
+            return new InstanceOfExprContext((InstanceOfExpr) node, typeSolver);
         }
         if (node instanceof LambdaExpr) {
             return new LambdaExprContext((LambdaExpr) node, typeSolver);
@@ -131,9 +93,6 @@ public class JavaParserFactory {
         if (node instanceof ConstructorDeclaration) {
             return new ConstructorContext((ConstructorDeclaration) node, typeSolver);
         }
-        if (node instanceof CompactConstructorDeclaration) {
-            return new CompactConstructorContext((CompactConstructorDeclaration) node, typeSolver);
-        }
         if (node instanceof ClassOrInterfaceDeclaration) {
             return new ClassOrInterfaceDeclarationContext((ClassOrInterfaceDeclaration) node, typeSolver);
         }
@@ -142,9 +101,6 @@ public class JavaParserFactory {
         }
         if (node instanceof MethodReferenceExpr) {
             return new MethodReferenceExprContext((MethodReferenceExpr) node, typeSolver);
-        }
-        if (node instanceof EnumConstantDeclaration) {
-            return new EnumConstantDeclarationContext((EnumConstantDeclaration) node, typeSolver);
         }
         if (node instanceof EnumDeclaration) {
             return new EnumDeclarationContext((EnumDeclaration) node, typeSolver);
@@ -186,13 +142,45 @@ public class JavaParserFactory {
         if (node instanceof ConditionalExpr) {
             return new ConditionalExprContext((ConditionalExpr) node, typeSolver);
         }
-        if (node instanceof Expression) {
-            return new ExpressionContext<>((Expression) node, typeSolver);
+        if (node instanceof NameExpr) {
+            // to resolve a name when in a fieldAccess context, we can go up until we get a node other than
+            // FieldAccessExpr,
+            // in order to prevent a infinite loop if the name is the same as the field (ie x.x, x.y.x, or x.y.z.x)
+            if (node.getParentNode().isPresent() && node.getParentNode().get() instanceof FieldAccessExpr) {
+                Node ancestor = node.getParentNode().get();
+                while (ancestor.getParentNode().isPresent()) {
+                    ancestor = ancestor.getParentNode().get();
+                    if (!(ancestor instanceof FieldAccessExpr)) {
+                        break;
+                    }
+                }
+                return getContext(ancestor, typeSolver);
+            }
+            if (node.getParentNode().isPresent()
+                    && node.getParentNode().get() instanceof ObjectCreationExpr
+                    && node.getParentNode().get().getParentNode().isPresent()) {
+                return getContext(node.getParentNode().get().getParentNode().get(), typeSolver);
+            }
         }
-        if (node instanceof Type) {
-            return new TypeContext((Type) node, typeSolver);
+        final Node parentNode = demandParentNode(node);
+        if (node instanceof ClassOrInterfaceType && isInExtendsOrImplementsClause(node, parentNode)) {
+            // When resolving names in implements and extends the body of the declaration
+            // should not be searched so use limited context.
+            return new TypeDeclarationExtendsContext((TypeDeclaration<?>) parentNode, typeSolver);
         }
-        return getContext(demandParentNode(node), typeSolver);
+        return getContext(parentNode, typeSolver);
+    }
+
+    private static boolean isInExtendsOrImplementsClause(Node type, Node declaration) {
+        if (!(declaration instanceof TypeDeclaration)) {
+            return false;
+        }
+        return (declaration instanceof NodeWithExtends
+                        && ((NodeWithExtends<?>) declaration).getExtendedTypes().contains(type))
+                || (declaration instanceof NodeWithImplements
+                        && ((NodeWithImplements<?>) declaration)
+                                .getImplementedTypes()
+                                .contains(type));
     }
 
     public static SymbolDeclarator getSymbolDeclarator(Node node, TypeSolver typeSolver) {
@@ -204,6 +192,28 @@ public class JavaParserFactory {
         }
         if (node instanceof TypePatternExpr) {
             return new TypePatternSymbolDeclarator((TypePatternExpr) node, typeSolver);
+        }
+        if (node instanceof ExpressionStmt) {
+            ExpressionStmt expressionStmt = (ExpressionStmt) node;
+            if (expressionStmt.getExpression().isVariableDeclarationExpr()) {
+                return new VariableSymbolDeclarator(
+                        expressionStmt.getExpression().asVariableDeclarationExpr(), typeSolver);
+            }
+            return new NoSymbolDeclarator<>(expressionStmt, typeSolver);
+        }
+        if (node instanceof ForEachStmt) {
+            ForEachStmt foreachStmt = (ForEachStmt) node;
+            return new VariableSymbolDeclarator(foreachStmt.getVariable(), typeSolver);
+        }
+        if (node instanceof ForStmt) {
+            ForStmt forStmt = (ForStmt) node;
+            Optional<VariableDeclarationExpr> variableDecl = forStmt.getInitialization().stream()
+                    .filter(expr -> expr.isVariableDeclarationExpr())
+                    .map(expr -> expr.asVariableDeclarationExpr())
+                    .findFirst();
+            if (variableDecl.isPresent()) {
+                return new VariableSymbolDeclarator(variableDecl.get(), typeSolver);
+            }
         }
         return new NoSymbolDeclarator<>(node, typeSolver);
     }

@@ -13,7 +13,6 @@ import java.io.PrintWriter
 import kotlin.math.max
 
 /**
- *
  * @author Alexander Weigl
  * @version 1 (12.08.26)
  */
@@ -81,26 +80,88 @@ abstract class StatisticOutput(protected val statSelect: Set<String>?) {
         reportLine(type, repr, summary)
     }
 
-    abstract fun reportLine(type: String, repr: String, s: Statistics)
+    abstract fun reportLine(type: String, repr: String, summary: Statistics)
 }
 
 val NAME = "NAME"
 val TYPE = "TYPE"
+const val MODEL_METHOD_USED_SHARE = "MODEL_METHOD_USED_SHARE"
 
-class StatisticsTxtOutput(val out: PrintWriter, statSelect: Set<String>?) : StatisticOutput(statSelect) {
-    private val allKeys = mutableMapOf<String, Int>()
-    private val result = mutableListOf<Map<String, String>>()
+data class StatisticRow(
+    val type: String,
+    val name: String,
+    val values: Map<String, Any>,
+)
 
+abstract class CollectingStatisticOutput(statSelect: Set<String>?) : StatisticOutput(statSelect) {
+    protected val rows = mutableListOf<StatisticRow>()
+    protected val allKeys = mutableMapOf<String, Int>()
+
+    override fun reportLine(type: String, repr: String, summary: Statistics) {
+        val values = linkedMapOf<String, Any>()
+        summary.data().forEach { (key, value) -> values[key.name] = value }
+        val definitions = summary[StatisticKey.totalModelMethods]
+        val unused = summary[StatisticKey.UNUSED_MODEL_METHODS]
+        if (definitions > 0) {
+            values[MODEL_METHOD_USED_SHARE] = (definitions - unused) * 100 / definitions
+        }
+
+        rows.add(StatisticRow(type, (" " * indent) + repr, values))
+        allKeys[TYPE] = max(allKeys[TYPE] ?: 0, type.length)
+        allKeys[NAME] = max(allKeys[NAME] ?: 0, ((" " * indent) + repr).length)
+        values.forEach { (key, value) -> allKeys[key] = max(allKeys[key] ?: 0, textValue(key, value).length) }
+    }
+
+    protected fun columns(): List<String> {
+        val selected =
+            allKeys.keys
+                .filter { it != NAME && it != TYPE }
+                .filter(::selected)
+                .sorted()
+        return listOf(TYPE, NAME) + selected
+    }
+
+    protected fun selected(name: String): Boolean =
+        statSelect == null || statSelect.isEmpty() || statSelect.any { it.equals(name, ignoreCase = true) }
+
+    protected fun textValue(key: String, value: Any): String =
+        StatisticKeys.keys[key]?.toString(value) ?: value.toString()
+
+    protected fun jsonValue(value: Any?): String =
+        when (value) {
+            null -> "null"
+            is Number, is Boolean -> value.toString()
+            else -> "\"${jsonEscape(value.toString())}\""
+        }
+
+    protected fun csvValue(value: Any?): String =
+        when (value) {
+            null -> ""
+            is Number, is Boolean -> value.toString()
+            else -> "\"${value.toString().replace("\"", "\"\"")}\""
+        }
+
+    private fun jsonEscape(text: String): String =
+        buildString {
+            for (c in text) {
+                when (c) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> if (c < ' ') append("\\u%04x".format(c.code)) else append(c)
+                }
+            }
+        }
+}
+
+class StatisticsTxtOutput(val out: PrintWriter, statSelect: Set<String>?) : CollectingStatisticOutput(statSelect) {
     override fun start() {}
-    override fun end() {
-        val selectableKeys = allKeys.keys
-            .filter { it != NAME && it != TYPE }
-            .filter { statSelect == null || it in statSelect }
-            .sortedBy { it }
-            .toList()
 
-        val keys: List<String> = listOf(TYPE, NAME) + selectableKeys
-        val colSize = keys.map { max(allKeys[it] ?: 0, it.length) + 2 }.toList()
+    override fun end() {
+        val keys = columns()
+        val colSize = keys.map { max(allKeys[it] ?: 0, it.length) + 2 }
         val format = colSize.mapIndexed { index, i -> if (index <= 1) "%-${i}s" else "%${i}s" }
             .joinToString(" | ", prefix = "| ", postfix = " |\n")
 
@@ -110,28 +171,19 @@ class StatisticsTxtOutput(val out: PrintWriter, statSelect: Set<String>?) : Stat
             out.print(values)
         }
 
-        val values = keys.map { it }.toTypedArray()
+        val values = keys.toTypedArray()
         out.printf(format, *values)
         sepLine("=")
 
-        result.forEach { row ->
-            val values = keys.map { k -> row[k] ?: " " }.toTypedArray()
-            out.printf(format, *values)
-        }
-    }
-
-    override fun reportLine(type: String, repr: String, summary: Statistics) {
-        val line = mutableMapOf<String, String>().also { result.add(it) }
-
-        line[NAME] = (" " * indent) + repr
-        line[TYPE] = type
-
-        summary.data().forEach { (key, value) ->
-            line[key.name] = key.toString(value)
-        }
-
-        line.forEach { (k, v) ->
-            allKeys[k] = max(allKeys.getOrDefault(k, 0), v.length)
+        rows.forEach { row ->
+            val cells = keys.map { key ->
+                when (key) {
+                    TYPE -> row.type
+                    NAME -> row.name
+                    else -> row.values[key]?.let { textValue(key, it) } ?: " "
+                }
+            }.toTypedArray()
+            out.printf(format, *cells)
         }
     }
 }

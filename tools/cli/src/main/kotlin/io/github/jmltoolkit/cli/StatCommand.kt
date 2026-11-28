@@ -13,6 +13,8 @@ import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.CompilationUnit
 import io.github.jmltoolkit.stat.JmlStatisticsReporter
 import io.github.jmltoolkit.stat.Statistics
+import io.github.jmltoolkit.stat.StatisticsCsvOutput
+import io.github.jmltoolkit.stat.StatisticsJsonOutput
 import io.github.jmltoolkit.stat.StatisticsTxtOutput
 import java.io.PrintWriter
 
@@ -67,22 +69,29 @@ class StatCommand : FileBasedCommand("stat") {
             reporter.visit(node, rootStats)
         }
 
-        when (textOutput) {
-            OutputFormat.TEXT -> {
-                // Use StatisticsTxtOutput for text format
-                val txtOutput = StatisticsTxtOutput(PrintWriter(System.out), null)
-                txtOutput.start()
-                txtOutput.run(rootStats, nodes.toList())
-                txtOutput.end()
-            }
+        val columns =
+            selectedColumns
+                .flatMap { it.split(",") }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+                .takeIf { it.isNotEmpty() }
 
-            OutputFormat.XML -> {
-                // Generate XML output using existing StatVisitor for compatibility
-                generateXmlOutput(nodes, config)
-            }
+        val writer = PrintWriter(System.out)
 
-            else -> error("Unsupported")
+        fun runOutput(output: io.github.jmltoolkit.stat.StatisticOutput) {
+            output.start()
+            output.run(rootStats, nodes.toList())
+            output.end()
         }
+
+        when (textOutput) {
+            OutputFormat.TEXT -> runOutput(StatisticsTxtOutput(writer, columns))
+            OutputFormat.JSON -> runOutput(StatisticsJsonOutput(writer, columns))
+            OutputFormat.CSV -> runOutput(StatisticsCsvOutput(writer, columns))
+            OutputFormat.XML -> generateXmlOutput(nodes, config)
+        }
+        writer.flush()
     }
 
     private fun generateXmlOutput(

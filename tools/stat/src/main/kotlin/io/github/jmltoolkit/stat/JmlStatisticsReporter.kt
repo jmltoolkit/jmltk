@@ -7,17 +7,21 @@ package io.github.jmltoolkit.stat
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.DataKey
 import com.github.javaparser.ast.Modifier
+import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.Modifier.DefaultKeyword.JML_GHOST
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
+import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassAccessibleDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
+import com.github.javaparser.ast.jml.body.JmlRepresentsDeclaration
 import com.github.javaparser.ast.jml.clauses.*
 import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
+import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
 import com.github.javaparser.ast.jml.proof.JmlProofCmdStmt
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
@@ -32,19 +36,27 @@ val DATA_KEY_STATISTICS = object : DataKey<Statistics>() {}
  * @version 1 (7/19/26)
  */
 class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
+    private var specLines: Map<Node, Int> = emptyMap()
+
     override fun visit(n: CompilationUnit, arg: Statistics) {
+        specLines = SpecLinesAnalyzer.analyze(n)
         super.visit(n, arg.subStat(n))
     }
 
     override fun visit(n: ClassOrInterfaceDeclaration, arg: Statistics) {
         val s = arg.subStat(n)
         s.inc(StatisticKey.TOTALCLASSES)
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
+        val usage = ModelMethodUsageAnalyzer.analyze(n)
+        s[StatisticKey.MODEL_METHOD_USAGES] = usage.usages
+        s[StatisticKey.UNUSED_MODEL_METHODS] = usage.unused
         super.visit(n, s)
     }
 
     override fun visit(n: MethodDeclaration, arg: Statistics) {
         val s = arg.subStat(n)
         s.inc(StatisticKey.TOTAL_METHODS)
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
 
         if (n.hasModifier(Modifier.DefaultKeyword.JML_MODEL)) {
             s.inc(StatisticKey.totalModelMethods)
@@ -58,6 +70,12 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
             s.inc(StatisticKey.SPECIFIED_METHODS)
         }
 
+        super.visit(n, s)
+    }
+
+    override fun visit(n: ConstructorDeclaration, arg: Statistics) {
+        val s = arg.subStat(n)
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
         super.visit(n, s)
     }
 
@@ -92,16 +110,20 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlLabeledClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlSimpleExprClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
+        arg.addDisjuncts(n.kind.value, n.expression)
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlSignalsClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
         super.visit(n, arg)
     }
 
@@ -122,22 +144,32 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlConditionalClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.condition))
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.then))
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlMultiExprClause, arg: Statistics) {
         arg.inc(n)
+        for (expression in n.expressions) {
+            arg.addComplexity(SpecComplexityAnalyzer.analyze(expression))
+            arg.addDisjuncts(n.kind.value, expression)
+        }
 
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlOldClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.declarations))
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlInfFlowClause, arg: Statistics) {
         arg.inc(n)
+        listOf(n.expressions, n.by, n.declassifies, n.erases, n.newObjects)
+            .flatten()
+            .forEach { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
         super.visit(n, arg)
     }
 
@@ -147,6 +179,17 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlClassExprDeclaration, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.invariant))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlRepresentsDeclaration, arg: Statistics) {
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlExpressionStmt, arg: Statistics) {
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
         super.visit(n, arg)
     }
 
@@ -182,6 +225,3 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
         super.visit(n, arg)
     }
 }
-
-private fun countLines(node: com.github.javaparser.ast.Node): Int =
-    node.toString().count { it == '\n' } + 1

@@ -84,7 +84,7 @@ After every merge or rebase of `main`, run `git diff origin/main -- doc/jmltk-ch
 
 `jmltk-changelog.md` in the repository root is the short, human-readable release-note file. It is written **only when a release is cut**, never in a feature pull request:
 
-1. Add one `## <version> — <date>` section for the release, newest first, using the version from `gradle.properties` (or the composite `3.28.x-J…-K…` for historical releases).
+1. Add one `### <version> — <date>` section for the release under the matching product-line `##` heading (`Combined releases`, `KeY releases`, `JML releases`), newest first within its group, using the version from `gradle.properties` (or the composite `3.28.x-J…-K…` for historical releases). Every released version gets exactly one section: do not group several versions in one section or table.
 2. Condense, do not copy: one to three sentences and at most eight highlight bullets, in user-facing language. No commit hashes, PR numbers, condition counts or internal class names unless they are the user-visible feature.
 3. `doc/jmltk-changelog.md` remains the source of truth: in the same release commit, rename its `Unreleased` section to the released version and add the date, keeping the area bullets untouched.
 4. Do not rewrite released sections; a release pull request may only add the new section and fix typos.

@@ -46,6 +46,9 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
         val s = arg.subStat(n)
         s.inc(StatisticKey.TOTALCLASSES)
         specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
+        val usage = ModelMethodUsageAnalyzer.analyze(n)
+        s[StatisticKey.MODEL_METHOD_USAGES] = usage.usages
+        s[StatisticKey.UNUSED_MODEL_METHODS] = usage.unused
         super.visit(n, s)
     }
 

@@ -50,15 +50,16 @@ Every user-visible change gets one nested bullet in `jmltk-changelog.md`, in the
   * [Fixed] vcg: … (`<hash>`, PR #<n>)
 ```
 
-1. Edit only the current `Unreleased` section. Released sections are frozen; a release commit moves the content.
-2. Use the existing `* Area ...` sub-list of the module you changed; if the area is not present yet, add it at its canonical position. The canonical order is `core`, `symbol-solver`, `cli`, `tools`, `tools/vcg`, `tools/lsp`, `tools/lint`, `tools/smt`, `tools/wd`, `tools/stat`, `tools/jml2java`, `tools/jmlstub`, `tools/prettyprinting`, `docs`, `build`. Never rename, duplicate or reorder areas.
+1. Edit only the current `Unreleased` section. Released sections are frozen: do not edit them in a feature pull request; their area lists are the historical record.
+2. Use the existing `* Area ...` sub-list of the module you changed; if the area is not present yet, add it at its canonical position. The canonical order is `core`, `symbol-solver`, `cli`, `tools`, `tools/vcg`, `tools/lsp`, `tools/lint`, `tools/smt`, `tools/wd`, `tools/stat`, `tools/jml2java`, `tools/jmlstub`, `tools/prettyprinting`, `docs`, `build`. Never rename, duplicate or reorder areas, and omit areas without entries.
 3. Bullet shape: `  * [<CATEGORY>] <area>: <one sentence> (<hash>, PR #<n>)`, nested with two spaces under the area. `<CATEGORY>` is `Added`, `Changed`, `Fixed`, `Removed`, `Deferred` or `Breaking`.
 4. One bullet per logical change, on a single physical line. Do not hard-wrap: long lines are fine and keep a conflict to whole bullets.
 5. Prepend new bullets at the top of the area sub-list (newest first) and keep the bullets of one pull request contiguous.
 6. Never edit, delete, reflow or reorder existing `Unreleased` bullets in a feature pull request. Corrections are a separate changelog-only commit.
 7. Do not share a lead-in line or a nested list across bullets: every bullet must be self-contained so it can be merged alone.
 8. Tests, CI and internal refactors need no entry; features, bug fixes, behaviour changes, new tools and parser/AST changes do.
-9. Sections that predate these rules (currently `Unreleased — 1.0.1-SNAPSHOT`) keep their `**Added**` / `**Changed**` / `**Fixed**` layout; do not restructure them in a feature pull request.
+
+Every section in `jmltk-changelog.md`, including the released versions, uses this area layout; release prose and the version-history table stay as prose. Only the current `Unreleased` section accepts new entries.
 
 Because each area is a separate anchor, pull requests that touch different modules merge without a conflict. When two pull requests add to the same area, the conflict looks like this:
 

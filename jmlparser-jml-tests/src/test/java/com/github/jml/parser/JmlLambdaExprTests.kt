@@ -153,4 +153,27 @@ class JmlLambdaExprTests {
         assertEquals(0, lambdaExpr.parameters.size, "Lambda should have no parameters")
         assertTrue(lambdaExpr.isEnclosingParameters, "Should have enclosing parentheses")
     }
+
+    @Test
+    fun `lambda contract survives pretty printing`() {
+        val code = """
+            interface Calculator {
+                int compute(int x);
+            }
+            public class Test {
+                public void test() {
+                    Calculator c = /*@ requires x > 0; ensures \result > 0; @*/ (int x) -> x + 1;
+                }
+            }
+        """.trimIndent()
+
+        val result = javaParser.parse(code)
+        assertTrue(result.isSuccessful, "Parsing should succeed")
+
+        val cu = result.result.get()
+        val lambdaExpr = cu.findAll(LambdaExpr::class.java).first()
+        assertTrue(lambdaExpr.toString().contains("requires x > 0;"), lambdaExpr.toString())
+        assertTrue(lambdaExpr.toString().contains("ensures \\result > 0;"), lambdaExpr.toString())
+        assertTrue(cu.toString().contains("requires x > 0;"), cu.toString())
+    }
 }

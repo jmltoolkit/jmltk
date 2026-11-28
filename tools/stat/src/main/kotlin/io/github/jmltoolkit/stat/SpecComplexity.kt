@@ -48,6 +48,7 @@ internal object SpecComplexityAnalyzer {
             size++
             when (node) {
                 is JmlQuantifiedExpr -> walkQuantified(node, depth, bound, polarity, parentBinder)
+
                 is UnaryExpr -> {
                     val flip = node.operator == UnaryExpr.Operator.LOGICAL_COMPLEMENT
                     if (flip) polarityFlips++

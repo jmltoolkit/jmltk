@@ -13,6 +13,7 @@ import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 internal fun topLevelDisjuncts(expression: Expression): Int =
     when (expression) {
         is EnclosedExpr -> topLevelDisjuncts(expression.inner)
+
         is BinaryExpr ->
             if (expression.operator == BinaryExpr.Operator.OR) {
                 topLevelDisjuncts(expression.left) + topLevelDisjuncts(expression.right)

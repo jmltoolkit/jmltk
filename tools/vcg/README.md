@@ -31,6 +31,14 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
 
+## Unsupported constructs
+
+Constructs without a sound model are rejected up front with a structured
+`UnsupportedFeatureException` carrying a source range: switch expressions, type
+patterns (`instanceof String s`, switch patterns), record patterns, text blocks,
+lambdas, method references, anonymous classes, enums, Java `assert`, block
+contracts, and JML keywords/binders outside the supported set.
+
 ## CLI
 
 The `jmltk` CLI exposes a `vcg` subcommand:

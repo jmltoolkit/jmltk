@@ -36,7 +36,10 @@ import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.ObjectCreationExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
 import com.github.javaparser.ast.expr.SwitchExpr
+import com.github.javaparser.ast.expr.TextBlockLiteralExpr
 import com.github.javaparser.ast.expr.ThisExpr
+import com.github.javaparser.ast.expr.TypePatternExpr
+import com.github.javaparser.ast.expr.RecordPatternExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.NodeWithContracts
@@ -257,6 +260,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun checkSupported(node: Node) {
         val what: String? = when (node) {
             is SwitchExpr -> "switch expressions"
+
+            is TypePatternExpr -> "type patterns"
+
+            is RecordPatternExpr -> "record patterns"
+
+            is TextBlockLiteralExpr -> "text blocks"
 
             is LambdaExpr -> "lambda expressions"
 

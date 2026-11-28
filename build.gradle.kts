@@ -9,16 +9,6 @@ plugins {
 
 repositories { mavenCentral() }
 
-dependencies {
-    subprojects.forEach {
-        if(it.name != "tools") {
-            dokka(it)
-            jacocoAggregation(it)
-            testReportAggregation(it)
-        }
-    }
-}
-
 reporting {
     reports {
         create<AggregateTestReport>("aggregateTestReport") {

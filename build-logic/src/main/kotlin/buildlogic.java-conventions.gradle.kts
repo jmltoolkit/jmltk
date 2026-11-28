@@ -137,10 +137,27 @@ dokka {
 
     dokkaPublications.html {
         //moduleName.set()
-        val exists = layout.projectDirectory.file("README.md").asFile
-        if (exists.exists()) {
+        // Dokka reads every included README as module documentation and requires it to start
+        // with a `# Module <name>` / `# Package <name>` header. Only include READMEs that
+        // follow that convention; a human-facing README without it would fail the
+        // all-modules page of the aggregate publication.
+        val readme = layout.projectDirectory.file("README.md").asFile
+        val firstLine = readme.takeIf { it.exists() }?.useLines { lines ->
+            lines.firstOrNull { it.isNotBlank() }
+        }
+        if (firstLine != null && Regex("^#\\s*(Module|Package)\\s").containsMatchIn(firstLine)) {
             includes.from("README.md")
         }
+    }
+}
+
+// Register this module with the root project's aggregation publications. Only direct
+// children register themselves: parent projects such as `:tools` and `:support` group
+// their children and never apply this convention.
+if (parent == rootProject) {
+    rootProject.dependencies {
+        add("jacocoAggregation", project)
+        add("testReportAggregation", project)
     }
 }
 

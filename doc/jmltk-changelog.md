@@ -56,6 +56,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 **Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)** — Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols, server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
 
 * Area `core`
+  * [Fixed] core: class-level ghost fields keep their source order in `ClassOrInterfaceDeclaration#getMembers()` instead of being inserted in reverse (`5bef21ca1`, PR #118).
   * [Fixed] core: JML contracts on lambda expressions are preserved by `LambdaExpr#toString()` and the default pretty printer instead of being dropped (`92b7e5718`, PR #112).
   * [Added] AST: `JmlQuantifiedVariable extends VariableDeclarator` with one optional iterable/range domain per binding, including metamodel/CSM/printer support (`cad7b3e33`; printers/CSM `63929f86f`).
   * [Added] Grammar (Phase 2, `8bedf4eeb`): an iterable domain binds exactly one variable — multi-binding domains are rejected with a fix-it message; `var` in a binding is normalized to `VarType` and accepted (validator exemption in `8bedf4eeb`).

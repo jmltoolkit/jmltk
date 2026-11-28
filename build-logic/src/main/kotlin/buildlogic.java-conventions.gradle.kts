@@ -151,16 +151,6 @@ dokka {
     }
 }
 
-// Register this module with the root project's aggregation publications. Only direct
-// children register themselves: parent projects such as `:tools` and `:support` group
-// their children and never apply this convention.
-if (parent == rootProject) {
-    rootProject.dependencies {
-        add("jacocoAggregation", project)
-        add("testReportAggregation", project)
-    }
-}
-
 // To generate documentation in HTML
 val dokkaHtmlJar = tasks.register<Jar>("dokkaHtmlJar") {
     description = "A HTML Documentation JAR containing Dokka HTML"

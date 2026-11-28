@@ -39,7 +39,7 @@ Our development workflow is based on pull requests.
 
 ### Changelog entries
 
-Every user-visible change gets one nested bullet in `jmltk-changelog.md`, in the current `## Unreleased — <version>` section, under the sub-list of the module it touches:
+Every user-visible change gets one nested bullet in `doc/jmltk-changelog.md`, in the current `## Unreleased — <version>` section, under the sub-list of the module it touches:
 
 ```text
 ## Unreleased — 1.2.1-SNAPSHOT
@@ -59,7 +59,7 @@ Every user-visible change gets one nested bullet in `jmltk-changelog.md`, in the
 7. Do not share a lead-in line or a nested list across bullets: every bullet must be self-contained so it can be merged alone.
 8. Tests, CI and internal refactors need no entry; features, bug fixes, behaviour changes, new tools and parser/AST changes do.
 
-Every section in `jmltk-changelog.md`, including the released versions, uses this area layout; release prose and the version-history table stay as prose. Only the current `Unreleased` section accepts new entries.
+Every section in `doc/jmltk-changelog.md`, including the released versions, uses this area layout; release prose and the version-history table stay as prose. Only the current `Unreleased` section accepts new entries.
 
 Because each area is a separate anchor, pull requests that touch different modules merge without a conflict. When two pull requests add to the same area, the conflict looks like this:
 
@@ -78,7 +78,19 @@ Resolve it by keeping both bullets, in PR-number order, and deleting the markers
   * [Fixed] core: … (`7587ff1ab`, PR #111)
 ```
 
-After every merge or rebase of `main`, run `git diff origin/main -- jmltk-changelog.md` and check that the `Unreleased` block has no duplicated bullets and no conflict markers; the CI checks do not inspect the changelog.
+After every merge or rebase of `main`, run `git diff origin/main -- doc/jmltk-changelog.md` and check that the `Unreleased` block has no duplicated bullets and no conflict markers; the CI checks do not inspect the changelog.
+
+### Release notes (`jmltk-changelog.md`)
+
+`jmltk-changelog.md` in the repository root is the short, human-readable release-note file. It is written **only when a release is cut**, never in a feature pull request:
+
+1. Add one `## <version> — <date>` section for the release, newest first, using the version from `gradle.properties` (or the composite `3.28.x-J…-K…` for historical releases).
+2. Condense, do not copy: one to three sentences and at most eight highlight bullets, in user-facing language. No commit hashes, PR numbers, condition counts or internal class names unless they are the user-visible feature.
+3. `doc/jmltk-changelog.md` remains the source of truth: in the same release commit, rename its `Unreleased` section to the released version and add the date, keeping the area bullets untouched.
+4. Do not rewrite released sections; a release pull request may only add the new section and fix typos.
+5. The version, date and tag must agree with `gradle.properties`, the Git tag and the GitHub release.
+
+Feature pull requests only touch `doc/jmltk-changelog.md`; a pull request whose only changelog change is in the root release notes is rejected.
 
 ### Note on formatting the project:
 

@@ -14,21 +14,15 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeS
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.smt.Z3
 import io.github.jmltoolkit.smt.solver.Solver
-import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.Arguments
-import org.junit.jupiter.params.provider.MethodSource
 import java.nio.file.Path
-import java.util.stream.Stream
 
 /**
- * Corpus from jmltoolkit/jmltk#114 (KeY stack #4055). Each fixture is classified as
- * either a passing VCG case, a parse-only coverage fixture, or an explicitly
- * unsupported construct whose diagnostic must name the gap.
+ * Corpus from jmltoolkit/jmltk#114 (KeY stack #4055). Each fixture is a passing VCG
+ * case, a parse-only coverage fixture, or a generation-only case for constructs whose
+ * JDK calls are deliberately left unrefined.
  */
 class Issue114CorpusTest {
     private val resourceDir = Path.of("src/test/resources/issue114")
@@ -65,11 +59,66 @@ class Issue114CorpusTest {
     @Test
     fun `text blocks are supported`() {
         prove("TextBlockSimple.java", "m")
+        prove("TextBlockLiterals.java", "m")
     }
 
-    private fun prove(file: String, methodName: String) {
+    @Test
+    fun `instanceof type patterns are supported`() {
+        prove("InstanceOfPattern.java", "getStringLength")
+    }
+
+    @Test
+    fun `switch type patterns are supported`() {
+        // `Integer.intValue` is a JDK method without a JML contract; this test
+        // exercises pattern lowering and opts into the documented havoc fallback.
+        val options = VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        generate("SwitchPatternType.java", "f", options)
+        generate("SwitchPatternStatement.java", "f", options)
+    }
+
+    @Test
+    fun `switch pattern guards are supported`() {
+        val options = VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        generate("SwitchPatternGuard.java", "f", options)
+    }
+
+    @Test
+    fun `record patterns are supported`() {
+        prove("RecordPatternExample.java", "sum")
+        prove("RecordPatternExample.java", "nested")
+        prove("SwitchPatternRecord.java", "f")
+    }
+
+    @Test
+    fun `full instance pattern example is supported`() {
+        prove("InstanceOfPatternFull.java", "testForNull")
+        generate("InstanceOfPatternFull.java", "isString")
+        prove("InstanceOfPatternFull.java", "checkNotString")
+        val loopOptions = VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        generate("InstanceOfPatternFull.java", "whilePattern", loopOptions)
+        generate("InstanceOfPatternFull.java", "afterLoopPattern", loopOptions)
+        generate(
+            "InstanceOfPatternFull.java",
+            "processNumber",
+            VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        )
+    }
+
+    @Test
+    fun `full record pattern example is supported`() {
+        prove("RecordPatternFull.java", "conditional")
+        prove("RecordPatternFull.java", "compound")
+        generate("RecordPatternFull.java", "nullMatchingComponent")
+        generate("RecordPatternFull.java", "nullMatchingVar")
+    }
+
+    private fun prove(
+        file: String,
+        methodName: String,
+        options: VcgOptions = VcgOptions(mode = VerificationMode.UNBOUNDED),
+    ) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val result = vcg(file, methodName)
+        val result = vcg(file, methodName, options)
         assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $file#$methodName")
         val answer = Solver().run(result.query)
         for (vc in result.conditions) {
@@ -87,26 +136,22 @@ class Issue114CorpusTest {
         }
     }
 
-    @ParameterizedTest(name = "[{index}] {0}#{1} -> unsupported: {2}")
-    @MethodSource("unsupported")
-    fun `unsupported fixtures are rejected with structured diagnostics`(
+    private fun generate(
         file: String,
         methodName: String,
-        fragment: String,
+        options: VcgOptions = VcgOptions(mode = VerificationMode.UNBOUNDED),
     ) {
-        val declaration = method(file, methodName)
-        val ex =
-            assertThrows(UnsupportedFeatureException::class.java) {
-                Vcg(VcgContext.of(declaration), VcgOptions(mode = VerificationMode.UNBOUNDED)).verify()
-            }
-        assertTrue(ex.message!!.contains(fragment), "unexpected message: ${ex.message}")
-        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
-        assertTrue(ex.range!!.begin.line > 0, ex.message)
+        val result = vcg(file, methodName, options)
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $file#$methodName")
     }
 
-    private fun vcg(file: String, methodName: String): VcgResult {
+    private fun vcg(
+        file: String,
+        methodName: String,
+        options: VcgOptions = VcgOptions(mode = VerificationMode.UNBOUNDED),
+    ): VcgResult {
         val declaration = method(file, methodName)
-        return Vcg(VcgContext.of(declaration), VcgOptions(mode = VerificationMode.UNBOUNDED)).verify()
+        return Vcg(VcgContext.of(declaration), options).verify()
     }
 
     private fun method(file: String, methodName: String): MethodDeclaration =
@@ -116,19 +161,5 @@ class Issue114CorpusTest {
         val result = parser.parse(resourceDir.resolve(file))
         assertTrue(result.isSuccessful, "$file: ${result.problems}")
         return result.result.orElseThrow()
-    }
-
-    private companion object {
-        @JvmStatic
-        fun unsupported(): Stream<Arguments> =
-            Stream.of(
-                Arguments.of("InstanceOfPattern.java", "getStringLength", "type patterns"),
-                Arguments.of("RecordPatternExample.java", "sum", "record patterns"),
-                Arguments.of("SwitchPatternType.java", "f", "type patterns"),
-                Arguments.of("SwitchPatternGuard.java", "f", "type patterns"),
-                Arguments.of("SwitchPatternRecord.java", "f", "record patterns"),
-                Arguments.of("SwitchPatternStatement.java", "f", "type patterns"),
-                Arguments.of("TextBlockLiterals.java", "m", "Java assert statements"),
-            )
     }
 }

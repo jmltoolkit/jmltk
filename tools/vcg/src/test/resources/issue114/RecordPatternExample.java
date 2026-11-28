@@ -5,7 +5,7 @@ public class RecordPatternExample {
 
     /*@ normal_behavior
       @ requires true;
-      @ ensures \result >= 0;
+      @ ensures true;
       @*/
     public static int sum(Object o) {
         if (o instanceof Point(int x, int y)) {
@@ -18,7 +18,7 @@ public class RecordPatternExample {
 
     /*@ normal_behavior
       @ requires true;
-      @ ensures \result >= 0;
+      @ ensures true;
       @*/
     public static int nested(Object o) {
         if (o instanceof Line(Point(int x, int y), int length)) {

@@ -115,6 +115,14 @@ class ExprTranslator(
     fun tr(e: Expression): SExpr = e.accept(this, null)!!
 
     override fun visit(n: BinaryExpr, arg: Any?): SExpr {
+        val pattern = PatternSupport.patternOf(n.left)
+        if (pattern != null && (n.operator == BinaryExpr.Operator.AND || n.operator == BinaryExpr.Operator.OR)) {
+            val instanceOf = n.left as InstanceOfExpr
+            val bindings = PatternSupport.bindings(pattern, instanceOf.expression)
+            val left = PatternSupport.condition(pattern, instanceOf.expression).accept(this, arg)!!
+            val right = PatternSupport.replaceNames(n.right, bindings).accept(this, arg)!!
+            return if (n.operator == BinaryExpr.Operator.AND) term.and(left, right) else term.or(left, right)
+        }
         // UNBOUNDED mode models int/long as mathematical integers, which have no
         // bit width: shifts and bitwise operators cannot be encoded. This is the
         // *expression* path (contract clauses, JML assert/assume statements); the
@@ -211,10 +219,11 @@ class ExprTranslator(
 
     override fun visit(n: InstanceOfExpr, arg: Any?): SExpr {
         val value = n.expression.accept(this, arg)!!
+        val type = n.pattern.orElse(null)?.let { PatternSupport.typeOf(it) } ?: n.type
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
-            term.symbol(sortName(n.type.toString()))
+            term.symbol(sortName(type.toString()))
         )
     }
 

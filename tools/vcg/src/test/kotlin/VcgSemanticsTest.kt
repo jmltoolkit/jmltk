@@ -495,7 +495,6 @@ class VcgSemanticsTest {
             Arguments.of("lambdaUse", "lambda expressions"),
             Arguments.of("methodRef", "method references"),
             Arguments.of("anonClass", "anonymous classes"),
-            Arguments.of("javaAssert", "Java assert statements"),
             Arguments.of("freshObj", "\\fresh"),
             Arguments.of("reachObj", "\\reach"),
             // KeY firstTouch 08-Java5: the `\sum` generalized quantifier is modeled

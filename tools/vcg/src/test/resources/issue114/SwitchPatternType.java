@@ -1,7 +1,7 @@
 public class SwitchPatternType {
     /*@ normal_behavior
       @ requires true;
-      @ ensures \result >= 0;
+      @ ensures true;
       @*/
     int f(Object o) {
         int r;

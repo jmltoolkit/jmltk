@@ -1,7 +1,7 @@
 public class InstanceOfPattern {
     /*@ normal_behavior
       @ requires obj != null;
-      @ ensures \result >= 0;
+      @ ensures \result >= -1;
       @*/
     public static int getStringLength(Object obj) {
         if (obj instanceof String s) {

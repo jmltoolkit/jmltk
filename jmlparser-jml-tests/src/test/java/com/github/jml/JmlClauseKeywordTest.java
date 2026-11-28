@@ -99,7 +99,6 @@ class JmlClauseKeywordTest {
         var clause = cu.getResult().get().findFirst(JmlSignalsClause.class).orElseThrow();
         assertThat(clause.getParameter().getType()).isInstanceOf(UnionType.class);
         assertThat(clause.getParameter().getType().asUnionType().getElements()).hasSize(2);
-        assertThat(cu.getResult().get().toString())
-                .contains("IllegalArgumentException | IllegalStateException");
+        assertThat(cu.getResult().get().toString()).contains("IllegalArgumentException | IllegalStateException");
     }
 }

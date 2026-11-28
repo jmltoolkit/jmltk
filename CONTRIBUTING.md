@@ -39,35 +39,45 @@ Our development workflow is based on pull requests.
 
 ### Changelog entries
 
-Every user-visible change needs a bullet in `jmltk-changelog.md`, under the current `## Unreleased — <version>` section. Many pull requests edit that block at the same time, so follow these rules: a conflict then only ever means "keep both bullets", never a judgment call about content.
+Every user-visible change gets one nested bullet in `jmltk-changelog.md`, in the current `## Unreleased — <version>` section, under the sub-list of the module it touches:
+
+```text
+## Unreleased — 1.2.1-SNAPSHOT
+
+* Area `core`
+  * [Added] parser: … (`<hash>`, PR #<n>)
+* Area `tools/vcg`
+  * [Fixed] vcg: … (`<hash>`, PR #<n>)
+```
 
 1. Edit only the current `Unreleased` section. Released sections are frozen; a release commit moves the content.
-2. Use one of the existing category blocks: `**Added**`, `**Changed**`, `**Fixed**`, `**Removed**`, `**Deferred**` or `**Breaking**`. Do not invent new headings.
-3. One bullet per logical change, on a single physical line. Do not hard-wrap: long lines are fine and keep a conflict to whole bullets.
-4. Prepend the bullet at the top of the category block, directly after the `**…**` heading and its blank line (newest first). Keep the bullets of one pull request together as one contiguous block.
-5. Never edit, delete, reflow or reorder existing `Unreleased` bullets in a feature pull request. Corrections are a separate changelog-only commit.
-6. Start with the affected area (`parser:`, `cli:`, `tools/vcg:`, …), keep it to one or two sentences, and end with the provenance `(<hash>, PR #<n>)`. Mark feature-branch and pre-merge hashes as such.
+2. Use the existing `* Area ...` sub-list of the module you changed; if the area is not present yet, add it at its canonical position. The canonical order is `core`, `symbol-solver`, `cli`, `tools`, `tools/vcg`, `tools/lsp`, `tools/lint`, `tools/smt`, `tools/wd`, `tools/stat`, `tools/jml2java`, `tools/jmlstub`, `tools/prettyprinting`, `docs`, `build`. Never rename, duplicate or reorder areas.
+3. Bullet shape: `  * [<CATEGORY>] <area>: <one sentence> (<hash>, PR #<n>)`, nested with two spaces under the area. `<CATEGORY>` is `Added`, `Changed`, `Fixed`, `Removed`, `Deferred` or `Breaking`.
+4. One bullet per logical change, on a single physical line. Do not hard-wrap: long lines are fine and keep a conflict to whole bullets.
+5. Prepend new bullets at the top of the area sub-list (newest first) and keep the bullets of one pull request contiguous.
+6. Never edit, delete, reflow or reorder existing `Unreleased` bullets in a feature pull request. Corrections are a separate changelog-only commit.
 7. Do not share a lead-in line or a nested list across bullets: every bullet must be self-contained so it can be merged alone.
 8. Tests, CI and internal refactors need no entry; features, bug fixes, behaviour changes, new tools and parser/AST changes do.
+9. Sections that predate these rules (currently `Unreleased — 1.0.1-SNAPSHOT`) keep their `**Added**` / `**Changed**` / `**Fixed**` layout; do not restructure them in a feature pull request.
 
-When `main` moves under your branch, a changelog conflict looks like this:
+Because each area is a separate anchor, pull requests that touch different modules merge without a conflict. When two pull requests add to the same area, the conflict looks like this:
 
 ```text
 <<<<<<< HEAD
-- `tools/stat`: … (`932c913`, PR #110)
+  * [Changed] stat: … (`932c913`, PR #110)
 =======
-- `parser`: … (`7587ff1ab`, PR #111)
+  * [Fixed] core: … (`7587ff1ab`, PR #111)
 >>>>>>> your-branch
 ```
 
 Resolve it by keeping both bullets, in PR-number order, and deleting the markers:
 
 ```text
-- `tools/stat`: … (`932c913`, PR #110)
-- `parser`: … (`7587ff1ab`, PR #111)
+  * [Changed] stat: … (`932c913`, PR #110)
+  * [Fixed] core: … (`7587ff1ab`, PR #111)
 ```
 
-After every merge or rebase of `main`, run `git diff origin/main -- jmltk-changelog.md` and check that the `Unreleased` block has no duplicated bullets and no conflict markers; the CI checks do not inspect the changelog. These rules cannot prevent two pull requests from touching the same block, but they confine every conflict to whole bullets and make the resolution a pure union.
+After every merge or rebase of `main`, run `git diff origin/main -- jmltk-changelog.md` and check that the `Unreleased` block has no duplicated bullets and no conflict markers; the CI checks do not inspect the changelog.
 
 ### Note on formatting the project:
 

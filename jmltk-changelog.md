@@ -40,288 +40,86 @@ July 2026 Gradle migration the version lives in `gradle.properties`.
 
 ---
 
-## Unreleased — 1.2.0-SNAPSHOT
+## Unreleased — 1.2.1-SNAPSHOT
 
-<!-- Editing rules: add one bullet per physical line at the top of the matching category block (newest first); never reorder or reflow existing Unreleased bullets. Resolve conflicts by keeping both bullets in PR-number order. See CONTRIBUTING.md -> "Changelog entries". -->
+<!-- Editing rules: one `* Area ...` sub-list per module, ordered as in CONTRIBUTING.md; add a nested single-line `* [CATEGORY] area: ...` bullet at the top of the matching area sub-list. Never reorder or reflow existing Unreleased bullets; resolve conflicts by keeping both bullets. See CONTRIBUTING.md -> "Changelog entries". -->
 
-This section covers all user-visible changes on `main` since `1.0.0`. The `1.1.0` line was never released, so
-work done while `gradle.properties` said `1.1.0-SNAPSHOT` is recorded here as well. The generic KeY
-meta-construct statement is additionally listed under `Unreleased — 1.0.1-SNAPSHOT`, because it is backported
-to the `1.0.x` maintenance line.
+This section covers all user-visible changes on `main` since `1.0.0`. The `1.1.0` line was never released, so work done while `gradle.properties` said `1.1.0-SNAPSHOT` is recorded here as well. The generic KeY meta-construct statement is additionally listed under `Unreleased — 1.0.1-SNAPSHOT`, because it is backported to the `1.0.x` maintenance line.
 
-Single-binding element quantification over arrays, ranges and `Iterable`/`SequencedCollection` (feature branch
-`weigl/quantarray`, design `doc/design/quantarray.md`, implementation plan `doc/design/quantarray-impl.md`):
-for-each style binder domains `(\forall int e : a; e > 0)`, `(\forall int i : 0..n; a[i] > 0)` and
-`(\forall var x : list; x != null)`, uniformly for `\forall`, `\exists`, `\sum`, `\product` and `\num_of`.
-Index+element multi-binding (`int i, T e : a[i]`) stays deferred. Feature ⇒ minor bump
-(`1.1.0-SNAPSHOT` → `1.2.0-SNAPSHOT`). Merged to `main` as the squashed commit `a36ea22be` (PR #83); the
-per-phase hashes below refer to the `weigl/quantarray` feature branch (`origin/weigl/quantarray`), not to
-`main`.
+Single-binding element quantification over arrays, ranges and `Iterable`/`SequencedCollection` (feature branch `weigl/quantarray`, design `doc/design/quantarray.md`, implementation plan `doc/design/quantarray-impl.md`): for-each style binder domains `(\forall int e : a; e > 0)`, `(\forall int i : 0..n; a[i] > 0)` and `(\forall var x : list; x != null)`, uniformly for `\forall`, `\exists`, `\sum`, `\product` and `\num_of`. Index+element multi-binding (`int i, T e : a[i]`) stays deferred. Feature ⇒ minor bump (`1.1.0-SNAPSHOT` → `1.2.0-SNAPSHOT`). Merged to `main` as the squashed commit `a36ea22be` (PR #83); the per-phase hashes below refer to the `weigl/quantarray` feature branch (`origin/weigl/quantarray`), not to `main`.
 
-**VCG (`tools/vcg`, branch `weigl/vcg`, PR #69; experimental)** — JML `\sum` generalized quantifiers with a
-*bounded* integer range and a *direct array-read body* are modeled in the VCG as a lazily-declared recursive SMT
-function (`(define-fun-rec jmlSum a lo hi …)`, unfolding along the index range with `hi <= lo` → `0`), so KeY's
-firstTouch 08 for-each sum contract (`maintaining s == \sum int j; 0 <= j && j < \index; a[j]`) verifies in both
-BOUNDED and UNBOUNDED mode; every other `\sum` shape is rejected with a structured `UnsupportedFeatureException`.
-The whole tool is marked experimental: semantics are under active development, and unsupported constructs are
-rejected rather than approximated.
+**VCG (`tools/vcg`, branch `weigl/vcg`, PR #69; experimental)** — JML `\sum` generalized quantifiers with a *bounded* integer range and a *direct array-read body* are modeled in the VCG as a lazily-declared recursive SMT function (`(define-fun-rec jmlSum a lo hi …)`, unfolding along the index range with `hi <= lo` → `0`), so KeY's firstTouch 08 for-each sum contract (`maintaining s == \sum int j; 0 <= j && j < \index; a[j]`) verifies in both BOUNDED and UNBOUNDED mode; every other `\sum` shape is rejected with a structured `UnsupportedFeatureException`. The whole tool is marked experimental: semantics are under active development, and unsupported constructs are rejected rather than approximated.
 
-**Added**
+**Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)** — Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols, server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
 
-- JML `signals` clauses: union exception types (`signals (A | B e) ...`) are accepted end-to-end; the lint rule resolves every union member against `java.lang.Exception` and no longer aborts on a detached `java.lang.Exception` node (`3baf212d6`, feature branch `weigl/signals-union-types`).
-- `tools/stat`: new AST-only specification metrics — `SPEC_LINES`, `SPEC_NODES`, `SPEC_COMPLEXITY`, top-level requires/ensures disjuncts, quantifier depth/alternations/rebindings/polarity flips, and model-method usages/unused models; `jmltk stat` now also supports `-t json`/`-t csv` and a working `--column` filter (`932c913`, feature branch `weigl/stat-spec-metrics`).
-- `tools/prettyprinting`: new `jmltk-pp` CLI (also `jmltk pp`, `jmltk format`) that pretty-prints Java/JML from files or stdin and highlights it for terminals (256-color ANSI), HTML (Pygments class names), and LaTeX (minted `\PYG` body or semantic `\jml` macros); snippets are auto-detected and JML comments are highlighted (`f4365af91`, feature branch `weigl/prettyprint-cli`, PR #101).
-- AST: `JmlQuantifiedVariable extends VariableDeclarator` with one optional iterable/range domain per binding,
-  including metamodel/CSM/printer support (`cad7b3e33`; printers/CSM `63929f86f`).
-- Grammar (Phase 2, `8bedf4eeb`): an iterable domain binds exactly one variable — multi-binding domains are
-  rejected with a fix-it message; `var` in a binding is normalized to `VarType` and accepted (validator
-  exemption in `8bedf4eeb`).
-- Validation (Phase 4): the iterable must be pure and must not reference the bound variable; binding-kind
-  checks for ranges, arrays and `Iterable` generators (`cbb0656a5`).
-- Type inference (Phase 6): the static type of a bound variable is the element type of its domain — component
-  type for arrays, first `Iterable<T>` type argument, `int` for ranges (`46f413f44`, Phase 6).
-- Backends (Phase 7):
-  - core `JmlQuantifierDesugarer` rewriting range/array domains into the classic index form, used by the KeY
-    path and the LSP quick-fix (`2b5a6cfcd`);
-  - jml2java: enhanced-for (array/`Iterable`) and index-loop (range) translations with `\sum`/`\product`/
-    `\num_of` accumulation (`2b5a6cfcd`);
-  - smt: `forall` encodings for range/array domains, loud "not supported yet" for `Iterable`; also fixes
-    `SmtTermFactory.list(List<SExpr>)` dropping quantifier binder variables (`cada36591`);
-  - wd: domain well-definedness (non-null, purity, evaluated once) for element domains (`da286b21c`);
-  - stat: `totalElementQuantifiers` plus per-binder `BINDER_ELEMENT_*` counters (`9c1dcaf1d`);
-  - lsp: "Expand quantifier domain" quick-fix, no crash on kind 4 (`f8f156aec`).
-- Tests & corpus: `jmlparser-jml-tests` M1 suite (`28e1e7afc`), desugarer unit tests, the `QuantArray.java`
-  corpus fixture exercised by `FullExamplesTest`, and the ghost-array example `GhostArrayQuantifier.java`
-  (`879cff35c`; all parser/backend suites green). Review/formatting follow-ups: `710ccbbe8`, `40912bfdf`,
-  `ddb240755`.
-- Proof scripts on JML formatted statements (`//@ assert … \by { … };`, also `assume`/`set`): the grammar now
-  accepts an optional `\by` block after the expression, ported from KeY's
-  `assertionProof`/`proofCmd`/`proofCmdCase`/`proofArg`/`proofCmdSuffix` productions (`050050976`, PR #77).
-  Adds the `FROM_GOAL` token (`\from_goal`); `obtain` remains contextual. The proof-script AST was reworked into
-  a `JmlProofStmt` hierarchy — `JmlProofCmdStmt`, `JmlProofCaseStmt`, `JmlProofObtainStmt` (kinds `=`,
-  `\such_that`, `\from_goal`) and `JmlProofArg`; the old `JmlProofScript`/`JmlProofCmd`/`JmlProofCmdCase`
-  names and `Node.associatedSpecificationComments` are gone. Printers, visitors, metamodel and symbol-solver
-  support are updated.
-- JML math-mode modifiers: KeY's `spec_bigint_math` / `spec_java_math` / `spec_safe_math` pragmas now parse
-  beside the existing `code_*_math` modifiers, as class/type/method/field/constructor modifiers
-  (`Modifier(JML_SPEC_*_MATH)`; `ModifierValidator` accepts all six math keywords) (`4e3d2af0b`, PR #78).
-  Type-level pragmas are attached to the following type declaration by `JmlProcessor`. Also fixes
-  `JmlDocSanitizer`: the `@` of a single-line `@*/` closing is blanked unconditionally, so single-line JML
-  comments on line 1 (or on the same line as a declaration) no longer leave a stray `@`.
-- KeY label-after-keyword JML statements: `JmlExpressionStmt` gained an optional `label` (`SimpleName`), so
-  KeY's formatted `assert LAB: e;` / `set SN: x = …;` parse and round-trip next to the JML-standard prefix
-  form (`JmlLabelStmt`); grammar, CSM and pretty printer updated, regression tests in `JmlLabeledAssertTest`
-  (`42eded62c`, PR #86).
-- Lint: rule registration re-enabled and seven new JML lint rules added — `AssignableLocsetValidator`,
-  `DefaultNullityValidator`, `ExceptionVarCheck`, `JmlDuplicateNamesValidator`, `SignalsExceptionTypeCheck`,
-  `SpecVisibilityValidator`, `TrivialFormulaValidator` — plus KSP-based export of rule documentation via the
-  new `tools/build-helpers` processor module (`50560208f`, PR #68); the rules are exposed through the LSP.
-  Fixes the missing KSP provider service file (the `build-*` ignore pattern hid `build-helpers`), rule
-  initialization before use, and `DefaultNullityValidator` reading its config before initialization.
-- **Experimental** — `//@ lemma Name(params) \by { … };` proof-command lemmas as class-body declarations (only
-  KeY's `assertionProof` script form — a definitional `lemma … = expr;` or `assert …` form is deliberately
-  **not** part of this port, `a193b16ad`): `JmlLemmaDeclaration` AST node (`cafecb694`, Phase 1), `JavaToken`
-  kind renumber for the `LEMMA` token (`963e22c3e`), grammar incl. the mandatory `\by` script and the
-  `use_lemma` proof command following the `obtain` pattern (`2f7a5dbba`, Phase 2),
-  `ConcreteSyntaxModel`/pretty-printer entries (`3a0e365f0`, Phase 3; visitor methods restored in
-  `4c183a33a`), language-level validation incl.
-  lemma modifier rules (`b5c6f61ec`, Phase 4), M1 parser/printer/lexical-preserving-printer test corpus
-  with the VerifyThis 2025.1 MinExcludant0 miniature (`0a2b5207a`, Phase 5), symbol-solver resolution of
-  lemma parameters from inside the lemma body and its `\by` script — `\seq`/`\bigint` parameter names
-  resolve and their types fail cleanly instead of crashing (`14ba7bd97`, Phase 6), and M3 tool backends:
-  `wd`/`jml2java`/`smt` no-op visits, `stat` `totalLemmas`/`LEMMA_<name>`/`useLemmaCommands` counters
-  plus `<jml-lemma>` XML elements, `lsp` document symbols and expression well-definedness code actions
-  (`830d1346d`, Phase 7).
-- Design & implementation plan: `doc/design/lemmata-impl.md` (`96d4bd0b6`, Phase 0).
-- AST + grammar: `JmlMergePointStmt` for JML state-merging points, e.g.
-  `merge_point \by "MergeByPredicateAbstraction" \lattice conjunctive \predicate (int x) : x >= 0, x == \old(b) || x == -\old(b);`
-  — all of `\by`, `\lattice` and `\predicate` are optional and must appear in this fixed order. The values of
-  `\by`/`\lattice` may be given as a string literal or as a plain identifier; both forms are normalized to a
-  `StringLiteralExpr` in the AST, exposed as the `by`, `lattice`, `predicateVariable` and `predicates` properties
-  on `JmlMergePointStmt`. Includes metamodel, CSM, visitor and pretty-printer support, plus parser tests
-  (`5753c8615`; the option `\using` was renamed to `\by` in `ee02b030a`/`105b2c45b`; PR #90).
-- Examples: unblocked `key/firstTouch/11-StateMerging/A.java` (bare `merge_point;`) and rewrote
-  `key/firstTouch/11-StateMerging/Gcd.java` from the legacy KeY `merge_proc`/`merge_params` syntax to the new
-  `merge_point` options in `FullExamplesTest`.
-- **Experimental** — vcg: `\sum` encoding — range-bound checks, array-read-body validation (`KeySumBadShapes`),
-  and the BOUNDED length fold (`bv$length sym` → shared implicit `$len_<sym>` constant plus one ground `>= 0`
-  assert) that makes the recursive-function queries terminate under Z3; KeY loop-position `\index` binds the
-  type-tagged `$idxN` loop-counter register; `\strictly_nothing` joins the assignable whitelist (`e8c120ab9`).
-  The element/range-domain bindings introduced with #83 (`\forall int e : a; …`, `\sum int e : a; …`) are
-  rejected loudly — no desugaring exists, and expanding the body over the whole index type would be unsound.
-- cli: `jmltk vcg` end-to-end subprocess tests and shell fixtures for the four KeY firstTouch examples
-  (05-ReverseArray honest UNKNOWN/FAIL, 06-BinarySearch and 10-SITA proven via loop invariants, 08-Java5 proven
-  in both modes); the shell tester gained a `sortOutput` comparison mode (`d0ee30440`).
+* Area `core`
+  * [Added] AST: `JmlQuantifiedVariable extends VariableDeclarator` with one optional iterable/range domain per binding, including metamodel/CSM/printer support (`cad7b3e33`; printers/CSM `63929f86f`).
+  * [Added] Grammar (Phase 2, `8bedf4eeb`): an iterable domain binds exactly one variable — multi-binding domains are rejected with a fix-it message; `var` in a binding is normalized to `VarType` and accepted (validator exemption in `8bedf4eeb`).
+  * [Added] Validation (Phase 4): the iterable must be pure and must not reference the bound variable; binding-kind checks for ranges, arrays and `Iterable` generators (`cbb0656a5`).
+  * [Added] Type inference (Phase 6): the static type of a bound variable is the element type of its domain — component type for arrays, first `Iterable<T>` type argument, `int` for ranges (`46f413f44`, Phase 6).
+  * [Added] Backends (Phase 7): core `JmlQuantifierDesugarer` rewriting range/array domains into the classic index form, used by the KeY path and the LSP quick-fix (`2b5a6cfcd`); jml2java: enhanced-for (array/`Iterable`) and index-loop (range) translations with `\sum`/`\product`/`\num_of` accumulation (`2b5a6cfcd`); smt: `forall` encodings for range/array domains, loud "not supported yet" for `Iterable`; also fixes `SmtTermFactory.list(List<SExpr>)` dropping quantifier binder variables (`cada36591`); wd: domain well-definedness (non-null, purity, evaluated once) for element domains (`da286b21c`); stat: `totalElementQuantifiers` plus per-binder `BINDER_ELEMENT_*` counters (`9c1dcaf1d`); lsp: "Expand quantifier domain" quick-fix, no crash on kind 4 (`f8f156aec`).
+  * [Added] Tests & corpus: `jmlparser-jml-tests` M1 suite (`28e1e7afc`), desugarer unit tests, the `QuantArray.java` corpus fixture exercised by `FullExamplesTest`, and the ghost-array example `GhostArrayQuantifier.java` (`879cff35c`; all parser/backend suites green). Review/formatting follow-ups: `710ccbbe8`, `40912bfdf`, `ddb240755`.
+  * [Added] Proof scripts on JML formatted statements (`//@ assert … \by { … };`, also `assume`/`set`): the grammar now accepts an optional `\by` block after the expression, ported from KeY's `assertionProof`/`proofCmd`/`proofCmdCase`/`proofArg`/`proofCmdSuffix` productions (`050050976`, PR #77). Adds the `FROM_GOAL` token (`\from_goal`); `obtain` remains contextual. The proof-script AST was reworked into a `JmlProofStmt` hierarchy — `JmlProofCmdStmt`, `JmlProofCaseStmt`, `JmlProofObtainStmt` (kinds `=`, `\such_that`, `\from_goal`) and `JmlProofArg`; the old `JmlProofScript`/`JmlProofCmd`/`JmlProofCmdCase` names and `Node.associatedSpecificationComments` are gone. Printers, visitors, metamodel and symbol-solver support are updated.
+  * [Added] JML math-mode modifiers: KeY's `spec_bigint_math` / `spec_java_math` / `spec_safe_math` pragmas now parse beside the existing `code_*_math` modifiers, as class/type/method/field/constructor modifiers (`Modifier(JML_SPEC_*_MATH)`; `ModifierValidator` accepts all six math keywords) (`4e3d2af0b`, PR #78). Type-level pragmas are attached to the following type declaration by `JmlProcessor`. Also fixes `JmlDocSanitizer`: the `@` of a single-line `@*/` closing is blanked unconditionally, so single-line JML comments on line 1 (or on the same line as a declaration) no longer leave a stray `@`.
+  * [Added] KeY label-after-keyword JML statements: `JmlExpressionStmt` gained an optional `label` (`SimpleName`), so KeY's formatted `assert LAB: e;` / `set SN: x = …;` parse and round-trip next to the JML-standard prefix form (`JmlLabelStmt`); grammar, CSM and pretty printer updated, regression tests in `JmlLabeledAssertTest` (`42eded62c`, PR #86).
+  * [Added] **Experimental** — `//@ lemma Name(params) \by { … };` proof-command lemmas as class-body declarations (only KeY's `assertionProof` script form — a definitional `lemma … = expr;` or `assert …` form is deliberately **not** part of this port, `a193b16ad`): `JmlLemmaDeclaration` AST node (`cafecb694`, Phase 1), `JavaToken` kind renumber for the `LEMMA` token (`963e22c3e`), grammar incl. the mandatory `\by` script and the `use_lemma` proof command following the `obtain` pattern (`2f7a5dbba`, Phase 2), `ConcreteSyntaxModel`/pretty-printer entries (`3a0e365f0`, Phase 3; visitor methods restored in `4c183a33a`), language-level validation incl. lemma modifier rules (`b5c6f61ec`, Phase 4), M1 parser/printer/lexical-preserving-printer test corpus with the VerifyThis 2025.1 MinExcludant0 miniature (`0a2b5207a`, Phase 5), symbol-solver resolution of lemma parameters from inside the lemma body and its `\by` script — `\seq`/`\bigint` parameter names resolve and their types fail cleanly instead of crashing (`14ba7bd97`, Phase 6), and M3 tool backends: `wd`/`jml2java`/`smt` no-op visits, `stat` `totalLemmas`/`LEMMA_<name>`/`useLemmaCommands` counters plus `<jml-lemma>` XML elements, `lsp` document symbols and expression well-definedness code actions (`830d1346d`, Phase 7).
+  * [Added] AST + grammar: `JmlMergePointStmt` for JML state-merging points, e.g. `merge_point \by "MergeByPredicateAbstraction" \lattice conjunctive \predicate (int x) : x >= 0, x == \old(b) || x == -\old(b);` — all of `\by`, `\lattice` and `\predicate` are optional and must appear in this fixed order. The values of `\by`/`\lattice` may be given as a string literal or as a plain identifier; both forms are normalized to a `StringLiteralExpr` in the AST, exposed as the `by`, `lattice`, `predicateVariable` and `predicates` properties on `JmlMergePointStmt`. Includes metamodel, CSM, visitor and pretty-printer support, plus parser tests (`5753c8615`; the option `\using` was renamed to `\by` in `ee02b030a`/`105b2c45b`; PR #90).
+  * [Added] Examples: unblocked `key/firstTouch/11-StateMerging/A.java` (bare `merge_point;`) and rewrote `key/firstTouch/11-StateMerging/Gcd.java` from the legacy KeY `merge_proc`/`merge_params` syntax to the new `merge_point` options in `FullExamplesTest`.
+  * [Deferred] Method-level `use_lemma` statements (`//@ use_lemma …;` outside a `\by {…}` proof script); lemma declarations as resolvable symbols — see `doc/design/lemmata-impl.md` → "Deferred / open".
+  * [Fixed] Parser: JML clauses now keep **all** heap specifiers instead of only the last one. `JmlHeaps()` returned a single-element list, and both `JmlAccessibleClause` and `JmlMultiExprClauses` looped with `(heaps=JmlHeaps())*`, reassigning the list on every iteration: `assignable<heap><savedHeap> a[0..3];` parsed as `heaps = [savedHeap]` and the `<heap>` specifier was silently dropped. KeY then saw no assignable clause for the base heap and `JMLSpecFactory.translateAssignable` widened the frame to `\everything`, which made the JavaCard proofs `setArray1`, `setArray2` and `arrayFillNonAtomic` fail to close (the anonymisation set included unrelated locations, so `isTransient(a)` and the transaction-depth side conditions could not be discharged). `JmlHeaps()` now consumes every consecutive `<heap>` specifier into one list, so all call sites use a single `(heaps=JmlHeaps())`. The two dropped-heap TODOs are fixed as well: `loop_invariant` heaps are passed to the `JmlSimpleExprClause`, and class-level `accessible` declarations store them in a new `heaps` property of `JmlClassAccessibleDeclaration` (metamodel, visitors and clone code regenerated). The pretty printer now renders each specifier in angle brackets (`JmlMultiExprClause` used to concatenate the names). Regression test `MultiHeapClauseTest` covers `assignable`, `accessible`, `loop_invariant`, the class-level declaration, printing and the single-heap case (`9c4f5235c`, feature branch `fix/jml-multi-heaps-append`, PR #102).
+  * [Fixed] Parser: `assignable_free` (the free counterpart of `assignable`, used by KeY) is now a clause keyword: it parses into a `JmlMultiExprClause` with `JmlClauseKind.ASSIGNABLE_FREE`, in method and loop contracts alike (`ba2c0f3d3`, PR #100). It previously fell through the clause parser, and the leftover `assignable_free field;` matched the class-level JML fallback as a `FieldDeclaration`, inserting a bogus field of that type into the class body (KeY's converter failed with `UnsolvedSymbolException`); loop contracts rejected it loudly. The new lexer token shifts the numeric `JavaToken.Kind` values after `ASSIGNABLE` by one (`JavaToken` regenerated).
+  * [Fixed] KeY proof scripts inside method bodies: a single-command `\by cmd;` form no longer needs a second `;`; nested `rule "…" \by { case … }` scripts are no longer swallowed by the proof-command argument list (`\by` is a valid identifier token, so it used to be taken as an argument); nested `assert … \by auto;` commands inside a proof block parse (the `assert` keyword is lexed as `JML_ASSERT`); and the Java ≥ 1.4 `assert`-identifier validation exempts proof-command names. This makes KeY's `heap/quicksort/Quicksort.java` parse again — the ghost local grouped with its following `\by` script is now a `JmlGhostStmt` → `ExpressionStmt` → `VariableDeclarationExpr` instead of being reported as a misplaced class-level `JmlFieldDeclaration` (`java.jj`, `Java1_0Validator`, `ModelDeclarationInMethodTest`; feature branch `weigl/fixjmltkkey`, pre-merge commit `8f9ab4462`, PR #99).
+  * [Fixed] Model methods, ghost methods, model/ghost fields (and other class-level JML declarations) placed *inside a method body* are now rejected with a targeted problem — e.g. `Model method modelMethod is not allowed within methods.` / `Ghost method ghostMethod is not allowed within methods.` / `Model field modelField is not allowed within methods.` — instead of the raw method-level grammar error ("Encountered unexpected token …") plus the generic `Could not handle the JML comment.` fallback (`JmlProcessor`; parser tests in `ModelDeclarationInMethodTest`, commit `7332d0126`). Local ghost variables (`/*@ ghost int local; */`), which JML deliberately allows inside methods, keep parsing.
+  * [Fixed] Pretty printer: `JmlDoc` content is printed verbatim again. `JmlDoc.getContent()` holds the complete JML comment, including its delimiters (`//@ …` or `/*@ … */`), but `DefaultPrettyPrinterVisitor.visit(JmlDoc)` wrapped it in a fresh single-line JML comment, doubling the markers (`//@ //@ requires true;`, `//@ /*@ nullable */`) whenever a raw `JmlDoc` was printed outside an open JML comment — exactly the doubled markers observed in KeY's `KeyJavaPipelineTest` snapshots (KeY issue #3759, where `SpecialJavaPrinter` works around it). The visitor now emits `getContent()` verbatim, matching `PrettyPrintVisitor` and the pre-`dd3c446dc` behavior; regression test `JmlDocPrintingTest` covers line and block comments, both programmatically built and parsed (feature branch `fix/jml-doc-double-print`, commit `ab18765b4`, PR #108).
+  * [Removed] AST + grammar: `KeyMergePointStmt` (KeY ProofJava merge points, `merge_point ( <expr> );`; introduced in 1.0.0, `d71ad6e6c`) — the `KeyMergePointStatement()` grammar rule, its `ConcreteSyntaxModel` and pretty-printer entries, all generated visitor/metamodel support, and the `isKeyMergePointStmt` / `asKeyMergePointStmt` / `toKeyMergePointStmt` / `ifKeyMergePointStmt` type-casting methods on `Statement` are gone. The `MERGE_POINT` lexer token is gone as well: `merge_point` is no longer a reserved word and is recognized as a JML merge point contextually — the same identifier-by-image pattern as `obtain` and `use_lemma` — only when directly followed by `;` or one of the `\by` / `\lattice` / `\predicate` options, in both the `merge_point` and the KeY `$mergePoint` spelling (PR #97, `b8136e914` + `9a5e1ed85`). The KeY ProofJava form `merge_point ( expr );` therefore no longer parses as a merge point at all — with a following `(` it is an ordinary method invocation (`ExpressionStmt` of a `MethodCallExpr`) — and `merge_point` can be used as a plain identifier (fields, local variables, method names). **Breaking**: the AST class and the `JavaToken.MERGE_POINT` kind are gone, and the numeric `JavaToken` kinds of all subsequent token types are shifted down by one.
+  * [Added] JML keywords are now AST nodes: abstract `JmlKeywordNode` (implements `Jmlish`) with a `JmlKeyword` interface (`jmlSymbol()`/`asString()`), and three keyword nodes — `JmlContractBehavior` (a contract's behavior keyword, incl. British spellings and `feasible_behavior` → `behavior`), `JmlClauseKind` (wrapping `JmlClauseKeyword`, e.g. `requires`/`ensures`/`assignable`/`signals`/`forall`) and `JmlBodyClauseKind` (wrapping `JmlBodyClauseKeyword`, e.g. `invariant`/`constraint`/`axiom`/`initially`). Clause/body-clause keywords are now child nodes with a token range (`3fe1e049e`, `059960182`).
+  * [Added] Grammar (`java.jj`): behavior and clause productions now build the keyword nodes; loop/model contracts pass `null` behavior where none is present.
+  * [Changed] *Breaking* (downstream, in particular KeY): `com.github.javaparser.ast.stmt.Behavior` is removed; `JmlContract` now stores a `JmlContractBehavior` node or `null` instead of `Behavior.NONE` (`getBehavior()` → `Optional<JmlContractBehavior>`, `behavior()` now `@Nullable`). `JmlClause` subclasses no longer keep their own `kind` field — the keyword node is a regular child, so clause child-node counts shift by one. `abrupt_behavior` now maps to `JmlBehaviorKeyword.ABRUPT` instead of being folded into `BREAK`. `Node.associatedSpecificationComments`/`ObservableProperty.ASSOCIATED_SPECIFICATION_COMMENTS` removed; `Node.treeIterator` is public.
+  * [Changed] Error positions for malformed local variable declarations: `BlockStatement` lookahead rewritten to `Modifiers() Type() Identifier() (ArrayBracketPair())* ("," | "=" | ";")` so `int i = ;` is reported at the offending token instead of the statement start (regression `VariableDeclarationErrorPositionTest`).
+  * [Changed] Regenerated metamodel, `JavaParserMetaModel`, visitors and pretty-printers for the keyword nodes and the merged `JmlQuantifiedVariable`/KeY label nodes (`08e80b657`, `932199960`, `381bd2f68`, `982a4dd9d`, `0285d722d`); canonical regeneration after the rebase is `efa77e201`.
+  * [Fixed] `JmlClauseKeyword` token constants corrected (`DETERMINES`/`LOOP_DETERMINES`/`SEPARATES`/ `LOOP_SEPARATES` no longer point at `DURATION_REDUNDANTLY`); `DECREASING_REDUNDANTLY` added so `decreasing_redundantly` loop contracts parse (`0bf519ce9`).
+  * [Fixed] KeY label-after-keyword printing (`assert LAB: e;`) restored in the hand-maintained printers after the rebase (`381bd2f68`, `982a4dd9d`, `0285d722d`); `JmlProcessor`/grammar error-positioning restored.
 
-**Deferred**
+* Area `symbol-solver`
+  * [Fixed] Symbol resolution: interface methods with no explicit access modifier are public, not package-private, so they are no longer discarded when called from another package (`MethodResolutionLogic`, `f680c8f6f`, PR #92).
 
-- Method-level `use_lemma` statements (`//@ use_lemma …;` outside a `\by {…}` proof script); lemma
-  declarations as resolvable symbols — see `doc/design/lemmata-impl.md` → "Deferred / open".
+* Area `cli`
+  * [Added] cli: `jmltk vcg` end-to-end subprocess tests and shell fixtures for the four KeY firstTouch examples (05-ReverseArray honest UNKNOWN/FAIL, 06-BinarySearch and 10-SITA proven via loop invariants, 08-Java5 proven in both modes); the shell tester gained a `sortOutput` comparison mode (`d0ee30440`).
+  * [Fixed] CLI/LSP: `jmltk` crashed on JDK 21 as soon as it ran on a real terminal, with `ClassCastException: Cannot cast java.lang.Integer to java.lang.foreign.MemorySegment` at `mordant...ffm.FfmLayoutsKt.varHandle`. Clikt 5.1.0 pulls Mordant 3.0.2, whose FFM terminal backend calls `MemoryLayout.varHandle` with the JDK 22 signature (an extra `long` offset coordinate); the CLI's `--enable-native-access` makes Mordant select that backend on JDK 21, where the preview FFM API yields a different coordinate type. Mordant is now constrained to 3.1.1, which skips the FFM provider below Java 22 and falls back to JNA (feature branch `weigl/prettyprint-cli`, commit `db7d5d10b`, PR #101).
+  * [Fixed] cli: Windows `jmltk` launcher loaded the wrong `ParserConfiguration` — the distribution shipped two `com.github.javaparser` implementations, the fork core and KeY's proofjava fork (`org.key-project.proofjava:javaparser-core:3.28.0-K13.6`, pulled in by the LSP's `key.core`). The Windows start script must use the `%APP_HOME%\lib\*` classpath wildcard (cmd.exe cannot hold an explicit 100+-jar classpath: `%APP_HOME%` expands to absolute paths and any single `set CLASSPATH=` line exceeds the 8191-character limit), and Java expands that wildcard in directory-enumeration order, so Windows could load KeY's `ParserConfiguration` first and `jmltk vcg` crashed with `NoSuchMethodError` on `ParserConfiguration.setProcessJml(boolean)`. The CLI runtime now excludes the proofjava fork, so the distribution carries exactly one `com.github.javaparser` implementation (the fork core) and directory order cannot matter (`63aaf0907`).
 
-**Changed**
+* Area `tools`
+  * [Added] Utility helpers in `tools/utils` (`JMLUtils`), `stat` counters, `lint` rule package move, `redux` `RecordClassBuilder`, `jmlstub` `JREClassStubGenerator` updated for the keyword nodes.
 
-- docs: define changelog editing rules in `CONTRIBUTING.md` and `AGENTS.md` — one single-line bullet per change, prepended to the matching `Unreleased` block, never reordering existing bullets — so concurrent pull requests resolve changelog conflicts by keeping both bullets (`56593f27f`, PR #117).
-- CI: the test matrix runs on macOS and Windows again (`7605d114d`, PR #18). The Windows combination had been
-  disabled in PR #102 after its jobs hung in the Gradle test step and the cache-save post steps failed; the
-  cause was repository cache pressure, not VCG/SMT: the repository held 40 Actions cache entries totalling about
-  10.4 GiB, above GitHub's 10 GiB limit, so cache saves raced and were evicted. The VCG/SMT tests pass on
-  Windows, and after clearing all caches the previously failing job completed in 15 minutes on a cold cache.
-  Windows is re-enabled (feature branch `ci/re-enable-windows-tests`, commit `1948b08d3`). Pushes to
-  `releases/*` branches run the test and formatting checks (`87f7d1329`, PR #96).
+* Area `tools/vcg`
+  * [Added] **Experimental** — vcg: `\sum` encoding — range-bound checks, array-read-body validation (`KeySumBadShapes`), and the BOUNDED length fold (`bv$length sym` → shared implicit `$len_<sym>` constant plus one ground `>= 0` assert) that makes the recursive-function queries terminate under Z3; KeY loop-position `\index` binds the type-tagged `$idxN` loop-counter register; `\strictly_nothing` joins the assignable whitelist (`e8c120ab9`). The element/range-domain bindings introduced with #83 (`\forall int e : a; …`, `\sum int e : a; …`) are rejected loudly — no desugaring exists, and expanding the body over the whole index type would be unsound.
 
-**Fixed**
+* Area `tools/lsp`
+  * [Added] LSP code actions reworked to a common `LspAction` interface discovered via `ServiceLoader`: `AddBehaviorKeyword`, `AddNameToClauseOrContract`, `AddQuantification`, `AddBoundary` + `ExpandQuantifierDomain` (via `JmlQuantifierDesugarer`), `AddStubs` code lens; reworked `WellDefinednessCheck`, `VerifyAgainstParent`, `CreateKeyProjectFile`; `StartKey` removed (`2a6964969`, `4060e3764`, `0bf519ce9`).
+  * [Added] Document symbols: `JmlCatchSymbols` (contracts, clauses, JML fields/represents/accessible declarations) and `KeyCatchSymbols` (function declarations, predicates, schema variables, taclets).
+  * [Added] Server/launcher: custom `Launcher` construction (executor service, message validation, new `--trace [-|file]`, `tcpNoDelay` + `keepAlive`), semantic tokens for `**/*.{jml,java}` and `**/*.key`, expanded docs (`doc.md`, new `sol.md`), `eglot.el`.
+  * [Added] Tests: `VariableDeclarationErrorPositionTest`, `CodeActionsUnitTest`, `JmlCatchSymbolsTest`, `KeyCatchSymbolsTest`, `CodeActionCollectorTest`, `ElementQuantifierCodeActionTest`, `JmlClauseKeywordTest`; LSP suite grows 17 → 53 tests (instruction coverage 39.6% → 61.6%) (`2a6964969`).
+  * [Fixed] `AddNameToClauseOrContract` no longer crashes the whole `textDocument/codeAction` request for unsupported declarations (only claims nodes `createEdit`/`hasName` support); `CodeActionCollector` guards `isCallableForNode`/`createCodeAction` so a failing action degrades to "no action" instead of aborting the request (`AddQuantification`'s unresolved-symbol path included).
+  * [Fixed] `AddBehaviorKeyword` emits a valid VS Code snippet choice and drops the empty `NONE` keyword from the choices (`4060e3764`).
+  * [Fixed] Unimplemented actions no longer advertised: `WellDefinednessCheck` stops offering its quick-fix, `AddStubs` stops registering the code lens; `VerifyAgainstParent` cache populated so the offered command reports.
 
-- CLI/LSP: `jmltk` crashed on JDK 21 as soon as it ran on a real terminal, with
-  `ClassCastException: Cannot cast java.lang.Integer to java.lang.foreign.MemorySegment` at
-  `mordant...ffm.FfmLayoutsKt.varHandle`. Clikt 5.1.0 pulls Mordant 3.0.2, whose FFM terminal backend calls
-  `MemoryLayout.varHandle` with the JDK 22 signature (an extra `long` offset coordinate); the CLI's
-  `--enable-native-access` makes Mordant select that backend on JDK 21, where the preview FFM API yields a
-  different coordinate type. Mordant is now constrained to 3.1.1, which skips the FFM provider below Java 22
-  and falls back to JNA (feature branch `weigl/prettyprint-cli`, commit `db7d5d10b`, PR #101).
-- Build: `:dokkaGeneratePublicationHtml` failed with `Unexpected classifier: "#"`, breaking the Weekly Builds
-  job since the `tools/vcg` module was merged. Dokka treats every module's `README.md` as module documentation
-  and splits it at any `#` followed by `Module` or `Package`, so the vcg README's `## Module layout` heading was
-  parsed as a second module-doc fragment. The README now starts with Dokka's required `# Module vcg` header and
-  the section is named `## Source layout` (feature branch `fix/dokka-vcg-module-docs`, commit `81f34fcfe`).
-- Parser: JML clauses now keep **all** heap specifiers instead of only the last one. `JmlHeaps()` returned
-  a single-element list, and both `JmlAccessibleClause` and `JmlMultiExprClauses` looped with
-  `(heaps=JmlHeaps())*`, reassigning the list on every iteration: `assignable<heap><savedHeap> a[0..3];`
-  parsed as `heaps = [savedHeap]` and the `<heap>` specifier was silently dropped. KeY then saw no assignable
-  clause for the base heap and `JMLSpecFactory.translateAssignable` widened the frame to `\everything`, which
-  made the JavaCard proofs `setArray1`, `setArray2` and `arrayFillNonAtomic` fail to close (the anonymisation
-  set included unrelated locations, so `isTransient(a)` and the transaction-depth side conditions could not
-  be discharged). `JmlHeaps()` now consumes every consecutive `<heap>` specifier into one list, so all call
-  sites use a single `(heaps=JmlHeaps())`. The two dropped-heap TODOs are fixed as well: `loop_invariant`
-  heaps are passed to the `JmlSimpleExprClause`, and class-level `accessible` declarations store them in a new
-  `heaps` property of `JmlClassAccessibleDeclaration` (metamodel, visitors and clone code regenerated). The
-  pretty printer now renders each specifier in angle brackets (`JmlMultiExprClause` used to concatenate the
-  names). Regression test `MultiHeapClauseTest` covers `assignable`, `accessible`, `loop_invariant`, the
-  class-level declaration, printing and the single-heap case (`9c4f5235c`, feature branch
-  `fix/jml-multi-heaps-append`, PR #102).
-- Parser: `assignable_free` (the free counterpart of `assignable`, used by KeY) is now a clause keyword:
-  it parses into a `JmlMultiExprClause` with `JmlClauseKind.ASSIGNABLE_FREE`, in method and loop contracts
-  alike (`ba2c0f3d3`, PR #100). It previously fell through the clause parser, and the leftover
-  `assignable_free field;` matched the class-level JML fallback as a `FieldDeclaration`, inserting a bogus
-  field of that type into the class body (KeY's converter failed with `UnsolvedSymbolException`); loop
-  contracts rejected it loudly. The new lexer token shifts the numeric `JavaToken.Kind` values after
-  `ASSIGNABLE` by one (`JavaToken` regenerated).
-- KeY proof scripts inside method bodies: a single-command `\by cmd;` form no longer needs a second `;`;
-  nested `rule "…" \by { case … }` scripts are no longer swallowed by the proof-command argument list
-  (`\by` is a valid identifier token, so it used to be taken as an argument); nested
-  `assert … \by auto;` commands inside a proof block parse (the `assert` keyword is lexed as
-  `JML_ASSERT`); and the Java ≥ 1.4 `assert`-identifier validation exempts proof-command names. This makes
-  KeY's `heap/quicksort/Quicksort.java` parse again — the ghost local grouped with its following `\by`
-  script is now a `JmlGhostStmt` → `ExpressionStmt` → `VariableDeclarationExpr` instead of being reported
-  as a misplaced class-level `JmlFieldDeclaration` (`java.jj`, `Java1_0Validator`,
-  `ModelDeclarationInMethodTest`; feature branch `weigl/fixjmltkkey`, pre-merge commit `8f9ab4462`, PR #99).
-- Model methods, ghost methods, model/ghost fields (and other class-level JML declarations) placed *inside
-  a method body* are now rejected with a targeted problem — e.g. `Model method modelMethod is not allowed
-  within methods.` / `Ghost method ghostMethod is not allowed within methods.` / `Model field modelField
-  is not allowed within methods.` — instead of the raw method-level grammar error ("Encountered unexpected
-  token …") plus the generic `Could not handle the JML comment.` fallback (`JmlProcessor`; parser tests in
-  `ModelDeclarationInMethodTest`, commit `7332d0126`). Local ghost variables (`/*@ ghost int local; */`),
-  which JML deliberately allows inside methods, keep parsing.
-- Symbol resolution: interface methods with no explicit access modifier are public, not package-private, so
-  they are no longer discarded when called from another package (`MethodResolutionLogic`, `f680c8f6f`, PR #92).
-- cli: Windows `jmltk` launcher loaded the wrong `ParserConfiguration` — the distribution shipped two
-  `com.github.javaparser` implementations, the fork core and KeY's proofjava fork
-  (`org.key-project.proofjava:javaparser-core:3.28.0-K13.6`, pulled in by the LSP's `key.core`). The Windows
-  start script must use the `%APP_HOME%\lib\*` classpath wildcard (cmd.exe cannot hold an explicit 100+-jar
-  classpath: `%APP_HOME%` expands to absolute paths and any single `set CLASSPATH=` line exceeds the
-  8191-character limit), and Java expands that wildcard in directory-enumeration order, so Windows could load
-  KeY's `ParserConfiguration` first and `jmltk vcg` crashed with `NoSuchMethodError` on
-  `ParserConfiguration.setProcessJml(boolean)`. The CLI runtime now excludes the proofjava fork, so the
-  distribution carries exactly one `com.github.javaparser` implementation (the fork core) and directory order
-  cannot matter (`63aaf0907`).
-- Pretty printer: `JmlDoc` content is printed verbatim again. `JmlDoc.getContent()` holds the complete JML
-  comment, including its delimiters (`//@ …` or `/*@ … */`), but `DefaultPrettyPrinterVisitor.visit(JmlDoc)`
-  wrapped it in a fresh single-line JML comment, doubling the markers (`//@ //@ requires true;`,
-  `//@ /*@ nullable */`) whenever a raw `JmlDoc` was printed outside an open JML comment — exactly the doubled
-  markers observed in KeY's `KeyJavaPipelineTest` snapshots (KeY issue #3759, where `SpecialJavaPrinter`
-  works around it). The visitor now emits `getContent()` verbatim, matching `PrettyPrintVisitor` and the
-  pre-`dd3c446dc` behavior; regression test `JmlDocPrintingTest` covers line and block comments, both
-  programmatically built and parsed (feature branch `fix/jml-doc-double-print`, commit `ab18765b4`, PR #108).
+* Area `tools/lint`
+  * [Added] tools/lint: JML `signals` clauses accept union exception types (`signals (A | B e) ...`) end-to-end; the lint rule resolves every union member against `java.lang.Exception` and no longer aborts on a detached `java.lang.Exception` node (`7587ff1ab`, PR #111).
+  * [Added] Lint: rule registration re-enabled and seven new JML lint rules added — `AssignableLocsetValidator`, `DefaultNullityValidator`, `ExceptionVarCheck`, `JmlDuplicateNamesValidator`, `SignalsExceptionTypeCheck`, `SpecVisibilityValidator`, `TrivialFormulaValidator` — plus KSP-based export of rule documentation via the new `tools/build-helpers` processor module (`50560208f`, PR #68); the rules are exposed through the LSP. Fixes the missing KSP provider service file (the `build-*` ignore pattern hid `build-helpers`), rule initialization before use, and `DefaultNullityValidator` reading its config before initialization.
 
-**Removed**
+* Area `tools/stat`
+  * [Added] `tools/stat`: new AST-only specification metrics — `SPEC_LINES`, `SPEC_NODES`, `SPEC_COMPLEXITY`, top-level requires/ensures disjuncts, quantifier depth/alternations/rebindings/polarity flips, and model-method usages/unused models; `jmltk stat` now also supports `-t json`/`-t csv` and a working `--column` filter (`932c913`, feature branch `weigl/stat-spec-metrics`).
 
-- AST + grammar: `KeyMergePointStmt` (KeY ProofJava merge points, `merge_point ( <expr> );`; introduced in
-  1.0.0, `d71ad6e6c`) — the `KeyMergePointStatement()` grammar rule, its `ConcreteSyntaxModel` and
-  pretty-printer entries, all generated visitor/metamodel support, and the `isKeyMergePointStmt` /
-  `asKeyMergePointStmt` / `toKeyMergePointStmt` / `ifKeyMergePointStmt` type-casting methods on `Statement`
-  are gone. The `MERGE_POINT` lexer token is gone as well: `merge_point` is no longer a reserved word and
-  is recognized as a JML merge point contextually — the same identifier-by-image pattern as `obtain` and
-  `use_lemma` — only when directly followed by `;` or one of the `\by` / `\lattice` / `\predicate` options,
-  in both the `merge_point` and the KeY `$mergePoint` spelling (PR #97, `b8136e914` + `9a5e1ed85`). The KeY
-  ProofJava form `merge_point ( expr );` therefore no longer parses as a merge point at all — with a
-  following `(` it is an ordinary method invocation (`ExpressionStmt` of a `MethodCallExpr`) — and
-  `merge_point` can be used as a plain identifier (fields, local variables, method names). **Breaking**:
-  the AST class and the `JavaToken.MERGE_POINT` kind are gone, and the numeric `JavaToken` kinds of all
-  subsequent token types are shifted down by one.
+* Area `tools/prettyprinting`
+  * [Added] `tools/prettyprinting`: new `jmltk-pp` CLI (also `jmltk pp`, `jmltk format`) that pretty-prints Java/JML from files or stdin and highlights it for terminals (256-color ANSI), HTML (Pygments class names), and LaTeX (minted `\PYG` body or semantic `\jml` macros); snippets are auto-detected and JML comments are highlighted (`f4365af91`, feature branch `weigl/prettyprint-cli`, PR #101).
 
-### Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)
+* Area `docs`
+  * [Added] Design & implementation plan: `doc/design/lemmata-impl.md` (`96d4bd0b6`, Phase 0).
+  * [Changed] docs: define changelog editing rules in `CONTRIBUTING.md` and `AGENTS.md` — one single-line bullet per change, nested under the `* Area ...` sub-list of the module it touches, never reordering existing bullets — so concurrent pull requests resolve changelog conflicts by keeping both bullets (`56593f27f`, PR #117).
 
-Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols,
-server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
-
-**Added**
-
-- JML keywords are now AST nodes: abstract `JmlKeywordNode` (implements `Jmlish`) with a `JmlKeyword`
-  interface (`jmlSymbol()`/`asString()`), and three keyword nodes — `JmlContractBehavior` (a contract's
-  behavior keyword, incl. British spellings and `feasible_behavior` → `behavior`), `JmlClauseKind`
-  (wrapping `JmlClauseKeyword`, e.g. `requires`/`ensures`/`assignable`/`signals`/`forall`) and
-  `JmlBodyClauseKind` (wrapping `JmlBodyClauseKeyword`, e.g. `invariant`/`constraint`/`axiom`/`initially`).
-  Clause/body-clause keywords are now child nodes with a token range (`3fe1e049e`, `059960182`).
-- Grammar (`java.jj`): behavior and clause productions now build the keyword nodes; loop/model contracts pass
-  `null` behavior where none is present.
-- LSP code actions reworked to a common `LspAction` interface discovered via `ServiceLoader`:
-  `AddBehaviorKeyword`, `AddNameToClauseOrContract`, `AddQuantification`, `AddBoundary` +
-  `ExpandQuantifierDomain` (via `JmlQuantifierDesugarer`), `AddStubs` code lens; reworked
-  `WellDefinednessCheck`, `VerifyAgainstParent`, `CreateKeyProjectFile`; `StartKey` removed (`2a6964969`,
-  `4060e3764`, `0bf519ce9`).
-- Document symbols: `JmlCatchSymbols` (contracts, clauses, JML fields/represents/accessible declarations) and
-  `KeyCatchSymbols` (function declarations, predicates, schema variables, taclets).
-- Server/launcher: custom `Launcher` construction (executor service, message validation, new
-  `--trace [-|file]`, `tcpNoDelay` + `keepAlive`), semantic tokens for `**/*.{jml,java}` and `**/*.key`,
-  expanded docs (`doc.md`, new `sol.md`), `eglot.el`.
-- Tests: `VariableDeclarationErrorPositionTest`, `CodeActionsUnitTest`, `JmlCatchSymbolsTest`,
-  `KeyCatchSymbolsTest`, `CodeActionCollectorTest`, `ElementQuantifierCodeActionTest`, `JmlClauseKeywordTest`;
-  LSP suite grows 17 → 53 tests (instruction coverage 39.6% → 61.6%) (`2a6964969`).
-- Utility helpers in `tools/utils` (`JMLUtils`), `stat` counters, `lint` rule package move, `redux`
-  `RecordClassBuilder`, `jmlstub` `JREClassStubGenerator` updated for the keyword nodes.
-
-**Changed**
-
-- *Breaking* (downstream, in particular KeY): `com.github.javaparser.ast.stmt.Behavior` is removed;
-  `JmlContract` now stores a `JmlContractBehavior` node or `null` instead of `Behavior.NONE`
-  (`getBehavior()` → `Optional<JmlContractBehavior>`, `behavior()` now `@Nullable`). `JmlClause` subclasses no
-  longer keep their own `kind` field — the keyword node is a regular child, so clause child-node counts shift
-  by one. `abrupt_behavior` now maps to `JmlBehaviorKeyword.ABRUPT` instead of being folded into `BREAK`.
-  `Node.associatedSpecificationComments`/`ObservableProperty.ASSOCIATED_SPECIFICATION_COMMENTS` removed;
-  `Node.treeIterator` is public.
-- Error positions for malformed local variable declarations: `BlockStatement` lookahead rewritten to
-  `Modifiers() Type() Identifier() (ArrayBracketPair())* ("," | "=" | ";")` so `int i = ;` is reported at the
-  offending token instead of the statement start (regression `VariableDeclarationErrorPositionTest`).
-- Regenerated metamodel, `JavaParserMetaModel`, visitors and pretty-printers for the keyword nodes and the
-  merged `JmlQuantifiedVariable`/KeY label nodes (`08e80b657`, `932199960`, `381bd2f68`, `982a4dd9d`,
-  `0285d722d`); canonical regeneration after the rebase is `efa77e201`.
-
-**Fixed**
-
-- `AddNameToClauseOrContract` no longer crashes the whole `textDocument/codeAction` request for unsupported
-  declarations (only claims nodes `createEdit`/`hasName` support); `CodeActionCollector` guards
-  `isCallableForNode`/`createCodeAction` so a failing action degrades to "no action" instead of aborting the
-  request (`AddQuantification`'s unresolved-symbol path included).
-- `AddBehaviorKeyword` emits a valid VS Code snippet choice and drops the empty `NONE` keyword from the
-  choices (`4060e3764`).
-- `JmlClauseKeyword` token constants corrected (`DETERMINES`/`LOOP_DETERMINES`/`SEPARATES`/
-  `LOOP_SEPARATES` no longer point at `DURATION_REDUNDANTLY`); `DECREASING_REDUNDANTLY` added so
-  `decreasing_redundantly` loop contracts parse (`0bf519ce9`).
-- Unimplemented actions no longer advertised: `WellDefinednessCheck` stops offering its quick-fix, `AddStubs`
-  stops registering the code lens; `VerifyAgainstParent` cache populated so the offered command reports.
-- KeY label-after-keyword printing (`assert LAB: e;`) restored in the hand-maintained printers after the
-  rebase (`381bd2f68`, `982a4dd9d`, `0285d722d`); `JmlProcessor`/grammar error-positioning restored.
-
----
+* Area `build`
+  * [Changed] CI: the test matrix runs on macOS and Windows again (`7605d114d`, PR #18). The Windows combination had been disabled in PR #102 after its jobs hung in the Gradle test step and the cache-save post steps failed; the cause was repository cache pressure, not VCG/SMT: the repository held 40 Actions cache entries totalling about 10.4 GiB, above GitHub's 10 GiB limit, so cache saves raced and were evicted. The VCG/SMT tests pass on Windows, and after clearing all caches the previously failing job completed in 15 minutes on a cold cache. Windows is re-enabled (feature branch `ci/re-enable-windows-tests`, commit `1948b08d3`). Pushes to `releases/*` branches run the test and formatting checks (`87f7d1329`, PR #96).
+  * [Fixed] Build: `:dokkaGeneratePublicationHtml` failed with `Unexpected classifier: "#"`, breaking the Weekly Builds job since the `tools/vcg` module was merged. Dokka treats every module's `README.md` as module documentation and splits it at any `#` followed by `Module` or `Package`, so the vcg README's `## Module layout` heading was parsed as a second module-doc fragment. The README now starts with Dokka's required `# Module vcg` header and the section is named `## Source layout` (feature branch `fix/dokka-vcg-module-docs`, commit `81f34fcfe`).
 
 ## Unreleased — 1.0.1-SNAPSHOT
 

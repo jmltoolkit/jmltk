@@ -174,11 +174,12 @@ public class JmlProcessor extends Processor {
                         .findFirst()
                         .orElse(-1);
                 assert pos >= 0;
+                int insertPos = pos;
                 if (pos + 1 >= members.size()) {
                     // JML Documentation is last element, therefore it can only refer to upper element.
                     for (Node child : t.getChildren()) {
                         if (child instanceof BodyDeclaration<?>) {
-                            members.add(pos, (BodyDeclaration<?>) child);
+                            members.add(insertPos++, (BodyDeclaration<?>) child);
                         } else if (child instanceof Modifier) {
                             reporter.report(child, "JML modifier does not refer to any construct.");
                         } else if (child instanceof JmlContract) {
@@ -194,7 +195,7 @@ public class JmlProcessor extends Processor {
                     BodyDeclaration<?> next = members.get(pos + 1);
                     for (Node child : t.getChildren()) {
                         if (child instanceof BodyDeclaration<?>) {
-                            members.add(pos, (BodyDeclaration<?>) child);
+                            members.add(insertPos++, (BodyDeclaration<?>) child);
                         } else if (child instanceof Modifier) {
                             ((NodeWithModifiers<?>) next).getModifiers().add((Modifier) child);
                         } else if (child instanceof JmlContract) {

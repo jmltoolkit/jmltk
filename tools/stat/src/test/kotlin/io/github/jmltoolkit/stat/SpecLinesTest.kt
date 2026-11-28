@@ -49,6 +49,43 @@ class SpecLinesTest {
         assertThat(computeStatistics(cu)[StatisticKey.SPEC_LINES]).isEqualTo(5)
     }
 
+    @Test
+    fun `does not count model method wrappers and bodies as class spec lines`() {
+        val cu = parse(
+            """
+            class A {
+                /*@ model_behavior
+                    requires true;
+                    model int m() { return 1; }
+                @*/
+            }
+            """.trimIndent()
+        )
+        assertThat(computeStatistics(cu)[StatisticKey.SPEC_LINES]).isEqualTo(4)
+    }
+
+    @Test
+    fun `identical methods in different types keep separate line counts`() {
+        val cu = parse(
+            """
+            class A {
+                /*@ requires x > 0; @*/
+                int f(int x) { return x; }
+            }
+            class B {
+                /*@ requires x > 0; @*/
+                int f(int x) { return x; }
+            }
+            """.trimIndent()
+        )
+        assertThat(computeStatistics(cu)[StatisticKey.SPEC_LINES]).isEqualTo(2)
+        val methods = cu.findAll(MethodDeclaration::class.java)
+        assertThat(methods).hasSize(2)
+        methods.forEach { method ->
+            assertThat(method.getData(DATA_KEY_STATISTICS).summary()[StatisticKey.SPEC_LINES]).isEqualTo(1)
+        }
+    }
+
     private fun parse(code: String) =
         com.github.javaparser.JavaParser(
             com.github.javaparser.ParserConfiguration().apply {

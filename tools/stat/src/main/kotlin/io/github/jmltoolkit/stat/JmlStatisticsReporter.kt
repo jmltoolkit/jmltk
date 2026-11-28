@@ -17,6 +17,7 @@ import com.github.javaparser.ast.jml.body.JmlClassAccessibleDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
+import com.github.javaparser.ast.jml.body.JmlRepresentsDeclaration
 import com.github.javaparser.ast.jml.clauses.*
 import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
@@ -109,6 +110,7 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlLabeledClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
         super.visit(n, arg)
     }
 
@@ -121,6 +123,7 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlSignalsClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
         super.visit(n, arg)
     }
 
@@ -141,6 +144,8 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlConditionalClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.condition))
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.then))
         super.visit(n, arg)
     }
 
@@ -156,11 +161,15 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlOldClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.declarations))
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlInfFlowClause, arg: Statistics) {
         arg.inc(n)
+        listOf(n.expressions, n.by, n.declassifies, n.erases, n.newObjects)
+            .flatten()
+            .forEach { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
         super.visit(n, arg)
     }
 
@@ -171,6 +180,11 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     override fun visit(n: JmlClassExprDeclaration, arg: Statistics) {
         arg.inc(n)
         arg.addComplexity(SpecComplexityAnalyzer.analyze(n.invariant))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlRepresentsDeclaration, arg: Statistics) {
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
         super.visit(n, arg)
     }
 
@@ -211,6 +225,3 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
         super.visit(n, arg)
     }
 }
-
-private fun countLines(node: com.github.javaparser.ast.Node): Int =
-    node.toString().count { it == '\n' } + 1

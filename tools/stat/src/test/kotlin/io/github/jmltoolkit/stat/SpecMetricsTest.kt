@@ -63,6 +63,23 @@ class SpecMetricsTest {
         assertThat(stats[StatisticKey.SPEC_COMPLEXITY]).isGreaterThan(0)
     }
 
+    @Test
+    fun `includes signals and represents expressions`() {
+        val stats = stats(
+            """
+            class A {
+                int x;
+                /*@ represents x = (\forall int i; i > 0); @*/
+                /*@ signals (Exception e) (\exists int i; i > 0); @*/
+                void m() {}
+            }
+            """.trimIndent()
+        )
+        assertThat(stats[StatisticKey.totalQuantifiers]).isEqualTo(2)
+        assertThat(stats[StatisticKey.QUANTIFIER_MAX_DEPTH]).isEqualTo(1)
+        assertThat(stats[StatisticKey.SPEC_NODES]).isGreaterThan(5)
+    }
+
     private fun stats(code: String): Statistics {
         val cu = parser.parse(code).result.orElseThrow()
         val statistics = Statistics()

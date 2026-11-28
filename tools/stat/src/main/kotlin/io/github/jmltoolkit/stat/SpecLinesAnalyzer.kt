@@ -25,7 +25,9 @@ internal object SpecLinesAnalyzer {
         }
 
         cu.findAll(JmlContract::class.java).forEach(::collect)
-        cu.findAll(JmlClassLevelDeclaration::class.java).forEach(::collect)
+        cu.findAll(JmlClassLevelDeclaration::class.java)
+            .filter { it !is JmlMethodDeclaration }
+            .forEach(::collect)
         cu.findAll(JmlStatement::class.java)
             .filter { it.findAncestor(JmlStatement::class.java).isEmpty }
             .forEach(::collect)
@@ -51,13 +53,15 @@ internal object SpecLinesAnalyzer {
             }
         }
 
-        val ranges = mutableMapOf<Node, MutableList<IntRange>>()
+        val ranges = java.util.IdentityHashMap<Node, MutableList<IntRange>>()
         roots.forEach { (node, range) ->
             ownerOf(node)?.let { owner -> ranges.getOrPut(owner) { mutableListOf() }.add(range) }
         }
-        return ranges.mapValues { (_, ownerRanges) ->
-            merge(ownerRanges).sumOf { it.last - it.first + 1 }
-        }.filterValues { it > 0 }
+        val result = java.util.IdentityHashMap<Node, Int>()
+        ranges.forEach { (owner, ownerRanges) ->
+            result[owner] = merge(ownerRanges).sumOf { it.last - it.first + 1 }
+        }
+        return result.filterValues { it > 0 }
     }
 
     private fun overlaps(a: IntRange, b: IntRange): Boolean = a.first <= b.last && b.first <= a.last

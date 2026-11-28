@@ -107,6 +107,8 @@ abstract class CollectingStatisticOutput(statSelect: Set<String>?) : StatisticOu
         }
 
         rows.add(StatisticRow(type, (" " * indent) + repr, values))
+        allKeys[TYPE] = max(allKeys[TYPE] ?: 0, type.length)
+        allKeys[NAME] = max(allKeys[NAME] ?: 0, ((" " * indent) + repr).length)
         values.forEach { (key, value) -> allKeys[key] = max(allKeys[key] ?: 0, textValue(key, value).length) }
     }
 

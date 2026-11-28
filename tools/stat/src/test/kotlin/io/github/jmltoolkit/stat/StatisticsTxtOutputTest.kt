@@ -21,6 +21,22 @@ import kotlin.io.path.readText
  */
 internal class StatisticsTxtOutputTest {
     @Test
+    fun testTextAlignsColumnsForLongNames() {
+        val writer = StringWriter()
+        val output = StatisticsTxtOutput(PrintWriter(writer), null)
+        val stats = Statistics()
+        stats[StatisticKey.SPEC_LINES] = 1
+        output.start()
+        output.reportLine("c", "  aVeryLongMethodNameIndeed(int, int)", stats)
+        output.end()
+
+        val lines = writer.toString().lines().filter { it.contains("|") }
+        val headerPipes = lines[0].indices.filter { lines[0][it] == '|' }
+        val rowPipes = lines[2].indices.filter { lines[2][it] == '|' }
+        assertThat(rowPipes).isEqualTo(headerPipes)
+    }
+
+    @Test
     fun testLengthyJmlExampleWithComprehensiveFeatures() {
         val code = Paths.get("src/test/resources/VerifiedBankAccount.java").readText()
         val output = parse(code)

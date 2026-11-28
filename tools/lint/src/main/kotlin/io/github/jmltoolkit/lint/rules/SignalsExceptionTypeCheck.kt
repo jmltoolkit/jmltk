@@ -5,8 +5,9 @@
 package io.github.jmltoolkit.lint.rules
 
 import com.github.javaparser.ast.jml.clauses.JmlSignalsClause
+import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
-import com.github.javaparser.jml.JmlUtility
+import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.lint.LintProblemReporter
 import io.github.jmltoolkit.lint.LintRule
 import io.github.jmltoolkit.lint.LintRuleVisitor
@@ -59,24 +60,37 @@ class SignalsExceptionTypeCheck : LintRuleVisitor() {
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
         get() = object : VoidVisitorAdapter<LintProblemReporter>() {
             override fun visit(n: JmlSignalsClause, arg: LintProblemReporter) {
-                val exceptionType = JmlUtility.resolveException(n)
-                val rtype = try {
-                    n.parameter.type.resolve()
-                } catch (e: Exception) {
-                    arg.error(
-                        n, CATEGORY, CLASS_REFERENCE_NOT_FOUND.id,
-                        "The exception type of this signals clause could not be resolved, " +
-                            "did you forget to import it?",
-                    )
-                    super.visit(n, arg)
-                    return
+                val types = when (val type = n.parameter.type) {
+                    is UnionType -> type.elements
+                    else -> listOf(type)
                 }
-                if (!exceptionType.isAssignableBy(rtype)) {
-                    arg.report(NOT_AN_EXCEPTION_CLASS.create(n))
+                val resolved = mutableListOf<ResolvedType>()
+                for (type in types) {
+                    try {
+                        resolved.add(type.resolve())
+                    } catch (e: Exception) {
+                        arg.error(
+                            n, CATEGORY, CLASS_REFERENCE_NOT_FOUND.id,
+                            "The exception type of this signals clause could not be resolved, " +
+                                "did you forget to import it?",
+                        )
+                        super.visit(n, arg)
+                        return
+                    }
+                }
+                if (resolved.any { !it.isExceptionType() }) {
+                    arg.error(n, CATEGORY, NOT_AN_EXCEPTION_CLASS.id, NOT_AN_EXCEPTION_CLASS.message)
                 }
                 super.visit(n, arg)
             }
         }
+
+    private fun ResolvedType.isExceptionType(): Boolean =
+        isReferenceType &&
+            (
+                asReferenceType().qualifiedName == "java.lang.Exception" ||
+                asReferenceType().allAncestors.any { it.qualifiedName == "java.lang.Exception" }
+            )
     companion object {
         const val CATEGORY = "signals"
 

@@ -29,6 +29,9 @@ import static com.github.javaparser.utils.Utils.assertNotNull;
  * The {@code signals} (or {@code signals_redundantly}) clause: states a postcondition on the
  * exception that is thrown when the method exits abruptly.
  *
+ * <p>The exception parameter may use a union type, e.g.
+ * {@code signals (IllegalArgumentException | IllegalStateException e) e.getMessage() != null;}.
+ *
  * @author Alexander Weigl
  * @version 1 (2/21/21)
  */

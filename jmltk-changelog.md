@@ -160,7 +160,7 @@ rejected rather than approximated.
 
 **Changed**
 
-- docs: define changelog editing rules in `CONTRIBUTING.md` and `AGENTS.md` — one single-line bullet per change, prepended to the matching `Unreleased` block, never reordering existing bullets — so concurrent pull requests resolve changelog conflicts by keeping both bullets (feature branch `weigl/changelog-rules`).
+- docs: define changelog editing rules in `CONTRIBUTING.md` and `AGENTS.md` — one single-line bullet per change, prepended to the matching `Unreleased` block, never reordering existing bullets — so concurrent pull requests resolve changelog conflicts by keeping both bullets (`56593f27f`, PR #117).
 - CI: the test matrix runs on macOS and Windows again (`7605d114d`, PR #18). The Windows combination had been
   disabled in PR #102 after its jobs hung in the Gradle test step and the cache-save post steps failed; the
   cause was repository cache pressure, not VCG/SMT: the repository held 40 Actions cache entries totalling about

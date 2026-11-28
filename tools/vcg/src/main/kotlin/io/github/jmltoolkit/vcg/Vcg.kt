@@ -35,7 +35,6 @@ import com.github.javaparser.ast.expr.MethodReferenceExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.ObjectCreationExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
-import com.github.javaparser.ast.expr.SwitchExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
@@ -49,7 +48,6 @@ import com.github.javaparser.ast.jml.expr.JmlExpression
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
-import com.github.javaparser.ast.stmt.AssertStmt
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -256,13 +254,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     private fun checkSupported(node: Node) {
         val what: String? = when (node) {
-            is SwitchExpr -> "switch expressions"
-
             is LambdaExpr -> "lambda expressions"
 
             is MethodReferenceExpr -> "method references"
-
-            is AssertStmt -> "Java assert statements (use a JML `//@ assert` statement)"
 
             is ObjectCreationExpr ->
                 if (node.anonymousClassBody.isPresent) "anonymous classes" else null

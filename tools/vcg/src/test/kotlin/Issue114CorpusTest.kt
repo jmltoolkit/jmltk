@@ -1,0 +1,165 @@
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+ */
+package io.github.jmltoolkit.vcg
+
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.symbolsolver.JavaSymbolSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
+import io.github.jmltoolkit.smt.Z3
+import io.github.jmltoolkit.smt.solver.Solver
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+
+/**
+ * Corpus from jmltoolkit/jmltk#114 (KeY stack #4055). Each fixture is a passing VCG
+ * case, a parse-only coverage fixture, or a generation-only case for constructs whose
+ * JDK calls are deliberately left unrefined.
+ */
+class Issue114CorpusTest {
+    private val resourceDir = Path.of("src/test/resources/issue114")
+    private val parser =
+        JavaParser(
+            ParserConfiguration()
+                .setProcessJml(true)
+                .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+                .setSymbolResolver(
+                    JavaSymbolSolver(
+                        CombinedTypeSolver(
+                            JavaParserTypeSolver(resourceDir),
+                            ReflectionTypeSolver()
+                        )
+                    )
+                )
+        )
+
+    @Test
+    fun `IfAssert is proven`() {
+        prove("IfAssert.java", "m")
+    }
+
+    @Test
+    fun `switch expression with arrow arms is proven`() {
+        prove("SwitchExprArrow.java", "f")
+    }
+
+    @Test
+    fun `switch expression with null arm is proven`() {
+        prove("SwitchExprNull.java", "f")
+    }
+
+    @Test
+    fun `text blocks are supported`() {
+        prove("TextBlockSimple.java", "m")
+        prove("TextBlockLiterals.java", "m")
+    }
+
+    @Test
+    fun `instanceof type patterns are supported`() {
+        prove("InstanceOfPattern.java", "getStringLength")
+    }
+
+    @Test
+    fun `switch type patterns are supported`() {
+        // `Integer.intValue` is a JDK method without a JML contract; this test
+        // exercises pattern lowering and opts into the documented havoc fallback.
+        val options = VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        generate("SwitchPatternType.java", "f", options)
+        generate("SwitchPatternStatement.java", "f", options)
+    }
+
+    @Test
+    fun `switch pattern guards are supported`() {
+        val options = VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        generate("SwitchPatternGuard.java", "f", options)
+    }
+
+    @Test
+    fun `record patterns are supported`() {
+        prove("RecordPatternExample.java", "sum")
+        prove("RecordPatternExample.java", "nested")
+        prove("SwitchPatternRecord.java", "f")
+    }
+
+    @Test
+    fun `full instance pattern example is supported`() {
+        prove("InstanceOfPatternFull.java", "testForNull")
+        generate("InstanceOfPatternFull.java", "isString")
+        prove("InstanceOfPatternFull.java", "checkNotString")
+        val loopOptions = VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        generate("InstanceOfPatternFull.java", "whilePattern", loopOptions)
+        generate("InstanceOfPatternFull.java", "afterLoopPattern", loopOptions)
+        generate(
+            "InstanceOfPatternFull.java",
+            "processNumber",
+            VcgOptions(mode = VerificationMode.UNBOUNDED, allowUnrefinedCalls = true)
+        )
+    }
+
+    @Test
+    fun `full record pattern example is supported`() {
+        prove("RecordPatternFull.java", "conditional")
+        prove("RecordPatternFull.java", "compound")
+        generate("RecordPatternFull.java", "nullMatchingComponent")
+        generate("RecordPatternFull.java", "nullMatchingVar")
+    }
+
+    private fun prove(
+        file: String,
+        methodName: String,
+        options: VcgOptions = VcgOptions(mode = VerificationMode.UNBOUNDED),
+    ) {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val result = vcg(file, methodName, options)
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $file#$methodName")
+        val answer = Solver().run(result.query)
+        for (vc in result.conditions) {
+            answer.consumeErrors()
+            assertTrue(answer.isSymbol("unsat"), "VC ${vc.id} (${vc.description}) not proven\n${result.query}")
+            answer.consume()
+        }
+    }
+
+    @Test
+    fun `plain coverage fixtures parse`() {
+        for (file in listOf("InstPattern.java", "RecordPattern.java")) {
+            val cu = parse(file)
+            assertTrue(cu.findAll(MethodDeclaration::class.java).isNotEmpty(), "$file has no methods")
+        }
+    }
+
+    private fun generate(
+        file: String,
+        methodName: String,
+        options: VcgOptions = VcgOptions(mode = VerificationMode.UNBOUNDED),
+    ) {
+        val result = vcg(file, methodName, options)
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $file#$methodName")
+    }
+
+    private fun vcg(
+        file: String,
+        methodName: String,
+        options: VcgOptions = VcgOptions(mode = VerificationMode.UNBOUNDED),
+    ): VcgResult {
+        val declaration = method(file, methodName)
+        return Vcg(VcgContext.of(declaration), options).verify()
+    }
+
+    private fun method(file: String, methodName: String): MethodDeclaration =
+        parse(file).findAll(MethodDeclaration::class.java).first { it.nameAsString == methodName }
+
+    private fun parse(file: String): CompilationUnit {
+        val result = parser.parse(resourceDir.resolve(file))
+        assertTrue(result.isSuccessful, "$file: ${result.problems}")
+        return result.result.orElseThrow()
+    }
+}

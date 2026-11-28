@@ -495,7 +495,6 @@ class VcgSemanticsTest {
             Arguments.of("lambdaUse", "lambda expressions"),
             Arguments.of("methodRef", "method references"),
             Arguments.of("anonClass", "anonymous classes"),
-            Arguments.of("javaAssert", "Java assert statements"),
             Arguments.of("freshObj", "\\fresh"),
             Arguments.of("reachObj", "\\reach"),
             // KeY firstTouch 08-Java5: the `\sum` generalized quantifier is modeled
@@ -692,11 +691,8 @@ class VcgSemanticsTest {
     }
 
     @Test
-    fun testSwitchExpressionRejected() {
-        // P3.2: Java 12+ switch *expressions* are not modeled (only switch
-        // *statements* are). The fixture file parses at the default (JAVA_11)
-        // level, where a switch expression is a parse error, so probe the
-        // diagnostic on a snippet parsed at a modern language level instead.
+    fun testSwitchExpressionSupported() {
+        // Java 12+ switch expressions are lowered to a chain of guarded expressions.
         val pp = JavaParser(
             ParserConfiguration()
                 .setProcessJml(true)
@@ -705,7 +701,7 @@ class VcgSemanticsTest {
         val r = pp.parse(
             """
             class WithSwitchExpr {
-                //@ ensures \result >= 0;
+                //@ ensures true;
                 public int f(int x) {
                     int r = switch (x) {
                         case 1 -> 1;
@@ -718,11 +714,8 @@ class VcgSemanticsTest {
         )
         assertTrue(r.isSuccessful, r.problems.toString())
         val md = r.result.get().findAll(MethodDeclaration::class.java).first()
-        val ex = assertThrows(UnsupportedFeatureException::class.java) {
-            Vcg(VcgContext.of(md), u).verify()
-        }
-        assertTrue(ex.message!!.contains("switch expressions"), ex.message)
-        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        val result = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for switch expression")
     }
 
     @Test

@@ -105,6 +105,9 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
+  * [Added] tools/vcg: Java `instanceof` type patterns, record patterns, pattern switches (including `when` guards) and Java `assert` are lowered/checked; the full #114 corpus now passes at generation or proof level (`e56830923`, PR #115).
+  * [Added] tools/vcg: Java switch expressions with constant arrow arms (including `case null`) are lowered to guarded expressions, and text blocks are translated as string literals; the #114 corpus proves both (`e531dc022`, PR #115).
+  * [Added] tools/vcg: #114 corpus tests for the KeY stack #4055 fixtures, plus structured `UnsupportedFeatureException` diagnostics for Java type patterns and record patterns (previously mis-encoded or failing with an internal SMT type error) (`949f30064`, PR #115).
   * [Added] **Experimental** — vcg: `\sum` encoding — range-bound checks, array-read-body validation (`KeySumBadShapes`), and the BOUNDED length fold (`bv$length sym` → shared implicit `$len_<sym>` constant plus one ground `>= 0` assert) that makes the recursive-function queries terminate under Z3; KeY loop-position `\index` binds the type-tagged `$idxN` loop-counter register; `\strictly_nothing` joins the assignable whitelist (`e8c120ab9`). The element/range-domain bindings introduced with #83 (`\forall int e : a; …`, `\sum int e : a; …`) are rejected loudly — no desugaring exists, and expanding the body over the whole index type would be unsound.
 
 * Area `tools/lsp`

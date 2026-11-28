@@ -42,6 +42,8 @@ July 2026 Gradle migration the version lives in `gradle.properties`.
 
 ## Unreleased — 1.2.0-SNAPSHOT
 
+<!-- Editing rules: add one bullet per physical line at the top of the matching category block (newest first); never reorder or reflow existing Unreleased bullets. Resolve conflicts by keeping both bullets in PR-number order. See CONTRIBUTING.md -> "Changelog entries". -->
+
 This section covers all user-visible changes on `main` since `1.0.0`. The `1.1.0` line was never released, so
 work done while `gradle.properties` said `1.1.0-SNAPSHOT` is recorded here as well. The generic KeY
 meta-construct statement is additionally listed under `Unreleased — 1.0.1-SNAPSHOT`, because it is backported
@@ -158,6 +160,7 @@ rejected rather than approximated.
 
 **Changed**
 
+- docs: define changelog editing rules in `CONTRIBUTING.md` and `AGENTS.md` — one single-line bullet per change, prepended to the matching `Unreleased` block, never reordering existing bullets — so concurrent pull requests resolve changelog conflicts by keeping both bullets (feature branch `weigl/changelog-rules`).
 - CI: the test matrix runs on macOS and Windows again (`7605d114d`, PR #18). The Windows combination had been
   disabled in PR #102 after its jobs hung in the Gradle test step and the cache-save post steps failed; the
   cause was repository cache pressure, not VCG/SMT: the repository held 40 Actions cache entries totalling about
@@ -321,6 +324,8 @@ server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes 
 ---
 
 ## Unreleased — 1.0.1-SNAPSHOT
+
+<!-- Editing rules: see CONTRIBUTING.md -> "Changelog entries". -->
 
 Generic KeY meta-construct statement (feature branch `feat/generic-keymeta-construct`): one
 function-call-style production `#name(arg1, …, argN)` replaces the 23 name-specific

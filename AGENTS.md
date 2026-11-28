@@ -64,8 +64,9 @@ CI: `Tests` runs the aggregate test/coverage command on Linux/macOS/Windows and 
 
 ## Changelog / Documentation
 
-- Features, bug fixes, and other user-visible changes require an entry in `jmltk-changelog.md`, under the
-  current `Unreleased` section's `Added` / `Changed` / `Fixed` / `Removed` / `Breaking` headings.
+- Features, bug fixes, and other user-visible changes require one bullet in `jmltk-changelog.md`, in the current `Unreleased` section's matching `Added` / `Changed` / `Fixed` / `Removed` / `Deferred` / `Breaking` block.
+- One bullet per physical line, no hard wrapping: start with the area (`tools/vcg:`, `parser:`, `cli:`, …) and end with `(<hash>, PR #<n>)`. Prepend at the top of the block, keep the bullets of one PR contiguous, and never reorder or reflow existing `Unreleased` bullets in a feature PR. Resolve a changelog conflict by keeping both bullets in PR-number order.
+- The full editing rules are in `CONTRIBUTING.md` → "Changelog entries"; CI does not validate the changelog.
 - Cite commit hashes; mark feature-branch and pre-merge hashes as such (see the changelog's reachability note).
 - Docs site: <https://jmltoolkit.github.io>; source at `/home/weigl/work/jmltoolkit.github.io/`
   (Hugo, content under `content/`). Update it for significant core/tool changes.

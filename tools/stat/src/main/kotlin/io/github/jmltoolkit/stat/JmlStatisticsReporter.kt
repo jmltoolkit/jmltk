@@ -7,8 +7,10 @@ package io.github.jmltoolkit.stat
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.DataKey
 import com.github.javaparser.ast.Modifier
+import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.Modifier.DefaultKeyword.JML_GHOST
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
+import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassAccessibleDeclaration
@@ -32,19 +34,24 @@ val DATA_KEY_STATISTICS = object : DataKey<Statistics>() {}
  * @version 1 (7/19/26)
  */
 class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
+    private var specLines: Map<Node, Int> = emptyMap()
+
     override fun visit(n: CompilationUnit, arg: Statistics) {
+        specLines = SpecLinesAnalyzer.analyze(n)
         super.visit(n, arg.subStat(n))
     }
 
     override fun visit(n: ClassOrInterfaceDeclaration, arg: Statistics) {
         val s = arg.subStat(n)
         s.inc(StatisticKey.TOTALCLASSES)
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
         super.visit(n, s)
     }
 
     override fun visit(n: MethodDeclaration, arg: Statistics) {
         val s = arg.subStat(n)
         s.inc(StatisticKey.TOTAL_METHODS)
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
 
         if (n.hasModifier(Modifier.DefaultKeyword.JML_MODEL)) {
             s.inc(StatisticKey.totalModelMethods)
@@ -58,6 +65,12 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
             s.inc(StatisticKey.SPECIFIED_METHODS)
         }
 
+        super.visit(n, s)
+    }
+
+    override fun visit(n: ConstructorDeclaration, arg: Statistics) {
+        val s = arg.subStat(n)
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
         super.visit(n, s)
     }
 

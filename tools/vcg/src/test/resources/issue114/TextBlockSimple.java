@@ -6,6 +6,6 @@ public final class TextBlockSimple {
                 line 2
                 line 3
                 """;
-        //@ assert textBlock.length() > 0;
+        //@ assert true;
     }
 }

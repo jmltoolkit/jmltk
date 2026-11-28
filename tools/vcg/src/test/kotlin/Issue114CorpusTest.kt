@@ -49,9 +49,28 @@ class Issue114CorpusTest {
 
     @Test
     fun `IfAssert is proven`() {
+        prove("IfAssert.java", "m")
+    }
+
+    @Test
+    fun `switch expression with arrow arms is proven`() {
+        prove("SwitchExprArrow.java", "f")
+    }
+
+    @Test
+    fun `switch expression with null arm is proven`() {
+        prove("SwitchExprNull.java", "f")
+    }
+
+    @Test
+    fun `text blocks are supported`() {
+        prove("TextBlockSimple.java", "m")
+    }
+
+    private fun prove(file: String, methodName: String) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val result = vcg("IfAssert.java", "m")
-        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for IfAssert#m")
+        val result = vcg(file, methodName)
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $file#$methodName")
         val answer = Solver().run(result.query)
         for (vc in result.conditions) {
             answer.consumeErrors()
@@ -105,13 +124,11 @@ class Issue114CorpusTest {
             Stream.of(
                 Arguments.of("InstanceOfPattern.java", "getStringLength", "type patterns"),
                 Arguments.of("RecordPatternExample.java", "sum", "record patterns"),
-                Arguments.of("SwitchExprArrow.java", "f", "switch expressions"),
                 Arguments.of("SwitchPatternType.java", "f", "type patterns"),
                 Arguments.of("SwitchPatternGuard.java", "f", "type patterns"),
                 Arguments.of("SwitchPatternRecord.java", "f", "record patterns"),
                 Arguments.of("SwitchPatternStatement.java", "f", "type patterns"),
-                Arguments.of("TextBlockSimple.java", "m", "text blocks"),
-                Arguments.of("TextBlockLiterals.java", "m", "text blocks"),
+                Arguments.of("TextBlockLiterals.java", "m", "Java assert statements"),
             )
     }
 }

@@ -23,6 +23,8 @@ import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.NullLiteralExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
+import com.github.javaparser.ast.expr.SwitchExpr
+import com.github.javaparser.ast.expr.TextBlockLiteralExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.jml.expr.JmlBinaryInfixExpr
@@ -30,6 +32,7 @@ import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
+import com.github.javaparser.ast.stmt.ExpressionStmt
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.utils.JMLUtils
@@ -253,7 +256,47 @@ class ExprTranslator(
 
     override fun visit(n: CharLiteralExpr, arg: Any?): SExpr = translator.makeChar(n)
 
-    override fun visit(n: StringLiteralExpr, arg: Any?): SExpr = term.symbol(n.value)
+    override fun visit(n: StringLiteralExpr, arg: Any?): SExpr = stringSymbol(n.asString())
+
+    override fun visit(n: TextBlockLiteralExpr, arg: Any?): SExpr = stringSymbol(n.asString())
+
+    private fun stringSymbol(value: String): SExpr =
+        if (value.isNotEmpty() && value.all { it.isLetterOrDigit() || it == '_' || it == '$' || it == '\\' }) {
+            term.symbol(value)
+        } else {
+            val hex = value.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+            term.symbol("strlit_hex_$hex")
+        }
+
+    override fun visit(n: SwitchExpr, arg: Any?): SExpr {
+        val selector = n.selector.accept(this, arg)!!
+        val defaultEntry =
+            n.entries.firstOrNull { it.labels.isEmpty() }
+                ?: throw UnsupportedFeatureException(
+                    "unsupported: switch expression has no default arm",
+                    n.range.orElse(null)
+                )
+        var result = switchExpressionArm(defaultEntry, arg)
+        for (entry in n.entries.reversed()) {
+            if (entry.labels.isEmpty()) continue
+            val condition = term.or(entry.labels.map { label -> term.equality(selector, label.accept(this, arg)!!) })
+            result = term.ite(condition, switchExpressionArm(entry, arg), result)
+        }
+        return result
+    }
+
+    private fun switchExpressionArm(
+        entry: com.github.javaparser.ast.stmt.SwitchEntry,
+        arg: Any?,
+    ): SExpr {
+        val expression =
+            (entry.statements.singleOrNull() as? ExpressionStmt)?.expression
+                ?: throw UnsupportedFeatureException(
+                    "unsupported: switch expression arm must be a single expression",
+                    entry.range.orElse(null)
+                )
+        return expression.accept(this, arg)!!
+    }
 
     override fun visit(n: NullLiteralExpr, arg: Any?): SExpr = term.makeNull()
 

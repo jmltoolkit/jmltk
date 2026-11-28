@@ -30,14 +30,17 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
+* Java 14 switch expressions with constant arrow arms (including `case null`) are
+  lowered to guarded expressions; text blocks are translated as their string
+  content.
 
 ## Unsupported constructs
 
 Constructs without a sound model are rejected up front with a structured
-`UnsupportedFeatureException` carrying a source range: switch expressions, type
-patterns (`instanceof String s`, switch patterns), record patterns, text blocks,
-lambdas, method references, anonymous classes, enums, Java `assert`, block
-contracts, and JML keywords/binders outside the supported set.
+`UnsupportedFeatureException` carrying a source range: type patterns
+(`instanceof String s`, switch patterns), record patterns, lambdas, method
+references, anonymous classes, enums, Java `assert`, block contracts, and JML
+keywords/binders outside the supported set.
 
 ## CLI
 

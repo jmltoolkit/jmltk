@@ -9,7 +9,9 @@ import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ast.jml.clauses.JmlClause;
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword;
+import com.github.javaparser.ast.jml.clauses.JmlSignalsClause;
 import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause;
+import com.github.javaparser.ast.type.UnionType;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -83,5 +85,21 @@ class JmlClauseKeywordTest {
                 .map(c -> c.getKind().getValue())
                 .toList();
         assertThat(kinds).contains(JmlClauseKeyword.DECREASING, JmlClauseKeyword.DETERMINES);
+    }
+
+    @Test
+    void parsesUnionTypeInSignalsClause() {
+        var cu = javaParser.parse("""
+                class A {
+                    //@ signals (IllegalArgumentException | IllegalStateException e) e.getMessage() != null;
+                    void m() {}
+                }
+                """);
+        assertThat(cu.getProblems()).isEmpty();
+        var clause = cu.getResult().get().findFirst(JmlSignalsClause.class).orElseThrow();
+        assertThat(clause.getParameter().getType()).isInstanceOf(UnionType.class);
+        assertThat(clause.getParameter().getType().asUnionType().getElements()).hasSize(2);
+        assertThat(cu.getResult().get().toString())
+                .contains("IllegalArgumentException | IllegalStateException");
     }
 }

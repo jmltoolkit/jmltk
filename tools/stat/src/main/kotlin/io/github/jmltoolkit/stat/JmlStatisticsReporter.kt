@@ -20,6 +20,7 @@ import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
 import com.github.javaparser.ast.jml.clauses.*
 import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
+import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
 import com.github.javaparser.ast.jml.proof.JmlProofCmdStmt
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
@@ -110,6 +111,8 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlSimpleExprClause, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
+        arg.addDisjuncts(n.kind.value, n.expression)
         super.visit(n, arg)
     }
 
@@ -140,6 +143,10 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlMultiExprClause, arg: Statistics) {
         arg.inc(n)
+        for (expression in n.expressions) {
+            arg.addComplexity(SpecComplexityAnalyzer.analyze(expression))
+            arg.addDisjuncts(n.kind.value, expression)
+        }
 
         super.visit(n, arg)
     }
@@ -160,6 +167,12 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlClassExprDeclaration, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.invariant))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlExpressionStmt, arg: Statistics) {
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
         super.visit(n, arg)
     }
 

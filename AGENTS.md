@@ -38,6 +38,7 @@ CI: `Tests` runs the aggregate test/coverage command on Linux/macOS/Windows and 
 - Tests: `javaparser-core-testing/`, `javaparser-core-testing-bdd/`, `javaparser-symbol-solver-testing/`, `jmlparser-jml-tests/`, `javaparser-key-testing/`.
 - Generators: `javaparser-core-metamodel-generator/`, `javaparser-core-generators/`.
 - `tools/` — Kotlin CLI tools (`cli`, `lsp`, `lint`, `smt`, `wd`, `stat`, `jml2java`, `jmlstub`, …).
+- `support/bench/` — parse benchmark (`:support:bench`) for grammar/validator cost, with committed AST-fingerprint baselines.
 - `doc/design/` — design/implementation plans; `doc/jmltk-changelog.md` — detailed changelog and version history; `jmltk-changelog.md` — condensed release notes.
 
 ## Conventions

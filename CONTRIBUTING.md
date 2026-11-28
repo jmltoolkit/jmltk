@@ -51,7 +51,7 @@ Every user-visible change gets one nested bullet in `doc/jmltk-changelog.md`, in
 ```
 
 1. Edit only the current `Unreleased` section. Released sections are frozen: do not edit them in a feature pull request; their area lists are the historical record.
-2. Use the existing `* Area ...` sub-list of the module you changed; if the area is not present yet, add it at its canonical position. The canonical order is `core`, `symbol-solver`, `cli`, `tools`, `tools/bench`, `tools/vcg`, `tools/lsp`, `tools/lint`, `tools/smt`, `tools/wd`, `tools/stat`, `tools/jml2java`, `tools/jmlstub`, `tools/prettyprinting`, `docs`, `build`. Never rename, duplicate or reorder areas, and omit areas without entries.
+2. Use the existing `* Area ...` sub-list of the module you changed; if the area is not present yet, add it at its canonical position. The canonical order is `core`, `symbol-solver`, `cli`, `support/bench`, `tools`, `tools/vcg`, `tools/lsp`, `tools/lint`, `tools/smt`, `tools/wd`, `tools/stat`, `tools/jml2java`, `tools/jmlstub`, `tools/prettyprinting`, `docs`, `build`. Never rename, duplicate or reorder areas, and omit areas without entries.
 3. Bullet shape: `  * [<CATEGORY>] <area>: <one sentence> (<hash>, PR #<n>)`, nested with two spaces under the area. `<CATEGORY>` is `Added`, `Changed`, `Fixed`, `Removed`, `Deferred` or `Breaking`.
 4. One bullet per logical change, on a single physical line. Do not hard-wrap: long lines are fine and keep a conflict to whole bullets.
 5. Prepend new bullets at the top of the area sub-list (newest first) and keep the bullets of one pull request contiguous.

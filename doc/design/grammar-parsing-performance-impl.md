@@ -4,7 +4,7 @@
 
 **Goal:** Make JMLtk Java/JML parsing measurably faster through `java.jj` changes, with a committed benchmark proving each win.
 
-**Architecture:** First add a repeatable parse benchmark (`tools/bench`) that separates grammar cost from validation cost. Then optimize the grammar in measured steps: an O(1) identifier-FIRST-set guard (P1), removal of redundant numeric lookaheads (P2), optional JML gating (P3), and an optional lexer investigation (P4). Every step is verified by tests, corpus parse parity, and before/after medians.
+**Architecture:** First add a repeatable parse benchmark (`support/bench`) that separates grammar cost from validation cost. Then optimize the grammar in measured steps: an O(1) identifier-FIRST-set guard (P1), removal of redundant numeric lookaheads (P2), optional JML gating (P3), and an optional lexer investigation (P4). Every step is verified by tests, corpus parse parity, and before/after medians.
 
 **Tech Stack:** Java 21, JavaCC/ParserGeneratorCC 3.0.0, Gradle wrapper, Kotlin 2.x (`standard-kotlin` convention), JUnit 5, AssertJ, Gson.
 
@@ -33,16 +33,16 @@ These are the input classes most likely to bite; each has its owning test below.
 
 ---
 
-## Task 1: Benchmark harness `tools/bench`
+## Task 1: Benchmark harness `support/bench`
 
 **Files:**
-- Create: `tools/bench/build.gradle.kts`
-- Create: `tools/bench/src/main/kotlin/io/github/jmltoolkit/bench/Bench.kt`
-- Create: `tools/bench/src/main/kotlin/io/github/jmltoolkit/bench/Main.kt`
-- Create: `tools/bench/src/test/kotlin/io/github/jmltoolkit/bench/BenchTest.kt`
-- Create: `tools/bench/baseline/*.json` (four generated files)
+- Create: `support/bench/build.gradle.kts`
+- Create: `support/bench/src/main/kotlin/io/github/jmltoolkit/bench/Bench.kt`
+- Create: `support/bench/src/main/kotlin/io/github/jmltoolkit/bench/Main.kt`
+- Create: `support/bench/src/test/kotlin/io/github/jmltoolkit/bench/BenchTest.kt`
+- Create: `support/bench/baseline/*.json` (four generated files)
 - Modify: `settings.gradle.kts`
-- Modify: `tools/README.md`
+- Modify: the docs site
 
 **Interfaces:**
 - Produces:
@@ -60,9 +60,9 @@ These are the input classes most likely to bite; each has its owning test below.
 
 - [ ] **Step 1: Wire the module**
 
-Add `include(":tools:bench")` to `settings.gradle.kts` after `include(":tools:vcg")`.
+Add `include(":support:bench")` to `settings.gradle.kts` after `include(":tools:vcg")`.
 
-Create `tools/bench/build.gradle.kts`:
+Create `support/bench/build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -85,7 +85,7 @@ tasks.named<JavaExec>("run") {
 
 - [ ] **Step 2: Write the failing unit tests**
 
-Create `tools/bench/src/test/kotlin/io/github/jmltoolkit/bench/BenchTest.kt` with tests that assert:
+Create `support/bench/src/test/kotlin/io/github/jmltoolkit/bench/BenchTest.kt` with tests that assert:
 
 ```kotlin
 class BenchTest {
@@ -131,7 +131,7 @@ class BenchTest {
 
 - [ ] **Step 3: Run the tests to verify they fail**
 
-Run: `./gradlew :tools:bench:test`
+Run: `./gradlew :support:bench:test`
 Expected: compilation failure because `parseBenchConfig`, `median`, `percentDelta`, `BenchResult`, `RoundSample`, `writeResult`, `readResult`, `verifyParity` do not exist.
 
 - [ ] **Step 4: Implement config, statistics, and JSON**
@@ -140,7 +140,7 @@ In `Bench.kt`, implement exactly the interfaces above. `parseBenchConfig` accept
 
 - [ ] **Step 5: Run the tests to verify they pass**
 
-Run: `./gradlew :tools:bench:test`
+Run: `./gradlew :support:bench:test`
 Expected: BUILD SUCCESSFUL, 5 tests passed.
 
 - [ ] **Step 6: Implement the runner and CLI**
@@ -158,17 +158,17 @@ Expected: BUILD SUCCESSFUL, 5 tests passed.
 
 - [ ] **Step 7: Add usage docs**
 
-Append to `tools/README.md`:
+Append to the docs site:
 
 ```markdown
 ## Parse benchmark
 
-`tools/bench` measures `JavaParser` throughput and separates grammar cost from validation cost.
+`support/bench` measures `JavaParser` throughput and separates grammar cost from validation cost.
 
 ```bash
-./gradlew :tools:bench:run --args="--corpus plain --mode grammar --rounds 5"
-./gradlew :tools:bench:run --args="--corpus jml --mode full --rounds 5 --json /tmp/jml-full.json"
-./gradlew :tools:bench:run --args="--corpus plain --mode grammar --baseline tools/bench/baseline/plain-grammar.json --verify"
+./gradlew :support:bench:run --args="--corpus plain --mode grammar --rounds 5"
+./gradlew :support:bench:run --args="--corpus jml --mode full --rounds 5 --json /tmp/jml-full.json"
+./gradlew :support:bench:run --args="--corpus plain --mode grammar --baseline support/bench/baseline/plain-grammar.json --verify"
 ```
 
 Corpora: `plain`, `jml`, or `path:<directory>`. Modes: `grammar` (validators disabled) and `full`.
@@ -179,20 +179,20 @@ Corpora: `plain`, `jml`, or `path:<directory>`. Modes: `grammar` (validators dis
 Run each command and commit the output JSONs:
 
 ```bash
-./gradlew :tools:bench:run --args="--corpus plain --mode grammar --warmup 3 --rounds 5 --json tools/bench/baseline/plain-grammar.json"
-./gradlew :tools:bench:run --args="--corpus plain --mode full    --warmup 3 --rounds 5 --json tools/bench/baseline/plain-full.json"
-./gradlew :tools:bench:run --args="--corpus jml   --mode grammar --warmup 3 --rounds 5 --json tools/bench/baseline/jml-grammar.json"
-./gradlew :tools:bench:run --args="--corpus jml   --mode full    --warmup 3 --rounds 5 --json tools/bench/baseline/jml-full.json"
+./gradlew :support:bench:run --args="--corpus plain --mode grammar --warmup 3 --rounds 5 --json support/bench/baseline/plain-grammar.json"
+./gradlew :support:bench:run --args="--corpus plain --mode full    --warmup 3 --rounds 5 --json support/bench/baseline/plain-full.json"
+./gradlew :support:bench:run --args="--corpus jml   --mode grammar --warmup 3 --rounds 5 --json support/bench/baseline/jml-grammar.json"
+./gradlew :support:bench:run --args="--corpus jml   --mode full    --warmup 3 --rounds 5 --json support/bench/baseline/jml-full.json"
 ```
 
 - [ ] **Step 9: Run formatting and commit**
 
-Run: `./gradlew :tools:bench:test spotlessCheck`
+Run: `./gradlew :support:bench:test spotlessCheck`
 Then:
 
 ```bash
-git add settings.gradle.kts tools/bench tools/README.md
-git commit -m "bench: add tools/bench parse benchmark"
+git add settings.gradle.kts support/bench support/bench/README.md
+git commit -m "bench: add support/bench parse benchmark"
 ```
 
 ---
@@ -296,10 +296,10 @@ Expected: all pass.
 - [ ] **Step 7: Measure**
 
 ```bash
-./gradlew :tools:bench:run --args="--corpus plain --mode grammar --baseline tools/bench/baseline/plain-grammar.json --verify"
-./gradlew :tools:bench:run --args="--corpus jml   --mode grammar --baseline tools/bench/baseline/jml-grammar.json --verify"
-./gradlew :tools:bench:run --args="--corpus plain --mode full    --baseline tools/bench/baseline/plain-full.json --verify"
-./gradlew :tools:bench:run --args="--corpus jml   --mode full    --baseline tools/bench/baseline/jml-full.json --verify"
+./gradlew :support:bench:run --args="--corpus plain --mode grammar --baseline support/bench/baseline/plain-grammar.json --verify"
+./gradlew :support:bench:run --args="--corpus jml   --mode grammar --baseline support/bench/baseline/jml-grammar.json --verify"
+./gradlew :support:bench:run --args="--corpus plain --mode full    --baseline support/bench/baseline/plain-full.json --verify"
+./gradlew :support:bench:run --args="--corpus jml   --mode full    --baseline support/bench/baseline/jml-full.json --verify"
 ```
 
 Record the deltas. If no corpus improves beyond noise, revert all Task 2 changes (`java.jj`, the predicate, and the test) and record the negative result in `doc/design/grammar-parsing-performance.md` instead of shipping.
@@ -383,8 +383,8 @@ Each body's FIRST set is exactly `;` or `,`, which cannot begin the surrounding 
 ```bash
 ./gradlew :jmlparser-core:compileJavacc
 ./gradlew :jmlparser-core-testing:test :jmlparser-jml-tests:test
-./gradlew :tools:bench:run --args="--corpus plain --mode grammar --baseline tools/bench/baseline/plain-grammar.json --verify"
-./gradlew :tools:bench:run --args="--corpus jml   --mode grammar --baseline tools/bench/baseline/jml-grammar.json --verify"
+./gradlew :support:bench:run --args="--corpus plain --mode grammar --baseline support/bench/baseline/plain-grammar.json --verify"
+./gradlew :support:bench:run --args="--corpus jml   --mode grammar --baseline support/bench/baseline/jml-grammar.json --verify"
 ```
 
 Keep the change only if at least one corpus improves beyond noise and neither regresses. Otherwise revert.
@@ -468,8 +468,8 @@ Expected: all pass. If any existing test changes behavior, revert this task enti
 - [ ] **Step 5: Measure and decide**
 
 ```bash
-./gradlew :tools:bench:run --args="--corpus plain --mode grammar --baseline tools/bench/baseline/plain-grammar.json --verify"
-./gradlew :tools:bench:run --args="--corpus plain --mode full    --baseline tools/bench/baseline/plain-full.json --verify"
+./gradlew :support:bench:run --args="--corpus plain --mode grammar --baseline support/bench/baseline/plain-grammar.json --verify"
+./gradlew :support:bench:run --args="--corpus plain --mode full    --baseline support/bench/baseline/plain-full.json --verify"
 ```
 
 Ship only if `plain` improves beyond noise. If not, `git checkout --` the three modified files and skip the commit.
@@ -525,7 +525,7 @@ Under the current `Unreleased` → `Changed`, add one bullet describing the pars
 - [ ] **Step 3: Run the full verification**
 
 ```bash
-./gradlew :tools:bench:test
+./gradlew :support:bench:test
 ./gradlew :jmlparser-core:compileJavacc
 ./gradlew :jmlparser-jml-tests:test :jmlparser-core-testing:test :jmlparser-symbol-solver-testing:test
 ./scripts/run-generators.sh && git diff --exit-code
@@ -547,10 +547,10 @@ git commit -m "docs(changelog): record parsing performance work"
 
 | Gate | Command |
 |---|---|
-| Bench unit tests | `./gradlew :tools:bench:test` |
+| Bench unit tests | `./gradlew :support:bench:test` |
 | Grammar regeneration | `./gradlew :jmlparser-core:compileJavacc` |
 | Parser tests | `./gradlew :jmlparser-core-testing:test :jmlparser-jml-tests:test` |
 | Symbol solver | `./gradlew :jmlparser-symbol-solver-testing:test` |
 | Generators clean | `./scripts/run-generators.sh && git diff --exit-code` |
 | Style | `./gradlew spotlessCheck checkstyleMain` |
-| Performance | `:tools:bench` with `--baseline` and `--verify` on all four corpus/mode pairs |
+| Performance | `:support:bench` with `--baseline` and `--verify` on all four corpus/mode pairs |

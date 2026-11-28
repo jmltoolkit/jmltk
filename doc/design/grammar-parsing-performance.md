@@ -56,7 +56,7 @@ Plain Java parsing therefore evaluates JML/KeY alternatives and lookaheads uncon
 
 ## 3. Components
 
-### 3.1 `tools/bench` (`:tools:bench`)
+### 3.1 `support/bench` (`:support:bench`)
 
 A Kotlin CLI module following the existing `tools/*` convention. No JMH dependency.
 
@@ -83,9 +83,9 @@ Responsibilities:
   AST's SHA-256 prefix) must equal the recorded baseline. A speedup that changes acceptance or
   the produced tree fails verification. The run fails with status 1 before `--json` is written,
   and `--json` may not name the same file as `--baseline`.
-- **Invocation.** `./gradlew :tools:bench:run --args="..."`. Not wired into CI gates initially
-  because shared runners are too noisy; usage documented in `tools/README.md`.
-- Baseline JSONs are committed under `tools/bench/baseline/`.
+- **Invocation.** `./gradlew :support:bench:run --args="..."`. Not wired into CI gates initially
+  because shared runners are too noisy; usage documented on the docs site (<https://jmltoolkit.github.io/devel/benchmark/>).
+- Baseline JSONs are committed under `support/bench/baseline/`.
 
 ### 3.2 Identifier predicate
 
@@ -118,7 +118,7 @@ syntactic lookahead, where it consumes tokens and throws, corrupting speculation
 ## 4. Data flow
 
 ```
-tools/bench
+support/bench
   -> load corpus (preloaded, sorted)
   -> per file: new JavaParser(config).parse(source)
        -> GeneratedJavaParserTokenManager   (lexing)
@@ -297,7 +297,7 @@ gap is validation/post-processing, not parsing.
 - ≥3 warmup rounds, ≥5 measured rounds; report median and all rounds.
 - Treat <3% delta as noise.
 - Compare per corpus and mode: `plain/grammar`, `plain/full`, `jml/grammar`, `jml/full`.
-- Store the pre-change baseline JSON under `tools/bench/baseline/` and compare with
+- Store the pre-change baseline JSON under `support/bench/baseline/` and compare with
   `--baseline` in every follow-up measurement.
 - Record the result (including "no change") in the commit message body.
 
@@ -317,13 +317,13 @@ gap is validation/post-processing, not parsing.
 2. `./gradlew :jmlparser-jml-tests:test :jmlparser-core-testing:test :jmlparser-symbol-solver-testing:test`
 3. `./gradlew spotlessCheck checkstyleMain`
 4. `./scripts/run-generators.sh` then `git diff --exit-code`
-5. `:tools:bench` for `{plain,jml} × {grammar,full}` with `--baseline` and `--verify`
+5. `:support:bench` for `{plain,jml} × {grammar,full}` with `--baseline` and `--verify`
 
 ## 9. Rollout
 
 | Commit | Content |
 |---|---|
-| 1 | `bench: add tools/bench parse benchmark` — harness, baseline JSON, `tools/README.md` |
+| 1 | `bench: add support/bench parse benchmark` — harness, baseline JSON, docs page |
 | 2 | `perf(grammar): O(1) identifier lookahead` — P1 + tests |
 | 3..n | `perf(grammar): ...` — P2 sites, one per commit |
 | optional | `perf(grammar): gate JML/KeY alternatives by configuration` — P3, only on measured win |
@@ -350,7 +350,7 @@ negative results, and any individually verified wins.
 
 ## 12. Results (2026-11-19)
 
-Shipped: the `tools/bench` harness and its four baselines, `--verify` AST fingerprints, the
+Shipped: the `support/bench` harness and its four baselines, `--verify` AST fingerprints, the
 explicit fragment manifest plus `ParserInvariantsTest` (Phase 1), P1 (O(1) identifier rejection in
 speculative lookahead), and P3 (JML primary-prefix gating).
 
@@ -392,7 +392,7 @@ NFA, not the keyword DFA, so its expected payoff is smaller than originally assu
 ## 13. JVM comparison (Java 21 / 25 / 27)
 
 Measured 2026-11-19 after P1 + P3, with the shipped harness on the same host, using vendor-matched
-Temurin builds: 21.0.13, 25.0.5, 27.0.1.1. The `tools/bench` distribution was built once and its
+Temurin builds: 21.0.13, 25.0.5, 27.0.1.1. The `support/bench` distribution was built once and its
 launcher was run directly with a per-run `JAVA_HOME`, so the Gradle toolchain (Java 21) did not pin
 the measured JVM.
 
@@ -429,8 +429,8 @@ Findings:
 These numbers are host- and load-dependent; reproduce with:
 
 ```bash
-./gradlew :tools:bench:installDist
-JAVA_HOME=/path/to/jdk-27 tools/bench/build/install/bench/bin/bench \
+./gradlew :support:bench:installDist
+JAVA_HOME=/path/to/jdk-27 support/bench/build/install/bench/bin/bench \
     --corpus jml --mode full --warmup 3 --rounds 5
 ```
 

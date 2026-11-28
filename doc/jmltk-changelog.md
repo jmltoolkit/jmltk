@@ -58,6 +58,10 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 * Area `core`
   * [Fixed] core: class-level ghost fields keep their source order in `ClassOrInterfaceDeclaration#getMembers()` instead of being inserted in reverse (`5bef21ca1`, PR #118).
   * [Fixed] core: JML contracts on lambda expressions are preserved by `LambdaExpr#toString()` and the default pretty printer instead of being dropped (`92b7e5718`, PR #112).
+  * [Added] core: type-level JML docs may declare model types (`/*@ model class VVV {} @*/`); parsed declarations are inserted into the compilation unit, and `model` is accepted as a class/interface modifier (`4477492e6`, PR #106).
+  * [Added] core: class-level expression labels (`invariant positive: ...`) are retained on `JmlClassExprDeclaration` and printed, and the pretty printer emits the actual clause kind (`axiom`, `constraint`, `initially`, `invariant`) instead of always `invariant` (`0caf3defc`, PR #106).
+  * [Changed] core: JML primary prefixes (`\forall`, `\let`, labels) are gated by `processJml`, so plain-Java parsing no longer probes them on every `(`; plain grammar parsing is ~15% faster in `support/bench`, and JML quantifier syntax no longer parses when `processJml=false` (`f084c2094`, PR #106).
+  * [Changed] core: `Identifier()` now short-circuits speculative lookahead with an O(1) token-kind predicate, cutting parse time by ~33% (plain grammar), ~27% (JML grammar), ~23% (JML full) and ~18% (plain full) in `support/bench` (`527f6b795`, PR #106).
   * [Added] AST: `JmlQuantifiedVariable extends VariableDeclarator` with one optional iterable/range domain per binding, including metamodel/CSM/printer support (`cad7b3e33`; printers/CSM `63929f86f`).
   * [Added] Grammar (Phase 2, `8bedf4eeb`): an iterable domain binds exactly one variable — multi-binding domains are rejected with a fix-it message; `var` in a binding is normalized to `VarType` and accepted (validator exemption in `8bedf4eeb`).
   * [Added] Validation (Phase 4): the iterable must be pure and must not reference the bound variable; binding-kind checks for ranges, arrays and `Iterable` generators (`cbb0656a5`).
@@ -95,6 +99,10 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 
 * Area `tools`
   * [Added] Utility helpers in `tools/utils` (`JMLUtils`), `stat` counters, `lint` rule package move, `redux` `RecordClassBuilder`, `jmlstub` `JREClassStubGenerator` updated for the keyword nodes.
+
+* Area `support/bench`
+  * [Added] support/bench: new parse benchmark (`--corpus plain|jml|path:<dir>`, `--mode grammar|full`, `--baseline`, `--verify`) that separates grammar cost from validator cost, reports per-round medians and best-of-N, and verifies per-file AST fingerprints against committed baselines; four baselines live under `support/bench/baseline/` (`da0b05cdb`, PR #106).
+  * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
   * [Added] **Experimental** — vcg: `\sum` encoding — range-bound checks, array-read-body validation (`KeySumBadShapes`), and the BOUNDED length fold (`bv$length sym` → shared implicit `$len_<sym>` constant plus one ground `>= 0` assert) that makes the recursive-function queries terminate under Z3; KeY loop-position `\index` binds the type-tagged `$idxN` loop-counter register; `\strictly_nothing` joins the assignable whitelist (`e8c120ab9`). The element/range-domain bindings introduced with #83 (`\forall int e : a; …`, `\sum int e : a; …`) are rejected loudly — no desugaring exists, and expanding the body over the whole index type would be unsound.

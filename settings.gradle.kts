@@ -32,6 +32,8 @@ project(":jmlparser-symbol-solver-core").projectDir = file("javaparser-symbol-so
 project(":jmlparser-symbol-solver-testing").projectDir = file("javaparser-symbol-solver-testing")
 
 
+include(":support:bench")
+
 include(":tools:stat")
 include(":tools:lint")
 include(":tools:smt")

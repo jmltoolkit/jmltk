@@ -11,7 +11,9 @@ repositories { mavenCentral() }
 
 dependencies {
     subprojects.forEach {
-        if(it.name != "tools") {
+        // Only real modules with a build script take part; parent projects such as
+        // `:tools` and `:support` merely group their children and have no variants.
+        if (it.buildFile.exists()) {
             dokka(it)
             jacocoAggregation(it)
             testReportAggregation(it)

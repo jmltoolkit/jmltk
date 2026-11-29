@@ -90,6 +90,8 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] KeY label-after-keyword printing (`assert LAB: e;`) restored in the hand-maintained printers after the rebase (`381bd2f68`, `982a4dd9d`, `0285d722d`); `JmlProcessor`/grammar error-positioning restored.
 
 * Area `symbol-solver`
+  * [Fixed] symbol-solver: `instanceof` pattern variables are in scope in the consequent of a JML implication (`a ==> b`) and in the antecedent of a backward implication (`a <== b`), mirroring the `&&` rule of JLS 6.3.1.1; the parser stores `==>`/`<==` as `BinaryExpr` operators, so the scope rule belongs in `BinaryExprContext` (feature branch `weigl/issue7-name-resolution`, PR #<n>).
+  * [Fixed] symbol-solver: KeY `ccatch(SomeException t)` branch parameters resolve inside the branch body through the new `KeyCcatchParameterContext`, like ordinary `catch` parameters; `ccatch(\Return int val)` already resolved (feature branch `weigl/issue7-name-resolution`, PR #<n>).
   * [Fixed] Symbol resolution: interface methods with no explicit access modifier are public, not package-private, so they are no longer discarded when called from another package (`MethodResolutionLogic`, `f680c8f6f`, PR #92).
 
 * Area `cli`

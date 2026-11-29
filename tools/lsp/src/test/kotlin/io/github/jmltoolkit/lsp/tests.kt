@@ -4,11 +4,16 @@
  */
 package io.github.jmltoolkit.lsp
 
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.google.common.truth.Truth
+import io.github.jmltoolkit.lsp.symbols.JmlCatchSymbols
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -70,6 +75,36 @@ open class TestUtilities {
 
         override fun logMessage(messageParams: MessageParams?) {
         }
+    }
+}
+
+/**
+ * Direct tests for the JML {@code predicate} declaration support in the LSP:
+ * document symbols.
+ */
+class PredicateSupportTests {
+    private fun parse(source: String) = JavaParser(
+        ParserConfiguration().setProcessJml(true)
+    ).parse(source).result.orElseThrow()
+
+    @Test
+    fun predicateDocumentSymbol() {
+        val cu = parse(
+            """
+            public class P {
+                //@ instance predicate Pred(int i) = i > 0;
+            }
+            """.trimIndent()
+        )
+        val klass = cu.findAll(ClassOrInterfaceDeclaration::class.java).single()
+        val symbols = klass.accept(JmlCatchSymbols(), null)!!
+        // The class symbol carries the predicate as a child (as in the real LSP hierarchy).
+        Truth.assertThat(symbols).hasSize(1)
+        Truth.assertThat(symbols[0].name).isEqualTo("P")
+        val predicateSymbols = symbols.flatMap { it.children }
+        Truth.assertThat(predicateSymbols).hasSize(1)
+        Truth.assertThat(predicateSymbols[0].name).isEqualTo("Pred")
+        Truth.assertThat(predicateSymbols[0].kind).isEqualTo(SymbolKind.Method)
     }
 }
 

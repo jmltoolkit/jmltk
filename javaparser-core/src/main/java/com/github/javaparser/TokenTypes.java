@@ -361,6 +361,7 @@ public class TokenTypes {
             case AXIOM:
             case DATATYPE:
             case LEMMA:
+            case PREDICATE:
             case BEHAVIOR:
             case BEHAVIOUR:
             case BIGINT:

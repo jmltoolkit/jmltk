@@ -3130,4 +3130,19 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     protected Optional<ConfigurationOption> getOption(ConfigOption cOption) {
         return configuration.get(new DefaultConfigurationOption(cOption));
     }
+
+    @Override
+    public void visit(JmlPredicateDeclaration n, Void arg) {
+        wrapInJmlIfNeeded(() -> {
+            printOrphanCommentsBeforeThisChildNode(n);
+            printModifiers(n.getModifiers());
+            printer.print("predicate ");
+            n.getName().accept(this, arg);
+            printer.print("(");
+            printList(n.getParameters(), ", ");
+            printer.print(") = ");
+            n.getBody().accept(this, arg);
+            printer.print(";");
+        });
+    }
 }

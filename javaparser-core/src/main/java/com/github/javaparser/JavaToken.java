@@ -271,358 +271,359 @@ public class JavaToken {
         ASSUME(20),
         ASSUME_REDUNDANTLY(21),
         AXIOM(22),
-        LEMMA(23),
-        BEHAVIOR(24),
-        BEHAVIOUR(25),
-        BIGINT(26),
-        BIGINT_MATH(27),
-        BREAKS(28),
-        BREAKS_REDUNDANTLY(29),
-        BREAK_BEHAVIOR(30),
-        BREAK_BEHAVIOUR(31),
-        CALLABLE(32),
-        CALLABLE_REDUNDANTLY(33),
-        CAPTURES(34),
-        CAPTURES_REDUNDANTLY(35),
-        CHOOSE(36),
-        CHOOSE_IF(37),
-        CODE(38),
-        CODE_BIGINT_MATH(39),
-        CODE_JAVA_MATH(40),
-        CODE_SAFE_MATH(41),
-        IMMUTABLE(42),
-        CONSTRAINT(43),
-        CONSTRAINT_REDUNDANTLY(44),
-        CONSTRUCTOR(45),
-        CONTINUES(46),
-        CONTINUES_REDUNDANTLY(47),
-        CONTINUE_BEHAVIOR(48),
-        CONTINUE_BEHAVIOUR(49),
-        DECLASSIFIES(50),
-        DECREASES(51),
-        DECREASES_REDUNDANTLY(52),
-        DECREASING(53),
-        DECREASING_REDUNDANTLY(54),
-        DETERMINES(55),
-        LOOP_DETERMINES(56),
-        SEPARATES(57),
-        LOOP_SEPARATES(58),
-        NEW_OBJECTS(59),
-        BY(60),
-        DIVERGES(61),
-        DIVERGES_REDUNDANTLY(62),
-        DURATION(63),
-        DURATION_REDUNDANTLY(64),
-        ENSURES(65),
-        ENSURES_REDUNDANTLY(66),
-        ENSURES_FREE(67),
-        REQUIRES_FREE(68),
-        EQUIVALENCE(69),
-        IMPLICATION(70),
-        IMPLICATION_BACKWARD(71),
-        ERASES(72),
-        EXAMPLE(73),
-        EXCEPTIONAL_BEHAVIOR(74),
-        EXCEPTIONAL_BEHAVIOUR(75),
-        EXCEPTIONAL_EXAMPLE(76),
-        EXISTS(77),
-        EXSURES(78),
-        EXSURES_REDUNDANTLY(79),
-        EXTRACT(80),
-        FIELD(81),
-        FORALLQ(82),
-        LET(83),
-        FORALL(84),
-        FOR_EXAMPLE(85),
-        PEER(86),
-        REP(87),
-        READ_ONLY(88),
-        BEGIN(89),
-        END(90),
-        HELPER(91),
-        HENCE_BY(92),
-        HENCE_BY_REDUNDANTLY(93),
-        IMPLIES_THAT(94),
-        IN(95),
-        INITIALIZER(96),
-        INITIALLY(97),
-        INSTANCE(98),
-        TWO_STATE(99),
-        NO_STATE(100),
-        NON_NULL_BY_DEFAULT(101),
-        INVARIANT_REDUNDANTLY(102),
-        IN_REDUNDANTLY(103),
-        JAVA_MATH(104),
-        LBLNEG(105),
-        LBLPOS(106),
-        LBL(107),
-        LOOP_CONTRACT(108),
-        LOOP_INVARIANT(109),
-        LOOP_INVARIANT_FREE(110),
-        LOOP_INVARIANT_REDUNDANTLY(111),
-        MAINTAINING(112),
-        MAINTAINING_REDUNDANTLY(113),
-        MAPS(114),
-        MAPS_REDUNDANTLY(115),
-        MAX(116),
-        MEASURED_BY(117),
-        ESC_MEASURED_BY(118),
-        MEASURED_BY_REDUNDANTLY(119),
-        METHOD(120),
-        MIN(121),
-        MODEL_PROGRAM(122),
-        MODIFIABLE(123),
-        MODIFIABLE_REDUNDANTLY(124),
-        LOOP_MODIFIES(125),
-        MODIFIES(126),
-        MODIFIES_REDUNDANTLY(127),
-        MONITORED(128),
-        MONITORS_FOR(129),
-        NESTED_CONTRACT_END(130),
-        NESTED_CONTRACT_START(131),
-        NONNULLELEMENTS(132),
-        NON_NULL(133),
-        NORMAL_BEHAVIOR(134),
-        NORMAL_BEHAVIOUR(135),
-        FEASIBLE_BEHAVIOR(136),
-        FEASIBLE_BEHAVIOUR(137),
-        NORMAL_EXAMPLE(138),
-        NOWARN(139),
-        NOWARN_OP(140),
-        NULLABLE(141),
-        NULLABLE_BY_DEFAULT(142),
-        NUM_OF(143),
-        OLD(144),
-        OR(145),
-        POST(146),
-        POST_REDUNDANTLY(147),
-        PRE_ESC(148),
-        PRE(149),
-        PRE_REDUNDANTLY(150),
-        PRODUCT(151),
-        PURE(152),
-        READABLE(153),
-        REFINING(154),
-        REPRESENTS(155),
-        REPRESENTS_REDUNDANTLY(156),
-        REQUIRES_REDUNDANTLY(157),
-        RESULT(158),
-        RETURNS(159),
-        RETURNS_REDUNDANTLY(160),
-        RETURN_BEHAVIOR(161),
-        BACKARROW(162),
-        RETURN_BEHAVIOUR(163),
-        SAFE_MATH(164),
-        SET(165),
-        SIGNALS(166),
-        SIGNALS_ONLY(167),
-        SIGNALS_ONLY_REDUNDANTLY(168),
-        SIGNALS_REDUNDANTLY(169),
-        SPEC_BIGINT_MATH(170),
-        SPEC_JAVA_MATH(171),
-        SPEC_PACKAGE(172),
-        SPEC_PRIVATE(173),
-        SPEC_PROTECTED(174),
-        SPEC_PUBLIC(175),
-        SPEC_SAFE_MATH(176),
-        STATIC_INITIALIZER(177),
-        STRICTLY_PURE(178),
-        SUBTYPE(179),
-        SUCH_THAT(180),
-        FROM_GOAL(181),
-        SUM(182),
-        TYPE(183),
-        UNINITIALIZED(184),
-        UNKNOWN_OP(185),
-        UNKNOWN_OP_EQ(186),
-        UNREACHABLE(187),
-        WARN(188),
-        WARN_OP(189),
-        WHEN_REDUNDANTLY(190),
-        WORKING_SPACE_ESC(191),
-        WORKING_SPACE(192),
-        WORKING_SPACE_REDUNDANTLY(193),
-        WRITABLE(194),
-        JML_LINE_COMMENT(195),
-        SINGLE_LINE_COMMENT(196),
-        JML_ENTER_MULTILINE_COMMENT(197),
-        ENTER_JAVADOC_COMMENT(198),
-        ENTER_JML_BLOCK_COMMENT(199),
-        ENTER_MULTILINE_COMMENT(200),
-        JML_BLOCK_COMMENT(201),
-        JAVADOC_COMMENT(202),
-        MULTI_LINE_COMMENT(203),
-        JML_MULTI_LINE_COMMENT(204),
-        COMMENT_CONTENT(205),
-        ASSERT(206),
-        ABSTRACT(207),
-        BOOLEAN(208),
-        BREAK(209),
-        BYTE(210),
-        CASE(211),
-        CATCH(212),
-        CHAR(213),
-        CLASS(214),
-        CONST(215),
-        CONTINUE(216),
-        _DEFAULT(217),
-        DO(218),
-        DOUBLE(219),
-        ELSE(220),
-        ENUM(221),
-        EXTENDS(222),
-        FALSE(223),
-        FINAL(224),
-        FINALLY(225),
-        FLOAT(226),
-        FOR(227),
-        GOTO(228),
-        IF(229),
-        IMPLEMENTS(230),
-        IMPORT(231),
-        INSTANCEOF(232),
-        INT(233),
-        INTERFACE(234),
-        LONG(235),
-        NATIVE(236),
-        NEW(237),
-        NON_SEALED(238),
-        NULL(239),
-        PACKAGE(240),
-        PERMITS(241),
-        PRIVATE(242),
-        PROTECTED(243),
-        PUBLIC(244),
-        RECORD(245),
-        RETURN(246),
-        SEALED(247),
-        SHORT(248),
-        STATIC(249),
-        STRICTFP(250),
-        SUPER(251),
-        SWITCH(252),
-        SYNCHRONIZED(253),
-        THIS(254),
-        THROW(255),
-        THROWS(256),
-        TRANSIENT(257),
-        TRUE(258),
-        TRY(259),
-        VOID(260),
-        VOLATILE(261),
-        WHILE(262),
-        YIELD(263),
-        REQUIRES(264),
-        TO(265),
-        WITH(266),
-        OPEN(267),
-        OPENS(268),
-        USES(269),
-        MODULE(270),
-        EXPORTS(271),
-        PROVIDES(272),
-        TRANSITIVE(273),
-        WHEN(274),
-        MODEL(275),
-        GHOST(276),
-        SOURCE(277),
-        TRANSACTIONBEGIN(278),
-        TRANSACTIONCOMMIT(279),
-        TRANSACTIONFINISH(280),
-        TRANSACTIONABORT(281),
-        RETURNTYPE(282),
-        LOOPSCOPE(283),
-        METHODFRAME(284),
-        EXEC(285),
-        CONTINUETYPE(286),
-        CCATCH(287),
-        CCAT(288),
-        BREAKTYPE(289),
-        TYPEOF(290),
-        SETSV(291),
-        CATCHALL(292),
-        COMMIT(293),
-        FINISH(294),
-        ABORT(295),
-        RESULTARROW(296),
-        LONG_LITERAL(297),
-        INTEGER_LITERAL(298),
-        DECIMAL_LITERAL(299),
-        HEX_LITERAL(300),
-        OCTAL_LITERAL(301),
-        BINARY_LITERAL(302),
-        FLOATING_POINT_LITERAL(303),
-        DECIMAL_FLOATING_POINT_LITERAL(304),
-        DECIMAL_EXPONENT(305),
-        HEXADECIMAL_FLOATING_POINT_LITERAL(306),
-        HEXADECIMAL_EXPONENT(307),
-        HEX_DIGITS(308),
-        UNICODE_ESCAPE(309),
-        CHARACTER_LITERAL(310),
-        STRING_LITERAL(311),
-        ENTER_TEXT_BLOCK(312),
-        TEXT_BLOCK_LITERAL(313),
-        TEXT_BLOCK_CONTENT(314),
-        IDENTIFIER(315),
-        JML_IDENTIFIER(316),
-        SVIDENTIFIER(317),
-        KEYIDENTIFIER(318),
-        NON_UNDERSCORE_LETTER(319),
-        PART_LETTER(320),
-        LPAREN(321),
-        RPAREN(322),
-        LBRACE(323),
-        RBRACE(324),
-        LBRACKET(325),
-        RBRACKET(326),
-        SEMICOLON(327),
-        COMMA(328),
-        DOTDOT(329),
-        ELLIPSIS(330),
-        DOT(331),
-        AT(332),
-        DOUBLECOLON(333),
-        ASSIGN(334),
-        LT(335),
-        BANG(336),
-        TILDE(337),
-        HOOK(338),
-        COLON(339),
-        ARROW(340),
-        EQ(341),
-        GE(342),
-        LE(343),
-        NE(344),
-        SC_AND(345),
-        SC_OR(346),
-        INCR(347),
-        DECR(348),
-        PLUS(349),
-        MINUS(350),
-        STAR(351),
-        SLASH(352),
-        BIT_AND(353),
-        BIT_OR(354),
-        XOR(355),
-        REM(356),
-        LSHIFT(357),
-        SHARP(358),
-        PLUSASSIGN(359),
-        MINUSASSIGN(360),
-        STARASSIGN(361),
-        SLASHASSIGN(362),
-        ANDASSIGN(363),
-        ORASSIGN(364),
-        XORASSIGN(365),
-        REMASSIGN(366),
-        LSHIFTASSIGN(367),
-        RSIGNEDSHIFTASSIGN(368),
-        RUNSIGNEDSHIFTASSIGN(369),
-        RUNSIGNEDSHIFT(370),
-        RSIGNEDSHIFT(371),
-        GT(372),
-        CTRL_Z(373),
-        UNNAMED_PLACEHOLDER(374);
+        PREDICATE(23),
+        LEMMA(24),
+        BEHAVIOR(25),
+        BEHAVIOUR(26),
+        BIGINT(27),
+        BIGINT_MATH(28),
+        BREAKS(29),
+        BREAKS_REDUNDANTLY(30),
+        BREAK_BEHAVIOR(31),
+        BREAK_BEHAVIOUR(32),
+        CALLABLE(33),
+        CALLABLE_REDUNDANTLY(34),
+        CAPTURES(35),
+        CAPTURES_REDUNDANTLY(36),
+        CHOOSE(37),
+        CHOOSE_IF(38),
+        CODE(39),
+        CODE_BIGINT_MATH(40),
+        CODE_JAVA_MATH(41),
+        CODE_SAFE_MATH(42),
+        IMMUTABLE(43),
+        CONSTRAINT(44),
+        CONSTRAINT_REDUNDANTLY(45),
+        CONSTRUCTOR(46),
+        CONTINUES(47),
+        CONTINUES_REDUNDANTLY(48),
+        CONTINUE_BEHAVIOR(49),
+        CONTINUE_BEHAVIOUR(50),
+        DECLASSIFIES(51),
+        DECREASES(52),
+        DECREASES_REDUNDANTLY(53),
+        DECREASING(54),
+        DECREASING_REDUNDANTLY(55),
+        DETERMINES(56),
+        LOOP_DETERMINES(57),
+        SEPARATES(58),
+        LOOP_SEPARATES(59),
+        NEW_OBJECTS(60),
+        BY(61),
+        DIVERGES(62),
+        DIVERGES_REDUNDANTLY(63),
+        DURATION(64),
+        DURATION_REDUNDANTLY(65),
+        ENSURES(66),
+        ENSURES_REDUNDANTLY(67),
+        ENSURES_FREE(68),
+        REQUIRES_FREE(69),
+        EQUIVALENCE(70),
+        IMPLICATION(71),
+        IMPLICATION_BACKWARD(72),
+        ERASES(73),
+        EXAMPLE(74),
+        EXCEPTIONAL_BEHAVIOR(75),
+        EXCEPTIONAL_BEHAVIOUR(76),
+        EXCEPTIONAL_EXAMPLE(77),
+        EXISTS(78),
+        EXSURES(79),
+        EXSURES_REDUNDANTLY(80),
+        EXTRACT(81),
+        FIELD(82),
+        FORALLQ(83),
+        LET(84),
+        FORALL(85),
+        FOR_EXAMPLE(86),
+        PEER(87),
+        REP(88),
+        READ_ONLY(89),
+        BEGIN(90),
+        END(91),
+        HELPER(92),
+        HENCE_BY(93),
+        HENCE_BY_REDUNDANTLY(94),
+        IMPLIES_THAT(95),
+        IN(96),
+        INITIALIZER(97),
+        INITIALLY(98),
+        INSTANCE(99),
+        TWO_STATE(100),
+        NO_STATE(101),
+        NON_NULL_BY_DEFAULT(102),
+        INVARIANT_REDUNDANTLY(103),
+        IN_REDUNDANTLY(104),
+        JAVA_MATH(105),
+        LBLNEG(106),
+        LBLPOS(107),
+        LBL(108),
+        LOOP_CONTRACT(109),
+        LOOP_INVARIANT(110),
+        LOOP_INVARIANT_FREE(111),
+        LOOP_INVARIANT_REDUNDANTLY(112),
+        MAINTAINING(113),
+        MAINTAINING_REDUNDANTLY(114),
+        MAPS(115),
+        MAPS_REDUNDANTLY(116),
+        MAX(117),
+        MEASURED_BY(118),
+        ESC_MEASURED_BY(119),
+        MEASURED_BY_REDUNDANTLY(120),
+        METHOD(121),
+        MIN(122),
+        MODEL_PROGRAM(123),
+        MODIFIABLE(124),
+        MODIFIABLE_REDUNDANTLY(125),
+        LOOP_MODIFIES(126),
+        MODIFIES(127),
+        MODIFIES_REDUNDANTLY(128),
+        MONITORED(129),
+        MONITORS_FOR(130),
+        NESTED_CONTRACT_END(131),
+        NESTED_CONTRACT_START(132),
+        NONNULLELEMENTS(133),
+        NON_NULL(134),
+        NORMAL_BEHAVIOR(135),
+        NORMAL_BEHAVIOUR(136),
+        FEASIBLE_BEHAVIOR(137),
+        FEASIBLE_BEHAVIOUR(138),
+        NORMAL_EXAMPLE(139),
+        NOWARN(140),
+        NOWARN_OP(141),
+        NULLABLE(142),
+        NULLABLE_BY_DEFAULT(143),
+        NUM_OF(144),
+        OLD(145),
+        OR(146),
+        POST(147),
+        POST_REDUNDANTLY(148),
+        PRE_ESC(149),
+        PRE(150),
+        PRE_REDUNDANTLY(151),
+        PRODUCT(152),
+        PURE(153),
+        READABLE(154),
+        REFINING(155),
+        REPRESENTS(156),
+        REPRESENTS_REDUNDANTLY(157),
+        REQUIRES_REDUNDANTLY(158),
+        RESULT(159),
+        RETURNS(160),
+        RETURNS_REDUNDANTLY(161),
+        RETURN_BEHAVIOR(162),
+        BACKARROW(163),
+        RETURN_BEHAVIOUR(164),
+        SAFE_MATH(165),
+        SET(166),
+        SIGNALS(167),
+        SIGNALS_ONLY(168),
+        SIGNALS_ONLY_REDUNDANTLY(169),
+        SIGNALS_REDUNDANTLY(170),
+        SPEC_BIGINT_MATH(171),
+        SPEC_JAVA_MATH(172),
+        SPEC_PACKAGE(173),
+        SPEC_PRIVATE(174),
+        SPEC_PROTECTED(175),
+        SPEC_PUBLIC(176),
+        SPEC_SAFE_MATH(177),
+        STATIC_INITIALIZER(178),
+        STRICTLY_PURE(179),
+        SUBTYPE(180),
+        SUCH_THAT(181),
+        FROM_GOAL(182),
+        SUM(183),
+        TYPE(184),
+        UNINITIALIZED(185),
+        UNKNOWN_OP(186),
+        UNKNOWN_OP_EQ(187),
+        UNREACHABLE(188),
+        WARN(189),
+        WARN_OP(190),
+        WHEN_REDUNDANTLY(191),
+        WORKING_SPACE_ESC(192),
+        WORKING_SPACE(193),
+        WORKING_SPACE_REDUNDANTLY(194),
+        WRITABLE(195),
+        JML_LINE_COMMENT(196),
+        SINGLE_LINE_COMMENT(197),
+        JML_ENTER_MULTILINE_COMMENT(198),
+        ENTER_JAVADOC_COMMENT(199),
+        ENTER_JML_BLOCK_COMMENT(200),
+        ENTER_MULTILINE_COMMENT(201),
+        JML_BLOCK_COMMENT(202),
+        JAVADOC_COMMENT(203),
+        MULTI_LINE_COMMENT(204),
+        JML_MULTI_LINE_COMMENT(205),
+        COMMENT_CONTENT(206),
+        ASSERT(207),
+        ABSTRACT(208),
+        BOOLEAN(209),
+        BREAK(210),
+        BYTE(211),
+        CASE(212),
+        CATCH(213),
+        CHAR(214),
+        CLASS(215),
+        CONST(216),
+        CONTINUE(217),
+        _DEFAULT(218),
+        DO(219),
+        DOUBLE(220),
+        ELSE(221),
+        ENUM(222),
+        EXTENDS(223),
+        FALSE(224),
+        FINAL(225),
+        FINALLY(226),
+        FLOAT(227),
+        FOR(228),
+        GOTO(229),
+        IF(230),
+        IMPLEMENTS(231),
+        IMPORT(232),
+        INSTANCEOF(233),
+        INT(234),
+        INTERFACE(235),
+        LONG(236),
+        NATIVE(237),
+        NEW(238),
+        NON_SEALED(239),
+        NULL(240),
+        PACKAGE(241),
+        PERMITS(242),
+        PRIVATE(243),
+        PROTECTED(244),
+        PUBLIC(245),
+        RECORD(246),
+        RETURN(247),
+        SEALED(248),
+        SHORT(249),
+        STATIC(250),
+        STRICTFP(251),
+        SUPER(252),
+        SWITCH(253),
+        SYNCHRONIZED(254),
+        THIS(255),
+        THROW(256),
+        THROWS(257),
+        TRANSIENT(258),
+        TRUE(259),
+        TRY(260),
+        VOID(261),
+        VOLATILE(262),
+        WHILE(263),
+        YIELD(264),
+        REQUIRES(265),
+        TO(266),
+        WITH(267),
+        OPEN(268),
+        OPENS(269),
+        USES(270),
+        MODULE(271),
+        EXPORTS(272),
+        PROVIDES(273),
+        TRANSITIVE(274),
+        WHEN(275),
+        MODEL(276),
+        GHOST(277),
+        SOURCE(278),
+        TRANSACTIONBEGIN(279),
+        TRANSACTIONCOMMIT(280),
+        TRANSACTIONFINISH(281),
+        TRANSACTIONABORT(282),
+        RETURNTYPE(283),
+        LOOPSCOPE(284),
+        METHODFRAME(285),
+        EXEC(286),
+        CONTINUETYPE(287),
+        CCATCH(288),
+        CCAT(289),
+        BREAKTYPE(290),
+        TYPEOF(291),
+        SETSV(292),
+        CATCHALL(293),
+        COMMIT(294),
+        FINISH(295),
+        ABORT(296),
+        RESULTARROW(297),
+        LONG_LITERAL(298),
+        INTEGER_LITERAL(299),
+        DECIMAL_LITERAL(300),
+        HEX_LITERAL(301),
+        OCTAL_LITERAL(302),
+        BINARY_LITERAL(303),
+        FLOATING_POINT_LITERAL(304),
+        DECIMAL_FLOATING_POINT_LITERAL(305),
+        DECIMAL_EXPONENT(306),
+        HEXADECIMAL_FLOATING_POINT_LITERAL(307),
+        HEXADECIMAL_EXPONENT(308),
+        HEX_DIGITS(309),
+        UNICODE_ESCAPE(310),
+        CHARACTER_LITERAL(311),
+        STRING_LITERAL(312),
+        ENTER_TEXT_BLOCK(313),
+        TEXT_BLOCK_LITERAL(314),
+        TEXT_BLOCK_CONTENT(315),
+        IDENTIFIER(316),
+        JML_IDENTIFIER(317),
+        SVIDENTIFIER(318),
+        KEYIDENTIFIER(319),
+        NON_UNDERSCORE_LETTER(320),
+        PART_LETTER(321),
+        LPAREN(322),
+        RPAREN(323),
+        LBRACE(324),
+        RBRACE(325),
+        LBRACKET(326),
+        RBRACKET(327),
+        SEMICOLON(328),
+        COMMA(329),
+        DOTDOT(330),
+        ELLIPSIS(331),
+        DOT(332),
+        AT(333),
+        DOUBLECOLON(334),
+        ASSIGN(335),
+        LT(336),
+        BANG(337),
+        TILDE(338),
+        HOOK(339),
+        COLON(340),
+        ARROW(341),
+        EQ(342),
+        GE(343),
+        LE(344),
+        NE(345),
+        SC_AND(346),
+        SC_OR(347),
+        INCR(348),
+        DECR(349),
+        PLUS(350),
+        MINUS(351),
+        STAR(352),
+        SLASH(353),
+        BIT_AND(354),
+        BIT_OR(355),
+        XOR(356),
+        REM(357),
+        LSHIFT(358),
+        SHARP(359),
+        PLUSASSIGN(360),
+        MINUSASSIGN(361),
+        STARASSIGN(362),
+        SLASHASSIGN(363),
+        ANDASSIGN(364),
+        ORASSIGN(365),
+        XORASSIGN(366),
+        REMASSIGN(367),
+        LSHIFTASSIGN(368),
+        RSIGNEDSHIFTASSIGN(369),
+        RUNSIGNEDSHIFTASSIGN(370),
+        RUNSIGNEDSHIFT(371),
+        RSIGNEDSHIFT(372),
+        GT(373),
+        CTRL_Z(374),
+        UNNAMED_PLACEHOLDER(375);
 
         private final int kind;
 
@@ -632,710 +633,712 @@ public class JavaToken {
 
         public static Kind valueOf(int kind) {
             switch (kind) {
-                case 374:
+                case 375:
                     return UNNAMED_PLACEHOLDER;
-                case 373:
+                case 374:
                     return CTRL_Z;
-                case 372:
+                case 373:
                     return GT;
-                case 371:
+                case 372:
                     return RSIGNEDSHIFT;
-                case 370:
+                case 371:
                     return RUNSIGNEDSHIFT;
-                case 369:
+                case 370:
                     return RUNSIGNEDSHIFTASSIGN;
-                case 368:
+                case 369:
                     return RSIGNEDSHIFTASSIGN;
-                case 367:
+                case 368:
                     return LSHIFTASSIGN;
-                case 366:
+                case 367:
                     return REMASSIGN;
-                case 365:
+                case 366:
                     return XORASSIGN;
-                case 364:
+                case 365:
                     return ORASSIGN;
-                case 363:
+                case 364:
                     return ANDASSIGN;
-                case 362:
+                case 363:
                     return SLASHASSIGN;
-                case 361:
+                case 362:
                     return STARASSIGN;
-                case 360:
+                case 361:
                     return MINUSASSIGN;
-                case 359:
+                case 360:
                     return PLUSASSIGN;
-                case 358:
+                case 359:
                     return SHARP;
-                case 357:
+                case 358:
                     return LSHIFT;
-                case 356:
+                case 357:
                     return REM;
-                case 355:
+                case 356:
                     return XOR;
-                case 354:
+                case 355:
                     return BIT_OR;
-                case 353:
+                case 354:
                     return BIT_AND;
-                case 352:
+                case 353:
                     return SLASH;
-                case 351:
+                case 352:
                     return STAR;
-                case 350:
+                case 351:
                     return MINUS;
-                case 349:
+                case 350:
                     return PLUS;
-                case 348:
+                case 349:
                     return DECR;
-                case 347:
+                case 348:
                     return INCR;
-                case 346:
+                case 347:
                     return SC_OR;
-                case 345:
+                case 346:
                     return SC_AND;
-                case 344:
+                case 345:
                     return NE;
-                case 343:
+                case 344:
                     return LE;
-                case 342:
+                case 343:
                     return GE;
-                case 341:
+                case 342:
                     return EQ;
-                case 340:
+                case 341:
                     return ARROW;
-                case 339:
+                case 340:
                     return COLON;
-                case 338:
+                case 339:
                     return HOOK;
-                case 337:
+                case 338:
                     return TILDE;
-                case 336:
+                case 337:
                     return BANG;
-                case 335:
+                case 336:
                     return LT;
-                case 334:
+                case 335:
                     return ASSIGN;
-                case 333:
+                case 334:
                     return DOUBLECOLON;
-                case 332:
+                case 333:
                     return AT;
-                case 331:
+                case 332:
                     return DOT;
-                case 330:
+                case 331:
                     return ELLIPSIS;
-                case 329:
+                case 330:
                     return DOTDOT;
-                case 328:
+                case 329:
                     return COMMA;
-                case 327:
+                case 328:
                     return SEMICOLON;
-                case 326:
+                case 327:
                     return RBRACKET;
-                case 325:
+                case 326:
                     return LBRACKET;
-                case 324:
+                case 325:
                     return RBRACE;
-                case 323:
+                case 324:
                     return LBRACE;
-                case 322:
+                case 323:
                     return RPAREN;
-                case 321:
+                case 322:
                     return LPAREN;
-                case 320:
+                case 321:
                     return PART_LETTER;
-                case 319:
+                case 320:
                     return NON_UNDERSCORE_LETTER;
-                case 318:
+                case 319:
                     return KEYIDENTIFIER;
-                case 317:
+                case 318:
                     return SVIDENTIFIER;
-                case 316:
+                case 317:
                     return JML_IDENTIFIER;
-                case 315:
+                case 316:
                     return IDENTIFIER;
-                case 314:
+                case 315:
                     return TEXT_BLOCK_CONTENT;
-                case 313:
+                case 314:
                     return TEXT_BLOCK_LITERAL;
-                case 312:
+                case 313:
                     return ENTER_TEXT_BLOCK;
-                case 311:
+                case 312:
                     return STRING_LITERAL;
-                case 310:
+                case 311:
                     return CHARACTER_LITERAL;
-                case 309:
+                case 310:
                     return UNICODE_ESCAPE;
-                case 308:
+                case 309:
                     return HEX_DIGITS;
-                case 307:
+                case 308:
                     return HEXADECIMAL_EXPONENT;
-                case 306:
+                case 307:
                     return HEXADECIMAL_FLOATING_POINT_LITERAL;
-                case 305:
+                case 306:
                     return DECIMAL_EXPONENT;
-                case 304:
+                case 305:
                     return DECIMAL_FLOATING_POINT_LITERAL;
-                case 303:
+                case 304:
                     return FLOATING_POINT_LITERAL;
-                case 302:
+                case 303:
                     return BINARY_LITERAL;
-                case 301:
+                case 302:
                     return OCTAL_LITERAL;
-                case 300:
+                case 301:
                     return HEX_LITERAL;
-                case 299:
+                case 300:
                     return DECIMAL_LITERAL;
-                case 298:
+                case 299:
                     return INTEGER_LITERAL;
-                case 297:
+                case 298:
                     return LONG_LITERAL;
-                case 296:
+                case 297:
                     return RESULTARROW;
-                case 295:
+                case 296:
                     return ABORT;
-                case 294:
+                case 295:
                     return FINISH;
-                case 293:
+                case 294:
                     return COMMIT;
-                case 292:
+                case 293:
                     return CATCHALL;
-                case 291:
+                case 292:
                     return SETSV;
-                case 290:
+                case 291:
                     return TYPEOF;
-                case 289:
+                case 290:
                     return BREAKTYPE;
-                case 288:
+                case 289:
                     return CCAT;
-                case 287:
+                case 288:
                     return CCATCH;
-                case 286:
+                case 287:
                     return CONTINUETYPE;
-                case 285:
+                case 286:
                     return EXEC;
-                case 284:
+                case 285:
                     return METHODFRAME;
-                case 283:
+                case 284:
                     return LOOPSCOPE;
-                case 282:
+                case 283:
                     return RETURNTYPE;
-                case 281:
+                case 282:
                     return TRANSACTIONABORT;
-                case 280:
+                case 281:
                     return TRANSACTIONFINISH;
-                case 279:
+                case 280:
                     return TRANSACTIONCOMMIT;
-                case 278:
+                case 279:
                     return TRANSACTIONBEGIN;
-                case 277:
+                case 278:
                     return SOURCE;
-                case 276:
+                case 277:
                     return GHOST;
-                case 275:
+                case 276:
                     return MODEL;
-                case 274:
+                case 275:
                     return WHEN;
-                case 273:
+                case 274:
                     return TRANSITIVE;
-                case 272:
+                case 273:
                     return PROVIDES;
-                case 271:
+                case 272:
                     return EXPORTS;
-                case 270:
+                case 271:
                     return MODULE;
-                case 269:
+                case 270:
                     return USES;
-                case 268:
+                case 269:
                     return OPENS;
-                case 267:
+                case 268:
                     return OPEN;
-                case 266:
+                case 267:
                     return WITH;
-                case 265:
+                case 266:
                     return TO;
-                case 264:
+                case 265:
                     return REQUIRES;
-                case 263:
+                case 264:
                     return YIELD;
-                case 262:
+                case 263:
                     return WHILE;
-                case 261:
+                case 262:
                     return VOLATILE;
-                case 260:
+                case 261:
                     return VOID;
-                case 259:
+                case 260:
                     return TRY;
-                case 258:
+                case 259:
                     return TRUE;
-                case 257:
+                case 258:
                     return TRANSIENT;
-                case 256:
+                case 257:
                     return THROWS;
-                case 255:
+                case 256:
                     return THROW;
-                case 254:
+                case 255:
                     return THIS;
-                case 253:
+                case 254:
                     return SYNCHRONIZED;
-                case 252:
+                case 253:
                     return SWITCH;
-                case 251:
+                case 252:
                     return SUPER;
-                case 250:
+                case 251:
                     return STRICTFP;
-                case 249:
+                case 250:
                     return STATIC;
-                case 248:
+                case 249:
                     return SHORT;
-                case 247:
+                case 248:
                     return SEALED;
-                case 246:
+                case 247:
                     return RETURN;
-                case 245:
+                case 246:
                     return RECORD;
-                case 244:
+                case 245:
                     return PUBLIC;
-                case 243:
+                case 244:
                     return PROTECTED;
-                case 242:
+                case 243:
                     return PRIVATE;
-                case 241:
+                case 242:
                     return PERMITS;
-                case 240:
+                case 241:
                     return PACKAGE;
-                case 239:
+                case 240:
                     return NULL;
-                case 238:
+                case 239:
                     return NON_SEALED;
-                case 237:
+                case 238:
                     return NEW;
-                case 236:
+                case 237:
                     return NATIVE;
-                case 235:
+                case 236:
                     return LONG;
-                case 234:
+                case 235:
                     return INTERFACE;
-                case 233:
+                case 234:
                     return INT;
-                case 232:
+                case 233:
                     return INSTANCEOF;
-                case 231:
+                case 232:
                     return IMPORT;
-                case 230:
+                case 231:
                     return IMPLEMENTS;
-                case 229:
+                case 230:
                     return IF;
-                case 228:
+                case 229:
                     return GOTO;
-                case 227:
+                case 228:
                     return FOR;
-                case 226:
+                case 227:
                     return FLOAT;
-                case 225:
+                case 226:
                     return FINALLY;
-                case 224:
+                case 225:
                     return FINAL;
-                case 223:
+                case 224:
                     return FALSE;
-                case 222:
+                case 223:
                     return EXTENDS;
-                case 221:
+                case 222:
                     return ENUM;
-                case 220:
+                case 221:
                     return ELSE;
-                case 219:
+                case 220:
                     return DOUBLE;
-                case 218:
+                case 219:
                     return DO;
-                case 217:
+                case 218:
                     return _DEFAULT;
-                case 216:
+                case 217:
                     return CONTINUE;
-                case 215:
+                case 216:
                     return CONST;
-                case 214:
+                case 215:
                     return CLASS;
-                case 213:
+                case 214:
                     return CHAR;
-                case 212:
+                case 213:
                     return CATCH;
-                case 211:
+                case 212:
                     return CASE;
-                case 210:
+                case 211:
                     return BYTE;
-                case 209:
+                case 210:
                     return BREAK;
-                case 208:
+                case 209:
                     return BOOLEAN;
-                case 207:
+                case 208:
                     return ABSTRACT;
-                case 206:
+                case 207:
                     return ASSERT;
-                case 205:
+                case 206:
                     return COMMENT_CONTENT;
-                case 204:
+                case 205:
                     return JML_MULTI_LINE_COMMENT;
-                case 203:
+                case 204:
                     return MULTI_LINE_COMMENT;
-                case 202:
+                case 203:
                     return JAVADOC_COMMENT;
-                case 201:
+                case 202:
                     return JML_BLOCK_COMMENT;
-                case 200:
+                case 201:
                     return ENTER_MULTILINE_COMMENT;
-                case 199:
+                case 200:
                     return ENTER_JML_BLOCK_COMMENT;
-                case 198:
+                case 199:
                     return ENTER_JAVADOC_COMMENT;
-                case 197:
+                case 198:
                     return JML_ENTER_MULTILINE_COMMENT;
-                case 196:
+                case 197:
                     return SINGLE_LINE_COMMENT;
-                case 195:
+                case 196:
                     return JML_LINE_COMMENT;
-                case 194:
+                case 195:
                     return WRITABLE;
-                case 193:
+                case 194:
                     return WORKING_SPACE_REDUNDANTLY;
-                case 192:
+                case 193:
                     return WORKING_SPACE;
-                case 191:
+                case 192:
                     return WORKING_SPACE_ESC;
-                case 190:
+                case 191:
                     return WHEN_REDUNDANTLY;
-                case 189:
+                case 190:
                     return WARN_OP;
-                case 188:
+                case 189:
                     return WARN;
-                case 187:
+                case 188:
                     return UNREACHABLE;
-                case 186:
+                case 187:
                     return UNKNOWN_OP_EQ;
-                case 185:
+                case 186:
                     return UNKNOWN_OP;
-                case 184:
+                case 185:
                     return UNINITIALIZED;
-                case 183:
+                case 184:
                     return TYPE;
-                case 182:
+                case 183:
                     return SUM;
-                case 181:
+                case 182:
                     return FROM_GOAL;
-                case 180:
+                case 181:
                     return SUCH_THAT;
-                case 179:
+                case 180:
                     return SUBTYPE;
-                case 178:
+                case 179:
                     return STRICTLY_PURE;
-                case 177:
+                case 178:
                     return STATIC_INITIALIZER;
-                case 176:
+                case 177:
                     return SPEC_SAFE_MATH;
-                case 175:
+                case 176:
                     return SPEC_PUBLIC;
-                case 174:
+                case 175:
                     return SPEC_PROTECTED;
-                case 173:
+                case 174:
                     return SPEC_PRIVATE;
-                case 172:
+                case 173:
                     return SPEC_PACKAGE;
-                case 171:
+                case 172:
                     return SPEC_JAVA_MATH;
-                case 170:
+                case 171:
                     return SPEC_BIGINT_MATH;
-                case 169:
+                case 170:
                     return SIGNALS_REDUNDANTLY;
-                case 168:
+                case 169:
                     return SIGNALS_ONLY_REDUNDANTLY;
-                case 167:
+                case 168:
                     return SIGNALS_ONLY;
-                case 166:
+                case 167:
                     return SIGNALS;
-                case 165:
+                case 166:
                     return SET;
-                case 164:
+                case 165:
                     return SAFE_MATH;
-                case 163:
+                case 164:
                     return RETURN_BEHAVIOUR;
-                case 162:
+                case 163:
                     return BACKARROW;
-                case 161:
+                case 162:
                     return RETURN_BEHAVIOR;
-                case 160:
+                case 161:
                     return RETURNS_REDUNDANTLY;
-                case 159:
+                case 160:
                     return RETURNS;
-                case 158:
+                case 159:
                     return RESULT;
-                case 157:
+                case 158:
                     return REQUIRES_REDUNDANTLY;
-                case 156:
+                case 157:
                     return REPRESENTS_REDUNDANTLY;
-                case 155:
+                case 156:
                     return REPRESENTS;
-                case 154:
+                case 155:
                     return REFINING;
-                case 153:
+                case 154:
                     return READABLE;
-                case 152:
+                case 153:
                     return PURE;
-                case 151:
+                case 152:
                     return PRODUCT;
-                case 150:
+                case 151:
                     return PRE_REDUNDANTLY;
-                case 149:
+                case 150:
                     return PRE;
-                case 148:
+                case 149:
                     return PRE_ESC;
-                case 147:
+                case 148:
                     return POST_REDUNDANTLY;
-                case 146:
+                case 147:
                     return POST;
-                case 145:
+                case 146:
                     return OR;
-                case 144:
+                case 145:
                     return OLD;
-                case 143:
+                case 144:
                     return NUM_OF;
-                case 142:
+                case 143:
                     return NULLABLE_BY_DEFAULT;
-                case 141:
+                case 142:
                     return NULLABLE;
-                case 140:
+                case 141:
                     return NOWARN_OP;
-                case 139:
+                case 140:
                     return NOWARN;
-                case 138:
+                case 139:
                     return NORMAL_EXAMPLE;
-                case 137:
+                case 138:
                     return FEASIBLE_BEHAVIOUR;
-                case 136:
+                case 137:
                     return FEASIBLE_BEHAVIOR;
-                case 135:
+                case 136:
                     return NORMAL_BEHAVIOUR;
-                case 134:
+                case 135:
                     return NORMAL_BEHAVIOR;
-                case 133:
+                case 134:
                     return NON_NULL;
-                case 132:
+                case 133:
                     return NONNULLELEMENTS;
-                case 131:
+                case 132:
                     return NESTED_CONTRACT_START;
-                case 130:
+                case 131:
                     return NESTED_CONTRACT_END;
-                case 129:
+                case 130:
                     return MONITORS_FOR;
-                case 128:
+                case 129:
                     return MONITORED;
-                case 127:
+                case 128:
                     return MODIFIES_REDUNDANTLY;
-                case 126:
+                case 127:
                     return MODIFIES;
-                case 125:
+                case 126:
                     return LOOP_MODIFIES;
-                case 124:
+                case 125:
                     return MODIFIABLE_REDUNDANTLY;
-                case 123:
+                case 124:
                     return MODIFIABLE;
-                case 122:
+                case 123:
                     return MODEL_PROGRAM;
-                case 121:
+                case 122:
                     return MIN;
-                case 120:
+                case 121:
                     return METHOD;
-                case 119:
+                case 120:
                     return MEASURED_BY_REDUNDANTLY;
-                case 118:
+                case 119:
                     return ESC_MEASURED_BY;
-                case 117:
+                case 118:
                     return MEASURED_BY;
-                case 116:
+                case 117:
                     return MAX;
-                case 115:
+                case 116:
                     return MAPS_REDUNDANTLY;
-                case 114:
+                case 115:
                     return MAPS;
-                case 113:
+                case 114:
                     return MAINTAINING_REDUNDANTLY;
-                case 112:
+                case 113:
                     return MAINTAINING;
-                case 111:
+                case 112:
                     return LOOP_INVARIANT_REDUNDANTLY;
-                case 110:
+                case 111:
                     return LOOP_INVARIANT_FREE;
-                case 109:
+                case 110:
                     return LOOP_INVARIANT;
-                case 108:
+                case 109:
                     return LOOP_CONTRACT;
-                case 107:
+                case 108:
                     return LBL;
-                case 106:
+                case 107:
                     return LBLPOS;
-                case 105:
+                case 106:
                     return LBLNEG;
-                case 104:
+                case 105:
                     return JAVA_MATH;
-                case 103:
+                case 104:
                     return IN_REDUNDANTLY;
-                case 102:
+                case 103:
                     return INVARIANT_REDUNDANTLY;
-                case 101:
+                case 102:
                     return NON_NULL_BY_DEFAULT;
-                case 100:
+                case 101:
                     return NO_STATE;
-                case 99:
+                case 100:
                     return TWO_STATE;
-                case 98:
+                case 99:
                     return INSTANCE;
-                case 97:
+                case 98:
                     return INITIALLY;
-                case 96:
+                case 97:
                     return INITIALIZER;
-                case 95:
+                case 96:
                     return IN;
-                case 94:
+                case 95:
                     return IMPLIES_THAT;
-                case 93:
+                case 94:
                     return HENCE_BY_REDUNDANTLY;
-                case 92:
+                case 93:
                     return HENCE_BY;
-                case 91:
+                case 92:
                     return HELPER;
-                case 90:
+                case 91:
                     return END;
-                case 89:
+                case 90:
                     return BEGIN;
-                case 88:
+                case 89:
                     return READ_ONLY;
-                case 87:
+                case 88:
                     return REP;
-                case 86:
+                case 87:
                     return PEER;
-                case 85:
+                case 86:
                     return FOR_EXAMPLE;
-                case 84:
+                case 85:
                     return FORALL;
-                case 83:
+                case 84:
                     return LET;
-                case 82:
+                case 83:
                     return FORALLQ;
-                case 81:
+                case 82:
                     return FIELD;
-                case 80:
+                case 81:
                     return EXTRACT;
-                case 79:
+                case 80:
                     return EXSURES_REDUNDANTLY;
-                case 78:
+                case 79:
                     return EXSURES;
-                case 77:
+                case 78:
                     return EXISTS;
-                case 76:
+                case 77:
                     return EXCEPTIONAL_EXAMPLE;
-                case 75:
+                case 76:
                     return EXCEPTIONAL_BEHAVIOUR;
-                case 74:
+                case 75:
                     return EXCEPTIONAL_BEHAVIOR;
-                case 73:
+                case 74:
                     return EXAMPLE;
-                case 72:
+                case 73:
                     return ERASES;
-                case 71:
+                case 72:
                     return IMPLICATION_BACKWARD;
-                case 70:
+                case 71:
                     return IMPLICATION;
-                case 69:
+                case 70:
                     return EQUIVALENCE;
-                case 68:
+                case 69:
                     return REQUIRES_FREE;
-                case 67:
+                case 68:
                     return ENSURES_FREE;
-                case 66:
+                case 67:
                     return ENSURES_REDUNDANTLY;
-                case 65:
+                case 66:
                     return ENSURES;
-                case 64:
+                case 65:
                     return DURATION_REDUNDANTLY;
-                case 63:
+                case 64:
                     return DURATION;
-                case 62:
+                case 63:
                     return DIVERGES_REDUNDANTLY;
-                case 61:
+                case 62:
                     return DIVERGES;
-                case 60:
+                case 61:
                     return BY;
-                case 59:
+                case 60:
                     return NEW_OBJECTS;
-                case 58:
+                case 59:
                     return LOOP_SEPARATES;
-                case 57:
+                case 58:
                     return SEPARATES;
-                case 56:
+                case 57:
                     return LOOP_DETERMINES;
-                case 55:
+                case 56:
                     return DETERMINES;
-                case 54:
+                case 55:
                     return DECREASING_REDUNDANTLY;
-                case 53:
+                case 54:
                     return DECREASING;
-                case 52:
+                case 53:
                     return DECREASES_REDUNDANTLY;
-                case 51:
+                case 52:
                     return DECREASES;
-                case 50:
+                case 51:
                     return DECLASSIFIES;
-                case 49:
+                case 50:
                     return CONTINUE_BEHAVIOUR;
-                case 48:
+                case 49:
                     return CONTINUE_BEHAVIOR;
-                case 47:
+                case 48:
                     return CONTINUES_REDUNDANTLY;
-                case 46:
+                case 47:
                     return CONTINUES;
-                case 45:
+                case 46:
                     return CONSTRUCTOR;
-                case 44:
+                case 45:
                     return CONSTRAINT_REDUNDANTLY;
-                case 43:
+                case 44:
                     return CONSTRAINT;
-                case 42:
+                case 43:
                     return IMMUTABLE;
-                case 41:
+                case 42:
                     return CODE_SAFE_MATH;
-                case 40:
+                case 41:
                     return CODE_JAVA_MATH;
-                case 39:
+                case 40:
                     return CODE_BIGINT_MATH;
-                case 38:
+                case 39:
                     return CODE;
-                case 37:
+                case 38:
                     return CHOOSE_IF;
-                case 36:
+                case 37:
                     return CHOOSE;
-                case 35:
+                case 36:
                     return CAPTURES_REDUNDANTLY;
-                case 34:
+                case 35:
                     return CAPTURES;
-                case 33:
+                case 34:
                     return CALLABLE_REDUNDANTLY;
-                case 32:
+                case 33:
                     return CALLABLE;
-                case 31:
+                case 32:
                     return BREAK_BEHAVIOUR;
-                case 30:
+                case 31:
                     return BREAK_BEHAVIOR;
-                case 29:
+                case 30:
                     return BREAKS_REDUNDANTLY;
-                case 28:
+                case 29:
                     return BREAKS;
-                case 27:
+                case 28:
                     return BIGINT_MATH;
-                case 26:
+                case 27:
                     return BIGINT;
-                case 25:
+                case 26:
                     return BEHAVIOUR;
-                case 24:
+                case 25:
                     return BEHAVIOR;
-                case 23:
+                case 24:
                     return LEMMA;
+                case 23:
+                    return PREDICATE;
                 case 22:
                     return AXIOM;
                 case 21:

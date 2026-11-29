@@ -56,6 +56,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 **Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)** — Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols, server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
 
 * Area `core`
+  * [Added] core: JML class-body `predicate` declarations (`//@ instance predicate Pred(int i) = i > 0;`): AST node `JmlPredicateDeclaration`, grammar/lexer support, concrete syntax and pretty printing, modifier and parameter validation, symbol resolution of the predicate parameters, and `wd`/`stat`/`lsp` tool support (well-definedness, statistics and document symbols) (feature branch `weigl/predicate`, PR #85).
   * [Fixed] core: class-level ghost fields keep their source order in `ClassOrInterfaceDeclaration#getMembers()` instead of being inserted in reverse (`5bef21ca1`, PR #118).
   * [Fixed] core: JML contracts on lambda expressions are preserved by `LambdaExpr#toString()` and the default pretty printer instead of being dropped (`92b7e5718`, PR #112).
   * [Added] core: type-level JML docs may declare model types (`/*@ model class VVV {} @*/`); parsed declarations are inserted into the compilation unit, and `model` is accepted as a class/interface modifier (`4477492e6`, PR #106).

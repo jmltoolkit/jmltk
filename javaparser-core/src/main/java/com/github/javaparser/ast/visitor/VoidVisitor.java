@@ -380,4 +380,6 @@ public interface VoidVisitor<A> {
     void visit(JmlClauseKind n, A arg);
 
     void visit(JmlContractBehavior n, A arg);
+
+    void visit(JmlPredicateDeclaration n, A arg);
 }

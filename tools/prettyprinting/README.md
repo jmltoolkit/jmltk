@@ -1,3 +1,5 @@
+# Module prettyprinting
+
 # Pretty printing and highlighting
 
 The `:tools:prettyprinting` module contains the JML-aware google-java-format wrapper (`JmlFmt`), the `jmltk-pp` CLI, and the aggregate CLI's `jmltk pp` / `jmltk format` subcommands. The CLI reads Java or JML from files or stdin, optionally pretty-prints it, and optionally adds syntax highlighting for terminals, HTML, or LaTeX.

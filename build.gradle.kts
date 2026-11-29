@@ -11,7 +11,7 @@ repositories { mavenCentral() }
 
 dependencies {
     subprojects.forEach {
-        if(it.name != "tools") {
+        if (it.buildFile.exists()) {
             dokka(it)
             jacocoAggregation(it)
             testReportAggregation(it)

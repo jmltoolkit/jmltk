@@ -12,6 +12,7 @@ import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.SimpleName;
+import com.github.javaparser.ast.nodeTypes.NodeWithSimpleName;
 import com.github.javaparser.ast.observer.ObservableProperty;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.ast.visitor.CloneVisitor;
@@ -38,7 +39,7 @@ import static com.github.javaparser.utils.Utils.assertNotNull;
  * {@link #getClauses() clauses} are the equations, tried top-to-bottom before the
  * default.
  */
-public class JmlDatatypeFunction extends Node {
+public class JmlDatatypeFunction extends Node implements NodeWithSimpleName<JmlDatatypeFunction> {
 
     private Type type;
 

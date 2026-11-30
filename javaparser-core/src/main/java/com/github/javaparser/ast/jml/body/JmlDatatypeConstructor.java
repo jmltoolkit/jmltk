@@ -11,6 +11,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.expr.SimpleName;
+import com.github.javaparser.ast.nodeTypes.NodeWithSimpleName;
 import com.github.javaparser.ast.observer.ObservableProperty;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.ast.visitor.GenericVisitor;
@@ -31,7 +32,7 @@ import static com.github.javaparser.utils.Utils.assertNotNull;
  * <p>The parameter names declare the selectors: {@code cons.head(x)} and
  * {@code cons.tail(x)}.
  */
-public class JmlDatatypeConstructor extends Node {
+public class JmlDatatypeConstructor extends Node implements NodeWithSimpleName<JmlDatatypeConstructor> {
 
     private SimpleName name;
 

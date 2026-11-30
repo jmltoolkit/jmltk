@@ -34,6 +34,7 @@ import com.github.javaparser.ast.validator.ProblemReporter;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.ast.visitor.ModifierVisitor;
 import com.github.javaparser.ast.visitor.Visitable;
+import com.github.javaparser.jml.datatype.JmlDatatypeValidator;
 import org.jspecify.annotations.Nullable;
 
 import java.util.*;
@@ -83,6 +84,9 @@ public class JmlProcessor extends Processor {
                 // remover.postProcess(result, configuration);
                 JmlWarnRemaingJmlDoc warn = new JmlWarnRemaingJmlDoc();
                 warn.postProcess(result, configuration);
+            }
+            if (r.isPresent() && r.get() instanceof CompilationUnit cu) {
+                JmlDatatypeValidator.validate(cu, new ProblemReporter(result.getProblems()::add));
             }
         }
     }

@@ -13,6 +13,7 @@ import com.github.javaparser.ast.jml.NodeWithJmlTags
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlFieldDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
+import com.github.javaparser.ast.jml.body.JmlPredicateDeclaration
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
 import com.github.javaparser.ast.jml.body.JmlRepresentsDeclaration
 import com.github.javaparser.ast.jml.clauses.*
@@ -148,6 +149,15 @@ class StatVisitor(
             setModifierAsAttributes(n, e)
         }
         super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlPredicateDeclaration, arg: Element) {
+        if (active(n)) {
+            val e = newElement(arg, "predicate")
+            e.setAttribute("name", n.nameAsString)
+            setModifierAsAttributes(n, e)
+            e.appendChild(getExpressionStat(n.body))
+        }
     }
 
     private fun setModifierAsAttributes(n: NodeWithModifiers<*>, e: Element) {

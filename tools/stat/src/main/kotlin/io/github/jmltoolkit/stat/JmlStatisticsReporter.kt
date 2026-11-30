@@ -16,6 +16,7 @@ import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassAccessibleDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
+import com.github.javaparser.ast.jml.body.JmlPredicateDeclaration
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
 import com.github.javaparser.ast.jml.body.JmlRepresentsDeclaration
 import com.github.javaparser.ast.jml.clauses.*
@@ -203,6 +204,11 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
         if (n.name.asString() == "use_lemma") {
             arg.inc(StatisticKey.useLemmaCommands)
         }
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlPredicateDeclaration, arg: Statistics) {
+        arg.inc(StatisticKey.totalPredicates)
         super.visit(n, arg)
     }
 

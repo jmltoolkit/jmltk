@@ -49,6 +49,7 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
@@ -114,6 +115,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private val obligations = mutableListOf<VerificationCondition>()
     private var uid = 0
     private var inlineDepth = 0
+
+    /** Encoder for `\datatype` declarations, when the compilation unit has any. */
+    private var datatypeEncoder: DatatypeEncoder? = null
 
     /** Qualified type names whose `T`-sort constant has been declared (mirrors the
      *  hierarchy declared in [setupTypeHierarchy]; extended lazily for library types). */
@@ -309,6 +313,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // front so every length term in the query takes the same form.
         sumInScope = hasSumInScope()
         query.addCommand(term.command("set-logic", term.symbol("ALL")))
+        setupDatatypes()
         setupTypeHierarchy()
         collectNonNullArrayLocs()
         setupContext()
@@ -329,6 +334,19 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         checkPostcondition(term.makeTrue())
         emitVcs()
         return VcgResult(query, obligations.toList())
+    }
+
+    /**
+     * Declares the `\datatype` sorts, constructors and selectors found in the
+     * compilation unit. Runs once per query, before any contract translation.
+     */
+    private fun setupDatatypes() {
+        val cu = ctx.callable.findAncestor(CompilationUnit::class.java).orElse(null) ?: return
+        val index = JmlDatatypeIndex.of(cu)
+        if (index.all().isEmpty()) return
+        val encoder = DatatypeEncoder(index, query, translator)
+        encoder.declareAll()
+        datatypeEncoder = encoder
     }
 
     /**

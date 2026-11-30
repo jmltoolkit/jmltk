@@ -15,6 +15,10 @@ open class SmtType private constructor(private val name: String) {
      *  UNBOUNDED mode. */
     class Seq(val of: SmtType) : SmtType("(Seq " + of.name + ")")
 
+    /** A JML datatype sort, monomorphic (`jml_dt_List`) or parametric
+     *  (`(jml_dt_List Int)`). */
+    class Datatype(val name: String, val args: List<SmtType> = emptyList()) : SmtType(if (args.isEmpty()) name else "($name ${args.joinToString(" ") { it.toString() }})")
+
     companion object {
         val FP32: SmtType = SmtType("(_ FloatingPoint 32)")
         val FP64: SmtType = SmtType("(_ FloatingPoint 64)")

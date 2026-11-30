@@ -40,7 +40,6 @@ public final class JmlDatatypeValidator {
         if (declarations.isEmpty() && cu.findAll(JmlMatchExpr.class).isEmpty()) {
             return;
         }
-
         JmlDatatypeIndex index = JmlDatatypeIndex.of(cu);
         checkDuplicates(declarations, reporter);
         for (JmlDatatypeDeclaration datatype : declarations) {
@@ -62,11 +61,8 @@ public final class JmlDatatypeValidator {
                 if (!constructorNames.add(constructor.getNameAsString())) {
                     reporter.report(
                             constructor,
-                            "duplicate constructor '"
-                                    + constructor.getNameAsString()
-                                    + "' in datatype '"
-                                    + datatype.getNameAsString()
-                                    + "'");
+                            "duplicate constructor '" + constructor.getNameAsString() + "' in datatype '"
+                                    + datatype.getNameAsString() + "'");
                 }
             }
             Set<String> functionNames = new HashSet<>();
@@ -74,11 +70,8 @@ public final class JmlDatatypeValidator {
                 if (!functionNames.add(function.getNameAsString())) {
                     reporter.report(
                             function,
-                            "duplicate function '"
-                                    + function.getNameAsString()
-                                    + "' in datatype '"
-                                    + datatype.getNameAsString()
-                                    + "'");
+                            "duplicate function '" + function.getNameAsString() + "' in datatype '"
+                                    + datatype.getNameAsString() + "'");
                 }
             }
         }
@@ -91,20 +84,14 @@ public final class JmlDatatypeValidator {
                 if (!clause.getNameAsString().equals(function.getNameAsString())) {
                     reporter.report(
                             clause,
-                            "equation '"
-                                    + clause.getNameAsString()
-                                    + "' does not match function '"
-                                    + function.getNameAsString()
-                                    + "'");
+                            "equation '" + clause.getNameAsString() + "' does not match function '"
+                                    + function.getNameAsString() + "'");
                 }
                 if (clause.getPatterns().size() != function.getParameters().size()) {
                     reporter.report(
                             clause,
-                            "equation '"
-                                    + clause.getNameAsString()
-                                    + "' has "
-                                    + clause.getPatterns().size()
-                                    + " pattern(s), expected "
+                            "equation '" + clause.getNameAsString() + "' has "
+                                    + clause.getPatterns().size() + " pattern(s), expected "
                                     + function.getParameters().size());
                 }
                 for (JmlPattern pattern : clause.getPatterns()) {
@@ -126,11 +113,8 @@ public final class JmlDatatypeValidator {
                     != constructor.get().getParameters().size()) {
                 reporter.report(
                         constructorPattern,
-                        "constructor '"
-                                + constructorPattern.getNameAsString()
-                                + "' expects "
-                                + constructor.get().getParameters().size()
-                                + " argument(s), got "
+                        "constructor '" + constructorPattern.getNameAsString() + "' expects "
+                                + constructor.get().getParameters().size() + " argument(s), got "
                                 + constructorPattern.getArguments().size());
             }
             for (JmlPattern argument : constructorPattern.getArguments()) {

@@ -7889,6 +7889,7 @@ void JmlClassLevelInner(ModifierHolder modifiers,  NodeList<Node> ret):
 	  LOOKAHEAD(1) element = JmlClassExpr(modifiers)         { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlClassAccessible(modifiers)   { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlClassRepresents(modifiers)   { ret.add(element); }
+	| LOOKAHEAD(1) element = JmlDatatypeDeclaration(modifiers) { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlLemmaDeclaration(modifiers)  { ret.add(element); }
 	| LOOKAHEAD(3) contracts = JmlContractsM(modifiers.modifiers)
 		[ LOOKAHEAD(10)
@@ -8133,6 +8134,80 @@ JmlClassLevelDeclaration JmlLemmaDeclaration(ModifierHolder modifier):
         return new JmlLemmaDeclaration(range(begin, token()),
             new NodeList<>(), modifier.modifiers, name, params.a, script);
     }
+}
+
+
+JmlClassLevelDeclaration JmlDatatypeDeclaration(ModifierHolder modifier):
+{
+    JavaToken begin;
+    SimpleName name;
+    RangedList<TypeParameter> typeParameters = new RangedList<TypeParameter>(emptyNodeList());
+    NodeList<JmlDatatypeConstructor> constructors = new NodeList<>();
+    NodeList<JmlDatatypeFunction> functions = new NodeList<>();
+    JmlDatatypeConstructor constructor;
+    JmlDatatypeFunction function;
+}
+{
+    <DATATYPE> { begin = orIfInvalid(modifier.begin, token()); }
+    name = SimpleName()
+    [ typeParameters = TypeParameters() ]
+    "{"
+    ( LOOKAHEAD(SimpleName() "(") constructor = JmlDatatypeConstructor() { constructors.add(constructor); } )*
+    ( function = JmlDatatypeFunction() { functions.add(function); } )*
+    "}"
+    ";"
+    {
+        return new JmlDatatypeDeclaration(range(begin, token()),
+            new NodeList<>(), modifier.modifiers, name, typeParameters.list,
+            constructors, functions);
+    }
+}
+
+JmlDatatypeConstructor JmlDatatypeConstructor():
+{
+    SimpleName name;
+    NodeList<Parameter> parameters = new NodeList<>();
+}
+{
+    name = SimpleName() "(" [ parameters = ParameterList() ] ")" ";"
+    { return new JmlDatatypeConstructor(range(name, token()), name, parameters); }
+}
+
+JmlDatatypeFunction JmlDatatypeFunction():
+{
+    Type type;
+    SimpleName name;
+    NodeList<Parameter> parameters = new NodeList<>();
+    Expression body = null;
+    NodeList<JmlDatatypeFunctionClause> clauses = new NodeList<>();
+    JmlDatatypeFunctionClause clause;
+}
+{
+    type = Type(emptyNodeList())
+    name = SimpleName()
+    "(" [ parameters = ParameterList() ] ")"
+    [ "=" body = Expression() ]
+    ";"
+    ( LOOKAHEAD(EquationStart()) clause = JmlDatatypeFunctionClause() { clauses.add(clause); } )*
+    { return new JmlDatatypeFunction(range(type, token()), type, name, parameters, body, clauses); }
+}
+
+JmlDatatypeFunctionClause JmlDatatypeFunctionClause():
+{
+    SimpleName name;
+    NodeList<JmlPattern> patterns = new NodeList<>();
+    Expression body;
+}
+{
+    name = SimpleName() "(" [ patterns = JmlPatternList() ] ")" "=" body = Expression() ";"
+    { return new JmlDatatypeFunctionClause(range(name, body), name, patterns, body); }
+}
+
+void EquationStart():
+{
+}
+{
+    SimpleName() "(" [ JmlPattern() ( "," JmlPattern() )* ] ")" "="
 }
 
 

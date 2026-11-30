@@ -1602,6 +1602,7 @@ public class NoCommentEqualsVisitor implements GenericVisitor<Boolean, Visitable
     public Boolean visit(final JmlDatatypeFunctionClause n, final Visitable arg) {
         final JmlDatatypeFunctionClause n2 = (JmlDatatypeFunctionClause) arg;
         if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
         if (!nodesEquals(n.getPatterns(), n2.getPatterns())) return false;
         return true;
     }

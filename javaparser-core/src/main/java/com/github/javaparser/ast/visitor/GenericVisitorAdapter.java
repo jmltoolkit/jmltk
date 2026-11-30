@@ -3442,6 +3442,10 @@ public abstract class GenericVisitorAdapter<R, A> implements GenericVisitor<R, A
             if (result != null) return result;
         }
         {
+            result = n.getName().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
             result = n.getPatterns().accept(this, arg);
             if (result != null) return result;
         }

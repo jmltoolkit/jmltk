@@ -2296,10 +2296,12 @@ public class ModifierVisitor<A> implements GenericVisitor<Visitable, A> {
     @Override
     public Visitable visit(final JmlDatatypeFunctionClause n, final A arg) {
         Expression body = (Expression) n.getBody().accept(this, arg);
+        SimpleName name = (SimpleName) n.getName().accept(this, arg);
         NodeList<JmlPattern> patterns = modifyList(n.getPatterns(), arg);
         Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
-        if (body == null) return null;
+        if (body == null || name == null) return null;
         n.setBody(body);
+        n.setName(name);
         n.setPatterns(patterns);
         n.setComment(comment);
         return n;

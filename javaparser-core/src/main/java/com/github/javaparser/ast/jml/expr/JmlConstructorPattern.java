@@ -156,16 +156,19 @@ public class JmlConstructorPattern extends JmlPattern implements NodeWithSimpleN
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() NodeList<JmlPattern> arguments() {
         return Objects.requireNonNull(arguments);
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() SimpleName name() {
         return Objects.requireNonNull(name);
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlConstructorPatternMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlConstructorPatternMetaModel;
     }

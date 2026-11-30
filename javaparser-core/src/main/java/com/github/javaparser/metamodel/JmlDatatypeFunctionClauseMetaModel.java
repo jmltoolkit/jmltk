@@ -34,5 +34,7 @@ public class JmlDatatypeFunctionClauseMetaModel extends NodeMetaModel {
 
     public PropertyMetaModel bodyPropertyMetaModel;
 
+    public PropertyMetaModel namePropertyMetaModel;
+
     public PropertyMetaModel patternsPropertyMetaModel;
 }

@@ -70,6 +70,7 @@ public class JmlWildcardPattern extends JmlPattern {
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlWildcardPatternMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlWildcardPatternMetaModel;
     }

@@ -136,16 +136,19 @@ public class JmlMatchArm extends Node {
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() Expression body() {
         return Objects.requireNonNull(body);
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() JmlPattern pattern() {
         return Objects.requireNonNull(pattern);
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlMatchArmMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlMatchArmMetaModel;
     }

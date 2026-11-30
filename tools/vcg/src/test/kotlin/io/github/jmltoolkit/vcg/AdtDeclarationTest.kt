@@ -33,4 +33,19 @@ class AdtDeclarationTest {
         assertTrue(q.contains("jml_dt_List_nil"))
         assertTrue(q.contains("jml_dt_List_cons_head"))
     }
+
+    @Test
+    fun parametricDatatypeUsesItsDeclaredSort() {
+        val q =
+            query(
+                """
+                class T {
+                  /*@ \datatype List<A> { nil(); cons(A head, List<A> tail); }; @*/
+                  //@ ensures true;
+                  void m(List<Integer> xs) {}
+                }"""
+                    .trimIndent()
+            )
+        assertTrue(q.contains("(declare-const xs (jml_dt_List jml_sort_A))"), q)
+    }
 }

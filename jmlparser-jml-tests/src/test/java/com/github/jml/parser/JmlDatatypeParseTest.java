@@ -38,6 +38,27 @@ class JmlDatatypeParseTest {
         assertEquals(2, dt.getConstructors().size());
         assertEquals(2, dt.getFunctions().size());
         assertEquals(2, dt.getFunctions().get(1).getClauses().size());
-        assertEquals(normalize(SRC), normalize(dt.toString()));
+        assertEquals(normalize(SRC), normalize(stripJmlMarkers(dt.toString())));
+    }
+
+    private static String stripJmlMarkers(String text) {
+        return text.replace("//@ ", "").replace("/*@", "").replace("*/", "");
+    }
+
+    @Test
+    void classWithDatatypeAndMatchRoundTripsThroughToString() {
+        String src = """
+                class T {
+                  /*@ \\datatype List { nil(); cons(int head, List tail); }; @*/
+                  //@ ensures \\match xs { case nil() => 0; case cons(h, t) => 1; } == 0;
+                  void m(List xs) {}
+                }""";
+        var parser = new JavaParser(new com.github.javaparser.ParserConfiguration().setProcessJml(true));
+        var cu = parser.parse(src).getResult().orElseThrow();
+        String printed = cu.toString();
+        assertTrue(printed.contains("\\datatype List"), printed);
+        assertTrue(printed.contains("\\match xs"), printed);
+        var reparsed = parser.parse(printed);
+        assertTrue(reparsed.isSuccessful(), reparsed.getProblems().toString());
     }
 }

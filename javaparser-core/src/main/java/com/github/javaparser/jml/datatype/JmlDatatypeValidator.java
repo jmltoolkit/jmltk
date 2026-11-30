@@ -98,6 +98,35 @@ public final class JmlDatatypeValidator {
                     checkPattern(pattern, index, reporter);
                 }
             }
+            if (function.getBody().isEmpty() && !function.getClauses().isEmpty()) {
+                var firstParameter = function.getParameters().isEmpty()
+                        ? null
+                        : function.getParameters().get(0);
+                var firstDatatype = firstParameter == null
+                        ? null
+                        : index.datatypeOf(firstParameter.getType()).orElse(null);
+                if (firstDatatype != null) {
+                    Set<String> covered = new HashSet<>();
+                    for (var clause : function.getClauses()) {
+                        if (!clause.getPatterns().isEmpty()
+                                && clause.getPatterns().get(0) instanceof JmlConstructorPattern pattern) {
+                            covered.add(pattern.getNameAsString());
+                        }
+                    }
+                    List<String> missing = new ArrayList<>();
+                    for (var constructor : firstDatatype.getConstructors()) {
+                        if (!covered.contains(constructor.getNameAsString())) {
+                            missing.add(constructor.getNameAsString());
+                        }
+                    }
+                    if (!missing.isEmpty()) {
+                        reporter.report(
+                                function,
+                                "incomplete equations for '" + function.getNameAsString() + "': missing constructor(s) "
+                                        + String.join(", ", missing));
+                    }
+                }
+            }
         }
     }
 

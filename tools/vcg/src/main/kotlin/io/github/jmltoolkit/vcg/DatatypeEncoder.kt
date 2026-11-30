@@ -120,10 +120,7 @@ class DatatypeEncoder(
                 val name = type.nameAsString
                 val datatype = index.datatype(name)
                 if (datatype.isPresent) {
-                    val arguments =
-                        type.typeArguments.orElse(null)?.map { sortOf(it, inScope) ?: SmtType.INT }
-                            ?: emptyList()
-                    SmtType.Datatype(sortName(datatype.get()), arguments)
+                    datatypeSort(datatype.get())
                 } else if (name in inScope) {
                     SmtType.Datatype(typeParameterSort(name))
                 } else {
@@ -142,12 +139,8 @@ class DatatypeEncoder(
         if (call.scope.isPresent) return null
         val constructor = index.constructor(call.nameAsString).orElse(null) ?: return null
         val datatype = index.datatypeOfConstructor(call.nameAsString).orElse(null) ?: return null
-        val sort = datatypeSort(datatype)
         val arguments = call.arguments.map(translate)
-        if (arguments.isEmpty()) {
-            return SAtom(sort, null, constructorName(datatype, constructor))
-        }
-        return SList(sort, null, listOf(term.symbol(constructorName(datatype, constructor))) + arguments)
+        return constructorApplication(datatype, constructor, arguments)
     }
 
     /** `cons.head(x)` -> `(jml_dt_List_cons_head x)`. */
@@ -185,58 +178,63 @@ class DatatypeEncoder(
         return SmtType.Datatype(sortName(datatype), parameters)
     }
 
-    /** Emits `declare-fun`/`define-fun` and the axioms for all datatype functions. */
+    /** Declares every function first, then emits its axioms. */
     fun declareFunctions() {
-        for (datatype in index.all()) {
+        val functions = index.all().flatMap { datatype -> datatype.functions.map { datatype to it } }
+        for ((datatype, function) in functions) {
             val inScope = datatype.typeParameters.map { it.nameAsString }.toSet()
-            for (function in datatype.functions) {
-                val name = functionName(datatype, function)
-                val parameterSorts =
-                    function.parameters.map { sortOf(it.type, inScope) ?: SmtType.INT }
-                val returnSort = sortOf(function.type, inScope) ?: SmtType.INT
-                val clauses = function.clauses
-                val body = function.getBody().orElse(null)
-                if (clauses.isEmpty() && body != null) {
-                    val variables =
-                        function.parameters.mapIndexed { i, parameter ->
-                            SAtom(parameterSorts[i], null, parameter.nameAsString)
-                        }
-                    val bodyBindings =
-                        function.parameters
-                            .mapIndexed { i, parameter -> parameter.nameAsString to variables[i] }
-                            .toMap()
-                    val bodyTerm = bodyTranslator(body, bodyBindings)
-                    if (isSelfReferential(function.nameAsString, body)) {
-                        query.addCommand(declareFun(name, parameterSorts, returnSort))
-                        val binders =
-                            function.parameters.mapIndexed { i, parameter ->
-                                term.binder(parameterSorts[i], parameter.nameAsString)
-                            }
-                        query.addAssert(
-                            term.forall(
-                                binders,
-                                term.equality(application(name, returnSort, variables), bodyTerm),
-                            )
-                        )
-                    } else {
-                        query.addCommand(
-                            defineFun(name, function.parameters, parameterSorts, returnSort, bodyTerm)
-                        )
+            val parameterSorts = function.parameters.map { sortOf(it.type, inScope) ?: SmtType.INT }
+            val returnSort = sortOf(function.type, inScope) ?: SmtType.INT
+            query.addCommand(declareFun(functionName(datatype, function), parameterSorts, returnSort))
+        }
+        for ((datatype, function) in functions) {
+            val inScope = datatype.typeParameters.map { it.nameAsString }.toSet()
+            val parameterSorts = function.parameters.map { sortOf(it.type, inScope) ?: SmtType.INT }
+            val returnSort = sortOf(function.type, inScope) ?: SmtType.INT
+            val name = functionName(datatype, function)
+            val body = function.getBody().orElse(null)
+            if (body != null) {
+                val variables =
+                    function.parameters.mapIndexed { i, parameter ->
+                        SAtom(parameterSorts[i], null, parameter.nameAsString)
                     }
-                    continue
-                }
-                query.addCommand(declareFun(name, parameterSorts, returnSort))
-                for (clause in clauses) {
-                    clauseAxiom(datatype, function, clause, name, parameterSorts, returnSort)?.let {
-                        query.addAssert(it)
+                val bindings =
+                    function.parameters
+                        .mapIndexed { i, parameter -> parameter.nameAsString to variables[i] }
+                        .toMap()
+                val bodyTerm = bodyTranslator(body, bindings)
+                val binders =
+                    function.parameters.mapIndexed { i, parameter ->
+                        term.binder(parameterSorts[i], parameter.nameAsString)
                     }
+                query.addAssert(
+                    forallOrEquality(
+                        binders,
+                        term.equality(application(name, returnSort, variables), bodyTerm),
+                    )
+                )
+            }
+            for (clause in function.clauses) {
+                clauseAxiom(datatype, function, clause, name, parameterSorts, returnSort)?.let {
+                    query.addAssert(it)
                 }
-                if (body != null) {
-                    residualAxioms(datatype, function, clauses, body, name, parameterSorts, returnSort)
-                }
+            }
+            if (body != null && function.clauses.isNotEmpty()) {
+                residualAxioms(
+                    datatype,
+                    function,
+                    function.clauses,
+                    body,
+                    name,
+                    parameterSorts,
+                    returnSort,
+                )
             }
         }
     }
+
+    private fun forallOrEquality(binders: List<SExpr>, equality: SExpr): SExpr =
+        if (binders.isEmpty()) equality else term.forall(binders, equality)
 
     private fun clauseAxiom(
         datatype: JmlDatatypeDeclaration,
@@ -289,20 +287,14 @@ class DatatypeEncoder(
                             else -> return null
                         }
                     }
-                    arguments.add(
-                        SList(
-                            datatypeSort(owner),
-                            null,
-                            listOf(term.symbol(constructorName(owner, constructor))) + fieldVariables,
-                        )
-                    )
+                    arguments.add(constructorApplication(owner, constructor, fieldVariables))
                 }
 
                 else -> return null
             }
         }
         val body = bodyTranslator(clause.body, bindings)
-        return term.forall(
+        return forallOrEquality(
             binders,
             term.equality(application(name, returnSort, arguments), body),
         )
@@ -337,13 +329,7 @@ class DatatypeEncoder(
                     binders.add(term.binder(fieldSort, fieldName))
                     variable
                 }
-            arguments.add(
-                SList(
-                    datatypeSort(firstDatatype),
-                    null,
-                    listOf(term.symbol(constructorName(firstDatatype, constructor))) + fieldVariables,
-                )
-            )
+            arguments.add(constructorApplication(firstDatatype, constructor, fieldVariables))
             bindings[firstParameter.nameAsString] = arguments.first()
             for (i in 1 until function.parameters.size) {
                 val parameter = function.parameters[i]
@@ -355,7 +341,7 @@ class DatatypeEncoder(
             }
             val body = bodyTranslator(defaultBody, bindings)
             query.addAssert(
-                term.forall(
+                forallOrEquality(
                     binders,
                     term.equality(application(name, returnSort, arguments), body),
                 )
@@ -363,8 +349,25 @@ class DatatypeEncoder(
         }
     }
 
-    private fun isSelfReferential(name: String, body: Expression): Boolean =
-        body.findAll(MethodCallExpr::class.java).any { it.nameAsString == name }
+    private fun constructorApplication(
+        owner: JmlDatatypeDeclaration,
+        constructor: JmlDatatypeConstructor,
+        arguments: List<SExpr>,
+    ): SExpr {
+        val sort = datatypeSort(owner)
+        if (arguments.isEmpty()) {
+            return if (owner.typeParameters.isEmpty()) {
+                SAtom(sort, null, constructorName(owner, constructor))
+            } else {
+                SList(
+                    sort,
+                    null,
+                    listOf(term.symbol("as"), term.symbol(constructorName(owner, constructor)), term.type(sort)),
+                )
+            }
+        }
+        return SList(sort, null, listOf(term.symbol(constructorName(owner, constructor))) + arguments)
+    }
 
     private fun declareFun(name: String, parameterSorts: List<SmtType>, returnSort: SmtType): SExpr =
         term.command(
@@ -372,21 +375,6 @@ class DatatypeEncoder(
             term.symbol(name),
             list(parameterSorts.map { term.type(it) }),
             term.type(returnSort),
-        )
-
-    private fun defineFun(
-        name: String,
-        parameters: List<com.github.javaparser.ast.body.Parameter>,
-        parameterSorts: List<SmtType>,
-        returnSort: SmtType,
-        body: SExpr,
-    ): SExpr =
-        term.command(
-            "define-fun",
-            term.symbol(name),
-            list(parameters.mapIndexed { i, parameter -> term.binder(parameterSorts[i], parameter.nameAsString) }),
-            term.type(returnSort),
-            body,
         )
 
     private fun application(name: String, returnSort: SmtType, arguments: List<SExpr>): SExpr =
@@ -397,6 +385,24 @@ class DatatypeEncoder(
         expr: JmlMatchExpr,
         translate: (Expression, Map<String, SExpr>) -> SExpr,
     ): SExpr? {
+        val patterns = expr.arms.map { it.pattern }
+        val covered =
+            patterns.filterIsInstance<JmlConstructorPattern>().map { it.nameAsString }.toSet()
+        val catchAll = patterns.any { it is JmlWildcardPattern || it is JmlVariablePattern }
+        if (!catchAll && covered.isNotEmpty()) {
+            val datatype = index.datatypeOfConstructor(covered.first()).orElse(null)
+            if (datatype != null) {
+                val missing =
+                    datatype.constructors.map { it.nameAsString }.filter { it !in covered }
+                if (missing.isNotEmpty()) {
+                    throw UnsupportedFeatureException(
+                        "\\match is not exhaustive: missing constructor(s) " +
+                            missing.joinToString(", "),
+                        expr.range.orElse(null),
+                    )
+                }
+            }
+        }
         val scrutinee = translate(expr.selector, emptyMap())
         var result: SExpr? = null
         var resultSort: SmtType? = null

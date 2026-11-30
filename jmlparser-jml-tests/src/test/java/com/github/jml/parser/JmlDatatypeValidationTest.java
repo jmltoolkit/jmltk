@@ -54,4 +54,14 @@ class JmlDatatypeValidationTest {
         assertTrue(ps.stream().anyMatch(p -> p.getMessage().contains("duplicate constructor")));
         assertTrue(ps.stream().anyMatch(p -> p.getMessage().contains("equation")));
     }
+
+    @Test
+    void rejectsIncompleteEquationsWithoutDefault() {
+        var ps = problems("""
+                        class T {
+                          /*@ \\datatype B { t(); f(); int g(B x); g(t()) = 1; }; @*/
+                          void m() {}
+                        }""");
+        assertTrue(ps.stream().anyMatch(p -> p.getMessage().contains("incomplete")));
+    }
 }

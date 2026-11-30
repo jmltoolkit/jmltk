@@ -525,6 +525,10 @@ public final class JavaParserMetaModel {
         jmlDocTypeMetaModel.getConstructorParameters().add(typeDeclarationMetaModel.namePropertyMetaModel);
         jmlDocTypeMetaModel.getConstructorParameters().add(typeDeclarationMetaModel.membersPropertyMetaModel);
         jmlDocTypeMetaModel.getConstructorParameters().add(jmlDocTypeMetaModel.jmlCommentsPropertyMetaModel);
+        jmlMatchExprMetaModel.getConstructorParameters().add(jmlMatchExprMetaModel.selectorPropertyMetaModel);
+        jmlMatchExprMetaModel.getConstructorParameters().add(jmlMatchExprMetaModel.armsPropertyMetaModel);
+        jmlMatchArmMetaModel.getConstructorParameters().add(jmlMatchArmMetaModel.patternPropertyMetaModel);
+        jmlMatchArmMetaModel.getConstructorParameters().add(jmlMatchArmMetaModel.bodyPropertyMetaModel);
         jmlQuantifiedExprMetaModel.getConstructorParameters().add(jmlQuantifiedExprMetaModel.binderPropertyMetaModel);
         jmlQuantifiedExprMetaModel
                 .getConstructorParameters()
@@ -656,6 +660,13 @@ public final class JavaParserMetaModel {
         jmlDatatypeFunctionClauseMetaModel
                 .getConstructorParameters()
                 .add(jmlDatatypeFunctionClauseMetaModel.bodyPropertyMetaModel);
+        jmlConstructorPatternMetaModel
+                .getConstructorParameters()
+                .add(jmlConstructorPatternMetaModel.namePropertyMetaModel);
+        jmlConstructorPatternMetaModel
+                .getConstructorParameters()
+                .add(jmlConstructorPatternMetaModel.argumentsPropertyMetaModel);
+        jmlVariablePatternMetaModel.getConstructorParameters().add(jmlVariablePatternMetaModel.namePropertyMetaModel);
         jmlClauseMetaModel.getConstructorParameters().add(jmlClauseMetaModel.kindPropertyMetaModel);
         jmlClauseMetaModel.getConstructorParameters().add(jmlClauseMetaModel.namePropertyMetaModel);
         jmlSimpleExprClauseMetaModel.getConstructorParameters().add(jmlClauseMetaModel.kindPropertyMetaModel);
@@ -952,6 +963,7 @@ public final class JavaParserMetaModel {
         nodeMetaModels.add(jmlClauseKindMetaModel);
         nodeMetaModels.add(jmlClauseMetaModel);
         nodeMetaModels.add(jmlConditionalClauseMetaModel);
+        nodeMetaModels.add(jmlConstructorPatternMetaModel);
         nodeMetaModels.add(jmlContractBehaviorMetaModel);
         nodeMetaModels.add(jmlContractMetaModel);
         nodeMetaModels.add(jmlDatatypeConstructorMetaModel);
@@ -975,6 +987,8 @@ public final class JavaParserMetaModel {
         nodeMetaModels.add(jmlLabeledClauseMetaModel);
         nodeMetaModels.add(jmlLemmaDeclarationMetaModel);
         nodeMetaModels.add(jmlLetExprMetaModel);
+        nodeMetaModels.add(jmlMatchArmMetaModel);
+        nodeMetaModels.add(jmlMatchExprMetaModel);
         nodeMetaModels.add(jmlMergePointStmtMetaModel);
         nodeMetaModels.add(jmlMethodDeclarationMetaModel);
         nodeMetaModels.add(jmlMethodSignatureMetaModel);
@@ -998,6 +1012,8 @@ public final class JavaParserMetaModel {
         nodeMetaModels.add(jmlStatementMetaModel);
         nodeMetaModels.add(jmlTypeExprMetaModel);
         nodeMetaModels.add(jmlUnreachableStmtMetaModel);
+        nodeMetaModels.add(jmlVariablePatternMetaModel);
+        nodeMetaModels.add(jmlWildcardPatternMetaModel);
         nodeMetaModels.add(keyAbstractExecutionContextMetaModel);
         nodeMetaModels.add(keyCatchAllStmtMetaModel);
         nodeMetaModels.add(keyCcatchBranchMetaModel);
@@ -3585,6 +3601,46 @@ public final class JavaParserMetaModel {
                 true,
                 false);
         jmlDocTypeMetaModel.getDeclaredPropertyMetaModels().add(jmlDocTypeMetaModel.jmlCommentsPropertyMetaModel);
+        jmlMatchExprMetaModel.armsPropertyMetaModel = new PropertyMetaModel(
+                jmlMatchExprMetaModel,
+                "arms",
+                com.github.javaparser.ast.jml.expr.JmlMatchArm.class,
+                Optional.of(jmlMatchArmMetaModel),
+                false,
+                false,
+                true,
+                false);
+        jmlMatchExprMetaModel.getDeclaredPropertyMetaModels().add(jmlMatchExprMetaModel.armsPropertyMetaModel);
+        jmlMatchExprMetaModel.selectorPropertyMetaModel = new PropertyMetaModel(
+                jmlMatchExprMetaModel,
+                "selector",
+                com.github.javaparser.ast.expr.Expression.class,
+                Optional.of(expressionMetaModel),
+                false,
+                false,
+                false,
+                false);
+        jmlMatchExprMetaModel.getDeclaredPropertyMetaModels().add(jmlMatchExprMetaModel.selectorPropertyMetaModel);
+        jmlMatchArmMetaModel.bodyPropertyMetaModel = new PropertyMetaModel(
+                jmlMatchArmMetaModel,
+                "body",
+                com.github.javaparser.ast.expr.Expression.class,
+                Optional.of(expressionMetaModel),
+                false,
+                false,
+                false,
+                false);
+        jmlMatchArmMetaModel.getDeclaredPropertyMetaModels().add(jmlMatchArmMetaModel.bodyPropertyMetaModel);
+        jmlMatchArmMetaModel.patternPropertyMetaModel = new PropertyMetaModel(
+                jmlMatchArmMetaModel,
+                "pattern",
+                com.github.javaparser.ast.jml.expr.JmlPattern.class,
+                Optional.of(jmlPatternMetaModel),
+                false,
+                false,
+                false,
+                false);
+        jmlMatchArmMetaModel.getDeclaredPropertyMetaModels().add(jmlMatchArmMetaModel.patternPropertyMetaModel);
         jmlQuantifiedExprMetaModel.binderPropertyMetaModel = new PropertyMetaModel(
                 jmlQuantifiedExprMetaModel,
                 "binder",
@@ -4361,6 +4417,42 @@ public final class JavaParserMetaModel {
         jmlDatatypeFunctionClauseMetaModel
                 .getDeclaredPropertyMetaModels()
                 .add(jmlDatatypeFunctionClauseMetaModel.patternsPropertyMetaModel);
+        jmlConstructorPatternMetaModel.argumentsPropertyMetaModel = new PropertyMetaModel(
+                jmlConstructorPatternMetaModel,
+                "arguments",
+                com.github.javaparser.ast.jml.expr.JmlPattern.class,
+                Optional.of(jmlPatternMetaModel),
+                false,
+                false,
+                true,
+                false);
+        jmlConstructorPatternMetaModel
+                .getDeclaredPropertyMetaModels()
+                .add(jmlConstructorPatternMetaModel.argumentsPropertyMetaModel);
+        jmlConstructorPatternMetaModel.namePropertyMetaModel = new PropertyMetaModel(
+                jmlConstructorPatternMetaModel,
+                "name",
+                com.github.javaparser.ast.expr.SimpleName.class,
+                Optional.of(simpleNameMetaModel),
+                false,
+                false,
+                false,
+                false);
+        jmlConstructorPatternMetaModel
+                .getDeclaredPropertyMetaModels()
+                .add(jmlConstructorPatternMetaModel.namePropertyMetaModel);
+        jmlVariablePatternMetaModel.namePropertyMetaModel = new PropertyMetaModel(
+                jmlVariablePatternMetaModel,
+                "name",
+                com.github.javaparser.ast.expr.SimpleName.class,
+                Optional.of(simpleNameMetaModel),
+                false,
+                false,
+                false,
+                false);
+        jmlVariablePatternMetaModel
+                .getDeclaredPropertyMetaModels()
+                .add(jmlVariablePatternMetaModel.namePropertyMetaModel);
         jmlClauseMetaModel.kindPropertyMetaModel = new PropertyMetaModel(
                 jmlClauseMetaModel,
                 "kind",
@@ -5963,6 +6055,14 @@ public final class JavaParserMetaModel {
             new JmlExpressionMetaModel(Optional.of(expressionMetaModel));
 
     @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
+    public static final JmlMatchExprMetaModel jmlMatchExprMetaModel =
+            new JmlMatchExprMetaModel(Optional.of(jmlExpressionMetaModel));
+
+    @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
+    public static final JmlMatchArmMetaModel jmlMatchArmMetaModel =
+            new JmlMatchArmMetaModel(Optional.of(nodeMetaModel));
+
+    @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
     public static final JmlQuantifiedExprMetaModel jmlQuantifiedExprMetaModel =
             new JmlQuantifiedExprMetaModel(Optional.of(jmlExpressionMetaModel));
 
@@ -6080,6 +6180,18 @@ public final class JavaParserMetaModel {
 
     @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
     public static final JmlPatternMetaModel jmlPatternMetaModel = new JmlPatternMetaModel(Optional.of(nodeMetaModel));
+
+    @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
+    public static final JmlConstructorPatternMetaModel jmlConstructorPatternMetaModel =
+            new JmlConstructorPatternMetaModel(Optional.of(jmlPatternMetaModel));
+
+    @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
+    public static final JmlVariablePatternMetaModel jmlVariablePatternMetaModel =
+            new JmlVariablePatternMetaModel(Optional.of(jmlPatternMetaModel));
+
+    @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
+    public static final JmlWildcardPatternMetaModel jmlWildcardPatternMetaModel =
+            new JmlWildcardPatternMetaModel(Optional.of(jmlPatternMetaModel));
 
     @Generated("com.github.javaparser.generator.metamodel.NodeMetaModelGenerator")
     public static final JmlClauseMetaModel jmlClauseMetaModel = new JmlClauseMetaModel(Optional.of(nodeMetaModel));

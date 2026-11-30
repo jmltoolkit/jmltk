@@ -388,4 +388,14 @@ public interface VoidVisitor<A> {
     void visit(JmlDatatypeFunctionClause n, A arg);
 
     void visit(JmlDatatypeFunction n, A arg);
+
+    void visit(JmlConstructorPattern n, A arg);
+
+    void visit(JmlMatchArm n, A arg);
+
+    void visit(JmlMatchExpr n, A arg);
+
+    void visit(JmlVariablePattern n, A arg);
+
+    void visit(JmlWildcardPattern n, A arg);
 }

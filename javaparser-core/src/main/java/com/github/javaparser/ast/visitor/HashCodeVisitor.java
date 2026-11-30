@@ -1338,4 +1338,36 @@ public class HashCodeVisitor implements GenericVisitor<Integer, Void> {
                 + (n.getType().accept(this, arg)) * 31
                 + (n.getComment().isPresent() ? n.getComment().get().accept(this, arg) : 0);
     }
+
+    @Override
+    public Integer visit(final JmlConstructorPattern n, final Void arg) {
+        return (n.getArguments().accept(this, arg)) * 31
+                + (n.getName().accept(this, arg)) * 31
+                + (n.getComment().isPresent() ? n.getComment().get().accept(this, arg) : 0);
+    }
+
+    @Override
+    public Integer visit(final JmlMatchArm n, final Void arg) {
+        return (n.getBody().accept(this, arg)) * 31
+                + (n.getPattern().accept(this, arg)) * 31
+                + (n.getComment().isPresent() ? n.getComment().get().accept(this, arg) : 0);
+    }
+
+    @Override
+    public Integer visit(final JmlMatchExpr n, final Void arg) {
+        return (n.getArms().accept(this, arg)) * 31
+                + (n.getSelector().accept(this, arg)) * 31
+                + (n.getComment().isPresent() ? n.getComment().get().accept(this, arg) : 0);
+    }
+
+    @Override
+    public Integer visit(final JmlVariablePattern n, final Void arg) {
+        return (n.getName().accept(this, arg)) * 31
+                + (n.getComment().isPresent() ? n.getComment().get().accept(this, arg) : 0);
+    }
+
+    @Override
+    public Integer visit(final JmlWildcardPattern n, final Void arg) {
+        return (n.getComment().isPresent() ? n.getComment().get().accept(this, arg) : 0);
+    }
 }

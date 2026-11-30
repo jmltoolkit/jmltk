@@ -167,6 +167,8 @@ class VcgGoldenQueriesTest {
             arrayOf("search", "U_INV", "UNBOUNDED_invariant"),
             arrayOf("commonEntry", "U", "UNBOUNDED"),
             arrayOf("swap", "U", "UNBOUNDED"),
+            // JML datatypes: constructors, selectors, \match and function axioms
+            arrayOf("adtLengthAppend", "U", "UNBOUNDED"),
         ).map { Triple(it[0], it[1], it[2]) }
 
     private fun options(tag: String): VcgOptions = when (tag) {

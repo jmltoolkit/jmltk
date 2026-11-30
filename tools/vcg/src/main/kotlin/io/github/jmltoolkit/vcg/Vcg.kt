@@ -344,9 +344,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val cu = ctx.callable.findAncestor(CompilationUnit::class.java).orElse(null) ?: return
         val index = JmlDatatypeIndex.of(cu)
         if (index.all().isEmpty()) return
-        val encoder = DatatypeEncoder(index, query, translator)
-        encoder.declareAll()
+        val encoder = DatatypeEncoder(index, query, translator) { e, bindings ->
+            translatorOf(e, envOverride = bindings).tr(e)
+        }
         datatypeEncoder = encoder
+        encoder.declareAll()
+        encoder.declareFunctions()
     }
 
     /**
@@ -1497,6 +1500,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /** Declares parameters, `this` and the member variables. */
+    private fun datatypeSortOrNull(type: com.github.javaparser.ast.type.Type): SmtType? =
+        datatypeEncoder?.takeIf { it.isDatatypeType(type) }?.sortOf(type)
+
     private fun setupContext() {
         val callable = ctx.callable
         val isStatic = callable.isStatic
@@ -1506,8 +1512,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         for (p in callable.parameters) {
             val key = p.nameAsString
-            val jType = resolveType(p.type)
-            val sType = safeType(jType)
+            val datatypeSort = datatypeSortOrNull(p.type)
+            val jType = if (datatypeSort == null) resolveType(p.type) else null
+            val sType = datatypeSort ?: safeType(jType)
             if (isRefType(sType)) {
                 declareRef(key, key, jType)
             } else {
@@ -1527,8 +1534,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (field in ctx.enclosingType.fields) {
             for (v in field.variables) {
                 val key = if (field.isStatic) v.nameAsString else "this." + v.nameAsString
-                val jType = resolveType(v.type)
-                val sType = safeType(jType)
+                val datatypeSort = datatypeSortOrNull(v.type)
+                val jType = if (datatypeSort == null) resolveType(v.type) else null
+                val sType = datatypeSort ?: safeType(jType)
                 if (isRefType(sType)) {
                     declareRef(key, key, jType)
                 } else {
@@ -2431,7 +2439,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 encoder?.let {
                     it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
                 }
-            }
+            },
+            matchHandler = { match, tr -> encoder?.matchTerm(match, tr) }
         )
     }
 

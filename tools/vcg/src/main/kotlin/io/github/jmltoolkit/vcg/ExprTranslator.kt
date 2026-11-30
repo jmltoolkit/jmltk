@@ -29,6 +29,7 @@ import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.jml.expr.JmlBinaryInfixExpr
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
+import com.github.javaparser.ast.jml.expr.JmlMatchExpr
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
@@ -113,8 +114,25 @@ class ExprTranslator(
      *  ordinary Java call resolution. The callback receives the call and a
      *  translator for its arguments. */
     val datatypeHandler: ((MethodCallExpr, (Expression) -> SExpr) -> SExpr?)? = null,
+    /** Recognises a JML `\match`; the callback receives the expression and a
+     *  translator that installs the arm's binder map. */
+    val matchHandler: ((JmlMatchExpr, (Expression, Map<String, SExpr>) -> SExpr) -> SExpr?)? = null,
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
+
+    /** Pattern binders installed for the current arm/function body. */
+    private val bindings = HashMap<String, SExpr>()
+
+    private fun withBindings(map: Map<String, SExpr>, body: () -> SExpr): SExpr {
+        val saved = HashMap(bindings)
+        bindings.putAll(map)
+        try {
+            return body()
+        } finally {
+            bindings.clear()
+            bindings.putAll(saved)
+        }
+    }
 
     fun tr(e: Expression): SExpr = e.accept(this, null)!!
 
@@ -615,6 +633,9 @@ class ExprTranslator(
 
     override fun visit(n: NameExpr, arg: Any?): SExpr {
         val name = n.nameAsString
+        bindings[name]?.let {
+            return it
+        }
         if (name == "\\result") {
             return env[RESULT] ?: term.symbol(RESULT)
         }
@@ -726,6 +747,16 @@ class ExprTranslator(
     /** A `\lbl` / `\lblpos` / `\lblneg` label is transparent to verification: the
      *  clause is the wrapped expression. The label only names the conjunct (on
      *  failure it identifies the violated invariant clause). */
+    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr {
+        matchHandler?.invoke(n) { body, binds -> withBindings(binds) { body.accept(this, arg) } }?.let {
+            return it
+        }
+        throw UnsupportedFeatureException(
+            "JML \\match requires a \\datatype declaration in the compilation unit",
+            n.range.orElse(null),
+        )
+    }
+
     override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = n.expression.accept(this, arg)!!
 
     companion object {

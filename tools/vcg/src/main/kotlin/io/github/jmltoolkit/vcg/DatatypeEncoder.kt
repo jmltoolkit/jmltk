@@ -10,7 +10,12 @@ import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.jml.body.JmlDatatypeConstructor
 import com.github.javaparser.ast.jml.body.JmlDatatypeDeclaration
 import com.github.javaparser.ast.jml.body.JmlDatatypeFunction
+import com.github.javaparser.ast.jml.body.JmlDatatypeFunctionClause
+import com.github.javaparser.ast.jml.expr.JmlConstructorPattern
 import com.github.javaparser.ast.jml.expr.JmlMatchExpr
+import com.github.javaparser.ast.jml.expr.JmlPattern
+import com.github.javaparser.ast.jml.expr.JmlVariablePattern
+import com.github.javaparser.ast.jml.expr.JmlWildcardPattern
 import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
@@ -36,6 +41,7 @@ class DatatypeEncoder(
     private val index: JmlDatatypeIndex,
     private val query: SmtQuery,
     private val translator: ArithmeticTranslator,
+    private val bodyTranslator: (Expression, Map<String, SExpr>) -> SExpr,
 ) {
     private val term = SmtTermFactory
 
@@ -89,6 +95,10 @@ class DatatypeEncoder(
             }
         return list(listOf(term.symbol(constructorName(datatype, constructor))) + fields)
     }
+
+    /** True when [type] names a declared datatype (outer name only). */
+    fun isDatatypeType(type: Type): Boolean =
+        type is ClassOrInterfaceType && index.datatype(type.nameAsString).isPresent
 
     /** Maps a JML field/parameter type to an SMT sort. */
     fun sortOf(type: Type, inScope: Set<String> = emptySet()): SmtType? =
@@ -175,8 +185,298 @@ class DatatypeEncoder(
         return SmtType.Datatype(sortName(datatype), parameters)
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    fun matchTerm(expr: JmlMatchExpr, translate: (SExpr) -> SExpr): SExpr? = null
+    /** Emits `declare-fun`/`define-fun` and the axioms for all datatype functions. */
+    fun declareFunctions() {
+        for (datatype in index.all()) {
+            val inScope = datatype.typeParameters.map { it.nameAsString }.toSet()
+            for (function in datatype.functions) {
+                val name = functionName(datatype, function)
+                val parameterSorts =
+                    function.parameters.map { sortOf(it.type, inScope) ?: SmtType.INT }
+                val returnSort = sortOf(function.type, inScope) ?: SmtType.INT
+                val clauses = function.clauses
+                val body = function.getBody().orElse(null)
+                if (clauses.isEmpty() && body != null) {
+                    val variables =
+                        function.parameters.mapIndexed { i, parameter ->
+                            SAtom(parameterSorts[i], null, parameter.nameAsString)
+                        }
+                    val bodyBindings =
+                        function.parameters
+                            .mapIndexed { i, parameter -> parameter.nameAsString to variables[i] }
+                            .toMap()
+                    val bodyTerm = bodyTranslator(body, bodyBindings)
+                    if (isSelfReferential(function.nameAsString, body)) {
+                        query.addCommand(declareFun(name, parameterSorts, returnSort))
+                        val binders =
+                            function.parameters.mapIndexed { i, parameter ->
+                                term.binder(parameterSorts[i], parameter.nameAsString)
+                            }
+                        query.addAssert(
+                            term.forall(
+                                binders,
+                                term.equality(application(name, returnSort, variables), bodyTerm),
+                            )
+                        )
+                    } else {
+                        query.addCommand(
+                            defineFun(name, function.parameters, parameterSorts, returnSort, bodyTerm)
+                        )
+                    }
+                    continue
+                }
+                query.addCommand(declareFun(name, parameterSorts, returnSort))
+                for (clause in clauses) {
+                    clauseAxiom(datatype, function, clause, name, parameterSorts, returnSort)?.let {
+                        query.addAssert(it)
+                    }
+                }
+                if (body != null) {
+                    residualAxioms(datatype, function, clauses, body, name, parameterSorts, returnSort)
+                }
+            }
+        }
+    }
+
+    private fun clauseAxiom(
+        datatype: JmlDatatypeDeclaration,
+        function: JmlDatatypeFunction,
+        clause: JmlDatatypeFunctionClause,
+        name: String,
+        parameterSorts: List<SmtType>,
+        returnSort: SmtType,
+    ): SExpr? {
+        if (clause.patterns.size != function.parameters.size) return null
+        val binders = ArrayList<SExpr>()
+        val bindings = LinkedHashMap<String, SExpr>()
+        val arguments = ArrayList<SExpr>()
+        for ((i, pattern) in clause.patterns.withIndex()) {
+            val sort = parameterSorts[i]
+            when (pattern) {
+                is JmlVariablePattern -> {
+                    val variable = SAtom(sort, null, pattern.nameAsString)
+                    binders.add(term.binder(sort, pattern.nameAsString))
+                    bindings[pattern.nameAsString] = variable
+                    arguments.add(variable)
+                }
+
+                is JmlWildcardPattern -> {
+                    val variableName = "__w${i}_${binders.size}"
+                    val variable = SAtom(sort, null, variableName)
+                    binders.add(term.binder(sort, variableName))
+                    arguments.add(variable)
+                }
+
+                is JmlConstructorPattern -> {
+                    val constructor = index.constructor(pattern.nameAsString).orElse(null)
+                        ?: return null
+                    val owner = index.datatypeOfConstructor(pattern.nameAsString).orElse(null)
+                        ?: return null
+                    if (constructor.parameters.size != pattern.arguments.size) return null
+                    val ownerScope = owner.typeParameters.map { it.nameAsString }.toSet()
+                    val fieldVariables =
+                        constructor.parameters.mapIndexed { j, parameter ->
+                            val fieldSort = sortOf(parameter.type, ownerScope) ?: SmtType.INT
+                            val fieldName = "${pattern.nameAsString}_${parameter.nameAsString}_${binders.size}_$j"
+                            val variable = SAtom(fieldSort, null, fieldName)
+                            binders.add(term.binder(fieldSort, fieldName))
+                            variable
+                        }
+                    pattern.arguments.forEachIndexed { j, subpattern ->
+                        when (subpattern) {
+                            is JmlVariablePattern -> bindings[subpattern.nameAsString] = fieldVariables[j]
+                            is JmlWildcardPattern -> Unit
+                            else -> return null
+                        }
+                    }
+                    arguments.add(
+                        SList(
+                            datatypeSort(owner),
+                            null,
+                            listOf(term.symbol(constructorName(owner, constructor))) + fieldVariables,
+                        )
+                    )
+                }
+
+                else -> return null
+            }
+        }
+        val body = bodyTranslator(clause.body, bindings)
+        return term.forall(
+            binders,
+            term.equality(application(name, returnSort, arguments), body),
+        )
+    }
+
+    private fun residualAxioms(
+        datatype: JmlDatatypeDeclaration,
+        function: JmlDatatypeFunction,
+        clauses: List<JmlDatatypeFunctionClause>,
+        defaultBody: Expression,
+        name: String,
+        parameterSorts: List<SmtType>,
+        returnSort: SmtType,
+    ) {
+        val firstParameter = function.parameters.firstOrNull() ?: return
+        val firstDatatype = index.datatypeOf(firstParameter.type).orElse(null) ?: return
+        val covered =
+            clauses
+                .mapNotNull { (it.patterns.firstOrNull() as? JmlConstructorPattern)?.nameAsString }
+                .toSet()
+        val firstScope = firstDatatype.typeParameters.map { it.nameAsString }.toSet()
+        for (constructor in firstDatatype.constructors) {
+            if (constructor.nameAsString in covered) continue
+            val binders = ArrayList<SExpr>()
+            val bindings = LinkedHashMap<String, SExpr>()
+            val arguments = ArrayList<SExpr>()
+            val fieldVariables =
+                constructor.parameters.mapIndexed { j, parameter ->
+                    val fieldSort = sortOf(parameter.type, firstScope) ?: SmtType.INT
+                    val fieldName = "__d${constructor.nameAsString}_${parameter.nameAsString}_$j"
+                    val variable = SAtom(fieldSort, null, fieldName)
+                    binders.add(term.binder(fieldSort, fieldName))
+                    variable
+                }
+            arguments.add(
+                SList(
+                    datatypeSort(firstDatatype),
+                    null,
+                    listOf(term.symbol(constructorName(firstDatatype, constructor))) + fieldVariables,
+                )
+            )
+            bindings[firstParameter.nameAsString] = arguments.first()
+            for (i in 1 until function.parameters.size) {
+                val parameter = function.parameters[i]
+                val variableName = "__d${parameter.nameAsString}_$i"
+                val variable = SAtom(parameterSorts[i], null, variableName)
+                binders.add(term.binder(parameterSorts[i], variableName))
+                bindings[parameter.nameAsString] = variable
+                arguments.add(variable)
+            }
+            val body = bodyTranslator(defaultBody, bindings)
+            query.addAssert(
+                term.forall(
+                    binders,
+                    term.equality(application(name, returnSort, arguments), body),
+                )
+            )
+        }
+    }
+
+    private fun isSelfReferential(name: String, body: Expression): Boolean =
+        body.findAll(MethodCallExpr::class.java).any { it.nameAsString == name }
+
+    private fun declareFun(name: String, parameterSorts: List<SmtType>, returnSort: SmtType): SExpr =
+        term.command(
+            "declare-fun",
+            term.symbol(name),
+            list(parameterSorts.map { term.type(it) }),
+            term.type(returnSort),
+        )
+
+    private fun defineFun(
+        name: String,
+        parameters: List<com.github.javaparser.ast.body.Parameter>,
+        parameterSorts: List<SmtType>,
+        returnSort: SmtType,
+        body: SExpr,
+    ): SExpr =
+        term.command(
+            "define-fun",
+            term.symbol(name),
+            list(parameters.mapIndexed { i, parameter -> term.binder(parameterSorts[i], parameter.nameAsString) }),
+            term.type(returnSort),
+            body,
+        )
+
+    private fun application(name: String, returnSort: SmtType, arguments: List<SExpr>): SExpr =
+        SList(returnSort, null, listOf(term.symbol(name)) + arguments)
+
+    /** Lowers `\match` to nested `ite` over datatype testers and selectors. */
+    fun matchTerm(
+        expr: JmlMatchExpr,
+        translate: (Expression, Map<String, SExpr>) -> SExpr,
+    ): SExpr? {
+        val scrutinee = translate(expr.selector, emptyMap())
+        var result: SExpr? = null
+        var resultSort: SmtType? = null
+        for (arm in expr.arms.reversed()) {
+            val bodyBindings = LinkedHashMap<String, SExpr>()
+            val test: SExpr? =
+                when (val pattern = arm.pattern) {
+                    is JmlWildcardPattern -> null
+
+                    is JmlVariablePattern -> {
+                        bodyBindings[pattern.nameAsString] = scrutinee
+                        null
+                    }
+
+                    is JmlConstructorPattern -> {
+                        val constructor = index.constructor(pattern.nameAsString).orElse(null)
+                            ?: return null
+                        val owner = index.datatypeOfConstructor(pattern.nameAsString).orElse(null)
+                            ?: return null
+                        if (constructor.parameters.size != pattern.arguments.size) return null
+                        val ownerScope = owner.typeParameters.map { it.nameAsString }.toSet()
+                        pattern.arguments.forEachIndexed { i, subpattern ->
+                            val parameter = constructor.parameters[i]
+                            val selectorSort =
+                                sortOf(parameter.type, ownerScope) ?: SmtType.INT
+                            val selector =
+                                SList(
+                                    selectorSort,
+                                    null,
+                                    listOf(
+                                        term.symbol(
+                                            selectorName(owner, constructor, parameter.nameAsString)
+                                        ),
+                                        scrutinee,
+                                    ),
+                                )
+                            when (subpattern) {
+                                is JmlVariablePattern ->
+                                    bodyBindings[subpattern.nameAsString] = selector
+
+                                is JmlWildcardPattern -> Unit
+
+                                else -> return null
+                            }
+                        }
+                        SList(
+                            SmtType.BOOL,
+                            null,
+                            listOf(
+                                SList(
+                                    null,
+                                    null,
+                                    listOf(
+                                        term.symbol("_"),
+                                        term.symbol("is"),
+                                        term.symbol(constructorName(owner, constructor)),
+                                    ),
+                                ),
+                                scrutinee,
+                            ),
+                        )
+                    }
+
+                    else -> return null
+                }
+            val body = translate(arm.body, bodyBindings)
+            resultSort = resultSort ?: body.smtType ?: SmtType.INT
+            result =
+                if (test == null) {
+                    body
+                } else {
+                    SList(
+                        resultSort,
+                        null,
+                        listOf(term.symbol("ite"), test, body, result ?: body),
+                    )
+                }
+        }
+        return result
+    }
 
     private fun list(elements: List<SExpr>): SExpr = SList(null, null, elements)
 

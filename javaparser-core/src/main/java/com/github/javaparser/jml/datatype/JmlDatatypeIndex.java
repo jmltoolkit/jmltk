@@ -78,7 +78,9 @@ public final class JmlDatatypeIndex {
         return Optional.ofNullable(functionOwners.get(name));
     }
 
-    /** The declared type of the selector {@code constructor.field}, if any. */
+    /**
+     * The declared type of the selector {@code constructor.field}, if any.
+     */
     public Optional<Type> selectorType(String constructor, String field) {
         return constructor(constructor)
                 .flatMap(c -> c.getParameters().stream()
@@ -94,7 +96,9 @@ public final class JmlDatatypeIndex {
                 .orElse(List.of());
     }
 
-    /** Resolves a type whose outer name matches a declared datatype. */
+    /**
+     * Resolves a type whose outer name matches a declared datatype.
+     */
     public Optional<JmlDatatypeDeclaration> datatypeOf(Type type) {
         if (type instanceof ClassOrInterfaceType classType) {
             return datatype(classType.getNameAsString());

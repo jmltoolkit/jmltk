@@ -1111,7 +1111,9 @@ public class NoCommentHashCodeVisitor implements GenericVisitor<Integer, Void> {
 
     @Override
     public Integer visit(final JmlDatatypeFunctionClause n, final Void arg) {
-        return (n.getBody().accept(this, arg)) * 31 + (n.getPatterns().accept(this, arg));
+        return (n.getBody().accept(this, arg)) * 31
+                + (n.getName().accept(this, arg)) * 31
+                + (n.getPatterns().accept(this, arg));
     }
 
     @Override

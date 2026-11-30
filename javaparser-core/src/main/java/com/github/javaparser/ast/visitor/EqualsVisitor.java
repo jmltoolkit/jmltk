@@ -1829,6 +1829,7 @@ public class EqualsVisitor implements GenericVisitor<Boolean, Visitable> {
     public Boolean visit(final JmlDatatypeFunctionClause n, final Visitable arg) {
         final JmlDatatypeFunctionClause n2 = (JmlDatatypeFunctionClause) arg;
         if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
         if (!nodesEquals(n.getPatterns(), n2.getPatterns())) return false;
         if (!nodeEquals(n.getComment(), n2.getComment())) return false;
         return true;

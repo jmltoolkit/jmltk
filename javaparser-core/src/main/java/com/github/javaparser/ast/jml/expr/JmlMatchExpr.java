@@ -163,22 +163,26 @@ public class JmlMatchExpr extends JmlExpression {
         return Optional.of(this);
     }
 
+    @Override
     @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
     public void ifJmlMatchExpr(Consumer<JmlMatchExpr> action) {
         action.accept(this);
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() NodeList<JmlMatchArm> arms() {
         return Objects.requireNonNull(arms);
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() Expression selector() {
         return Objects.requireNonNull(selector);
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlMatchExprMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlMatchExprMetaModel;
     }

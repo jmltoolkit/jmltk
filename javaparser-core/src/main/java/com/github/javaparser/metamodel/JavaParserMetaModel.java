@@ -656,6 +656,9 @@ public final class JavaParserMetaModel {
                 .add(jmlDatatypeFunctionMetaModel.clausesPropertyMetaModel);
         jmlDatatypeFunctionClauseMetaModel
                 .getConstructorParameters()
+                .add(jmlDatatypeFunctionClauseMetaModel.namePropertyMetaModel);
+        jmlDatatypeFunctionClauseMetaModel
+                .getConstructorParameters()
                 .add(jmlDatatypeFunctionClauseMetaModel.patternsPropertyMetaModel);
         jmlDatatypeFunctionClauseMetaModel
                 .getConstructorParameters()
@@ -4405,6 +4408,18 @@ public final class JavaParserMetaModel {
         jmlDatatypeFunctionClauseMetaModel
                 .getDeclaredPropertyMetaModels()
                 .add(jmlDatatypeFunctionClauseMetaModel.bodyPropertyMetaModel);
+        jmlDatatypeFunctionClauseMetaModel.namePropertyMetaModel = new PropertyMetaModel(
+                jmlDatatypeFunctionClauseMetaModel,
+                "name",
+                com.github.javaparser.ast.expr.SimpleName.class,
+                Optional.of(simpleNameMetaModel),
+                false,
+                false,
+                false,
+                false);
+        jmlDatatypeFunctionClauseMetaModel
+                .getDeclaredPropertyMetaModels()
+                .add(jmlDatatypeFunctionClauseMetaModel.namePropertyMetaModel);
         jmlDatatypeFunctionClauseMetaModel.patternsPropertyMetaModel = new PropertyMetaModel(
                 jmlDatatypeFunctionClauseMetaModel,
                 "patterns",

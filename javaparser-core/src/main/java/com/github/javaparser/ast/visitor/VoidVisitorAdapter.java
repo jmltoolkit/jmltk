@@ -1327,6 +1327,7 @@ public abstract class VoidVisitorAdapter<A> implements VoidVisitor<A> {
     @Override
     public void visit(final JmlDatatypeFunctionClause n, final A arg) {
         n.getBody().accept(this, arg);
+        n.getName().accept(this, arg);
         n.getPatterns().forEach(p -> p.accept(this, arg));
         n.getComment().ifPresent(l -> l.accept(this, arg));
     }

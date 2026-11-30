@@ -2346,10 +2346,11 @@ public class CloneVisitor implements GenericVisitor<Visitable, Object> {
     @Override
     public Visitable visit(final JmlDatatypeFunctionClause n, final Object arg) {
         Expression body = cloneNode(n.getBody(), arg);
+        SimpleName name = cloneNode(n.getName(), arg);
         NodeList<JmlPattern> patterns = cloneList(n.getPatterns(), arg);
         Comment comment = cloneNode(n.getComment(), arg);
         JmlDatatypeFunctionClause r =
-                new JmlDatatypeFunctionClause(n.getTokenRange().orElse(null), patterns, body);
+                new JmlDatatypeFunctionClause(n.getTokenRange().orElse(null), name, patterns, body);
         r.setComment(comment);
         n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
         copyData(n, r);

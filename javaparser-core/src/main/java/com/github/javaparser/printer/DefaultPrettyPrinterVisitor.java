@@ -1228,7 +1228,9 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     }
 
     @Override
-    public void visit(JmlDatatypeDeclaration n, Void arg) {}
+    public void visit(JmlDatatypeDeclaration n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
     public void visit(JmlDatatypeConstructor n, Void arg) {}

@@ -114,11 +114,13 @@ public class JmlVariablePattern extends JmlPattern implements NodeWithSimpleName
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() SimpleName name() {
         return Objects.requireNonNull(name);
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlVariablePatternMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlVariablePatternMetaModel;
     }

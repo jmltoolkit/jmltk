@@ -10,7 +10,9 @@ import com.github.javaparser.ast.Generated;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.SimpleName;
 import com.github.javaparser.ast.jml.expr.JmlPattern;
+import com.github.javaparser.ast.nodeTypes.NodeWithSimpleName;
 import com.github.javaparser.ast.observer.ObservableProperty;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.ast.visitor.GenericVisitor;
@@ -28,24 +30,31 @@ import static com.github.javaparser.utils.Utils.assertNotNull;
 /**
  * One equation of a JML datatype function, e.g.
  * {@code append(cons(h, t), ys) = cons(h, append(t, ys));}.
+ *
+ * <p>{@link #getName()} is the written name; the validator checks that it matches the
+ * preceding {@link JmlDatatypeFunction}.
  */
-public class JmlDatatypeFunctionClause extends Node {
+public class JmlDatatypeFunctionClause extends Node implements NodeWithSimpleName<JmlDatatypeFunctionClause> {
+
+    private SimpleName name;
 
     private NodeList<JmlPattern> patterns;
 
     private Expression body;
 
     @AllFieldsConstructor
-    public JmlDatatypeFunctionClause(NodeList<JmlPattern> patterns, Expression body) {
-        this(null, patterns, body);
+    public JmlDatatypeFunctionClause(SimpleName name, NodeList<JmlPattern> patterns, Expression body) {
+        this(null, name, patterns, body);
     }
 
     /**
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlDatatypeFunctionClause(TokenRange tokenRange, NodeList<JmlPattern> patterns, Expression body) {
+    public JmlDatatypeFunctionClause(
+            TokenRange tokenRange, SimpleName name, NodeList<JmlPattern> patterns, Expression body) {
         super(tokenRange);
+        setName(name);
         setPatterns(patterns);
         setBody(body);
         customInitialization();
@@ -61,6 +70,24 @@ public class JmlDatatypeFunctionClause extends Node {
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
     public <A> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public SimpleName getName() {
+        return name;
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public JmlDatatypeFunctionClause setName(final @NonNull() SimpleName name) {
+        assertNotNull(name);
+        if (name == this.name) {
+            return this;
+        }
+        notifyPropertyChange(ObservableProperty.NAME, this.name, name);
+        if (this.name != null) this.name.setParentNode(null);
+        this.name = name;
+        setAsParentNodeOf(name);
+        return this;
     }
 
     @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
@@ -109,6 +136,10 @@ public class JmlDatatypeFunctionClause extends Node {
             setBody((Expression) replacementNode);
             return true;
         }
+        if (node == name) {
+            setName((SimpleName) replacementNode);
+            return true;
+        }
         for (int i = 0; i < patterns.size(); i++) {
             if (patterns.get(i) == node) {
                 patterns.set(i, (JmlPattern) replacementNode);
@@ -139,6 +170,12 @@ public class JmlDatatypeFunctionClause extends Node {
         return (JmlDatatypeFunctionClause) accept(new CloneVisitor(), null);
     }
 
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
+    public JmlDatatypeFunctionClauseMetaModel getMetaModel() {
+        return JavaParserMetaModel.jmlDatatypeFunctionClauseMetaModel;
+    }
+
     @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
     public boolean isJmlDatatypeFunctionClause() {
         return true;
@@ -161,6 +198,12 @@ public class JmlDatatypeFunctionClause extends Node {
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
     @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public @NonNull() SimpleName name() {
+        return Objects.requireNonNull(name);
+    }
+
+    @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() NodeList<JmlPattern> patterns() {
         return Objects.requireNonNull(patterns);
     }
@@ -169,11 +212,5 @@ public class JmlDatatypeFunctionClause extends Node {
     @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() Expression body() {
         return Objects.requireNonNull(body);
-    }
-
-    @Override
-    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
-    public JmlDatatypeFunctionClauseMetaModel getMetaModel() {
-        return JavaParserMetaModel.jmlDatatypeFunctionClauseMetaModel;
     }
 }

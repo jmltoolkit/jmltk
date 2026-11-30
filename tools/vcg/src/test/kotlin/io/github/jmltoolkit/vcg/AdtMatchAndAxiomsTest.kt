@@ -38,6 +38,17 @@ class AdtMatchAndAxiomsTest {
     }
 
     @Test
+    fun rejectsNonExhaustiveMatchInVcg() {
+        val error =
+            org.junit.jupiter.api.Assertions.assertThrows(
+                UnsupportedFeatureException::class.java,
+            ) {
+                verify("", "\\match xs { case nil() => 0; } == 0")
+            }
+        assertTrue(error.message!!.contains("exhaustive"))
+    }
+
+    @Test
     fun groundDatatypeFactIsDischarged() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val result =

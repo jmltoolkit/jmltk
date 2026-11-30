@@ -2312,4 +2312,63 @@ public class CloneVisitor implements GenericVisitor<Visitable, Object> {
         copyData(n, r);
         return r;
     }
+
+    @Override
+    public Visitable visit(final JmlDatatypeConstructor n, final Object arg) {
+        SimpleName name = cloneNode(n.getName(), arg);
+        NodeList<Parameter> parameters = cloneList(n.getParameters(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlDatatypeConstructor r = new JmlDatatypeConstructor(n.getTokenRange().orElse(null), name, parameters);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
+
+    @Override
+    public Visitable visit(final JmlDatatypeDeclaration n, final Object arg) {
+        NodeList<JmlDatatypeConstructor> constructors = cloneList(n.getConstructors(), arg);
+        NodeList<JmlDatatypeFunction> functions = cloneList(n.getFunctions(), arg);
+        NodeList<SimpleName> jmlTags = cloneList(n.getJmlTags(), arg);
+        NodeList<Modifier> modifiers = cloneList(n.getModifiers(), arg);
+        SimpleName name = cloneNode(n.getName(), arg);
+        NodeList<TypeParameter> typeParameters = cloneList(n.getTypeParameters(), arg);
+        NodeList<AnnotationExpr> annotations = cloneList(n.getAnnotations(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlDatatypeDeclaration r = new JmlDatatypeDeclaration(
+                n.getTokenRange().orElse(null), jmlTags, modifiers, name, typeParameters, constructors, functions);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
+
+    @Override
+    public Visitable visit(final JmlDatatypeFunctionClause n, final Object arg) {
+        Expression body = cloneNode(n.getBody(), arg);
+        NodeList<JmlPattern> patterns = cloneList(n.getPatterns(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlDatatypeFunctionClause r =
+                new JmlDatatypeFunctionClause(n.getTokenRange().orElse(null), patterns, body);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
+
+    @Override
+    public Visitable visit(final JmlDatatypeFunction n, final Object arg) {
+        Expression body = cloneNode(n.getBody(), arg);
+        NodeList<JmlDatatypeFunctionClause> clauses = cloneList(n.getClauses(), arg);
+        SimpleName name = cloneNode(n.getName(), arg);
+        NodeList<Parameter> parameters = cloneList(n.getParameters(), arg);
+        Type type = cloneNode(n.getType(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlDatatypeFunction r =
+                new JmlDatatypeFunction(n.getTokenRange().orElse(null), type, name, parameters, body, clauses);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
 }

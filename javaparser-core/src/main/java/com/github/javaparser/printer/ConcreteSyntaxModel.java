@@ -1327,6 +1327,10 @@ public class ConcreteSyntaxModel {
                         child(EXPRESSION),
                         semicolon()));
         concreteSyntaxModelByClass.put(JmlClassAccessibleDeclaration.class, sequence());
+        concreteSyntaxModelByClass.put(JmlDatatypeDeclaration.class, sequence());
+        concreteSyntaxModelByClass.put(JmlDatatypeConstructor.class, sequence());
+        concreteSyntaxModelByClass.put(JmlDatatypeFunction.class, sequence());
+        concreteSyntaxModelByClass.put(JmlDatatypeFunctionClause.class, sequence());
         concreteSyntaxModelByClass.put(JmlContract.class, sequence());
         concreteSyntaxModelByClass.put(
                 JmlGhostStmt.class, sequence(list(JML_TAGS), token(GHOST), attribute(STATEMENT)));

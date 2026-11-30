@@ -1801,4 +1801,48 @@ public class EqualsVisitor implements GenericVisitor<Boolean, Visitable> {
         if (!nodeEquals(n.getComment(), n2.getComment())) return false;
         return true;
     }
+
+    @Override
+    public Boolean visit(final JmlDatatypeConstructor n, final Visitable arg) {
+        final JmlDatatypeConstructor n2 = (JmlDatatypeConstructor) arg;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        if (!nodesEquals(n.getParameters(), n2.getParameters())) return false;
+        if (!nodeEquals(n.getComment(), n2.getComment())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlDatatypeDeclaration n, final Visitable arg) {
+        final JmlDatatypeDeclaration n2 = (JmlDatatypeDeclaration) arg;
+        if (!nodesEquals(n.getConstructors(), n2.getConstructors())) return false;
+        if (!nodesEquals(n.getFunctions(), n2.getFunctions())) return false;
+        if (!nodesEquals(n.getJmlTags(), n2.getJmlTags())) return false;
+        if (!nodesEquals(n.getModifiers(), n2.getModifiers())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        if (!nodesEquals(n.getTypeParameters(), n2.getTypeParameters())) return false;
+        if (!nodesEquals(n.getAnnotations(), n2.getAnnotations())) return false;
+        if (!nodeEquals(n.getComment(), n2.getComment())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlDatatypeFunctionClause n, final Visitable arg) {
+        final JmlDatatypeFunctionClause n2 = (JmlDatatypeFunctionClause) arg;
+        if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodesEquals(n.getPatterns(), n2.getPatterns())) return false;
+        if (!nodeEquals(n.getComment(), n2.getComment())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlDatatypeFunction n, final Visitable arg) {
+        final JmlDatatypeFunction n2 = (JmlDatatypeFunction) arg;
+        if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodesEquals(n.getClauses(), n2.getClauses())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        if (!nodesEquals(n.getParameters(), n2.getParameters())) return false;
+        if (!nodeEquals(n.getType(), n2.getType())) return false;
+        if (!nodeEquals(n.getComment(), n2.getComment())) return false;
+        return true;
+    }
 }

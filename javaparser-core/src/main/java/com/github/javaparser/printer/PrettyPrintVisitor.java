@@ -2281,6 +2281,18 @@ public class PrettyPrintVisitor implements VoidVisitor<Void> {
     public void visit(JmlLemmaDeclaration n, Void arg) {}
 
     @Override
+    public void visit(JmlDatatypeDeclaration n, Void arg) {}
+
+    @Override
+    public void visit(JmlDatatypeConstructor n, Void arg) {}
+
+    @Override
+    public void visit(JmlDatatypeFunction n, Void arg) {}
+
+    @Override
+    public void visit(JmlDatatypeFunctionClause n, Void arg) {}
+
+    @Override
     public void visit(JmlClassAccessibleDeclaration n, Void arg) {}
 
     @Override

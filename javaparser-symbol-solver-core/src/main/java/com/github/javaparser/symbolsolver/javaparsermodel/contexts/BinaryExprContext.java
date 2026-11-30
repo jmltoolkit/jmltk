@@ -6,6 +6,7 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.BinaryExpr;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.TypePatternExpr;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.PatternVariableResult;
@@ -26,7 +27,33 @@ public class BinaryExprContext extends ExpressionContext<BinaryExpr> {
         if (wrappedNode.getOperator().equals(BinaryExpr.Operator.OR)) {
             return typePatternExprsExposedToChildByOr(child);
         }
+        if (wrappedNode.getOperator().equals(BinaryExpr.Operator.IMPLICATION)) {
+            // jml: a ==> b. A pattern variable introduced by a when true is definitely matched in b.
+            return typePatternExprsExposedToChildByImplication(child, wrappedNode.getLeft(), wrappedNode.getRight());
+        }
+        if (wrappedNode.getOperator().equals(BinaryExpr.Operator.RIMPLICATION)) {
+            // jml: a <== b is b ==> a. A pattern variable introduced by b when true is definitely matched in a.
+            return typePatternExprsExposedToChildByImplication(child, wrappedNode.getRight(), wrappedNode.getLeft());
+        }
         return Collections.emptyList();
+    }
+
+    /**
+     * A pattern variable introduced by the antecedent when true is definitely matched in the consequent: JML's
+     * {@code antecedent ==> consequent} behaves like {@code &&} for the consequent's scope.
+     */
+    private List<TypePatternExpr> typePatternExprsExposedToChildByImplication(
+            Node child, Expression antecedent, Expression consequent) {
+        List<TypePatternExpr> results = new LinkedList<>();
+
+        if (consequent.containsWithinRange(child)) {
+            PatternVariableVisitor variableVisitor = new PatternVariableVisitor();
+            PatternVariableResult patternsInScope = antecedent.accept(variableVisitor, null);
+
+            results.addAll(patternsInScope.getVariablesIntroducedIfTrue());
+        }
+
+        return results;
     }
 
     /**

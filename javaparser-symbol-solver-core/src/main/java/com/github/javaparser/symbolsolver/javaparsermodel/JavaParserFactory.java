@@ -16,6 +16,7 @@ import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause;
 import com.github.javaparser.ast.jml.expr.JmlLetExpr;
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr;
 import com.github.javaparser.ast.jml.stmt.JmlGhostStmt;
+import com.github.javaparser.ast.key.KeyCcatchParameter;
 import com.github.javaparser.ast.key.KeyCcatchReturn;
 import com.github.javaparser.ast.key.KeyMethodCallStmt;
 import com.github.javaparser.ast.stmt.*;
@@ -25,6 +26,7 @@ import com.github.javaparser.resolution.SymbolDeclarator;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.*;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.jml.*;
+import com.github.javaparser.symbolsolver.javaparsermodel.contexts.key.KeyCcatchParameterContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.key.KeyCcatchReturnContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarators.*;
 
@@ -44,6 +46,10 @@ public class JavaParserFactory {
 
         if (node instanceof KeyCcatchReturn kcr) {
             return new KeyCcatchReturnContext(kcr, typeSolver);
+        }
+
+        if (node instanceof KeyCcatchParameter kcp) {
+            return new KeyCcatchParameterContext(kcp, typeSolver);
         }
 
         if (node instanceof KeyMethodCallStmt kcr) {

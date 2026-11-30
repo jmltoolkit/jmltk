@@ -2412,6 +2412,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                             oldOverride: Map<String, SExpr>? = null
     ): ExprTranslator {
         val e1 = envOverride ?: env
+        val encoder = datatypeEncoder
         return ExprTranslator(
             query, translator, e1,
             oldOverride ?: oldEnv,
@@ -2425,7 +2426,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             arrayLengthHandler = { arr -> arrayLengthOf(arr) },
             invariantForHandler = { recv, recvExpr, isStatic -> invariantForTerm(recv, recvExpr, isStatic) },
             anonArrayCounter = anonArrayCounter,
-            sumState = sumState
+            sumState = sumState,
+            datatypeHandler = { call, tr ->
+                encoder?.let {
+                    it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
+                }
+            }
         )
     }
 
@@ -4392,6 +4398,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     //region method calls
     private fun handleCall(call: MethodCallExpr, guard: SExpr, mode: Mode): SExpr {
+        datatypeEncoder?.let { encoder ->
+            val tr: (Expression) -> SExpr = { e -> atom(e, guard, mode) }
+            (
+                encoder.constructorTerm(call, tr)
+                ?: encoder.selectorTerm(call, tr)
+                ?: encoder.functionTerm(call, tr)
+            )?.let {
+                return it
+            }
+        }
         // `\invariant_for` / `\static_invariant_for` in a statement position (e.g.
         // `//@ assume \invariant_for(this);`) are folded invariant expressions, not
         // Java method calls; expand them before any call resolution.

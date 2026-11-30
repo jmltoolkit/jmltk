@@ -272,6 +272,7 @@ TOKEN : {
 | <ACCESSIBLE_REDUNDANTLY: "accessible_redundantly">
 | <ALSO: "also">
 | <ANTIVALENCE: "<=!=>">
+| <FAT_ARROW: "=>">
 | <JML_ASSERT: "assert">
 | <ASSERT_REDUNDANTLY: "assert_redundantly">
 | <ASSIGNABLE: "assignable">
@@ -280,6 +281,7 @@ TOKEN : {
 | <ASSUME: "assume">
 | <ASSUME_REDUNDANTLY: "assume_redundantly">
 | <AXIOM: "axiom">
+| <DATATYPE: "\\datatype">
 | <LEMMA: "lemma">
 | <BEHAVIOR: "behavior">
 | <BEHAVIOUR: "behaviour">
@@ -342,6 +344,7 @@ TOKEN : {
 | <FIELD: "field">
 | <FORALLQ: "\\forall">
 | <LET: "\\let">
+| <MATCH: "\\match">
 | <FORALL: "forall">
 | <FOR_EXAMPLE: "for_example">
 //| <FRESH: "\\fresh">

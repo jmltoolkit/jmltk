@@ -567,4 +567,20 @@ public abstract class BodyDeclaration<T extends BodyDeclaration<?>> extends Node
 
     @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
     public void ifJmlLemmaDeclaration(Consumer<JmlLemmaDeclaration> action) {}
+
+    public boolean isJmlDatatypeDeclaration() {
+        return false;
+    }
+
+    public JmlDatatypeDeclaration asJmlDatatypeDeclaration() {
+        throw new IllegalStateException(f(
+                "%s is not JmlDatatypeDeclaration, it is %s",
+                this, this.getClass().getSimpleName()));
+    }
+
+    public Optional<JmlDatatypeDeclaration> toJmlDatatypeDeclaration() {
+        return Optional.empty();
+    }
+
+    public void ifJmlDatatypeDeclaration(Consumer<JmlDatatypeDeclaration> action) {}
 }

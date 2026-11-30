@@ -359,6 +359,7 @@ public class TokenTypes {
             case ASSUME:
             case ASSUME_REDUNDANTLY:
             case AXIOM:
+            case DATATYPE:
             case LEMMA:
             case BEHAVIOR:
             case BEHAVIOUR:
@@ -451,6 +452,7 @@ public class TokenTypes {
             case MEASURED_BY:
             case ESC_MEASURED_BY:
             case MEASURED_BY_REDUNDANTLY:
+            case MATCH:
             case METHOD:
             case MIN:
             case MODEL:
@@ -589,6 +591,7 @@ public class TokenTypes {
             case ELLIPSIS:
             case AT:
             case DOUBLECOLON:
+            case FAT_ARROW:
                 return JavaToken.Category.SEPARATOR;
             case ASSIGN:
             case LT:

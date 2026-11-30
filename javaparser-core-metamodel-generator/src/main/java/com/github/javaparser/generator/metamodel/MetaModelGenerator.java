@@ -228,6 +228,11 @@ public class MetaModelGenerator extends AbstractGenerator {
             add(JmlClassLevelDeclaration.class);
             add(JmlMethodDeclaration.class);
             add(JmlFieldDeclaration.class);
+            add(JmlDatatypeDeclaration.class);
+            add(JmlDatatypeConstructor.class);
+            add(JmlDatatypeFunction.class);
+            add(JmlDatatypeFunctionClause.class);
+            add(JmlPattern.class);
             add(JmlClause.class);
             add(JmlSimpleExprClause.class);
             add(JmlMultiExprClause.class);

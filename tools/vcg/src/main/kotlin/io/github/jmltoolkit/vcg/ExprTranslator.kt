@@ -109,6 +109,10 @@ class ExprTranslator(
      *  verification share a single instance so a later clause reuses the
      *  declaration instead of redeclaring `jmlSum`. */
     val sumState: JmlSumState = JmlSumState(),
+    /** Recognises JML datatype terms (constructors, selectors, functions) before
+     *  ordinary Java call resolution. The callback receives the call and a
+     *  translator for its arguments. */
+    val datatypeHandler: ((MethodCallExpr, (Expression) -> SExpr) -> SExpr?)? = null,
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -689,6 +693,7 @@ class ExprTranslator(
     }
 
     override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
+        datatypeHandler?.invoke(n) { e -> e.accept(this, arg) }?.let { return it }
         // \old(x) (JML keyword spelling) or old(x): refer to the pre-state environment.
         // The JML keyword `\old` is lexed as the method name `\old`, whereas a literal
         // `old(...)` source call keeps the bare name; both must be recognized.

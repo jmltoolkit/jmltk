@@ -32,20 +32,8 @@ class JmlExpr2Smt(
     private val smtLog: SmtQuery,
     val translator: ArithmeticTranslator,
     private val datatypeHandler: (MethodCallExpr) -> SExpr? = { null },
+    private val matchHandler: (JmlMatchExpr) -> SExpr? = { null },
 ) : GenericVisitorAdapter<SExpr, Any?>() {
-
-    private val bindings = HashMap<String, SExpr>()
-
-    private fun withBindings(map: Map<String, SExpr>, body: () -> SExpr): SExpr {
-        val saved = HashMap(bindings)
-        bindings.putAll(map)
-        try {
-            return body()
-        } finally {
-            bindings.clear()
-            bindings.putAll(saved)
-        }
-    }
 
     private val boundedVars = VariableStack()
 
@@ -139,9 +127,6 @@ class JmlExpr2Smt(
     override fun visit(n: SuperExpr?, arg: Any?): SExpr = termFactory.makeSuper()
 
     override fun visit(n: NameExpr, arg: Any?): SExpr {
-        bindings[n.nameAsString]?.let {
-            return it
-        }
         val resolved = try {
             n.resolve()
         } catch (e: Exception) {
@@ -309,71 +294,11 @@ class JmlExpr2Smt(
         }
     }
 
-    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr {
-        val scrutinee = n.selector.accept(this, arg)
-        var result: SExpr? = null
-        var resultSort: SmtType? = null
-        for (arm in n.arms.reversed()) {
-            val armBindings = HashMap<String, SExpr>()
-            val test: SExpr? =
-                when (val pattern = arm.pattern) {
-                    is JmlWildcardPattern -> null
-
-                    is JmlVariablePattern -> {
-                        armBindings[pattern.nameAsString] = scrutinee
-                        null
-                    }
-
-                    is JmlConstructorPattern -> {
-                        pattern.arguments.forEachIndexed { i, subpattern ->
-                            if (subpattern is JmlVariablePattern) {
-                                val selector =
-                                    SList(
-                                        SmtType.INT,
-                                        null,
-                                        listOf(
-                                            termFactory.symbol("${pattern.nameAsString}_$i"),
-                                            scrutinee,
-                                        ),
-                                    )
-                                armBindings[subpattern.nameAsString] = selector
-                            }
-                        }
-                        SList(
-                            SmtType.BOOL,
-                            null,
-                            listOf(
-                                SList(
-                                    null,
-                                    null,
-                                    listOf(
-                                        termFactory.symbol("_"),
-                                        termFactory.symbol("is"),
-                                        termFactory.symbol(pattern.nameAsString),
-                                    ),
-                                ),
-                                scrutinee,
-                            ),
-                        )
-                    }
-
-                    else -> return termFactory.makeTrue()
-                }
-            val body = withBindings(armBindings) { arm.body.accept(this, arg) }
-            resultSort = resultSort ?: body.smtType ?: SmtType.INT
-            result =
-                if (test == null) {
-                    body
-                } else {
-                    SList(
-                        resultSort,
-                        null,
-                        listOf(termFactory.symbol("ite"), test, body, result ?: body),
-                    )
-                }
-        }
-        return result ?: termFactory.makeTrue()
-    }
+    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr =
+        matchHandler(n)
+            ?: throw UnsupportedOperationException(
+                "JML \\match needs a backend-specific datatype encoding",
+            )
 
     override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = n.expression.accept(this, arg)
 

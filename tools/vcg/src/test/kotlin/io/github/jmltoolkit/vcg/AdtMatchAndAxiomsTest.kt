@@ -7,11 +7,14 @@ package io.github.jmltoolkit.vcg
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.body.MethodDeclaration
+import io.github.jmltoolkit.smt.Z3
+import io.github.jmltoolkit.smt.solver.Solver
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 
 class AdtMatchAndAxiomsTest {
-    private fun query(function: String, ensures: String): String {
+    private fun verify(function: String, ensures: String): VcgResult {
         val src =
             """
             class T {
@@ -22,14 +25,32 @@ class AdtMatchAndAxiomsTest {
                 .trimIndent()
         val cu = JavaParser(ParserConfiguration().setProcessJml(true)).parse(src).result.orElseThrow()
         val md = cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == "m" }
-        return Vcg(VcgContext.of(md), VcgOptions(mode = VerificationMode.UNBOUNDED)).verify().query.toString()
+        return Vcg(VcgContext.of(md), VcgOptions(mode = VerificationMode.UNBOUNDED)).verify()
     }
+
+    private fun query(function: String, ensures: String): String = verify(function, ensures).query.toString()
 
     @Test
     fun lowersMatchToIteWithTestersAndSelectors() {
         val q = query("", "\\match xs { case nil() => 0; case cons(h, t) => 1; } == 0")
         assertTrue(q.contains("((_ is jml_dt_List_nil) xs)"))
         assertTrue(q.contains("jml_dt_List_cons_head"))
+    }
+
+    @Test
+    fun groundDatatypeFactIsDischarged() {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val result =
+            verify(
+                "int length(List xs) = \\match xs { case nil() => 0; case cons(h, t) => 1 + length(t); };",
+                "length(cons(1, nil())) == 1",
+            )
+        val answer = Solver().run(result.query)
+        for (vc in result.conditions) {
+            answer.consumeErrors()
+            assertTrue(answer.isSymbol("unsat"), "VC ${vc.id} not proven\n${result.query}")
+            answer.consume()
+        }
     }
 
     @Test

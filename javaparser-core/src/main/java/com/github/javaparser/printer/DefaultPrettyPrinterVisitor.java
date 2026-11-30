@@ -1229,32 +1229,52 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     @Override
     public void visit(JmlDatatypeDeclaration n, Void arg) {
+        printOrphanCommentsBeforeThisChildNode(n);
+        wrapInJmlIfNeededBlock(() -> {
+            printModifiers(n.getModifiers());
+            printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+        });
+    }
+
+    @Override
+    public void visit(JmlDatatypeConstructor n, Void arg) {
         printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
     }
 
     @Override
-    public void visit(JmlDatatypeConstructor n, Void arg) {}
+    public void visit(JmlDatatypeFunction n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
-    public void visit(JmlDatatypeFunction n, Void arg) {}
+    public void visit(JmlDatatypeFunctionClause n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
-    public void visit(JmlDatatypeFunctionClause n, Void arg) {}
+    public void visit(JmlMatchExpr n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
-    public void visit(JmlMatchExpr n, Void arg) {}
+    public void visit(JmlMatchArm n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
-    public void visit(JmlMatchArm n, Void arg) {}
+    public void visit(JmlConstructorPattern n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
-    public void visit(JmlConstructorPattern n, Void arg) {}
+    public void visit(JmlVariablePattern n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
-    public void visit(JmlVariablePattern n, Void arg) {}
-
-    @Override
-    public void visit(JmlWildcardPattern n, Void arg) {}
+    public void visit(JmlWildcardPattern n, Void arg) {
+        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
+    }
 
     @Override
     public void visit(JmlContract n, Void arg) {

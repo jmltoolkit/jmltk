@@ -18,10 +18,15 @@ class JmlMatchSmtTest {
             )
         val q = SmtQuery()
         val tr =
-            JmlExpr2Smt(q, IntArithmeticTranslator(q)) { call ->
-                if (call.nameAsString == "nil") SmtTermFactory.symbol("nil") else null
-            }
+            JmlExpr2Smt(
+                q,
+                IntArithmeticTranslator(q),
+                datatypeHandler = { call ->
+                    if (call.nameAsString == "nil") SmtTermFactory.symbol("nil") else null
+                },
+                matchHandler = { SmtTermFactory.symbol("handled_match") },
+            )
         val term = expr.accept(tr, null)
-        assertTrue(q.toString().contains("ite") || term.toString().contains("ite"))
+        assertTrue(term.toString().contains("handled_match"))
     }
 }

@@ -1331,6 +1331,34 @@ public class ConcreteSyntaxModel {
         concreteSyntaxModelByClass.put(JmlDatatypeConstructor.class, sequence());
         concreteSyntaxModelByClass.put(JmlDatatypeFunction.class, sequence());
         concreteSyntaxModelByClass.put(JmlDatatypeFunctionClause.class, sequence());
+        concreteSyntaxModelByClass.put(
+                JmlMatchExpr.class,
+                sequence(
+                        string(GeneratedJavaParserConstants.MATCH, "\\match"),
+                        space(),
+                        child(SELECTOR),
+                        space(),
+                        token(LBRACE),
+                        space(),
+                        list(ARMS, sequence(space())),
+                        space(),
+                        token(RBRACE)));
+        concreteSyntaxModelByClass.put(
+                JmlMatchArm.class,
+                sequence(
+                        token(CASE),
+                        space(),
+                        child(PATTERN),
+                        space(),
+                        token(FAT_ARROW),
+                        space(),
+                        child(BODY),
+                        semicolon()));
+        concreteSyntaxModelByClass.put(JmlWildcardPattern.class, token(UNNAMED_PLACEHOLDER));
+        concreteSyntaxModelByClass.put(JmlVariablePattern.class, child(NAME));
+        concreteSyntaxModelByClass.put(
+                JmlConstructorPattern.class,
+                sequence(child(NAME), token(LPAREN), list(ARGUMENTS, sequence(comma(), space())), token(RPAREN)));
         concreteSyntaxModelByClass.put(JmlContract.class, sequence());
         concreteSyntaxModelByClass.put(
                 JmlGhostStmt.class, sequence(list(JML_TAGS), token(GHOST), attribute(STATEMENT)));

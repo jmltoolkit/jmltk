@@ -295,15 +295,18 @@ public class JmlDatatypeFunction extends Node {
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @Nullable() Expression body() {
         return body;
     }
 
+    @Generated("com.github.javaparser.generator.core.node.RemoveMethodGenerator")
     public JmlDatatypeFunction removeBody() {
         return setBody((Expression) null);
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlDatatypeFunctionMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlDatatypeFunctionMetaModel;
     }

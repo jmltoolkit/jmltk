@@ -200,6 +200,8 @@ public class MetaModelGenerator extends AbstractGenerator {
             add(JmlKeywordNode.class);
 
             add(JmlExpression.class);
+            add(JmlMatchExpr.class);
+            add(JmlMatchArm.class);
             add(JmlQuantifiedExpr.class);
             add(JmlQuantifiedVariable.class);
             add(JmlTypeExpr.class);
@@ -233,6 +235,9 @@ public class MetaModelGenerator extends AbstractGenerator {
             add(JmlDatatypeFunction.class);
             add(JmlDatatypeFunctionClause.class);
             add(JmlPattern.class);
+            add(JmlConstructorPattern.class);
+            add(JmlVariablePattern.class);
+            add(JmlWildcardPattern.class);
             add(JmlClause.class);
             add(JmlSimpleExprClause.class);
             add(JmlMultiExprClause.class);

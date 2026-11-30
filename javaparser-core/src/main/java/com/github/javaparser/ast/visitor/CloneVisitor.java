@@ -2371,4 +2371,61 @@ public class CloneVisitor implements GenericVisitor<Visitable, Object> {
         copyData(n, r);
         return r;
     }
+
+    @Override
+    public Visitable visit(final JmlConstructorPattern n, final Object arg) {
+        NodeList<JmlPattern> arguments = cloneList(n.getArguments(), arg);
+        SimpleName name = cloneNode(n.getName(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlConstructorPattern r = new JmlConstructorPattern(n.getTokenRange().orElse(null), name, arguments);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
+
+    @Override
+    public Visitable visit(final JmlMatchArm n, final Object arg) {
+        Expression body = cloneNode(n.getBody(), arg);
+        JmlPattern pattern = cloneNode(n.getPattern(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlMatchArm r = new JmlMatchArm(n.getTokenRange().orElse(null), pattern, body);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
+
+    @Override
+    public Visitable visit(final JmlMatchExpr n, final Object arg) {
+        NodeList<JmlMatchArm> arms = cloneList(n.getArms(), arg);
+        Expression selector = cloneNode(n.getSelector(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlMatchExpr r = new JmlMatchExpr(n.getTokenRange().orElse(null), selector, arms);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
+
+    @Override
+    public Visitable visit(final JmlVariablePattern n, final Object arg) {
+        SimpleName name = cloneNode(n.getName(), arg);
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlVariablePattern r = new JmlVariablePattern(n.getTokenRange().orElse(null), name);
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
+
+    @Override
+    public Visitable visit(final JmlWildcardPattern n, final Object arg) {
+        Comment comment = cloneNode(n.getComment(), arg);
+        JmlWildcardPattern r = new JmlWildcardPattern(n.getTokenRange().orElse(null));
+        r.setComment(comment);
+        n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
+        copyData(n, r);
+        return r;
+    }
 }

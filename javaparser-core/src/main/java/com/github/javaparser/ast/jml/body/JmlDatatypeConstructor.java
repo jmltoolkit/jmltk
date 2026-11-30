@@ -174,6 +174,7 @@ public class JmlDatatypeConstructor extends Node {
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlDatatypeConstructorMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlDatatypeConstructorMetaModel;
     }

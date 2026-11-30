@@ -335,6 +335,7 @@ public class JmlDatatypeDeclaration extends JmlClassLevelDeclaration<JmlDatatype
         return Optional.of(this);
     }
 
+    @Override
     @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
     public void ifJmlDatatypeDeclaration(Consumer<JmlDatatypeDeclaration> action) {
         action.accept(this);
@@ -371,11 +372,13 @@ public class JmlDatatypeDeclaration extends JmlClassLevelDeclaration<JmlDatatype
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() NodeList<Modifier> modifiers() {
         return Objects.requireNonNull(modifiers);
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlDatatypeDeclarationMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlDatatypeDeclarationMetaModel;
     }

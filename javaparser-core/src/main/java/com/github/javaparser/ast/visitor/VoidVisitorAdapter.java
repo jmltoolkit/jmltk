@@ -1340,4 +1340,36 @@ public abstract class VoidVisitorAdapter<A> implements VoidVisitor<A> {
         n.getType().accept(this, arg);
         n.getComment().ifPresent(l -> l.accept(this, arg));
     }
+
+    @Override
+    public void visit(final JmlConstructorPattern n, final A arg) {
+        n.getArguments().forEach(p -> p.accept(this, arg));
+        n.getName().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlMatchArm n, final A arg) {
+        n.getBody().accept(this, arg);
+        n.getPattern().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlMatchExpr n, final A arg) {
+        n.getArms().forEach(p -> p.accept(this, arg));
+        n.getSelector().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlVariablePattern n, final A arg) {
+        n.getName().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlWildcardPattern n, final A arg) {
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
 }

@@ -172,6 +172,7 @@ public class JmlDatatypeFunctionClause extends Node {
     }
 
     @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlDatatypeFunctionClauseMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlDatatypeFunctionClauseMetaModel;
     }

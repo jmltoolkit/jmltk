@@ -1323,4 +1323,19 @@ public abstract class Expression extends Node {
 
     @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
     public void ifJmlExpression(Consumer<JmlExpression> action) {}
+
+    public boolean isJmlMatchExpr() {
+        return false;
+    }
+
+    public JmlMatchExpr asJmlMatchExpr() {
+        throw new IllegalStateException(
+                f("%s is not JmlMatchExpr, it is %s", this, this.getClass().getSimpleName()));
+    }
+
+    public Optional<JmlMatchExpr> toJmlMatchExpr() {
+        return Optional.empty();
+    }
+
+    public void ifJmlMatchExpr(Consumer<JmlMatchExpr> action) {}
 }

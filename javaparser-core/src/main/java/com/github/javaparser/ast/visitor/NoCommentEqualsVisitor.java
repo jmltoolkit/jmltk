@@ -1616,4 +1616,40 @@ public class NoCommentEqualsVisitor implements GenericVisitor<Boolean, Visitable
         if (!nodeEquals(n.getType(), n2.getType())) return false;
         return true;
     }
+
+    @Override
+    public Boolean visit(final JmlConstructorPattern n, final Visitable arg) {
+        final JmlConstructorPattern n2 = (JmlConstructorPattern) arg;
+        if (!nodesEquals(n.getArguments(), n2.getArguments())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlMatchArm n, final Visitable arg) {
+        final JmlMatchArm n2 = (JmlMatchArm) arg;
+        if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodeEquals(n.getPattern(), n2.getPattern())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlMatchExpr n, final Visitable arg) {
+        final JmlMatchExpr n2 = (JmlMatchExpr) arg;
+        if (!nodesEquals(n.getArms(), n2.getArms())) return false;
+        if (!nodeEquals(n.getSelector(), n2.getSelector())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlVariablePattern n, final Visitable arg) {
+        final JmlVariablePattern n2 = (JmlVariablePattern) arg;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlWildcardPattern n, final Visitable arg) {
+        return true;
+    }
 }

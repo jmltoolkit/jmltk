@@ -18,6 +18,7 @@ import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.model.SExpr
+import io.github.jmltoolkit.smt.model.SList
 import io.github.jmltoolkit.smt.model.SmtType
 import io.github.jmltoolkit.utils.JMLUtils
 import java.math.BigInteger
@@ -27,7 +28,24 @@ import kotlin.jvm.optionals.getOrNull
  * @author Alexander Weigl
  * @version 1 (01.07.22)
  */
-class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTranslator) : GenericVisitorAdapter<SExpr, Any?>() {
+class JmlExpr2Smt(
+    private val smtLog: SmtQuery,
+    val translator: ArithmeticTranslator,
+    private val datatypeHandler: (MethodCallExpr) -> SExpr? = { null },
+) : GenericVisitorAdapter<SExpr, Any?>() {
+
+    private val bindings = HashMap<String, SExpr>()
+
+    private fun withBindings(map: Map<String, SExpr>, body: () -> SExpr): SExpr {
+        val saved = HashMap(bindings)
+        bindings.putAll(map)
+        try {
+            return body()
+        } finally {
+            bindings.clear()
+            bindings.putAll(saved)
+        }
+    }
 
     private val boundedVars = VariableStack()
 
@@ -121,7 +139,19 @@ class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTransl
     override fun visit(n: SuperExpr?, arg: Any?): SExpr = termFactory.makeSuper()
 
     override fun visit(n: NameExpr, arg: Any?): SExpr {
-        val resolved = n.resolve()
+        bindings[n.nameAsString]?.let {
+            return it
+        }
+        val resolved = try {
+            n.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved == null) {
+            val name = n.nameAsString
+            smtLog.declareConst(name, SmtType.INT)
+            return termFactory.variable(SmtType.INT, null, name)
+        }
         val rType = resolved.type
         val type: SmtType = translator.getType(rType)
         if (!isBound(n.nameAsString)) {
@@ -177,6 +207,9 @@ class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTransl
     override fun visit(n: LongLiteralExpr, arg: Any?): SExpr = translator.makeLong(n)
 
     override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
+        datatypeHandler(n)?.let {
+            return it
+        }
         val method = n.resolve()
         val variable: SExpr = translator.makeVar(method.returnType)
         val ast = method.toAst().getOrNull()
@@ -274,6 +307,72 @@ class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTransl
                 else -> return@bind null
             }
         }
+    }
+
+    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr {
+        val scrutinee = n.selector.accept(this, arg)
+        var result: SExpr? = null
+        var resultSort: SmtType? = null
+        for (arm in n.arms.reversed()) {
+            val armBindings = HashMap<String, SExpr>()
+            val test: SExpr? =
+                when (val pattern = arm.pattern) {
+                    is JmlWildcardPattern -> null
+
+                    is JmlVariablePattern -> {
+                        armBindings[pattern.nameAsString] = scrutinee
+                        null
+                    }
+
+                    is JmlConstructorPattern -> {
+                        pattern.arguments.forEachIndexed { i, subpattern ->
+                            if (subpattern is JmlVariablePattern) {
+                                val selector =
+                                    SList(
+                                        SmtType.INT,
+                                        null,
+                                        listOf(
+                                            termFactory.symbol("${pattern.nameAsString}_$i"),
+                                            scrutinee,
+                                        ),
+                                    )
+                                armBindings[subpattern.nameAsString] = selector
+                            }
+                        }
+                        SList(
+                            SmtType.BOOL,
+                            null,
+                            listOf(
+                                SList(
+                                    null,
+                                    null,
+                                    listOf(
+                                        termFactory.symbol("_"),
+                                        termFactory.symbol("is"),
+                                        termFactory.symbol(pattern.nameAsString),
+                                    ),
+                                ),
+                                scrutinee,
+                            ),
+                        )
+                    }
+
+                    else -> return termFactory.makeTrue()
+                }
+            val body = withBindings(armBindings) { arm.body.accept(this, arg) }
+            resultSort = resultSort ?: body.smtType ?: SmtType.INT
+            result =
+                if (test == null) {
+                    body
+                } else {
+                    SList(
+                        resultSort,
+                        null,
+                        listOf(termFactory.symbol("ite"), test, body, result ?: body),
+                    )
+                }
+        }
+        return result ?: termFactory.makeTrue()
     }
 
     override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = n.expression.accept(this, arg)

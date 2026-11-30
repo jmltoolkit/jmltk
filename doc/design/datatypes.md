@@ -340,6 +340,8 @@ Sketch for the example:
 - Nested constructor patterns, guards, literal patterns.
 - Pattern matching in Java code; no runtime representation.
 - Type parameters on functions; higher-kinded ADTs.
+- Function equations that match on any parameter other than the first. Equations are
+  encoded as folds over the first parameter; the remaining parameters are binders.
 - Termination and consistency checking of function definitions.
 - Full integration with `ResolvedType` / the Java symbol solver.
 - Multi-sort instantiation of one parametric ADT within a single verification query.

@@ -2258,4 +2258,123 @@ public class ModifierVisitor<A> implements GenericVisitor<Visitable, A> {
         n.setComment(comment);
         return n;
     }
+
+    @Override
+    public Visitable visit(final JmlDatatypeConstructor n, final A arg) {
+        SimpleName name = (SimpleName) n.getName().accept(this, arg);
+        NodeList<Parameter> parameters = modifyList(n.getParameters(), arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (name == null) return null;
+        n.setName(name);
+        n.setParameters(parameters);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlDatatypeDeclaration n, final A arg) {
+        NodeList<AnnotationExpr> annotations = modifyList(n.getAnnotations(), arg);
+        NodeList<Modifier> modifiers = modifyList(n.getModifiers(), arg);
+        NodeList<JmlDatatypeConstructor> constructors = modifyList(n.getConstructors(), arg);
+        NodeList<JmlDatatypeFunction> functions = modifyList(n.getFunctions(), arg);
+        NodeList<SimpleName> jmlTags = modifyList(n.getJmlTags(), arg);
+        SimpleName name = (SimpleName) n.getName().accept(this, arg);
+        NodeList<TypeParameter> typeParameters = modifyList(n.getTypeParameters(), arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (name == null) return null;
+        n.setAnnotations(annotations);
+        n.setModifiers(modifiers);
+        n.setConstructors(constructors);
+        n.setFunctions(functions);
+        n.setJmlTags(jmlTags);
+        n.setName(name);
+        n.setTypeParameters(typeParameters);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlDatatypeFunctionClause n, final A arg) {
+        Expression body = (Expression) n.getBody().accept(this, arg);
+        SimpleName name = (SimpleName) n.getName().accept(this, arg);
+        NodeList<JmlPattern> patterns = modifyList(n.getPatterns(), arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (body == null || name == null) return null;
+        n.setBody(body);
+        n.setName(name);
+        n.setPatterns(patterns);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlDatatypeFunction n, final A arg) {
+        Expression body = n.getBody().map(s -> (Expression) s.accept(this, arg)).orElse(null);
+        NodeList<JmlDatatypeFunctionClause> clauses = modifyList(n.getClauses(), arg);
+        SimpleName name = (SimpleName) n.getName().accept(this, arg);
+        NodeList<Parameter> parameters = modifyList(n.getParameters(), arg);
+        Type type = (Type) n.getType().accept(this, arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (name == null || type == null) return null;
+        n.setBody(body);
+        n.setClauses(clauses);
+        n.setName(name);
+        n.setParameters(parameters);
+        n.setType(type);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlConstructorPattern n, final A arg) {
+        NodeList<JmlPattern> arguments = modifyList(n.getArguments(), arg);
+        SimpleName name = (SimpleName) n.getName().accept(this, arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (name == null) return null;
+        n.setArguments(arguments);
+        n.setName(name);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlMatchArm n, final A arg) {
+        Expression body = (Expression) n.getBody().accept(this, arg);
+        JmlPattern pattern = (JmlPattern) n.getPattern().accept(this, arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (body == null || pattern == null) return null;
+        n.setBody(body);
+        n.setPattern(pattern);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlMatchExpr n, final A arg) {
+        NodeList<JmlMatchArm> arms = modifyList(n.getArms(), arg);
+        Expression selector = (Expression) n.getSelector().accept(this, arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (selector == null) return null;
+        n.setArms(arms);
+        n.setSelector(selector);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlVariablePattern n, final A arg) {
+        SimpleName name = (SimpleName) n.getName().accept(this, arg);
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        if (name == null) return null;
+        n.setName(name);
+        n.setComment(comment);
+        return n;
+    }
+
+    @Override
+    public Visitable visit(final JmlWildcardPattern n, final A arg) {
+        Comment comment = n.getComment().map(s -> (Comment) s.accept(this, arg)).orElse(null);
+        n.setComment(comment);
+        return n;
+    }
 }

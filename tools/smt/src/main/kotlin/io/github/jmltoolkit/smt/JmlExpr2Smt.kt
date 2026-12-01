@@ -18,6 +18,7 @@ import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.model.SExpr
+import io.github.jmltoolkit.smt.model.SList
 import io.github.jmltoolkit.smt.model.SmtType
 import io.github.jmltoolkit.utils.JMLUtils
 import java.math.BigInteger
@@ -27,7 +28,12 @@ import kotlin.jvm.optionals.getOrNull
  * @author Alexander Weigl
  * @version 1 (01.07.22)
  */
-class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTranslator) : GenericVisitorAdapter<SExpr, Any?>() {
+class JmlExpr2Smt(
+    private val smtLog: SmtQuery,
+    val translator: ArithmeticTranslator,
+    private val datatypeHandler: (MethodCallExpr) -> SExpr? = { null },
+    private val matchHandler: (JmlMatchExpr) -> SExpr? = { null },
+) : GenericVisitorAdapter<SExpr, Any?>() {
 
     private val boundedVars = VariableStack()
 
@@ -121,7 +127,16 @@ class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTransl
     override fun visit(n: SuperExpr?, arg: Any?): SExpr = termFactory.makeSuper()
 
     override fun visit(n: NameExpr, arg: Any?): SExpr {
-        val resolved = n.resolve()
+        val resolved = try {
+            n.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved == null) {
+            val name = n.nameAsString
+            smtLog.declareConst(name, SmtType.INT)
+            return termFactory.variable(SmtType.INT, null, name)
+        }
         val rType = resolved.type
         val type: SmtType = translator.getType(rType)
         if (!isBound(n.nameAsString)) {
@@ -177,6 +192,9 @@ class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTransl
     override fun visit(n: LongLiteralExpr, arg: Any?): SExpr = translator.makeLong(n)
 
     override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
+        datatypeHandler(n)?.let {
+            return it
+        }
         val method = n.resolve()
         val variable: SExpr = translator.makeVar(method.returnType)
         val ast = method.toAst().getOrNull()
@@ -275,6 +293,12 @@ class JmlExpr2Smt(private val smtLog: SmtQuery, val translator: ArithmeticTransl
             }
         }
     }
+
+    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr =
+        matchHandler(n)
+            ?: throw UnsupportedOperationException(
+                "JML \\match needs a backend-specific datatype encoding",
+            )
 
     override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = n.expression.accept(this, arg)
 

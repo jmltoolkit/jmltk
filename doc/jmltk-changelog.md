@@ -56,6 +56,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 **Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)** — Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols, server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
 
 * Area `core`
+  * [Added] core: JML algebraic data types — spec-only `\datatype` declarations with constructors, selectors, functions/equations and exhaustive `\match`, plus AST, grammar, CSM/printing and `JmlDatatypeIndex`/`JmlDatatypeValidator` (feature branch `weigl/jml-datatypes`, `aeeaf3eb9`..`e6466190f`, PR #123).
   * [Fixed] core: class-level ghost fields keep their source order in `ClassOrInterfaceDeclaration#getMembers()` instead of being inserted in reverse (`5bef21ca1`, PR #118).
   * [Fixed] core: JML contracts on lambda expressions are preserved by `LambdaExpr#toString()` and the default pretty printer instead of being dropped (`92b7e5718`, PR #112).
   * [Added] core: type-level JML docs may declare model types (`/*@ model class VVV {} @*/`); parsed declarations are inserted into the compilation unit, and `model` is accepted as a class/interface modifier (`4477492e6`, PR #106).
@@ -100,6 +101,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] cli: Windows `jmltk` launcher loaded the wrong `ParserConfiguration` — the distribution shipped two `com.github.javaparser` implementations, the fork core and KeY's proofjava fork (`org.key-project.proofjava:javaparser-core:3.28.0-K13.6`, pulled in by the LSP's `key.core`). The Windows start script must use the `%APP_HOME%\lib\*` classpath wildcard (cmd.exe cannot hold an explicit 100+-jar classpath: `%APP_HOME%` expands to absolute paths and any single `set CLASSPATH=` line exceeds the 8191-character limit), and Java expands that wildcard in directory-enumeration order, so Windows could load KeY's `ParserConfiguration` first and `jmltk vcg` crashed with `NoSuchMethodError` on `ParserConfiguration.setProcessJml(boolean)`. The CLI runtime now excludes the proofjava fork, so the distribution carries exactly one `com.github.javaparser` implementation (the fork core) and directory order cannot matter (`63aaf0907`).
 
 * Area `tools`
+  * [Added] tools/smt: `\match` expressions delegate to a caller-supplied handler instead of fabricating selector names (feature branch `weigl/jml-datatypes`, `1c050a065`, PR #123).
   * [Added] Utility helpers in `tools/utils` (`JMLUtils`), `stat` counters, `lint` rule package move, `redux` `RecordClassBuilder`, `jmlstub` `JREClassStubGenerator` updated for the keyword nodes.
 
 * Area `support/bench`
@@ -107,6 +109,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
+  * [Added] tools/vcg: `declare-datatypes` emission, constructor/selector/function terms, `\match` lowering to nested `ite`, all functions declared before their quantified axioms, correct nullary/parametric constructor encoding, and a Z3-backed ground-fact test (feature branch `weigl/jml-datatypes`, `50046f301`..`892cc9ed0`, PR #123).
   * [Added] tools/vcg: Java `instanceof` type patterns, record patterns, pattern switches (including `when` guards) and Java `assert` are lowered/checked; the full #114 corpus now passes at generation or proof level (`e56830923`, PR #115).
   * [Added] tools/vcg: Java switch expressions with constant arrow arms (including `case null`) are lowered to guarded expressions, and text blocks are translated as string literals; the #114 corpus proves both (`e531dc022`, PR #115).
   * [Added] tools/vcg: #114 corpus tests for the KeY stack #4055 fixtures, plus structured `UnsupportedFeatureException` diagnostics for Java type patterns and record patterns (previously mis-encoded or failing with an internal SMT type error) (`949f30064`, PR #115).
@@ -132,6 +135,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Added] `tools/prettyprinting`: new `jmltk-pp` CLI (also `jmltk pp`, `jmltk format`) that pretty-prints Java/JML from files or stdin and highlights it for terminals (256-color ANSI), HTML (Pygments class names), and LaTeX (minted `\PYG` body or semantic `\jml` macros); snippets are auto-detected and JML comments are highlighted (`f4365af91`, feature branch `weigl/prettyprint-cli`, PR #101).
 
 * Area `docs`
+  * [Added] docs: JML algebraic data types design and implementation plan (`doc/design/datatypes.md`, `doc/design/datatypes-impl.md`) and a user-facing docs page (feature branch `weigl/jml-datatypes`, `44bc5b33e`, `690b7ffdb`, PR #123).
   * [Added] Design & implementation plan: `doc/design/lemmata-impl.md` (`96d4bd0b6`, Phase 0).
   * [Changed] docs: define changelog editing rules in `CONTRIBUTING.md` and `AGENTS.md` — one single-line bullet per change, nested under the `* Area ...` sub-list of the module it touches, never reordering existing bullets — so concurrent pull requests resolve changelog conflicts by keeping both bullets (`56593f27f`, PR #117).
 

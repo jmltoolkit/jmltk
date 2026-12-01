@@ -413,6 +413,13 @@ object SmtTermFactory {
             type(type.of)
         )
         }
+        if (type is SmtType.Datatype) {
+            return if (type.args.isEmpty()) {
+                symbol(type.name)
+            } else {
+                SList(SmtType.TYPE, null, listOf(symbol(type.name)) + type.args.map { type(it) })
+            }
+        }
         if (type is BitVec) return bvType(type.width)
 
         return typeException()

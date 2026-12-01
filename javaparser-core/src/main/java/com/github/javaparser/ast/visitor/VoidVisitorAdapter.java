@@ -1304,4 +1304,73 @@ public abstract class VoidVisitorAdapter<A> implements VoidVisitor<A> {
         n.getAnnotations().forEach(p -> p.accept(this, arg));
         n.getComment().ifPresent(l -> l.accept(this, arg));
     }
+
+    @Override
+    public void visit(final JmlDatatypeConstructor n, final A arg) {
+        n.getName().accept(this, arg);
+        n.getParameters().forEach(p -> p.accept(this, arg));
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlDatatypeDeclaration n, final A arg) {
+        n.getConstructors().forEach(p -> p.accept(this, arg));
+        n.getFunctions().forEach(p -> p.accept(this, arg));
+        n.getJmlTags().forEach(p -> p.accept(this, arg));
+        n.getModifiers().forEach(p -> p.accept(this, arg));
+        n.getName().accept(this, arg);
+        n.getTypeParameters().forEach(p -> p.accept(this, arg));
+        n.getAnnotations().forEach(p -> p.accept(this, arg));
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlDatatypeFunctionClause n, final A arg) {
+        n.getBody().accept(this, arg);
+        n.getName().accept(this, arg);
+        n.getPatterns().forEach(p -> p.accept(this, arg));
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlDatatypeFunction n, final A arg) {
+        n.getBody().ifPresent(l -> l.accept(this, arg));
+        n.getClauses().forEach(p -> p.accept(this, arg));
+        n.getName().accept(this, arg);
+        n.getParameters().forEach(p -> p.accept(this, arg));
+        n.getType().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlConstructorPattern n, final A arg) {
+        n.getArguments().forEach(p -> p.accept(this, arg));
+        n.getName().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlMatchArm n, final A arg) {
+        n.getBody().accept(this, arg);
+        n.getPattern().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlMatchExpr n, final A arg) {
+        n.getArms().forEach(p -> p.accept(this, arg));
+        n.getSelector().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlVariablePattern n, final A arg) {
+        n.getName().accept(this, arg);
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
+
+    @Override
+    public void visit(final JmlWildcardPattern n, final A arg) {
+        n.getComment().ifPresent(l -> l.accept(this, arg));
+    }
 }

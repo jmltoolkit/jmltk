@@ -1,25 +1,33 @@
-/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
- * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
- * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+/*
+ * Copyright (C) 2011, 2013-2026 The JavaParser Team.
+ *
+ * This file is part of JavaParser.
+ *
+ * JavaParser can be used either under the terms of
+ * a) the GNU Lesser General Public License as published by
+ *     the Free Software Foundation, either version 3 of the License, or
+ *     (at your option) any later version.
+ * b) the terms of the Apache License
+ *
+ * You should have received a copy of both licenses in LICENCE.LGPL and
+ * LICENCE.APACHE. Please refer to those files for details.
+ *
+ * JavaParser is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Lesser General Public License for more details.
  */
 package com.github.javaparser.printer;
 
-import com.github.javaparser.Position;
+import static com.github.javaparser.ast.Node.Parsedness.UNPARSABLE;
+import static com.github.javaparser.utils.PositionUtils.sortByBeginPosition;
+import static com.github.javaparser.utils.Utils.*;
+import static java.util.stream.Collectors.joining;
+
 import com.github.javaparser.ast.*;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.comments.*;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.jml.body.*;
-import com.github.javaparser.ast.jml.clauses.*;
-import com.github.javaparser.ast.jml.doc.JmlDoc;
-import com.github.javaparser.ast.jml.doc.JmlDocDeclaration;
-import com.github.javaparser.ast.jml.doc.JmlDocStmt;
-import com.github.javaparser.ast.jml.doc.JmlDocType;
-import com.github.javaparser.ast.jml.expr.*;
-import com.github.javaparser.ast.jml.proof.*;
-import com.github.javaparser.ast.jml.stmt.*;
-import com.github.javaparser.ast.key.*;
-import com.github.javaparser.ast.key.sv.*;
 import com.github.javaparser.ast.modules.*;
 import com.github.javaparser.ast.nodeTypes.NodeWithTraversableScope;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeArguments;
@@ -35,23 +43,13 @@ import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration.C
 import com.github.javaparser.printer.configuration.ImportOrderingStrategy;
 import com.github.javaparser.printer.configuration.PrinterConfiguration;
 import com.github.javaparser.printer.configuration.imports.DefaultImportOrderingStrategy;
-
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-
-import static com.github.javaparser.ast.Node.Parsedness.UNPARSABLE;
-import static com.github.javaparser.utils.PositionUtils.sortByBeginPosition;
-import static com.github.javaparser.utils.Utils.*;
-import static java.util.stream.Collectors.joining;
 
 /**
  * Outputs the AST as formatted Java source code.
  */
 public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
-
-    private static Pattern RTRIM = Pattern.compile("\\s+$");
 
     /**
      * The printer configuration.
@@ -62,12 +60,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
      * Object for outputting source code.
      */
     protected final SourcePrinter printer;
-
-    private boolean inJmlSingleComment;
-
-    private boolean inJmlMultiComment;
-
-    private Position jmlOpenColumn;
 
     public DefaultPrettyPrinterVisitor(PrinterConfiguration configuration) {
         this(configuration, new SourcePrinter(configuration));
@@ -85,28 +77,22 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * Print a list of modifiers on a declaration.
-     * <p>
+     *
      * By default, this simply outputs the string representations of the modifiers separated by spaces.
      */
     protected void printModifiers(final NodeList<Modifier> modifiers) {
         if (modifiers.size() > 0) {
-            printer.print(modifiers.stream()
-                            .map(Modifier::getKeyword)
-                            .map(it -> !inJmlComment() && it.name().startsWith("JML_")
-                                    ? "/*@ " + it.asString() + " */"
-                                    : it.asString())
-                            .collect(joining(" "))
-                    + " ");
+            printer.print(
+                    modifiers.stream()
+                                    .map(Modifier::getKeyword)
+                                    .map(Modifier.Keyword::asString)
+                                    .collect(joining(" ")) + " ");
         }
-    }
-
-    private boolean inJmlComment() {
-        return inJmlMultiComment || inJmlSingleComment;
     }
 
     /**
      * Print a list of body declarations.
-     * <p>
+     *
      * By default, this outputs declarations surrounded with a newline before and after.
      */
     protected void printMembers(final NodeList<BodyDeclaration<?>> members, final Void arg) {
@@ -140,7 +126,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * Print a list of annotations on a member, i.e., a top-level or body declaration.
-     * <p>
+     *
      * By default, this outputs each annotation on a separate line.
      */
     protected void printMemberAnnotations(final NodeList<AnnotationExpr> annotations, final Void arg) {
@@ -155,7 +141,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * Prints a list of annotations.
-     * <p>
+     *
      * By default, outputs the {@code annotations} followed by spaces.
      * If {@code prefixWithASpace} is set, outputs an additional space at the beginning if there are annotations
      * to output.
@@ -176,7 +162,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * Print type arguments.
-     * <p>
+     *
      * This outputs type arguments using the {@code <T1, ..., Tn>} syntax.
      */
     protected void printTypeArgs(final NodeWithTypeArguments<?> nodeWithTypeArguments, final Void arg) {
@@ -196,7 +182,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * Print type parameters.
-     * <p>
+     *
      * This outputs type parameters using the {@code <T1 [extends ...] [super...], ..., Tn>} syntax.
      */
     protected void printTypeParameters(final NodeList<TypeParameter> args, final Void arg) {
@@ -215,7 +201,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * Outputs arguments to a method/constructor call.
-     * <p>
+     *
      * This outputs arguments using the {@code (arg1, ..., argn)} syntax,
      * using either one-line or multi-line argument lists.
      */
@@ -248,15 +234,15 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * General list output functionality - no output for empty lists.
-     * <p>
+     *
      * This outputs nothing if {@code args} is empty, and {@code prefix args[0] separator ... separator arg[n] suffix}
      * otherwise.
      *
-     * @param args      the nodes to output
-     * @param arg       ignored
-     * @param prefix    prefix for the list output
+     * @param args the nodes to output
+     * @param arg ignored
+     * @param prefix prefix for the list output
      * @param separator seperator between the list items
-     * @param postfix   suffix for the list output
+     * @param postfix suffix for the list output
      */
     protected void printPrePostFixOptionalList(
             final NodeList<? extends Visitable> args, final Void arg, String prefix, String separator, String postfix) {
@@ -275,15 +261,15 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     /**
      * General list output functionality with output for empty lists.
-     * <p>
+     *
      * This outputs @{code prefix suffix} if {@code args} is empty, and {@code prefix args[0] separator ... separator arg[n] suffix}
      * otherwise.
      *
-     * @param args      the nodes to output
-     * @param arg       ignored
-     * @param prefix    prefix for the list output
+     * @param args the nodes to output
+     * @param arg ignored
+     * @param prefix prefix for the list output
      * @param separator seperator between the list items
-     * @param postfix   suffix for the list output
+     * @param postfix suffix for the list output
      */
     protected void printPrePostFixRequiredList(
             final NodeList<? extends Visitable> args, final Void arg, String prefix, String separator, String postfix) {
@@ -673,22 +659,21 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         printOrphanCommentsBeforeThisChildNode(n);
         printComment(n.getComment(), arg);
         n.getName().accept(this, arg);
-        n.findAncestor(NodeWithVariables.class)
-                .ifPresent(ancestor -> ((NodeWithVariables<?>) ancestor)
-                        .getMaximumCommonType()
-                        .ifPresent(commonType -> {
-                            final Type type = n.getType();
-                            ArrayType arrayType = null;
-                            for (int i = commonType.getArrayLevel(); i < type.getArrayLevel(); i++) {
-                                if (arrayType == null) {
-                                    arrayType = (ArrayType) type;
-                                } else {
-                                    arrayType = (ArrayType) arrayType.getComponentType();
-                                }
-                                printAnnotations(arrayType.getAnnotations(), true, arg);
-                                printer.print("[]");
-                            }
-                        }));
+        n.findAncestor(NodeWithVariables.class).ifPresent(ancestor -> ((NodeWithVariables<?>) ancestor)
+                .getMaximumCommonType()
+                .ifPresent(commonType -> {
+                    final Type type = n.getType();
+                    ArrayType arrayType = null;
+                    for (int i = commonType.getArrayLevel(); i < type.getArrayLevel(); i++) {
+                        if (arrayType == null) {
+                            arrayType = (ArrayType) type;
+                        } else {
+                            arrayType = (ArrayType) arrayType.getComponentType();
+                        }
+                        printAnnotations(arrayType.getAnnotations(), true, arg);
+                        printer.print("[]");
+                    }
+                }));
         if (n.getInitializer().isPresent()) {
             printer.print(" = ");
             n.getInitializer().get().accept(this, arg);
@@ -732,7 +717,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     /**
      * Should the given array initializer expression be output on multiple lines,
      * as an array of annotations?
-     *
      * @return true iff the {@code INDENT_PRINT_ARRAYS_OF_ANNOTATIONS} is set
      * and the array consists of {@code AnnotationExpr} entries.
      */
@@ -887,971 +871,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         n.getType().accept(this, arg);
         printer.print(" ");
         n.getName().accept(this, arg);
-    }
-
-    private <T extends Node> void printList(NodeList<T> args, String sep) {
-        printList(args, sep, "", "", "", "");
-    }
-
-    private <T extends Node> void printList(
-            NodeList<T> args, String sep, String delimStart, String delimEnd, String eachStart, String eachEnd) {
-        if (!isNullOrEmpty(args)) {
-            printer.print(delimStart);
-            for (final Iterator<T> i = args.iterator(); i.hasNext(); ) {
-                final T t = i.next();
-                printer.print(eachStart);
-                t.accept(this, null);
-                printer.print(eachEnd);
-                if (i.hasNext()) {
-                    printer.print(sep);
-                }
-            }
-            printer.print(delimEnd);
-        }
-    }
-
-    @Override
-    public void visit(JmlQuantifiedExpr n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print("(");
-        printer.print(n.getBinder().jmlSymbol());
-        printer.print(" ");
-        boolean boundBindings = !n.getVariables().isEmpty()
-                && n.getVariables().stream().anyMatch(v -> v instanceof JmlQuantifiedVariable);
-        if (boundBindings) {
-            // Bindings carry their own type and iterable (e.g. `int e : a`), so the
-            // classic "one common type, then names" scheme must not be used.
-            printList(n.getVariables(), ", ");
-        } else {
-            n.getVariables().getFirst().type().accept(this, arg);
-            printer.print(" ");
-            printList(n.getVariables(), ", ");
-        }
-        printer.print("; ");
-        printList(n.getExpressions(), "; ");
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(final JmlQuantifiedVariable n, final Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        n.getType().accept(this, arg);
-        printer.print(" ");
-        n.getName().accept(this, arg);
-        n.getIterable().ifPresent(iterable -> {
-            printer.print(" : ");
-            iterable.accept(this, arg);
-        });
-    }
-
-    @Override
-    public void visit(JmlLabeledClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print(n.getKind().value().jmlSymbol);
-        n.getLabel().ifPresent(it -> {
-            printer.print(" (");
-            it.accept(this, null);
-            printer.print(")");
-        });
-        printer.print(" ");
-        n.getExpr().accept(this, null);
-        printer.print(";");
-    }
-
-    private void printClause(JmlClauseKind kind, SimpleName label, Expression expr) {
-        printer.print(kind.value().jmlSymbol);
-        printer.print(" (");
-        label.accept(this, null);
-        printer.print(") ");
-        expr.accept(this, null);
-        printer.print(";");
-    }
-
-    private void printClause(JmlClauseKind name, Expression expr) {
-        printClause(name, new NodeList<>(), expr);
-    }
-
-    @Override
-    public void visit(JmlExpressionStmt n, Void arg) {
-        wrapInJmlIfNeededBlock(n.getJmlTags(), () -> {
-            printer.print(n.getKind().jmlSymbol());
-            n.getLabel().ifPresent(it -> {
-                printer.print(" ");
-                it.accept(this, arg);
-                printer.print(":");
-            });
-            printer.print(" ");
-            n.getExpression().accept(this, arg);
-            n.getScript().ifPresent(this::printSuffix);
-            printer.print(";");
-        });
-    }
-
-    @Override
-    public void visit(JmlProofCmdStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        n.getName().accept(this, arg);
-        if (!n.getArgs().isEmpty()) {
-            printer.print(" ");
-            printList(n.getArgs(), " ");
-        }
-        printSuffix(n.getSuffix());
-    }
-
-    @Override
-    public void visit(JmlProofArg n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        n.getLabel().ifPresent(it -> {
-            it.accept(this, arg);
-            printer.print(": ");
-        });
-        n.getExpr().accept(this, arg);
-    }
-
-    @Override
-    public void visit(JmlProofCaseStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        n.getLabel()
-                .ifPresentOrElse(
-                        label -> {
-                            printer.print("case ");
-                            label.accept(this, arg);
-                            printer.print(": ");
-                        },
-                        () -> printer.print("case: "));
-        printSuffix(n.getCommands(), false);
-        printer.print("\n");
-    }
-
-    @Override
-    public void visit(JmlLabelExpr n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print("(");
-        switch (n.getKind()) {
-            case NEUTRAL:
-                printer.print("\\lbl");
-                break;
-            case POSITIVE:
-                printer.print("\\lblpos");
-                break;
-            case NEGATIVE:
-                printer.print("\\lblneg");
-                break;
-        }
-        n.getLabel().accept(this, arg);
-        printer.print(" : ");
-        n.getExpression().accept(this, arg);
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(JmlLetExpr n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print("(\\let ");
-        n.getVariables().accept(this, arg);
-        printer.print("; ");
-        n.getBody().accept(this, arg);
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(JmlMultiCompareExpr n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        for (int i = 0; i < n.getOperators().size(); i++) {
-            n.getExpressions().get(i).accept(this, arg);
-            printer.print(n.getOperators().get(i).asString());
-        }
-        n.getExpressions().get(n.getExpressions().size() - 1).accept(this, arg);
-    }
-
-    @Override
-    public void visit(JmlSimpleExprClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printClause(n.getKind(), n.getHeaps(), n.getExpression());
-    }
-
-    @Override
-    public void visit(JmlSignalsClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print(n.getKind().value().jmlSymbol);
-        printer.print(" (");
-        n.getParameter().accept(this, arg);
-        printer.print(") ");
-        n.getExpression().accept(this, arg);
-        printer.println(";");
-    }
-
-    @Override
-    public void visit(JmlSignalsOnlyClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print(n.getKind().value().jmlSymbol);
-        printer.print(" ");
-        printList(n.getTypes(), ", ");
-        printer.print(";");
-    }
-
-    @Override
-    public void visit(JmlUnreachableStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeeded(() -> {
-            printer.println("unreachable;");
-        });
-    }
-
-    void wrapInJmlIfNeeded(Runnable run) {
-        boolean b = inJmlComment();
-        if (!b) {
-            startJmlComment(true, new NodeList<>());
-            run.run();
-            endJmlComment();
-        } else {
-            run.run();
-        }
-    }
-
-    void wrapInJmlIfNeededBlock(NodeList<SimpleName> jmlTags, Runnable run) {
-        boolean b = inJmlComment();
-        if (!b) {
-            startJmlComment(false, jmlTags);
-            run.run();
-            endJmlComment();
-        } else {
-            run.run();
-        }
-    }
-
-    void wrapInJmlIfNeededBlock(Runnable run) {
-        boolean b = inJmlComment();
-        if (!b) {
-            startJmlComment(false, new NodeList<>());
-            run.run();
-            endJmlComment();
-        } else {
-            run.run();
-        }
-    }
-
-    @Override
-    public void visit(JmlCallableClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print(n.getKind().value().jmlSymbol);
-        printer.print(" TODO");
-        printer.println(";");
-    }
-
-    @Override
-    public void visit(JmlForallClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print(n.getKind().value().jmlSymbol);
-        printer.print(" ");
-        printList(n.getBoundedVariables(), ", ");
-        printer.println(";");
-    }
-
-    @Override
-    public void visit(JmlRefiningStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        startJmlComment(true, n.getJmlTags());
-        printer.print("refining");
-        endJmlComment();
-        for (JmlContract c : n.getContracts()) {
-            c.accept(this, arg);
-        }
-        if (!n.getStatements().isEmpty()) {
-            startJmlComment(true, new NodeList<>());
-            printer.print("begin");
-            endJmlComment();
-            for (Statement s : n.getStatements()) {
-                s.accept(this, arg);
-            }
-            startJmlComment(true, new NodeList<>());
-            printer.print("end");
-            endJmlComment();
-        }
-    }
-
-    @Override
-    public void visit(JmlConditionalClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printClause(n.getKind(), new StringLiteralExpr(("")));
-    }
-
-    @Override
-    public void visit(JmlClassExprDeclaration n, Void arg) {
-        wrapInJmlIfNeeded(() -> {
-            printOrphanCommentsBeforeThisChildNode(n);
-            printModifiers(n.getModifiers());
-            printer.print(n.getKind().value().jmlSymbol());
-            printer.print(" ");
-            if (n.getName().isPresent()) {
-                n.getName().get().accept(this, arg);
-                printer.print(": ");
-            }
-            n.getInvariant().accept(this, arg);
-            printer.print(";");
-        });
-    }
-
-    @Override
-    public void visit(JmlClassAccessibleDeclaration n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeeded(() -> {
-            printModifiers(n.getModifiers());
-            printer.print("accessible");
-            printList(n.getHeaps(), "", "", "", "<", ">");
-            printer.print(" ");
-            n.getVariable().accept(this, arg);
-            printer.print(" : ");
-            printList(n.getExpressions(), ", ");
-            if (n.getMeasuredBy().isPresent()) {
-                printer.print("\\measured_by");
-                n.getMeasuredBy().get().accept(this, arg);
-            }
-            printer.print(";");
-        });
-    }
-
-    @Override
-    public void visit(JmlRepresentsDeclaration n, Void arg) {
-        wrapInJmlIfNeeded(() -> {
-            printOrphanCommentsBeforeThisChildNode(n);
-            printModifiers(n.getModifiers());
-            printer.print("represents");
-            printer.print(" ");
-            n.getName().accept(this, arg);
-            printer.print(" = ");
-            n.getExpr().accept(this, arg);
-            printer.print(";");
-        });
-    }
-
-    @Override
-    public void visit(JmlLemmaDeclaration n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeededBlock(n.getJmlTags(), () -> {
-            for (JmlContract contract : n.getContracts()) {
-                contract.accept(this, arg);
-            }
-            printModifiers(n.getModifiers());
-            printer.print("lemma ");
-            n.getName().accept(this, arg);
-            printer.print("(");
-            printList(n.getParameters(), ", ");
-            printer.print(")");
-            printer.print(" \\by {");
-            for (JmlProofStmt stmt : n.getScript()) {
-                printer.println();
-                stmt.accept(this, arg);
-            }
-            printer.println();
-            printer.print("};");
-        });
-    }
-
-    @Override
-    public void visit(JmlDatatypeDeclaration n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeededBlock(() -> {
-            printModifiers(n.getModifiers());
-            printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-        });
-    }
-
-    @Override
-    public void visit(JmlDatatypeConstructor n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlDatatypeFunction n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlDatatypeFunctionClause n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlMatchExpr n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlMatchArm n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlConstructorPattern n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlVariablePattern n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlWildcardPattern n, Void arg) {
-        printer.print(ConcreteSyntaxModel.genericPrettyPrint(n));
-    }
-
-    @Override
-    public void visit(JmlContract n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeededBlock(() -> {
-            printModifiers(n.getModifiers());
-            n.getBehavior().ifPresent(it -> it.accept(this, null));
-            printer.indent();
-            printer.println();
-            printList(n.getClauses(), "");
-            printer.indent();
-            printList(n.getSubContracts(), "", "", "", "{|\n", "|}");
-            printer.unindent().unindent();
-            printer.println();
-        });
-    }
-
-    private void endJmlComment() {
-        assert inJmlComment() && inJmlSingleComment != inJmlMultiComment;
-        if (inJmlSingleComment) {
-            printer.println("");
-        } else {
-            printer.println("*/");
-        }
-        inJmlSingleComment = inJmlMultiComment = false;
-    }
-
-    private void startJmlComment(boolean singleLine, NodeList<SimpleName> jmlTags) {
-        if (singleLine) {
-            inJmlSingleComment = true;
-            printer.print("//");
-        } else {
-            inJmlMultiComment = true;
-            printer.print("/*");
-        }
-        jmlOpenColumn = printer.getCursor();
-        printList(jmlTags, "");
-        printer.print("@ ");
-    }
-
-    @Override
-    public void visit(JmlSetComprehensionExpr n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("{ ");
-        n.getBinding().accept(this, arg);
-        printer.print(" | ");
-        n.getPredicate().accept(this, arg);
-        printer.print(";");
-        printer.print(" }");
-    }
-
-    @Override
-    public void visit(JmlGhostStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeeded(() -> {
-            printer.print("ghost ");
-            n.getStatement().accept(this, arg);
-            printer.print("\n");
-        });
-    }
-
-    @Override
-    public void visit(JmlMethodDeclaration n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        n.getContract().ifPresent(c -> {
-            c.accept(this, arg);
-            printer.println();
-            printer.indent();
-        });
-        n.getMethodDeclaration().accept(this, arg);
-        printer.println();
-    }
-
-    @Override
-    public void visit(JmlBinaryInfixExpr n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print("(");
-        n.getLeft().accept(this, arg);
-        printer.print(" ");
-        n.getOperator().accept(this, arg);
-        printer.print(" ");
-        n.getRight().accept(this, arg);
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(JmlDocDeclaration n, Void arg) {
-        n.getJmlComments().forEach(it -> it.accept(this, arg));
-    }
-
-    @Override
-    public void visit(JmlDocStmt n, Void arg) {
-        n.getJmlComments().forEach(it -> it.accept(this, arg));
-    }
-
-    @Override
-    public void visit(JmlDoc n, Void arg) {
-        // The content already is the complete JML comment, including its delimiters
-        // (e.g. `//@ requires true;` or `/*@ nullable */`), so wrapInJmlIfNeeded would
-        // double the markers (`//@ //@ ...` or `//@ /*@ ... */`). Print it verbatim.
-        printer.print(n.getContent());
-    }
-
-    @Override
-    public void visit(JmlDocType n, Void arg) {
-        n.getJmlComments().accept(this, arg);
-    }
-
-    @Override
-    public void visit(JmlFieldDeclaration n, Void arg) {
-        wrapInJmlIfNeeded(() -> {
-            n.getDecl().accept(this, null);
-        });
-    }
-
-    @Override
-    public void visit(JmlOldClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print(n.getKind().value().jmlSymbol);
-        printer.print(" ");
-        printList(n.getDeclarations().getVariables(), ", ");
-        printer.print(";");
-    }
-
-    @Override
-    public void visit(JmlTypeExpr n, Void arg) {
-        n.getType().accept(this, arg);
-    }
-
-    @Override
-    public void visit(JmlMultiExprClause n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getKind().value().jmlSymbol());
-        if (n.getHeaps().isPresent()) {
-            printList(n.getHeaps().get(), "", "", "", "<", ">");
-        }
-        printer.print(" ");
-        if (n.getName().isPresent()) {
-            n.getName().get().accept(this, arg);
-            printer.print(" ");
-        }
-        printList(n.getExpressions(), ", ");
-        printer.println(";");
-    }
-
-    @Override
-    public void visit(JmlBeginStmt n, Void arg) {
-        startJmlComment(true, new NodeList<>());
-        printer.print("begin");
-        endJmlComment();
-    }
-
-    @Override
-    public void visit(JmlEndStmt n, Void arg) {
-        startJmlComment(true, new NodeList<>());
-        printer.print("end");
-        endJmlComment();
-    }
-
-    @Override
-    public void visit(JmlLabelStmt n, Void arg) {
-        startJmlComment(true, new NodeList<>());
-        n.getLabel().accept(this, arg);
-        printer.print(":");
-        endJmlComment();
-    }
-
-    @Override
-    public void visit(JmlMethodSignature n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        n.getReceiver().ifPresent(it -> {
-            it.accept(this, arg);
-            printer.print(".");
-        });
-        n.getName().accept(this, arg);
-        printer.print("(");
-        printList(n.getArgumentTypes(), ", ");
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(KeyCcatchBreak n, Void arg) {
-        printCCatch(n, "\\Break", n.getLabel(), n.getBlock(), arg);
-    }
-
-    private void printCCatch(
-            KeyCcatchBranch n, String kind, Optional<? extends Node> label, Optional<? extends Node> body, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("ccatch(");
-        printer.print(kind);
-        printer.print(",");
-        if (label.isPresent()) {
-            printer.print(" ");
-            label.get().accept(this, arg);
-        }
-        printer.print(")");
-        body.ifPresent(blockStmt -> blockStmt.accept(this, arg));
-    }
-
-    @Override
-    public void visit(KeyCcatchContinue n, Void arg) {
-        printCCatch(n, "\\Continue", n.getLabel(), n.getBlock(), arg);
-    }
-
-    @Override
-    public void visit(KeyCcatchParameter n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printCCatch(n, "", n.getParameter(), n.getBlock(), arg);
-    }
-
-    @Override
-    public void visit(KeyCcatchReturn n, Void arg) {
-        printCCatch(n, "\\Return", n.getParameter(), n.getBlock(), arg);
-    }
-
-    @Override
-    public void visit(KeyCatchAllStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("#catchAll(");
-        n.getLabel().accept(this, arg);
-        printer.print(")");
-        n.getBlock().accept(this, arg);
-    }
-
-    @Override
-    public void visit(KeyEscapeExpression n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        n.getCallee().accept(this, arg);
-        printer.print("(");
-        if (n.getArguments().isPresent()) {
-            printPrePostFixOptionalList(n.getArguments().get(), arg, "", ", ", "");
-        }
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(KeyExecStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("exec ");
-        printer.indent();
-        n.getExecBlock().accept(this, arg);
-        printer.unindent();
-        for (KeyCcatchBranch branch : n.getBranches()) {
-            printer.println();
-            branch.accept(this, arg);
-        }
-    }
-
-    @Override
-    public void visit(KeyExecutionContext n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("source =");
-        n.getSignature().accept(this, arg);
-        printer.print("@");
-        n.getContext().accept(this, arg);
-        if (n.getInstance().isPresent()) {
-            printer.print(", this = ");
-            n.getInstance().get().accept(this, arg);
-        }
-    }
-
-    @Override
-    public void visit(KeyLoopScopeBlockStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("$loopScope( ");
-        n.getIndexPV().accept(this, arg);
-        printer.print(") ");
-        n.getBlock().accept(this, arg);
-        printer.print("}");
-    }
-
-    @Override
-    public void visit(KeyMethodBodyStatement n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        n.getName().ifPresent(it -> {
-            it.accept(this, arg);
-            printer.print(" = ");
-        });
-        n.getExpr().accept(this, arg);
-        printer.print("@");
-        n.getSource().accept(this, arg);
-    }
-
-    @Override
-    public void visit(KeyMethodCallStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("method-frame(");
-        if (n.getName().isPresent()) {
-            printer.print("result->");
-            n.getName().get().accept(this, arg);
-            printer.print(", ");
-        }
-        n.getContext().accept(this, arg);
-        printer.print("):");
-        n.getBlock().accept(this, arg);
-    }
-
-    @Override
-    public void visit(KeyMethodSignature n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        n.getName().accept(this, arg);
-        printer.print("(");
-        printPrePostFixOptionalList(n.getParamTypes(), arg, "", ", ", "");
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(KeyTransactionStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getType().symbol);
-        printer.print(";");
-    }
-
-    @Override
-    public void visit(KeyContextStatementBlock n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("{");
-        printer.indent();
-        if (n.getContext().isPresent()) {
-            printer.print(".");
-            n.getContext().ifPresent(it -> it.accept(this, arg));
-            printer.println();
-        } else {
-            if (n.getSignature().isPresent()) {
-                printer.print(".");
-                n.getSignature().get().accept(this, arg);
-                printer.print("@");
-                n.getTr().ifPresent(it -> it.accept(this, arg));
-                printer.print("(");
-                n.getExpression().ifPresent(it -> it.accept(this, arg));
-                printer.print(")");
-            }
-            printer.println();
-        }
-        printer.print("..");
-        n.getStatements().accept(this, arg);
-        printer.unindent();
-        printer.println("...");
-        printer.print("}");
-    }
-
-    @Override
-    public void visit(KeyExecCtxtSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyExpressionSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyJumpLabelSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyMetaConstruct n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getKind());
-        printer.print("(");
-        printPrePostFixOptionalList(n.getChildren(), arg, "", ", ", "");
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(KeyMetaConstructType n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print("#typeof(");
-        n.getExpr().accept(this, arg);
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(KeyMethodSignatureSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyPassiveExpression n, Void arg) {
-        printer.print("@(");
-        n.getExpr().accept(this, arg);
-        printer.print(")");
-    }
-
-    @Override
-    public void visit(KeyProgramVariableSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyStatementSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyTypeSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyCcatchSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyExecutionContextSV n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printComment(n.getComment(), arg);
-        printer.print(n.getText());
-    }
-
-    @Override
-    public void visit(KeyMarkerStatement n, Void arg) {
-        printer.println("//KEY MARKER STATEMENT: " + n.getKind());
-    }
-
-    @Override
-    public void visit(JmlInfFlowClause n, Void arg) {
-        printer.print(n.kind().toString());
-        printer.print(" ");
-        printList(n.getExpressions(), ", ");
-        if (n.kind().value() == JmlClauseKeyword.DETERMINES || n.kind().value() == JmlClauseKeyword.LOOP_DETERMINES) {
-            printer.print(" \\by ");
-            printList(n.getBy(), ", ");
-        }
-        if (n.declassifies().isNonEmpty()) {
-            printer.print(" \\declassifies ");
-            printList(n.getDeclassifies(), ", ");
-        }
-        if (n.getErases().isNonEmpty()) {
-            printer.print(" \\erases ");
-            printList(n.getErases(), ", ");
-        }
-        if (n.getNewObjects().isNonEmpty()) {
-            printer.print(" \\new_objects ");
-            printList(n.getNewObjects(), ", ");
-        }
-        printer.print(";\n");
-    }
-
-    @Override
-    public void visit(JmlProofObtainStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        printer.print("obtain ");
-        if (n.getType() != null) {
-            n.getType().accept(this, arg);
-            printer.print(" ");
-        }
-        if (n.getVar() != null) {
-            n.getVar().accept(this, arg);
-        }
-        if (n.getKind() != null) {
-            printer.print(" ");
-            printer.print(n.getKind().jmlSymbol());
-            n.getValue().ifPresent(it -> {
-                printer.print(" ");
-                it.accept(this, arg);
-            });
-        }
-        printSuffix(n.getSuffix());
-    }
-
-    @Override
-    public void visit(JmlBodyClauseKind n, Void arg) {
-        printer.print(n.value().jmlSymbol());
-    }
-
-    @Override
-    public void visit(JmlClauseKind jmlClauseKind, Void arg) {
-        printer.print(jmlClauseKind.value().jmlSymbol());
-    }
-
-    @Override
-    public void visit(JmlContractBehavior n, Void arg) {
-        printer.print(n.value().jmlSymbol());
-    }
-
-    public void visit(JmlMergePointStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeededBlock(n.getJmlTags(), () -> {
-            printer.print("merge_point");
-            n.getBy().ifPresent(b -> {
-                printer.print(" \\by ");
-                b.accept(this, arg);
-            });
-            n.getLattice().ifPresent(l -> {
-                printer.print(" \\lattice ");
-                l.accept(this, arg);
-            });
-            n.getPredicateVariable().ifPresent(p -> {
-                printer.print(" \\predicate (");
-                p.accept(this, arg);
-                printer.print(") : ");
-                printList(n.getPredicates().orElse(new NodeList<>()), ", ");
-            });
-            printer.print(";");
-        });
-    }
-
-    private void printSuffix(NodeList<JmlProofStmt> suffix) {
-        printSuffix(suffix, true);
-    }
-
-    private void printSuffix(NodeList<JmlProofStmt> suffix, boolean withBy) {
-        if (suffix.isEmpty()) printer.print(";");
-        else {
-            if (withBy) printer.print(" \\by ");
-            if (suffix.size() == 1) {
-                printer.indent().println();
-                suffix.getFirst().accept(this, null);
-                printer.unindent();
-                return;
-            }
-            printer.print("{");
-            printer.indent();
-            for (var stmt : suffix) {
-                printer.println();
-                stmt.accept(this, null);
-            }
-            printer.unindent().println().print("}");
-        }
     }
 
     @Override
@@ -2135,13 +1154,8 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
                 }
             }
         }
-        final var b = n.getBody();
-        if (b.isPresent()) {
-            printer.print(" ");
-            b.get().accept(this, arg);
-        } else {
-            printer.print(";");
-        }
+        printer.print(" ");
+        n.getBody().accept(this, arg);
     }
 
     @Override
@@ -2173,7 +1187,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     public void visit(final MethodDeclaration n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
         printComment(n.getComment(), arg);
-        printContracts(n.getContracts());
         printMemberAnnotations(n.getAnnotations(), arg);
         printModifiers(n.getModifiers());
         printTypeParameters(n.getTypeParameters(), arg);
@@ -2216,24 +1229,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
             printer.print(" ");
             n.getBody().get().accept(this, arg);
         }
-    }
-
-    private void printContracts(NodeList<JmlContract> contracts) {
-        var classes = contracts.stream().collect(Collectors.groupingBy(JmlContract::getJmlTags));
-        classes.forEach(this::printContractsGroup);
-    }
-
-    private void printContractsGroup(NodeList<SimpleName> tags, List<JmlContract> group) {
-        wrapInJmlIfNeededBlock(tags, () -> {
-            for (Iterator<JmlContract> iterator = group.iterator(); iterator.hasNext(); ) {
-                var jmlContract = iterator.next();
-                visit(jmlContract, null);
-                if (iterator.hasNext()) {
-                    printer.println("also");
-                    printer.print("    ");
-                }
-            }
-        });
     }
 
     @Override
@@ -2342,7 +1337,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     @Override
     public void visit(final BlockStmt n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
-        n.getContracts().accept(this, arg);
         printComment(n.getComment(), arg);
         printer.println("{");
         if (n.getStatements() != null) {
@@ -2592,7 +1586,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     @Override
     public void visit(final WhileStmt n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
-        n.getContracts().accept(this, arg);
         printComment(n.getComment(), arg);
         printer.print("while (");
         n.getCondition().accept(this, arg);
@@ -2612,7 +1605,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     @Override
     public void visit(final DoStmt n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
-        n.getContracts().accept(this, arg);
         printComment(n.getComment(), arg);
         printer.print("do ");
         n.getBody().accept(this, arg);
@@ -2624,7 +1616,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     @Override
     public void visit(final ForEachStmt n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
-        n.getContracts().accept(this, arg);
         printComment(n.getComment(), arg);
         printer.print("for (");
         n.getVariable().accept(this, arg);
@@ -2637,7 +1628,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     @Override
     public void visit(final ForStmt n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
-        n.getContracts().accept(this, arg);
         printComment(n.getComment(), arg);
         printer.print("for (");
         if (n.getInitialization() != null) {
@@ -2725,10 +1715,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     public void visit(final CatchClause n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
         printComment(n.getComment(), arg);
-        if (n instanceof KeyCatchClauseSV sv) {
-            printer.print(" catch #" + sv.getSchemaVar() + ";");
-            return;
-        }
         printer.print(" catch (");
         n.getParameter().accept(this, arg);
         printer.print(") ");
@@ -2821,8 +1807,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         if (!getOption(ConfigOption.PRINT_COMMENTS).isPresent()) {
             return;
         }
-        printer.print(n.getHeader())
-                .println(normalizeEolInTextBlock(RTRIM.matcher(n.getContent()).replaceAll(""), ""));
+        printer.print(n.getHeader()).println(trimTrailingSpaces(normalizeEolInTextBlock(n.getContent(), "")));
     }
 
     @Override
@@ -2872,7 +1857,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     public void visit(LambdaExpr n, Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
         printComment(n.getComment(), arg);
-        printContracts(n.getContracts());
         final NodeList<Parameter> parameters = n.getParameters();
         final boolean printPar = n.isEnclosingParameters();
         if (printPar) {
@@ -2934,10 +1918,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     public void visit(final ImportDeclaration n, final Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
         printComment(n.getComment(), arg);
-        if (n.isJmlModel()) {
-            startJmlComment(true, new NodeList<>());
-            printer.print(" model ");
-        }
         printer.print("import ");
         if (n.isStatic()) {
             printer.print("static ");
@@ -2950,9 +1930,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
             printer.print(".*");
         }
         printer.println(";");
-        if (n.isJmlModel()) {
-            endJmlComment();
-        }
         printOrphanCommentsEnding(n);
     }
 
@@ -3010,13 +1987,12 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
 
     @Override
     public void visit(UnparsableStmt n, Void arg) {
-        printOrphanCommentsBeforeThisChildNode(n);
         printer.print("???;");
     }
 
     /**
      * Print imports using an import ordering strategy.
-     * <p>
+     *
      * Orders imports using the selected ordering strategy, given
      * by {@code ORDER_IMPORTS} (which forces alphabetic ordering if set),
      * falling back to {@code SORT_IMPORTS_STRATEGY} (which yields a user-selected ordering),
@@ -3046,19 +2022,6 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
                 printer.println();
             }
         }
-    }
-
-    private void printClause(JmlClauseKind name, NodeList<SimpleName> heaps, Expression expr) {
-        printClause(name, heaps, new NodeList<>(expr));
-    }
-
-    private void printClause(JmlClauseKind name, NodeList<SimpleName> heaps, NodeList<Expression> expr) {
-        if (name == null) printer.print("/*ERROR name not set*/");
-        else printer.print(name.value().jmlSymbol);
-        printer.print(" ");
-        printList(heaps, "", "", "", "<", ">");
-        printList(expr, ", ");
-        printer.println(";");
     }
 
     /**

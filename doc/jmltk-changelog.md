@@ -47,7 +47,7 @@ July 2026 Gradle migration the version lives in `gradle.properties`.
 
 <!-- Editing rules: one `* Area ...` sub-list per module, ordered as in CONTRIBUTING.md; add a nested single-line `* [CATEGORY] area: ...` bullet at the top of the matching area sub-list. Never reorder or reflow existing Unreleased bullets; resolve conflicts by keeping both bullets. See CONTRIBUTING.md -> "Changelog entries". -->
 
-This section covers all user-visible changes on `main` since `1.0.0`. The `1.1.0` line was never released, so work done while `gradle.properties` said `1.1.0-SNAPSHOT` is recorded here as well. The generic KeY meta-construct statement is additionally listed under `Unreleased — 1.0.1-SNAPSHOT`, because it is backported to the `1.0.x` maintenance line.
+This section covers all user-visible changes on `main` since `1.0.0`. The `1.1.0` line was never released, so work done while `gradle.properties` said `1.1.0-SNAPSHOT` is recorded here as well. The generic KeY meta-construct statement is additionally listed under `1.0.1`, because it is backported to the `1.0.x` maintenance line.
 
 Single-binding element quantification over arrays, ranges and `Iterable`/`SequencedCollection` (feature branch `weigl/quantarray`, design `doc/design/quantarray.md`, implementation plan `doc/design/quantarray-impl.md`): for-each style binder domains `(\forall int e : a; e > 0)`, `(\forall int i : 0..n; a[i] > 0)` and `(\forall var x : list; x != null)`, uniformly for `\forall`, `\exists`, `\sum`, `\product` and `\num_of`. Index+element multi-binding (`int i, T e : a[i]`) stays deferred. Feature ⇒ minor bump (`1.1.0-SNAPSHOT` → `1.2.0-SNAPSHOT`). Merged to `main` as the squashed commit `a36ea22be` (PR #83); the per-phase hashes below refer to the `weigl/quantarray` feature branch (`origin/weigl/quantarray`), not to `main`.
 
@@ -148,7 +148,19 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Changed] CI: the test matrix runs on macOS and Windows again (`7605d114d`, PR #18). The Windows combination had been disabled in PR #102 after its jobs hung in the Gradle test step and the cache-save post steps failed; the cause was repository cache pressure, not VCG/SMT: the repository held 40 Actions cache entries totalling about 10.4 GiB, above GitHub's 10 GiB limit, so cache saves raced and were evicted. The VCG/SMT tests pass on Windows, and after clearing all caches the previously failing job completed in 15 minutes on a cold cache. Windows is re-enabled (feature branch `ci/re-enable-windows-tests`, commit `1948b08d3`). Pushes to `releases/*` branches run the test and formatting checks (`87f7d1329`, PR #96).
   * [Fixed] Build: `:dokkaGeneratePublicationHtml` failed with `Unexpected classifier: "#"`, breaking the Weekly Builds job since the `tools/vcg` module was merged. Dokka treats every module's `README.md` as module documentation and splits it at any `#` followed by `Module` or `Package`, so the vcg README's `## Module layout` heading was parsed as a second module-doc fragment. The README now starts with Dokka's required `# Module vcg` header and the section is named `## Source layout` (feature branch `fix/dokka-vcg-module-docs`, commit `81f34fcfe`).
 
-## Unreleased — 1.0.1-SNAPSHOT
+## 1.0.2 — 2026-12-06
+
+Maintenance release on the `1.0.x` line; the fixes below are backports of the `main` changes recorded under `Unreleased — 1.2.1-SNAPSHOT`.
+
+* Area `core`
+  * [Fixed] core: JML documentation comments inside enum bodies are parsed instead of reaching the modifier-only grammar, so method contracts in enums and invariants before, between or after the constants parse; docs before an enum constant are kept as `JmlDocDeclaration` members (`java.jj`, `Issues` tests; backport `ef4eda510`, PR #134).
+
+* Area `symbol-solver`
+  * [Fixed] symbol-solver: simple names of fields and methods resolve to the actual members of a type (JLS 8.2, 8.3, 8.4.8) — `private` members are no longer inherited, package-private members are inherited only when the whole inheritance chain is in the declaring type's package, and a declared field hides same-named supertype fields even when it is private (backport `a04b5d077`, PR #131).
+  * [Fixed] symbol-solver: qualified `this` expressions (`TypeName.this`) resolve `TypeName` among the lexically enclosing class declarations (JLS 15.8.4) instead of the innermost enclosing class, and field access on a qualified `this` resolves in the named enclosing class (backport `f5acb180b`, PR #128).
+  * [Fixed] symbol-solver: overload resolution for arguments of primitive array type treats `int[]` as assignable only to `int[]` (JLS 5.2), so `java.util.Arrays.copyOf(int[], int)` is no longer ambiguous; variadic calls check every grouped argument against the component type and pass a single array argument as the array (backport `322df47d6`, PR #127).
+
+## 1.0.1 — 2026-12-06
 
 <!-- Editing rules: see CONTRIBUTING.md -> "Changelog entries". -->
 
@@ -161,7 +173,7 @@ child list. Breaking API and grammar change; carried on the 1.0.x release line
 shipped as a patch on the maintenance line); the same change is also on `main` for `1.2.0-SNAPSHOT`.
 
 Mainline squash: `a2e5e4b23` (PR #95). On `releases/JMLtk-v1.0.1` the feature commit is `e11972fe6` and the
-version is set to `1.0.1` in `c25a757e1`; no `JMLtk-v1.0.1` tag exists yet.
+version is set to `1.0.1` in `c25a757e1`; the release is tagged `JMLtk-1.0.1`.
 
 * Area `core`
   * [Breaking] `KeyMetaConstruct`: `getChild()` (`Node`) + `getSchemas()` (`NodeList<Node>`) are replaced by a single ordered `getChildren()` (`NodeList<Node>`). Parser constructor is now `KeyMetaConstruct(TokenRange, String kind, NodeList<Node> children)` with varargs helpers `(TokenRange, String | JavaToken, Node...)`; fluent accessors `kind()` / `children()`.
@@ -465,7 +477,8 @@ Tagged `k1`. Release commit: `211d31f46` "set non-snapshot" (merge of the `weigl
 | `1.1.0-SNAPSHOT` | 2026-10-25 | `df1e08542` (starting version) | JML (jmltk) |
 | `1.2.0-SNAPSHOT` | 2026-11-01/07 | `a36ea22be`, `37d5a8db4` | JML (jmltk) |
 | `1.0.1-SNAPSHOT` | 2026-11-08 | `3d5260a47` | JML (jmltk, `releases/JMLtk-v1.0.1`) |
-| `1.0.1` | 2026-11-14 | `c25a757e1` (set version) | JML (jmltk, `releases/JMLtk-v1.0.1`) |
+| `1.0.1` | 2026-11-14 | `c25a757e1` (set version); tag `JMLtk-1.0.1` → `47fabcefb` | JML (jmltk, `releases/JMLtk-v1.0.1`) |
+| `1.0.2` | 2026-12-06 | `91d569139` (set version, tag `JMLtk-1.0.2`) | JML (jmltk, `releases/JMLtk-v1.0.2`) |
 
 `222cd3086` briefly reset the working version on `main` to `1.1.0-SNAPSHOT` on 2026-11-02; the following
 `weigl/lemmata` merge (`37d5a8db4`) restored `1.2.0-SNAPSHOT`. The `1.0.1` maintenance branch is cut from

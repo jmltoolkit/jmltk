@@ -6,6 +6,24 @@ Human-readable highlights of each JMLtk release. The detailed, entry-per-change 
 
 ## Combined releases (JML + KeY)
 
+### 1.0.2 — 2026-12-06
+
+Maintenance release on the `1.0.x` line with parser and symbol-resolution fixes.
+
+- JML documentation comments inside enum bodies parse again, so method contracts in enums and invariants before, between or after the constants are accepted; docs before an enum constant are kept as declarations.
+- Qualified `this` (`TypeName.this`) resolves the named lexically enclosing type instead of the innermost class, for the expression itself and for field/method access on it.
+- Overload resolution for primitive array arguments is precise again: `int[]` no longer matches `long[]`/`double[]`, restoring `Arrays.copyOf(int[], int)`, and variadic calls check each argument against the component type.
+- Simple field and method names resolve to the members actually inherited: `private` members are not inherited, package-private members only within the same package chain, and declared fields hide same-named supertype fields even when private.
+
+### 1.0.1 — 2026-12-06
+
+Maintenance release on the `1.0.x` line carrying the generic KeY meta-construct statement — a breaking grammar and AST change deliberately shipped as a patch on this line.
+
+- KeY meta-construct statements collapse into one generic `#name(arg1, …, argN)` production instead of 23 name-specific ones; the reserved names are configurable via `ParserConfiguration#setKeyMetaConstructNames`.
+- Construct arguments are a single ordered child list (`KeyMetaConstruct#getChildren()`), covering nested construct calls, assignments, labeled statements and control statements; the trailing `;` is optional.
+- Hyphenated construct names are camelCased (`#switch-to-if` → `#switchToIf`); `#isstatic` and `KeyMetaConstructExpression` are removed, and `#staticEvaluate`/`#createObject`/`#lengthReference` are ordinary method-call syntax.
+- `ObservableProperty.SCHEMAS` is replaced by `CHILDREN`, and a `#name(…)` with a non-reserved name remains an ordinary expression statement.
+
 ### 1.0.0 — 2026-10-25 (`3.28.2-J8.0-K13.6`)
 
 First release under fork-local SemVer, with KeY K13.6 parity.

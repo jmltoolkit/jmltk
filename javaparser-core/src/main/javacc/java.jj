@@ -2097,6 +2097,12 @@ NodeList<ClassOrInterfaceType> PermitsList():
  *     EnumBodyDeclarations:
  *         ; {ClassBodyDeclaration}
  * }</pre>
+ *
+ * JML documentation comments are accepted everywhere a body declaration can appear:
+ * before the constant list (e.g. a class invariant), between constants and the member
+ * declarations, and before ordinary members. Since {@link EnumConstantDeclaration} cannot
+ * carry JML documentation, comments found before a constant are kept as
+ * {@link JmlDocDeclaration} members of the enum.
  */
 EnumDeclaration EnumDeclaration(ModifierHolder modifier):
 {
@@ -2113,14 +2119,28 @@ EnumDeclaration EnumDeclaration(ModifierHolder modifier):
     name = SimpleName()
     [ impList = ImplementsList() ]
     "{"
+    (
+        member = JmlDocMember() { members = add(members, member); }
+     )*
     [
         entry = EnumConstantDeclaration() { entries.add(entry); }
-        ( LOOKAHEAD(2) "," entry = EnumConstantDeclaration() { entries.add(entry); } )*
+        (
+            LOOKAHEAD(2) ","
+            (
+                member = JmlDocMember() { members = add(members, member); }
+             )*
+            entry = EnumConstantDeclaration() { entries.add(entry); }
+        )*
     ]
     [ "," ]
+    (
+        member = JmlDocMember() { members = add(members, member); }
+     )*
     [
         ";"
         (
+            member = JmlDocMember() { members = add(members, member); }
+         |
             member = ClassOrInterfaceBodyDeclaration() { members = add(members, member); }
          |
             ";"

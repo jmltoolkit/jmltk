@@ -237,11 +237,13 @@ public class JmlRefiningStmt extends JmlStatement implements NodeWithJmlTags<Jml
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() NodeList<JmlContract> contracts() {
         return Objects.requireNonNull(contracts);
     }
 
     @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public @NonNull() NodeList<Statement> statements() {
         return Objects.requireNonNull(statements);
     }

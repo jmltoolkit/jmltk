@@ -117,14 +117,6 @@ child list. Breaking API and grammar change; carried on the 1.0.x release line
   lexically enclosing class declarations (JLS 15.8.4) instead of the innermost enclosing class;
   field and method access on a qualified `this` resolve in the named enclosing class (pre-merge
   `f5acb180b`, PR #128).
-
-**Docs**
-
-- The jmltoolkit.github.io documentation of the meta-construct names must be updated to the new
-  camelCase identifiers and the generic `#name(…)` syntax.
-
-**Fixed**
-
 - Method resolution for overloaded methods with array-typed arguments of primitive component type
   (jmltk issue #122, KeY issue #4070): the primitive fallback of `isBoxingCompatibleWithTypeSolver`
   accepts two primitive types only when they are equal again, so `int[]` is no longer considered
@@ -132,6 +124,18 @@ child list. Breaking API and grammar change; carried on the 1.0.x release line
   reporting an ambiguous call. Variadic calls now also check every grouped argument against the
   component type and pass a single array argument as the array, so `int[]` is rejected for
   `Integer…`/`long…` and accepted for `int…` (backport commit `322df47d6`, PR #127).
+- Simple names of fields and methods resolve to the actual members of a type (jmltk issue #125,
+  JLS 8.2, 8.3, 8.4.8): `private` members are no longer inherited, package-private members are
+  inherited only when the whole inheritance chain is in the declaring type's package, a declared
+  field hides same-named supertype fields even when it is private, and a method of the class
+  enclosing a superclass is no longer taken as a member of that superclass, so the name falls back
+  to the enclosing class (`ResolvedReferenceTypeDeclaration#getVisibleFields`/`isInheritedBy`,
+  `JavaParserTypeDeclarationAdapter`; backport commit `a04b5d077`, PR #131).
+
+**Docs**
+
+- The jmltoolkit.github.io documentation of the meta-construct names must be updated to the new
+  camelCase identifiers and the generic `#name(…)` syntax.
 
 ## Combined releases (JML + KeY, this repository)
 

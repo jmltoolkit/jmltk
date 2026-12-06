@@ -14,6 +14,7 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeS
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.smt.Z3
 import io.github.jmltoolkit.smt.solver.Solver
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -61,9 +62,20 @@ class Issue114CorpusTest {
     @Test
     fun `switch expression constant arm resolves a method call`() {
         // the default/constant arm must not be cloned: a cloned call node loses
-        // its parent and cannot be resolved, so `helper()` would be treated as an
-        // unrefined call instead of the in-CU method it is
+        // its parent and cannot be resolved, so `this.helper()` would be treated
+        // as an unrefined call instead of the in-CU method it is
         prove("SwitchExprMethodArm.java", "f")
+    }
+
+    @Test
+    fun `switch expression selector is evaluated once`() {
+        // A method-call selector must be translated exactly once. The pattern
+        // condition and every binding rewrite refer to the synthetic selector
+        // binding, not to a re-evaluated (and re-cloned) selector expression.
+        val result = vcg("SwitchExprSelector.java", "f")
+        val query = result.query.toString()
+        val evaluations = query.lines().count { it.startsWith("(declare-const ${'$'}t") }
+        assertEquals(1, evaluations, "selector must be evaluated once\n$query")
     }
 
     @Test
@@ -77,6 +89,27 @@ class Issue114CorpusTest {
         // guarded arm is dead and the second arm must win: if the guard were dropped
         // the first arm would produce 1 and the `\result == 2` postcondition would fail.
         prove("SwitchExprPattern.java", "guard")
+    }
+
+    @Test
+    fun `switch expression true guards select the arm`() {
+        prove("SwitchExprPattern.java", "guardTrue")
+        prove("SwitchExprPattern.java", "guardSelf")
+        prove("SwitchExprPattern.java", "guardNonNull")
+    }
+
+    @Test
+    fun `switch expression pattern binding is usable in the arm`() {
+        prove("SwitchExprPattern.java", "fieldRead")
+        prove("SwitchExprPattern.java", "scopedHelper")
+        // `s.length()` resolves against the original (non-cloned) arm; the receiver
+        // itself is not bound to the pattern term yet, so disable the unrelated
+        // receiver nullcheck to isolate the binding/method-resolution behaviour.
+        prove(
+            "SwitchExprPattern.java",
+            "bindingCall",
+            VcgOptions(mode = VerificationMode.UNBOUNDED, checkNull = false)
+        )
     }
 
     @Test

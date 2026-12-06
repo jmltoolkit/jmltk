@@ -39,6 +39,7 @@ import com.github.javaparser.ast.stmt.ExpressionStmt
 import com.github.javaparser.ast.stmt.SwitchEntry
 import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.YieldStmt
+import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.utils.JMLUtils
@@ -128,7 +129,7 @@ class ExprTranslator(
     /** Pattern binders installed for the current arm/function body. */
     private val bindings = HashMap<String, SExpr>()
 
-    private fun withBindings(map: Map<String, SExpr>, body: () -> SExpr): SExpr {
+    private fun <T> withBindings(map: Map<String, SExpr>, body: () -> T): T {
         val saved = HashMap(bindings)
         bindings.putAll(map)
         try {
@@ -136,6 +137,33 @@ class ExprTranslator(
         } finally {
             bindings.clear()
             bindings.putAll(saved)
+        }
+    }
+
+    /**
+     * Makes the current pattern bindings visible to the engine's method-call
+     * handler for the duration of [body]. The handler translates the receiver and
+     * arguments through the (mutable) environment, not through [bindings], so
+     * without this bridge `s.length()` on a pattern-bound `s` would atomize `s` as
+     * an unknown `Int` constant and produce an ill-sorted/undecided query. The
+     * original entries are restored afterwards; calls made inside an arm are the
+     * only users of this overlay. A read-only environment (e.g. clause maps) is
+     * left untouched.
+     */
+    private fun <T> withEnvBindings(body: () -> T): T {
+        if (bindings.isEmpty()) return body()
+        val mutable = env as? MutableMap<String, SExpr> ?: return body()
+        val saved = LinkedHashMap<String, SExpr?>()
+        for ((name, value) in bindings) {
+            saved[name] = mutable[name]
+            mutable[name] = value
+        }
+        return try {
+            body()
+        } finally {
+            for ((name, old) in saved) {
+                if (old == null) mutable.remove(name) else mutable[name] = old
+            }
         }
     }
 
@@ -235,11 +263,23 @@ class ExprTranslator(
         return if (t.isPrimitiveType || t is com.github.javaparser.ast.type.PrimitiveType) {
             inner // numeric casts are elided (see v1, mode-dependent width handling)
         } else {
-            // reference cast: `(cast value sort_C)`
-            term.list(
-                null, SmtType.JAVA_OBJECT,
-                term.symbol("cast"), inner,
-                term.symbol(sortName(t.toString()))
+            // reference cast: `(cast value sort_C)`; the resolved type is needed by
+            // field reads and contract lookups on the cast value (e.g. a pattern
+            // binding such as `case Cell b -> b.value`)
+            val javaType =
+                try {
+                    n.calculateResolvedType()
+                } catch (e: Exception) {
+                    try {
+                        t.resolve()
+                    } catch (e2: Exception) {
+                        null
+                    }
+                }
+            SList(
+                SmtType.JAVA_OBJECT,
+                javaType,
+                listOf(term.symbol("cast"), inner, term.symbol(sortName(t.toString())))
             )
         }
     }
@@ -306,32 +346,40 @@ class ExprTranslator(
 
     override fun visit(n: SwitchExpr, arg: Any?): SExpr {
         val selector = n.selector.accept(this, arg)!!
-        val defaultEntry =
-            n.entries.firstOrNull { it.labels.isEmpty() }
-                ?: throw UnsupportedFeatureException(
-                    "unsupported: switch expression has no default arm",
-                    n.range.orElse(null)
-                )
-        var result = switchExpressionArm(defaultEntry, arg, emptyList())
-        for (entry in n.entries.reversed()) {
-            // Each label is checked in source order, so the first matching label wins;
-            // pattern labels need their own bindings and therefore their own rewritten arm.
-            for (label in entry.labels.reversed()) {
-                val match = switchLabelMatch(entry, label, n.selector, selector, arg)
-                result = term.ite(match.condition, switchExpressionArm(entry, arg, match.bindings), result)
+        // Translate the selector once and expose it to the lowering through a
+        // synthetic name. `PatternSupport` works on expressions, so a NameExpr of
+        // this binding is the scope for every condition/binding rewrite instead of
+        // re-evaluating (and re-cloning) the original selector AST.
+        val selectorName = "\$switchSel${anonArrayCounter.getAndIncrement()}"
+        val selectorExpr = NameExpr(selectorName)
+        return withBindings(mapOf(selectorName to selector)) {
+            val defaultEntry =
+                n.entries.firstOrNull { it.labels.isEmpty() }
+                    ?: throw UnsupportedFeatureException(
+                        "unsupported: switch expression has no default arm",
+                        n.range.orElse(null)
+                    )
+            var result = switchExpressionArm(defaultEntry, arg, emptyMap())
+            for (entry in n.entries.reversed()) {
+                // Each label is checked in source order, so the first matching label wins;
+                // pattern labels need their own bindings and therefore their own arm view.
+                for (label in entry.labels.reversed()) {
+                    val match = switchLabelMatch(entry, label, selectorExpr, selector, arg)
+                    result = term.ite(match.condition, switchExpressionArm(entry, arg, match.bindings), result)
+                }
             }
+            result
         }
-        return result
     }
 
-    /** The condition and pattern bindings of one switch label. Constant labels
-     *  (including `null`) stay plain selector equality; pattern labels become
-     *  `selector instanceof Type`, extended by the optional `when` guard. The
-     *  bindings' non-null assumptions are conjoined only when a guard is present:
-     *  they make guards over bindings (e.g. `when s == null`) reason correctly,
-     *  whereas adding them to the matching condition of a guardless arm would make
-     *  the arm spuriously fall through (`cast` is uninterpreted, so the solver cannot
-     *  derive non-nullness from `instanceof`). */
+    /** The condition and the translated pattern bindings of one switch label.
+     *  Constant labels (including `null`) stay plain selector equality; pattern
+     *  labels become `selector instanceof Type`, extended by the bindings'
+     *  non-null assumptions and the optional `when` guard. The assumptions are
+     *  implied by the ground [assertPatternMatchFacts] fact, so conjoining them
+     *  does not change matching reachability. Unknown `PatternExpr` subclasses
+     *  are rejected by `PatternSupport` with a structured diagnostic instead of
+     *  falling into the selector-equality path. */
     private fun switchLabelMatch(
         entry: SwitchEntry,
         label: Expression,
@@ -339,35 +387,73 @@ class ExprTranslator(
         selector: SExpr,
         arg: Any?,
     ): LabelMatch {
-        if (!PatternSupport.isPattern(label)) {
-            return LabelMatch(term.equality(selector, label.accept(this, arg)!!), emptyList())
+        if (label !is PatternExpr) {
+            return LabelMatch(term.equality(selector, label.accept(this, arg)!!), emptyMap())
         }
-        val pattern =
-            label as? PatternExpr
-                ?: throw UnsupportedFeatureException(
-                    "unsupported: switch expression pattern arm ${label.javaClass.simpleName}",
-                    label.range.orElse(null)
-                )
-        val bindings = PatternSupport.bindings(pattern, selectorExpr)
-        var condition = PatternSupport.condition(pattern, selectorExpr).accept(this, arg)!!
-        entry.guard.orElse(null)?.let { guard ->
-            for (binding in bindings) {
+        assertPatternMatchFacts(selector, PatternSupport.typeOf(label))
+        val patternBindings = PatternSupport.bindings(label, selectorExpr)
+        val values = LinkedHashMap<String, SExpr>()
+        for (binding in patternBindings) {
+            values[binding.name] = bindingValue(binding, label, arg)
+        }
+        return withBindings(values) {
+            var condition = PatternSupport.condition(label, selectorExpr).accept(this, arg)!!
+            for (binding in patternBindings) {
                 for (assumption in binding.assumptions) {
                     condition = term.and(condition, assumption.accept(this, arg)!!)
                 }
             }
-            val rewritten = PatternSupport.replaceNames(guard, bindings)
-            condition = term.and(condition, rewritten.accept(this, arg)!!)
+            entry.guard.orElse(null)?.let { guard ->
+                condition = term.and(condition, guard.accept(this, arg)!!)
+            }
+            LabelMatch(condition, values)
         }
-        return LabelMatch(condition, bindings)
     }
 
-    private data class LabelMatch(val condition: SExpr, val bindings: List<PatternSupport.Binding>)
+    /**
+     * Emits the ground pattern-match facts for [selector]:
+     * `instanceof(selector, T) => selector != null && cast(selector, T) != null`.
+     * Without the cast fact the uninterpreted `cast` function makes
+     * `cast(selector, T) != null` unprovable even after the pattern matched, so
+     * positive `when` guards would never select their arm.
+     */
+    private fun assertPatternMatchFacts(selector: SExpr, type: Type) {
+        val sort = term.symbol(sortName(type.toString()))
+        val matched = term.list(null, SmtType.BOOL, term.symbol("instanceof"), selector, sort)
+        val cast = term.list(null, SmtType.JAVA_OBJECT, term.symbol("cast"), selector, sort)
+        smtLog.addAssert(term.impl(matched, term.and(term.nonNull(selector), term.nonNull(cast))))
+    }
+
+    /** Translates one pattern binding value and attaches its resolved Java type
+     *  when the fresh cast/accessor expression is detached from the compilation unit. */
+    private fun bindingValue(
+        binding: PatternSupport.Binding,
+        pattern: PatternExpr,
+        arg: Any?,
+    ): SExpr {
+        val value = binding.value.accept(this, arg)!!
+        if (value.javaType == null && binding.type.isReferenceType) {
+            value.javaType =
+                try {
+                    binding.type.resolve()
+                } catch (e: Exception) {
+                    try {
+                        val patternType = PatternSupport.typeOf(pattern)
+                        if (binding.type.toString() == patternType.toString()) patternType.resolve() else null
+                    } catch (e2: Exception) {
+                        null
+                    }
+                }
+        }
+        return value
+    }
+
+    private data class LabelMatch(val condition: SExpr, val bindings: Map<String, SExpr>)
 
     private fun switchExpressionArm(
         entry: SwitchEntry,
         arg: Any?,
-        bindings: List<PatternSupport.Binding>,
+        bindings: Map<String, SExpr>,
     ): SExpr {
         for (statement in entry.statements) {
             when (statement) {
@@ -405,7 +491,10 @@ class ExprTranslator(
                     "unsupported: switch expression arm must be a single expression",
                     entry.range.orElse(null)
                 )
-        return (if (bindings.isEmpty()) expression else PatternSupport.replaceNames(expression, bindings)).accept(this, arg)!!
+        // Translate the original arm AST (never a clone) so symbol resolution still
+        // sees the enclosing compilation unit; pattern names are supplied as SMT
+        // bindings instead of being rewritten in place.
+        return withBindings(bindings) { expression.accept(this, arg)!! }
     }
 
     override fun visit(n: NullLiteralExpr, arg: Any?): SExpr = term.makeNull()
@@ -820,7 +909,7 @@ class ExprTranslator(
             // an unresolved target folds to `true` (vacuously satisfiable)
             return invariantForHandler(recv, a, name == "\\static_invariant_for") ?: term.makeTrue()
         }
-        return callHandler(n)
+        return withEnvBindings { callHandler(n) }
     }
 
     /** A `\lbl` / `\lblpos` / `\lblneg` label is transparent to verification: the

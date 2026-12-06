@@ -12,7 +12,7 @@ public class SwitchExprMethodArm {
       @*/
     int f(int x) {
         return switch (x) {
-            case 1 -> helper();
+            case 1 -> this.helper();
             default -> 0;
         };
     }

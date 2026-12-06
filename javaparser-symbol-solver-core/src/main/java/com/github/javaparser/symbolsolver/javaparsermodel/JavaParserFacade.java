@@ -225,6 +225,12 @@ public class JavaParserFacade {
         if (node.getTypeName().isPresent()) {
             // Get the class name
             String className = node.getTypeName().get().asString();
+            // The class name denotes a lexically enclosing class (JLS 15.8.4)
+            try {
+                return solved(getTypeDeclaration(findContainingTypeDeclOrObjectCreationExpr(node, className)));
+            } catch (IllegalStateException e) {
+                // no enclosing declaration has this name, try the other approaches
+            }
             // Attempt to resolve using a typeSolver
             SymbolReference<ResolvedReferenceTypeDeclaration> clazz = typeSolver.tryToSolveType(className);
             if (clazz.isSolved()) {
@@ -768,6 +774,19 @@ public class JavaParserFacade {
     }
 
     /**
+     * Returns true if the type name denotes the type declaration. A simple name is compared with the simple name of
+     * the declaration. A qualified name is compared with the fully qualified name of the declaration or with a
+     * suffix of it that starts with a complete identifier.
+     */
+    private static boolean isNamed(TypeDeclaration<?> declaration, String typeName) {
+        if (declaration.getNameAsString().equals(typeName)) {
+            return true;
+        }
+        String qualifiedName = declaration.getFullyQualifiedName().orElse("");
+        return qualifiedName.equals(typeName) || qualifiedName.endsWith("." + typeName);
+    }
+
+    /**
      * Where a node has an interface/class/enum declaration -- or an object creation expression in an inner class
      * references an outer class -- as its ancestor, return the declaration corresponding to the class name specified.
      */
@@ -777,11 +796,7 @@ public class JavaParserFacade {
         while (true) {
             parent = demandParentNode(parent);
             if (parent instanceof BodyDeclaration) {
-                if (parent instanceof TypeDeclaration
-                        && ((TypeDeclaration<?>) parent)
-                                .getFullyQualifiedName()
-                                .orElse("")
-                                .endsWith(className)) {
+                if (parent instanceof TypeDeclaration && isNamed((TypeDeclaration<?>) parent, className)) {
                     return parent;
                 }
                 detachFlag = true;

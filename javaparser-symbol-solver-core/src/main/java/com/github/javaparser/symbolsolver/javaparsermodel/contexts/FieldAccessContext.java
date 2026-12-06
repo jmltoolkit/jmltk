@@ -39,7 +39,11 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
         if (wrappedNode.getName().toString().equals(name)) {
             if (wrappedNode.getScope() instanceof ThisExpr) {
-                ResolvedType typeOfThis = JavaParserFacade.get(typeSolver).getTypeOfThisIn(wrappedNode);
+                ThisExpr scope = (ThisExpr) wrappedNode.getScope();
+                // a qualified this (MyClass.this) has the type of the enclosing class it names
+                ResolvedType typeOfThis = scope.getTypeName().isPresent()
+                        ? JavaParserFacade.get(typeSolver).getType(scope)
+                        : JavaParserFacade.get(typeSolver).getTypeOfThisIn(wrappedNode);
                 if (typeOfThis.asReferenceType().getTypeDeclaration().isPresent()) {
                     return new SymbolSolver(typeSolver)
                             .solveSymbolInType(

@@ -25,6 +25,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+
+      - name: Read project version
+        id: project_version
+        run: |
+          VERSION="$(grep -m1 -E '^[[:space:]]*version[[:space:]]*=' gradle.properties \
+            | sed -E 's/^[^=]*=[[:space:]]*//' | tr -d '\r')"
+          if [ -z "${VERSION}" ]; then
+            echo "Could not read 'version' from gradle.properties" >&2
+            exit 1
+          fi
+          echo "Project version: ${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Set up JDK ${{ env.JAVA_VERSION }}
         uses: actions/setup-java@v6
         with:
@@ -40,12 +53,14 @@ jobs:
       - run: ./gradlew --parallel :dokkaGeneratePublicationHtml
 
       - name: "Upload GitHub Pages artifact"
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
         with:
           path: build/dokka/html/
 
       - name: Deploy to GitHub Pages
         id: deployment
+        if: github.ref == 'refs/heads/main'
         uses: actions/deploy-pages@v5
 
       - run: ./gradlew --parallel assemble installDist shadowJar
@@ -71,16 +86,18 @@ jobs:
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: JMLtk-${{ steps.project_version.outputs.version }}
         run: |
-          gh release delete nightly --yes --cleanup-tag 
+          gh release delete "${RELEASE_TAG}" --yes --cleanup-tag
 
       - name: Create nightly release
         id: create_release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: JMLtk-${{ steps.project_version.outputs.version }}
         run: |
           gh release create --generate-notes --title "Weekly Release" \
-             --prerelease nightly dokka.tar.xz tools/cli/build/distributions/jmltk-*.zip tools/cli/build/libs/*-all.jar
+             --prerelease "${RELEASE_TAG}" dokka.tar.xz tools/cli/build/distributions/jmltk-*.zip tools/cli/build/libs/*-all.jar
 
       - name: Upload to SNAPSHOT repository
         if: false

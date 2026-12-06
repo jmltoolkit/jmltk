@@ -922,6 +922,14 @@ public class VcgExamples {
         return a[0];
     }
 
+    // the clause/expression path (ExprTranslator) must also see the char element
+    // type: reading a[0] in the postcondition zero-extends 0xFFFF to 65535.
+    //@ requires a != null && a.length >= 1;
+    //@ ensures a[0] == 65535;
+    public void charArrayClauseZeroExtend(char[] a) {
+        a[0] = '\uFFFF';
+    }
+
     // byte elements stay signed: promoting a[0] sign-extends -1.
     //@ requires true;
     //@ ensures \result == -1;

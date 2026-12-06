@@ -346,6 +346,8 @@ class VcgSemanticsTest {
             Arguments.of("charArrayZeroExtend", b),
             Arguments.of("charArrayZeroExtendFromLocal", u),
             Arguments.of("charArrayZeroExtendFromLocal", b),
+            Arguments.of("charArrayClauseZeroExtend", u),
+            Arguments.of("charArrayClauseZeroExtend", b),
             Arguments.of("byteArraySignExtend", u),
             Arguments.of("byteArraySignExtend", b),
             Arguments.of("mixedIntByte", b),

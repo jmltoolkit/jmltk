@@ -3139,6 +3139,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val snapshot = LinkedHashMap(env)
         var handled = term.makeFalse()
         var anyCatch = false
+        // exception state that survives the try/catch: the pending exception when
+        // no clause handles it, or the state after the selected clause ran
+        var resumeExc = exc
         for ((i, c) in s.catches.withIndex()) {
             val match =
                 if (c.type != null) {
@@ -3149,16 +3152,29 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // a clause matches when an exception is thrown and it matches and no
             // earlier clause already matched
             val cg = term.and(g, match, term.not(handled))
-            // later clauses must additionally account for this one matching
-            if (i < s.catches.size - 1) handled = term.or(handled, match)
+            // every clause's match (including the last one) must be part of
+            // `handled`, which drives the post-try resume guard; a clause's own
+            // guard still uses the pre-update `handled` for first-match semantics
+            handled = term.or(handled, match)
             env = LinkedHashMap(snapshot)
             val paramType =
                 c.type?.let { safeType(tryResolve(it)) } ?: SmtType.JAVA_OBJECT
             val bound = freshVersion(c.parameter, paramType)
             emit(mode, cg, equality(bound, excval))
+            // The body runs *because* this clause caught the exception. Clear `$exc`
+            // under the clause guard before executing it: `effectiveGuard` conjoins
+            // the negated flags of the current env, so leaving the caught exception
+            // set would conjoin `!$exc` with the clause's own `$exc` match and make
+            // every statement of the body dead.
+            val bodyExc = freshVersion(ExprTranslator.EXC, SmtType.BOOL)
+            emitPhi(mode, equality(bodyExc, iteTerm(cg, term.makeFalse(), exc)))
+            env[ExprTranslator.EXC] = bodyExc
             exec(c.body, cg, mode)
             // a handled exception's modifications continue past the try
             if (i == s.catches.size - 1) continueEnv = LinkedHashMap(env)
+            // the exception state after this clause only applies when it matched;
+            // a clause that did not run leaves the pending state untouched
+            resumeExc = iteTerm(cg, env[ExprTranslator.EXC] ?: exc, resumeExc)
             anyCatch = true
         }
 
@@ -3172,6 +3188,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         if (anyCatch) {
             env = LinkedHashMap(afterTry)
             for (key in afterTry.keys.union(continueEnv.keys)) {
+                // `$exc` is not a value: [resumeExc] carries the merged exception
+                // state so an *unhandled* exception stays visible after the try
+                if (key == ExprTranslator.EXC) continue
                 val normalV = afterTry[key]
                 val handledV = continueEnv[key]
                 if (normalV != handledV && normalV != null && handledV != null) {
@@ -3189,6 +3208,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } else {
             env = LinkedHashMap(afterTry)
         }
+        // the caught exception is cleared on a handled path, so `finally` sees a
+        // resumable state; an unhandled exception remains pending for the caller
+        env[ExprTranslator.EXC] = resumeExc
         if (s.finallyBody.isNotEmpty()) {
             exec(s.finallyBody, resumeGuard, mode)
         }

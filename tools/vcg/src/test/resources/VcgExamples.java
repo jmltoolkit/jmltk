@@ -1306,6 +1306,55 @@ public class VcgExamples {
         return r - 2;
     }
 
+    // the last catch clause's handled path must reach the post-try merge: the
+    // caught path falls through with r == 2, violating the postcondition
+    //@ requires x < 0;
+    //@ ensures \result == 1;
+    public int lastCatchViolates(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // positive version: the caught path's r == 2 satisfies the postcondition
+    //@ requires x < 0;
+    //@ ensures \result == 2;
+    public int lastCatchPositive(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // the normal (no exception) path must still prove with the same shape
+    //@ requires x >= 0;
+    //@ ensures \result == 1;
+    public int lastCatchNormalPath(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
     // ---- coverage-batch: targeted engine branches (Vcg.kt) ----
 
     static class MyErr extends RuntimeException {

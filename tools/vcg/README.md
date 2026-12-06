@@ -41,8 +41,8 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
-references, anonymous classes, enums, block contracts, and JML keywords/binders
-outside the supported set.
+references, anonymous classes, enums, block contracts, try-with-resources, and
+JML keywords/binders outside the supported set.
 
 ## CLI
 

@@ -116,6 +116,16 @@ child list. Breaking API and grammar change; carried on the 1.0.x release line
 - The jmltoolkit.github.io documentation of the meta-construct names must be updated to the new
   camelCase identifiers and the generic `#name(…)` syntax.
 
+**Fixed**
+
+- Method resolution for overloaded methods with array-typed arguments of primitive component type
+  (jmltk issue #122, KeY issue #4070): the primitive fallback of `isBoxingCompatibleWithTypeSolver`
+  accepts two primitive types only when they are equal again, so `int[]` is no longer considered
+  assignable to `long[]`/`double[]` and `java.util.Arrays.copyOf(int[], int)` resolves instead of
+  reporting an ambiguous call. Variadic calls now also check every grouped argument against the
+  component type and pass a single array argument as the array, so `int[]` is rejected for
+  `Integer…`/`long…` and accepted for `int…` (backport commit `322df47d6`, PR #127).
+
 ## Combined releases (JML + KeY, this repository)
 
 ### Version 3.28.2-J8.0-K13.6  (2026-10-25, prepared)

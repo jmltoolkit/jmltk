@@ -384,4 +384,22 @@ public interface GenericVisitor<R, A> {
     R visit(JmlClauseKind n, A arg);
 
     R visit(JmlContractBehavior n, A arg);
+
+    R visit(JmlDatatypeConstructor n, A arg);
+
+    R visit(JmlDatatypeDeclaration n, A arg);
+
+    R visit(JmlDatatypeFunctionClause n, A arg);
+
+    R visit(JmlDatatypeFunction n, A arg);
+
+    R visit(JmlConstructorPattern n, A arg);
+
+    R visit(JmlMatchArm n, A arg);
+
+    R visit(JmlMatchExpr n, A arg);
+
+    R visit(JmlVariablePattern n, A arg);
+
+    R visit(JmlWildcardPattern n, A arg);
 }

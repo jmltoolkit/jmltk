@@ -19,6 +19,7 @@ import com.github.javaparser.ast.jml.ArbitraryNodeContainer;
 import com.github.javaparser.ast.jml.NodeWithContracts;
 import com.github.javaparser.ast.jml.NodeWithJmlTags;
 import com.github.javaparser.ast.jml.body.JmlClassLevelDeclaration;
+import com.github.javaparser.ast.jml.body.JmlDatatypeDeclaration;
 import com.github.javaparser.ast.jml.body.JmlFieldDeclaration;
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration;
 import com.github.javaparser.ast.jml.clauses.JmlContract;
@@ -33,6 +34,7 @@ import com.github.javaparser.ast.validator.ProblemReporter;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.ast.visitor.ModifierVisitor;
 import com.github.javaparser.ast.visitor.Visitable;
+import com.github.javaparser.jml.datatype.JmlDatatypeValidator;
 import org.jspecify.annotations.Nullable;
 
 import java.util.*;
@@ -82,6 +84,9 @@ public class JmlProcessor extends Processor {
                 // remover.postProcess(result, configuration);
                 JmlWarnRemaingJmlDoc warn = new JmlWarnRemaingJmlDoc();
                 warn.postProcess(result, configuration);
+            }
+            if (r.isPresent() && r.get() instanceof CompilationUnit cu) {
+                JmlDatatypeValidator.validate(cu, new ProblemReporter(result.getProblems()::add));
             }
         }
     }
@@ -237,6 +242,12 @@ public class JmlProcessor extends Processor {
                             next.getModifiers().add((Modifier) child);
                         } else {
                             reporter.report(child, "JML modifier does not refer to any construct.");
+                        }
+                    } else if (child instanceof JmlDatatypeDeclaration) {
+                        if (next != null) {
+                            next.getMembers().add((JmlDatatypeDeclaration) child);
+                        } else {
+                            reporter.report(child, "JML datatype requires a following type declaration.");
                         }
                     } else {
                         reporter.report(child, "Not JML construct supported");

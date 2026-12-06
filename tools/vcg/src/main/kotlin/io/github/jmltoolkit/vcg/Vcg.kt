@@ -49,6 +49,7 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
@@ -114,6 +115,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private val obligations = mutableListOf<VerificationCondition>()
     private var uid = 0
     private var inlineDepth = 0
+
+    /** Encoder for `\datatype` declarations, when the compilation unit has any. */
+    private var datatypeEncoder: DatatypeEncoder? = null
 
     /** Qualified type names whose `T`-sort constant has been declared (mirrors the
      *  hierarchy declared in [setupTypeHierarchy]; extended lazily for library types). */
@@ -309,6 +313,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // front so every length term in the query takes the same form.
         sumInScope = hasSumInScope()
         query.addCommand(term.command("set-logic", term.symbol("ALL")))
+        setupDatatypes()
         setupTypeHierarchy()
         collectNonNullArrayLocs()
         setupContext()
@@ -329,6 +334,22 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         checkPostcondition(term.makeTrue())
         emitVcs()
         return VcgResult(query, obligations.toList())
+    }
+
+    /**
+     * Declares the `\datatype` sorts, constructors and selectors found in the
+     * compilation unit. Runs once per query, before any contract translation.
+     */
+    private fun setupDatatypes() {
+        val cu = ctx.callable.findAncestor(CompilationUnit::class.java).orElse(null) ?: return
+        val index = JmlDatatypeIndex.of(cu)
+        if (index.all().isEmpty()) return
+        val encoder = DatatypeEncoder(index, query, translator) { e, bindings ->
+            translatorOf(e, envOverride = bindings).tr(e)
+        }
+        datatypeEncoder = encoder
+        encoder.declareAll()
+        encoder.declareFunctions()
     }
 
     /**
@@ -1479,6 +1500,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /** Declares parameters, `this` and the member variables. */
+    private fun datatypeSortOrNull(type: com.github.javaparser.ast.type.Type): SmtType? =
+        datatypeEncoder?.takeIf { it.isDatatypeType(type) }?.sortOf(type)
+
     private fun setupContext() {
         val callable = ctx.callable
         val isStatic = callable.isStatic
@@ -1488,8 +1512,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         for (p in callable.parameters) {
             val key = p.nameAsString
-            val jType = resolveType(p.type)
-            val sType = safeType(jType)
+            val datatypeSort = datatypeSortOrNull(p.type)
+            val jType = if (datatypeSort == null) resolveType(p.type) else null
+            val sType = datatypeSort ?: safeType(jType)
             if (isRefType(sType)) {
                 declareRef(key, key, jType)
             } else {
@@ -1509,8 +1534,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (field in ctx.enclosingType.fields) {
             for (v in field.variables) {
                 val key = if (field.isStatic) v.nameAsString else "this." + v.nameAsString
-                val jType = resolveType(v.type)
-                val sType = safeType(jType)
+                val datatypeSort = datatypeSortOrNull(v.type)
+                val jType = if (datatypeSort == null) resolveType(v.type) else null
+                val sType = datatypeSort ?: safeType(jType)
                 if (isRefType(sType)) {
                     declareRef(key, key, jType)
                 } else {
@@ -2394,6 +2420,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                             oldOverride: Map<String, SExpr>? = null
     ): ExprTranslator {
         val e1 = envOverride ?: env
+        val encoder = datatypeEncoder
         return ExprTranslator(
             query, translator, e1,
             oldOverride ?: oldEnv,
@@ -2407,7 +2434,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             arrayLengthHandler = { arr -> arrayLengthOf(arr) },
             invariantForHandler = { recv, recvExpr, isStatic -> invariantForTerm(recv, recvExpr, isStatic) },
             anonArrayCounter = anonArrayCounter,
-            sumState = sumState
+            sumState = sumState,
+            datatypeHandler = { call, tr ->
+                encoder?.let {
+                    it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
+                }
+            },
+            matchHandler = { match, tr -> encoder?.matchTerm(match, tr) }
         )
     }
 
@@ -4374,6 +4407,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     //region method calls
     private fun handleCall(call: MethodCallExpr, guard: SExpr, mode: Mode): SExpr {
+        datatypeEncoder?.let { encoder ->
+            val tr: (Expression) -> SExpr = { e -> atom(e, guard, mode) }
+            (
+                encoder.constructorTerm(call, tr)
+                ?: encoder.selectorTerm(call, tr)
+                ?: encoder.functionTerm(call, tr)
+            )?.let {
+                return it
+            }
+        }
         // `\invariant_for` / `\static_invariant_for` in a statement position (e.g.
         // `//@ assume \invariant_for(this);`) are folded invariant expressions, not
         // Java method calls; expand them before any call resolution.

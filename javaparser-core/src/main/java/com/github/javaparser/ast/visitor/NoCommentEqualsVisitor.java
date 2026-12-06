@@ -1576,4 +1576,81 @@ public class NoCommentEqualsVisitor implements GenericVisitor<Boolean, Visitable
         if (!nodesEquals(n.getAnnotations(), n2.getAnnotations())) return false;
         return true;
     }
+
+    @Override
+    public Boolean visit(final JmlDatatypeConstructor n, final Visitable arg) {
+        final JmlDatatypeConstructor n2 = (JmlDatatypeConstructor) arg;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        if (!nodesEquals(n.getParameters(), n2.getParameters())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlDatatypeDeclaration n, final Visitable arg) {
+        final JmlDatatypeDeclaration n2 = (JmlDatatypeDeclaration) arg;
+        if (!nodesEquals(n.getConstructors(), n2.getConstructors())) return false;
+        if (!nodesEquals(n.getFunctions(), n2.getFunctions())) return false;
+        if (!nodesEquals(n.getJmlTags(), n2.getJmlTags())) return false;
+        if (!nodesEquals(n.getModifiers(), n2.getModifiers())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        if (!nodesEquals(n.getTypeParameters(), n2.getTypeParameters())) return false;
+        if (!nodesEquals(n.getAnnotations(), n2.getAnnotations())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlDatatypeFunctionClause n, final Visitable arg) {
+        final JmlDatatypeFunctionClause n2 = (JmlDatatypeFunctionClause) arg;
+        if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        if (!nodesEquals(n.getPatterns(), n2.getPatterns())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlDatatypeFunction n, final Visitable arg) {
+        final JmlDatatypeFunction n2 = (JmlDatatypeFunction) arg;
+        if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodesEquals(n.getClauses(), n2.getClauses())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        if (!nodesEquals(n.getParameters(), n2.getParameters())) return false;
+        if (!nodeEquals(n.getType(), n2.getType())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlConstructorPattern n, final Visitable arg) {
+        final JmlConstructorPattern n2 = (JmlConstructorPattern) arg;
+        if (!nodesEquals(n.getArguments(), n2.getArguments())) return false;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlMatchArm n, final Visitable arg) {
+        final JmlMatchArm n2 = (JmlMatchArm) arg;
+        if (!nodeEquals(n.getBody(), n2.getBody())) return false;
+        if (!nodeEquals(n.getPattern(), n2.getPattern())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlMatchExpr n, final Visitable arg) {
+        final JmlMatchExpr n2 = (JmlMatchExpr) arg;
+        if (!nodesEquals(n.getArms(), n2.getArms())) return false;
+        if (!nodeEquals(n.getSelector(), n2.getSelector())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlVariablePattern n, final Visitable arg) {
+        final JmlVariablePattern n2 = (JmlVariablePattern) arg;
+        if (!nodeEquals(n.getName(), n2.getName())) return false;
+        return true;
+    }
+
+    @Override
+    public Boolean visit(final JmlWildcardPattern n, final Visitable arg) {
+        return true;
+    }
 }

@@ -3377,4 +3377,190 @@ public abstract class GenericVisitorAdapter<R, A> implements GenericVisitor<R, A
         }
         return null;
     }
+
+    @Override
+    public R visit(final JmlDatatypeConstructor n, final A arg) {
+        R result;
+        {
+            result = n.getName().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getParameters().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlDatatypeDeclaration n, final A arg) {
+        R result;
+        {
+            result = n.getConstructors().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getFunctions().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getJmlTags().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getModifiers().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getName().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getTypeParameters().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getAnnotations().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlDatatypeFunctionClause n, final A arg) {
+        R result;
+        {
+            result = n.getBody().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getName().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getPatterns().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlDatatypeFunction n, final A arg) {
+        R result;
+        if (n.getBody().isPresent()) {
+            result = n.getBody().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getClauses().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getName().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getParameters().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getType().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlConstructorPattern n, final A arg) {
+        R result;
+        {
+            result = n.getArguments().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getName().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlMatchArm n, final A arg) {
+        R result;
+        {
+            result = n.getBody().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getPattern().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlMatchExpr n, final A arg) {
+        R result;
+        {
+            result = n.getArms().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getSelector().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlVariablePattern n, final A arg) {
+        R result;
+        {
+            result = n.getName().accept(this, arg);
+            if (result != null) return result;
+        }
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
+    @Override
+    public R visit(final JmlWildcardPattern n, final A arg) {
+        R result;
+        if (n.getComment().isPresent()) {
+            result = n.getComment().get().accept(this, arg);
+            if (result != null) return result;
+        }
+        return null;
+    }
 }

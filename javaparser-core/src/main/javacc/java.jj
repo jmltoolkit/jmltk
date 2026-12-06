@@ -272,6 +272,7 @@ TOKEN : {
 | <ACCESSIBLE_REDUNDANTLY: "accessible_redundantly">
 | <ALSO: "also">
 | <ANTIVALENCE: "<=!=>">
+| <FAT_ARROW: "=>">
 | <JML_ASSERT: "assert">
 | <ASSERT_REDUNDANTLY: "assert_redundantly">
 | <ASSIGNABLE: "assignable">
@@ -280,6 +281,7 @@ TOKEN : {
 | <ASSUME: "assume">
 | <ASSUME_REDUNDANTLY: "assume_redundantly">
 | <AXIOM: "axiom">
+| <DATATYPE: "\\datatype">
 | <LEMMA: "lemma">
 | <BEHAVIOR: "behavior">
 | <BEHAVIOUR: "behaviour">
@@ -342,6 +344,7 @@ TOKEN : {
 | <FIELD: "field">
 | <FORALLQ: "\\forall">
 | <LET: "\\let">
+| <MATCH: "\\match">
 | <FORALL: "forall">
 | <FOR_EXAMPLE: "for_example">
 //| <FRESH: "\\fresh">
@@ -1518,6 +1521,7 @@ TOKEN :
 
 TOKEN: { <CTRL_Z: "\u001A" /** ctrl+z char **/> }
 
+<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
 TOKEN: { <UNNAMED_PLACEHOLDER: "_" > }
 
 
@@ -4729,6 +4733,8 @@ Expression JmlPrimaryPrefix():
     SimpleName name;
     Expression ret;
     Expression iterable;
+    NodeList<JmlMatchArm> arms = new NodeList<>();
+    JmlMatchArm arm;
 }
 {
   LOOKAHEAD({ isProcessJml() })
@@ -4780,8 +4786,51 @@ Expression JmlPrimaryPrefix():
         ret =  new MethodCallExpr(range(begin,token()), null, new NodeList<>(),
                         new SimpleName("\\type"), new NodeList<>(new JmlTypeExpr(retType)));
       }
+  |
+      <MATCH> {begin=token();}
+      expr=Expression()
+      "{" (arm=JmlMatchArm() {arms.add(arm);})* "}"
+      { ret = new JmlMatchExpr(range(begin, token()), expr, arms); }
   )
   { return ret; }
+}
+
+JmlMatchArm JmlMatchArm():
+{
+    JmlPattern pattern;
+    Expression body;
+}
+{
+    <CASE> pattern=JmlPattern() <FAT_ARROW> body=Expression() ";"
+    { return new JmlMatchArm(range(pattern, body), pattern, body); }
+}
+
+NodeList<JmlPattern> JmlPatternList():
+{
+    NodeList<JmlPattern> patterns = new NodeList<>();
+    JmlPattern pattern;
+}
+{
+    pattern=JmlPattern() { patterns.add(pattern); }
+    ( "," pattern=JmlPattern() { patterns.add(pattern); } )*
+    { return patterns; }
+}
+
+JmlPattern JmlPattern():
+{
+    SimpleName name;
+    NodeList<JmlPattern> arguments = new NodeList<>();
+}
+{
+    <UNNAMED_PLACEHOLDER>
+    { return new JmlWildcardPattern(tokenRange()); }
+  |
+    LOOKAHEAD(SimpleName() "(")
+    name=SimpleName() "(" [ arguments=JmlPatternList() ] ")"
+    { return new JmlConstructorPattern(range(name, token()), name, arguments); }
+  |
+    name=SimpleName()
+    { return new JmlVariablePattern(range(name, name), name); }
 }
 
 NodeList<VariableDeclarator> QuantifiedVariables() :
@@ -7860,6 +7909,7 @@ void JmlClassLevelInner(ModifierHolder modifiers,  NodeList<Node> ret):
 	  LOOKAHEAD(1) element = JmlClassExpr(modifiers)         { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlClassAccessible(modifiers)   { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlClassRepresents(modifiers)   { ret.add(element); }
+	| LOOKAHEAD(1) element = JmlDatatypeDeclaration(modifiers) { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlLemmaDeclaration(modifiers)  { ret.add(element); }
 	| LOOKAHEAD(3) contracts = JmlContractsM(modifiers.modifiers)
 		[ LOOKAHEAD(10)
@@ -7926,6 +7976,7 @@ ArbitraryNodeContainer JmlTypeLevelStart():
     NodeList<ImportDeclaration> imports = new NodeList<>();
     ModifierHolder modifiers;
     TypeDeclaration<?> type;
+    JmlClassLevelDeclaration datatype;
 }
 {
     [ LOOKAHEAD(2)
@@ -7941,6 +7992,8 @@ ArbitraryNodeContainer JmlTypeLevelStart():
           ret.addAll(modifiers.annotations);
           return new ArbitraryNodeContainer(ret);
         }
+      |
+        LOOKAHEAD(<DATATYPE>) datatype = JmlDatatypeDeclaration(modifiers) { ret.add(datatype); }
       |
         type = ClassOrInterfaceDeclaration(modifiers) { ret.add(type); }
       )
@@ -8104,6 +8157,80 @@ JmlClassLevelDeclaration JmlLemmaDeclaration(ModifierHolder modifier):
         return new JmlLemmaDeclaration(range(begin, token()),
             new NodeList<>(), modifier.modifiers, name, params.a, script);
     }
+}
+
+
+JmlClassLevelDeclaration JmlDatatypeDeclaration(ModifierHolder modifier):
+{
+    JavaToken begin;
+    SimpleName name;
+    RangedList<TypeParameter> typeParameters = new RangedList<TypeParameter>(emptyNodeList());
+    NodeList<JmlDatatypeConstructor> constructors = new NodeList<>();
+    NodeList<JmlDatatypeFunction> functions = new NodeList<>();
+    JmlDatatypeConstructor constructor;
+    JmlDatatypeFunction function;
+}
+{
+    <DATATYPE> { begin = orIfInvalid(modifier.begin, token()); }
+    name = SimpleName()
+    [ typeParameters = TypeParameters() ]
+    "{"
+    ( LOOKAHEAD(SimpleName() "(") constructor = JmlDatatypeConstructor() { constructors.add(constructor); } )*
+    ( function = JmlDatatypeFunction() { functions.add(function); } )*
+    "}"
+    ";"
+    {
+        return new JmlDatatypeDeclaration(range(begin, token()),
+            new NodeList<>(), modifier.modifiers, name, typeParameters.list,
+            constructors, functions);
+    }
+}
+
+JmlDatatypeConstructor JmlDatatypeConstructor():
+{
+    SimpleName name;
+    NodeList<Parameter> parameters = new NodeList<>();
+}
+{
+    name = SimpleName() "(" [ parameters = ParameterList() ] ")" ";"
+    { return new JmlDatatypeConstructor(range(name, token()), name, parameters); }
+}
+
+JmlDatatypeFunction JmlDatatypeFunction():
+{
+    Type type;
+    SimpleName name;
+    NodeList<Parameter> parameters = new NodeList<>();
+    Expression body = null;
+    NodeList<JmlDatatypeFunctionClause> clauses = new NodeList<>();
+    JmlDatatypeFunctionClause clause;
+}
+{
+    type = Type(emptyNodeList())
+    name = SimpleName()
+    "(" [ parameters = ParameterList() ] ")"
+    [ "=" body = Expression() ]
+    ";"
+    ( LOOKAHEAD(EquationStart()) clause = JmlDatatypeFunctionClause() { clauses.add(clause); } )*
+    { return new JmlDatatypeFunction(range(type, token()), type, name, parameters, body, clauses); }
+}
+
+JmlDatatypeFunctionClause JmlDatatypeFunctionClause():
+{
+    SimpleName name;
+    NodeList<JmlPattern> patterns = new NodeList<>();
+    Expression body;
+}
+{
+    name = SimpleName() "(" [ patterns = JmlPatternList() ] ")" "=" body = Expression() ";"
+    { return new JmlDatatypeFunctionClause(range(name, body), name, patterns, body); }
+}
+
+void EquationStart():
+{
+}
+{
+    SimpleName() "(" [ JmlPattern() ( "," JmlPattern() )* ] ")" "="
 }
 
 

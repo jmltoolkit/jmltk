@@ -1237,10 +1237,12 @@ MORE: { <ENTER_TEXT_BLOCK: "\"\"\"" >: IN_TEXT_BLOCK }
 <DEFAULT,JML_SINGLE_CONTRACT,JML_MULTI_CONTRACT>
 TOKEN :
 {
-  < IDENTIFIER:
-      <NON_UNDERSCORE_LETTER> (<PART_LETTER>)*
-    | "\u005f" (<PART_LETTER>)+
-  >
+  < IDENTIFIER: ( <NON_UNDERSCORE_LETTER> | "_" ) (<PART_LETTER>)* >
+  {
+     if (matchedToken.image.equals("_")) {
+         matchedToken.kind = UNNAMED_PLACEHOLDER;
+     }
+  }
 |
   < JML_IDENTIFIER: "\\"<IDENTIFIER> >
 |

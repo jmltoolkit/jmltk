@@ -6,6 +6,10 @@ package com.github.jml;
 
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.body.EnumDeclaration;
+import com.github.javaparser.ast.body.MethodDeclaration;
+import com.github.javaparser.ast.jml.body.JmlClassLevelDeclaration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -59,5 +63,83 @@ public class Issues {
                     }
                 }
                 """);
+    }
+
+    /**
+     * A method contract inside an enum body must be attached to the method, just like in a
+     * regular class body. Previously it was mis-parsed as a JML modifier.
+     */
+    @Test
+    void enumMethodContract() {
+        var source = """
+                public enum Color {
+                    RED, GREEN;
+
+                    /*@ normal_behavior
+                      @ ensures \\result == 1;
+                      @*/
+                    public int one() { return 1; }
+                }
+                """;
+        var cu = (CompilationUnit) parse(source);
+        var type = (EnumDeclaration) cu.getType(0);
+        var method = type.getMethodsByName("one").getFirst();
+        assertThat(method.getContracts()).isNotEmpty();
+    }
+
+    /**
+     * A class invariant before the enum constants must be kept as a class-level construct.
+     * {@link com.github.javaparser.ast.body.EnumConstantDeclaration} cannot carry JML docs,
+     * so the invariant is stored as a member of the enum.
+     */
+    @Test
+    void enumInvariantBeforeConstants() {
+        var source = """
+                public enum Color {
+                    //@ public invariant true;
+                    RED, GREEN;
+                }
+                """;
+        var cu = (CompilationUnit) parse(source);
+        var type = (EnumDeclaration) cu.getType(0);
+        assertThat(type.getMembers()).anyMatch(it -> it instanceof JmlClassLevelDeclaration<?>);
+    }
+
+    /**
+     * A class invariant between two enum constants must be kept as a class-level construct.
+     */
+    @Test
+    void enumInvariantBetweenConstants() {
+        var source = """
+                public enum Color {
+                    RED,
+                    //@ public invariant true;
+                    GREEN;
+                }
+                """;
+        var cu = (CompilationUnit) parse(source);
+        var type = (EnumDeclaration) cu.getType(0);
+        assertThat(type.getMembers()).anyMatch(it -> it instanceof JmlClassLevelDeclaration<?>);
+    }
+
+    /**
+     * A class invariant between the constants and the first method must not be turned into a
+     * modifier of that method.
+     */
+    @Test
+    void enumInvariantBeforeMethod() {
+        var source = """
+                public enum Color {
+                    RED, GREEN;
+
+                    //@ public invariant true;
+                    public int one() { return 1; }
+                }
+                """;
+        var cu = (CompilationUnit) parse(source);
+        var type = (EnumDeclaration) cu.getType(0);
+        assertThat(type.getMembers()).anyMatch(it -> it instanceof JmlClassLevelDeclaration<?>);
+        MethodDeclaration method = type.getMethodsByName("one").getFirst();
+        assertThat(method.getContracts()).isEmpty();
     }
 }

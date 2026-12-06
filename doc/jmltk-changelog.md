@@ -113,7 +113,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
-  * [Added] tools/vcg: one-dimensional array initializers (`new T[]{...}`, `T[] a = {...}`) bind element stores and length instead of leaving the array unconstrained (feature branch `weigl/vcg-array-initializers`, `04db3415d`, PR #143).
+  * [Added] tools/vcg: one-dimensional array initializers (`new T[]{...}`, `T[] a = {...}`) bind element stores and length instead of leaving the array unconstrained (feature branch `weigl/vcg-array-initializers`, `8119eaaf7`, PR #143).
   * [Added] tools/vcg: `declare-datatypes` emission, constructor/selector/function terms, `\match` lowering to nested `ite`, all functions declared before their quantified axioms, correct nullary/parametric constructor encoding, and a Z3-backed ground-fact test (feature branch `weigl/jml-datatypes`, `50046f301`..`892cc9ed0`, PR #123).
   * [Added] tools/vcg: Java `instanceof` type patterns, record patterns, pattern switches (including `when` guards) and Java `assert` are lowered/checked; the full #114 corpus now passes at generation or proof level (`e56830923`, PR #115).
   * [Added] tools/vcg: Java switch expressions with constant arrow arms (including `case null`) are lowered to guarded expressions, and text blocks are translated as string literals; the #114 corpus proves both (`e531dc022`, PR #115).

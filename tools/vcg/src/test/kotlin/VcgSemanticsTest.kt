@@ -601,12 +601,26 @@ class VcgSemanticsTest {
     @Test
     fun testArrayInitializersProven() {
         // constant, symbolic, `new T[]{...}` and object elements bind their stores
-        // and length in both arithmetic modes
+        // and length in both arithmetic modes; the declaration form goes through the
+        // normalizer's synthesized `new T[]{...}` rewrite
         for (opts in listOf(u, b)) {
             expectAllProven(vcgFor("arrayInitializerConstant", opts))
             expectAllProven(vcgFor("arrayInitializerNew", opts))
             expectAllProven(vcgFor("arrayInitializerSymbolic", opts))
             expectAllProven(vcgFor("arrayInitializerObject", opts))
+            expectAllProven(vcgFor("arrayInitializerObjectDecl", opts))
+        }
+    }
+
+    @Test
+    fun testArrayInitializerNarrowElementSortsProven() {
+        // BOUNDED mode stores the promoted int literal at the array's element width
+        // (`extract 7 0` for byte, `extract 15 0` for short/char); the read promotes
+        // back, so the element-sort conversion path in convertTo is exercised
+        for (name in listOf("arrayInitializerByte", "arrayInitializerShort", "arrayInitializerChar")) {
+            expectAllProven(vcgFor(name, b))
+            val query = vcgFor(name, b).query.toString()
+            assertTrue(query.contains("((_ extract "), "expected a narrowing store in $name:\n$query")
         }
     }
 
@@ -621,11 +635,47 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testEmptyArrayInitializerDecl() {
+        // `int[] a = {}`: a fresh non-null array of length zero, no element stores
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("arrayInitializerEmptyDecl", opts)
+            val query = res.query.toString()
+            assertTrue(!query.contains("(store "), "unexpected element store for an empty initializer:\n$query")
+            expectAllProven(res)
+        }
+    }
+
+    /** The failing VCs must be the element-store nullchecks, anchored on an element. */
+    private fun expectElementStoreNullcheckFails(result: VcgResult, label: String): VerificationCondition {
+        val failed = result.failedConditions()
+        val stores = failed.filter {
+            it.kind == "nullcheck" && it.description.startsWith("store non-null element")
+        }
+        assertTrue(
+            stores.isNotEmpty(),
+            "$label: expected a falsifiable element-store nullcheck; failed=${failed.map { "${it.kind}: ${it.description}" }}"
+        )
+        for (vc in stores) {
+            assertNotNull(vc.range, "$label: element-store obligation lost its source location: ${vc.id}")
+            assertTrue(vc.range!!.begin.line > 0, "$label: ${vc.id}")
+            assertTrue(
+                !vc.description.contains("at line ?"),
+                "$label: element-store obligation prints an unknown line: ${vc.description}"
+            )
+        }
+        return stores.first()
+    }
+
+    @Test
     fun testArrayInitializerNullElementFalsifiable() {
-        // object-array elements are non-null by default: a `null` initializer
-        // element must fail the store's non-null obligation
-        expectSomeFalsifiable(vcgFor("arrayInitializerNull", u.copy(checkNull = true)))
-        expectSomeFalsifiable(vcgFor("arrayInitializerNull", b.copy(checkNull = true)))
+        // object-array elements are non-null by default: a `null` initializer element
+        // must fail *the store's* non-null obligation — in both the `new T[]{null}`
+        // and the declaration (`T[] a = {null}`) form, and with a real source anchor
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u.copy(checkNull = true), b.copy(checkNull = true))) {
+            expectElementStoreNullcheckFails(vcgFor("arrayInitializerNull", opts), "new form $opts")
+            expectElementStoreNullcheckFails(vcgFor("arrayInitializerNullDecl", opts), "declaration form $opts")
+        }
     }
 
     @Test

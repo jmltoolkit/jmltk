@@ -3318,6 +3318,49 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun locType(l: NfLocation): SmtType =
         envTypes[locationKey(l)] ?: SmtType.INT
 
+    /**
+     * Emits the framing shared by every SMT element store `arr[idx := vv]`: the
+     * stored-into version [next] is bound to the store on live paths (phi-style,
+     * so a dead guard keeps [arr] instead of an unconstrained constant), and a
+     * store never makes the array reference null, never changes its length, and
+     * never changes its reference identity.
+     *
+     * Aliases of [arr] are *not* framed here: [execAssign] does that afterwards
+     * for every other live array key, while a fresh array built by an initializer
+     * ([arrayInitializerValue]) cannot be aliased yet.
+     */
+    private fun emitElementStoreFrame(
+        g: SExpr,
+        arr: SExpr,
+        next: SExpr,
+        idx: SExpr,
+        vv: SExpr,
+        mode: Mode,
+    ) {
+        // phi-style store: on paths where the store does not execute (dead
+        // guard, e.g. statements after a `break`), the array keeps its old
+        // value instead of becoming a fresh unconstrained constant.
+        emitPhi(mode, equality(next, phiIt(g, term.store(arr, idx, vv), arr)))
+        // P4.2: an element store never makes the array reference null
+        // (Java) — axiomatize the stored version non-null, otherwise the
+        // SMT solver could conflate the `store(..)` application (a fresh
+        // value) with the per-sort null-array constant and later derefs of
+        // this SSA version could not discharge their nullchecks.
+        emit(mode, g, nonNullArray(next))
+        // frame the array length across the store: len(a[i := v]) == len(a).
+        // Without this, a fresh version introduced by the store has an
+        // unconstrained length and bounds checks on a read *afterwards*
+        // can no longer be discharged from the `a.length` constraints.
+        emit(mode, g, equality(arrayLengthOf(next), arrayLengthOf(arr)))
+        // An element store does not change the array's *reference identity*;
+        // preserving it keeps later frames and `==` comparisons sound.
+        arrayRef(arr)?.let { refOld ->
+            arrayRef(next)?.let { refNew ->
+                emit(mode, g, equality(refNew, refOld))
+            }
+        }
+    }
+
     private fun execAssign(s: NfAssign, guard: SExpr, mode: Mode) {
         val g = effectiveGuard(guard, s)
         // the stored value is shared by every target kind below (a scalar/object
@@ -3392,28 +3435,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     )
                 }
                 val next = freshVersion(key, arrType)
-                // phi-style store: on paths where the store does not execute (dead
-                // guard, e.g. statements after a `break`), the array keeps its old
-                // value instead of becoming a fresh unconstrained constant.
-                emitPhi(mode, equality(next, phiIt(g, term.store(arr, idx, vv), arr)))
-                // P4.2: an element store never makes the array reference null
-                // (Java) — axiomatize the stored version non-null, otherwise the
-                // SMT solver could conflate the `store(..)` application (a fresh
-                // value) with the per-sort null-array constant and later derefs of
-                // this SSA version could not discharge their nullchecks.
-                emit(mode, g, nonNullArray(next))
-                // frame the array length across the store: len(a[i := v]) == len(a).
-                // Without this, a fresh version introduced by the store has an
-                // unconstrained length and bounds checks on a read *afterwards*
-                // can no longer be discharged from the `a.length` constraints.
-                emit(mode, g, equality(arrayLengthOf(next), arrayLengthOf(arr)))
-                // An element store does not change the array's *reference identity*;
-                // preserving it keeps later frames and `==` comparisons sound.
-                arrayRef(arr)?.let { refOld ->
-                    arrayRef(next)?.let { refNew ->
-                        emit(mode, g, equality(refNew, refOld))
-                    }
-                }
+                emitElementStoreFrame(g, arr, next, idx, vv, mode)
                 // The store to `arr` must be visible through every other live array
                 // value that provably denotes the same array (reference identity
                 // equal). Each other array key is bumped to `ite(refEq, store, old)`,
@@ -4429,6 +4451,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * object-array element must be provably non-null (elements are non-null by
      * default in this engine). An empty initializer therefore yields a fresh array
      * of length zero, exactly like `new T[0]`.
+     *
+     * Known gap (pre-existing, tracked as a follow-up): [convertTo] only narrows
+     * bit-vectors, so an `int`-literal element of a `float[]`/`double[]` initializer
+     * is stored at its integer sort and the query is ill-sorted — the same gap as a
+     * plain `a[0] = 1` on such an array, not introduced here.
      */
     private fun arrayInitializerValue(
         e: ArrayCreationExpr,
@@ -4437,27 +4464,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         mode: Mode,
     ): SExpr {
         val type = arraySmtType(e)
-        val elementSort = (type as? SmtType.Array)?.to
+        // an array creation always denotes an array sort; fail loudly instead of
+        // silently skipping the element conversion if that ever changes
+        val elementSort = requireNotNull(type as? SmtType.Array).to
         val length = translator.makeInt(java.math.BigInteger.valueOf(values.size.toLong()))
         var arr = translatorOf().createArray(tryExprType(e), type, length)
         for ((i, value) in values.withIndex()) {
             val vv = convertTo(atom(value, guard, mode), elementSort)
             if (options.checkNull && elementSort === SmtType.JAVA_OBJECT) {
+                // anchor the obligation (and its `at line N`) on the offending
+                // element: the synthesized ArrayCreationExpr of the declaration form
+                // `T[] a = {...}` has no token range, but its elements keep theirs
                 addObligation(
-                    "nullcheck", "store non-null element ${describe(e)}",
-                    term.impl(guard, term.nonNull(vv)), mode, e
+                    "nullcheck", "store non-null element ${describe(value)}",
+                    term.impl(guard, term.nonNull(vv)), mode, value
                 )
             }
             val index = translator.makeInt(java.math.BigInteger.valueOf(i.toLong()))
             val next = freshTemp(type)
-            emit(mode, guard, equality(next, term.store(arr, index, vv)))
-            // A store never makes the array reference null (Java), and keeps both
-            // the length and the reference identity of the stored-into array.
-            emit(mode, guard, nonNullArray(next))
-            emit(mode, guard, equality(arrayLengthOf(next), arrayLengthOf(arr)))
-            arrayRef(arr)?.let { refOld ->
-                arrayRef(next)?.let { refNew -> emit(mode, guard, equality(refNew, refOld)) }
-            }
+            emitElementStoreFrame(guard, arr, next, index, vv, mode)
             arr = next
         }
         return arr

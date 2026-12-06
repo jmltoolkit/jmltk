@@ -46,7 +46,11 @@ outside the supported set. Instance initializer blocks and non-constant instance
 field initializers are executed for constructor verification only; static
 initializer blocks are not modeled. Constructs inside those initializers go
 through the same supported-construct gate, and an unmodelled method call in an
-initializer fails loudly unless `--allow-unrefined-calls` is set.
+initializer fails loudly unless `--allow-unrefined-calls` is set. A constructor
+`requires` that mentions an instance field sees the field's default value; a
+non-default requirement makes the constructor uncallable and its postconditions
+vacuously proved. Datatype- and record-sorted fields have no modelled default and
+stay unconstrained.
 
 ## CLI
 

@@ -1418,6 +1418,149 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testConstructorEntryDefaults() {
+        // before the instance initializers run, every instance field holds its
+        // JLS default (0 / false / null), for primitives, references and arrays
+        val ctor = ctorFromSource(
+            """
+            class EntryDefaultsCtor {
+                int i;
+                boolean flag;
+                Object o;
+                int[] arr;
+
+                //@ ensures i == 0 && flag == false && o == null && arr == null;
+                public EntryDefaultsCtor() {
+                }
+            }
+            """.trimIndent(),
+            "EntryDefaultsCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testOldInConstructorPostcondition() {
+        // `\old` in a constructor sees the entry state, i.e. the JLS default, not
+        // the value the initializer establishes
+        val ctor = ctorFromSource(
+            """
+            class OldInitCtor {
+                int x;
+
+                { x = 5; }
+
+                //@ ensures x == 5 && \old(x) == 0;
+                public OldInitCtor() {
+                }
+            }
+            """.trimIndent(),
+            "OldInitCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testFinalConstantInitializerInConstructor() {
+        // a final instance constant is established by executing its initializer,
+        // not by an entry pin (constructors pin no instance fields any more)
+        val ctor = ctorFromSource(
+            """
+            class FinalInitCtor {
+                final int f = 3;
+
+                //@ ensures f == 3;
+                public FinalInitCtor() {
+                }
+            }
+            """.trimIndent(),
+            "FinalInitCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSuperclassFieldStaysUnconstrained() {
+        // boundary: the superclass constructor/initializers are not executed, so an
+        // inherited field stays unconstrained in the subclass constructor
+        val ctor = ctorFromSource(
+            """
+            class SuperFieldBase {
+                int b = 99;
+            }
+
+            class SuperFieldCtor extends SuperFieldBase {
+                //@ ensures b == 0;
+                public SuperFieldCtor() {
+                }
+            }
+            """.trimIndent(),
+            "SuperFieldCtor"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+        }
+    }
+
+    @Test
+    fun testRequiresOnInstanceFieldSeesDefault() {
+        // Defaults are asserted after `assumeRequires()`, so a constructor
+        // `requires` that mentions an instance field sees its JLS default. A
+        // non-default requirement makes the entry state unsatisfiable, so every
+        // postcondition is vacuously proven (documented, sound under the default
+        // pre-state).
+        val vacuous = ctorFromSource(
+            """
+            class RequiresFieldVacuous {
+                int x = 5;
+
+                //@ requires x == 5;
+                //@ ensures x == 6;
+                public RequiresFieldVacuous() {
+                }
+            }
+            """.trimIndent(),
+            "RequiresFieldVacuous"
+        )
+        // ...whereas a requirement that matches the default is genuine: the
+        // initializer then establishes the postcondition for real.
+        val genuine = ctorFromSource(
+            """
+            class RequiresFieldDefaultOk {
+                int x = 5;
+
+                //@ requires x == 0;
+                //@ ensures x == 5;
+                public RequiresFieldDefaultOk() {
+                }
+            }
+            """.trimIndent(),
+            "RequiresFieldDefaultOk"
+        )
+        for (options in listOf(u, b)) {
+            val vacuousRes = Vcg(VcgContext.of(vacuous), options).verify()
+            assertTrue(vacuousRes.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(vacuousRes)
+
+            val genuineRes = Vcg(VcgContext.of(genuine), options).verify()
+            assertTrue(genuineRes.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(genuineRes)
+        }
+    }
+
+    @Test
     fun testMethodDoesNotRunInstanceInitializers() {
         // soundness boundary: an ordinary method may run on a receiver built by any
         // constructor (which may overwrite the field after the initializer), so

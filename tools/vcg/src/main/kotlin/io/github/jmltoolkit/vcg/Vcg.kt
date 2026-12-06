@@ -270,7 +270,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  the callable, not part of its AST subtree, so [validateSupported] must walk
      *  them explicitly; otherwise a lambda or a JML keyword inside an initializer
      *  would bypass the P3.2 diagnostics and fail with an unrelated NPE/resolver
-     *  error. Empty for methods. */
+     *  error. Empty for methods. Keep the member walk in sync with
+     *  [runInstanceInitializers]. */
     private fun initializerScopes(): List<Node> {
         if (ctx.callable !is ConstructorDeclaration) return emptyList()
         return ctx.enclosingType.members.flatMap { member ->
@@ -1573,10 +1574,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         // P2.2: constant field initializers. `foldFieldConstants` folds the
         // enclosing type's initializers in declaration order (JLS 8.3.3: an
-        // initializer sees only *earlier*-declared fields); the folded values are
-        // then pinned to the slots at method entry where the language guarantees
-        // them (`bindFieldConstant`), closing the gap where a field with a constant
-        // initializer was previously unconstrained (havoced).
+        // initializer sees only *earlier*-declared fields). `static final`
+        // constants are pinned to their slot at entry, and `final` instance
+        // constants for methods. Constructors pin no instance slot: their fields
+        // start at the JLS defaults and the initializers are then executed (P2.3,
+        // `assumeInstanceFieldDefaults` + `runInstanceInitializers`), so a forward
+        // reference reads the default instead of the eventual value.
         val fieldConsts = foldFieldConstants()
         for (field in ctx.enclosingType.fields) {
             for (v in field.variables) {
@@ -1599,9 +1602,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
                 val c = fieldConsts[v.nameAsString]
                 if (c != null && bindFieldConstant(field, sType)) {
-                    // pin the slot's entry value: `static final` constants for every
-                    // callable; for constructors the instance initializer runs before
-                    // the body, and a `final` instance constant can never be rewritten
+                    // pin the slot's entry value where the language guarantees it:
+                    // `static final` constants for every callable, `final` instance
+                    // constants for methods (constructors execute the initializers
+                    // instead of pinning, see runInstanceInitializers)
                     val valTerm = when (c) {
                         is FieldConst.Bool ->
                             if (sType === SmtType.BOOL) term.makeBoolean(c.value) else null
@@ -1651,6 +1655,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * `false` / `null`, not the eventual initializer value. This is also what makes
      * a constructor's `requires f == 0` meaningful instead of contradicted by a
      * constant pin.
+     *
+     * Datatype/record-sorted fields have no modelled default value, so they stay
+     * unconstrained (a sound over-approximation).
      */
     private fun assumeInstanceFieldDefaults() {
         for (field in ctx.enclosingType.fields) {
@@ -1921,18 +1928,22 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
-     * Whether a folded field constant is bound at method entry. The entry value
-     * is only pinned where *every* legal execution reaches the entry state with
-     * that value:
+     * Whether a folded field constant is bound at entry. The entry value is only
+     * pinned where *every* legal execution reaches the entry state with that
+     * value:
      *  - `static final` constants hold for any callable (the class initializer
      *    runs before every use and `final` prevents later writes);
-     *  - an instance constant initializer holds inside a constructor body (JLS
-     *    12.5: initializers run before the body), but *not* in an arbitrary
-     *    instance method, which may run on an object built by a constructor that
-     *    overwrote the field — except a `final` field, which no constructor can
-     *    rewrite, so its initializer value holds for every instance;
+     *  - a `final` instance constant holds for every instance method (no
+     *    constructor can rewrite a `final`-with-initializer field);
+     *  - constructors pin *no* instance field: fields start at the JLS defaults
+     *    (see [assumeInstanceFieldDefaults]) and the instance initializers are then
+     *    executed in textual order (see [runInstanceInitializers]). A pin here
+     *    would be unsound for a forward reference (`int a = this.b + 1; int b = 5`
+     *    reads the default 0, not 5);
      *  - mutable static fields are never bound (another method may have written
-     *    them before entry), and neither are nested non-`final`-instance cases.
+     *    them before entry); mutable instance fields are never bound in methods (a
+     *    competing constructor may have overwritten them); reference-typed fields
+     *    stay unconstrained.
      */
     private fun bindFieldConstant(field: com.github.javaparser.ast.body.FieldDeclaration, sType: SmtType): Boolean {
         if (sType === SmtType.JAVA_OBJECT) return false // reference slots stay unconstrained

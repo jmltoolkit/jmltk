@@ -2708,10 +2708,11 @@ class InvariantCtorBad {
 // P2.2: constant instance-field initializers meet constructors. The initializer
 // (`count = 0`) runs before the constructor body (JLS 12.5), so a constructor
 // that never writes `count` still establishes `count == 0` and the class
-// invariant purely through the folded initializer. A constructor that does write
-// the field overrides the entry binding through the normal SSA store. A `final`
-// instance constant (`cap`) can never be rewritten, so an instance method reads
-// its initializer value even though this class has a competing constructor.
+// invariant: the value now comes from executing the initializer (P2.3), not from
+// an entry pin. A constructor that does write the field overrides it through the
+// normal SSA store. A `final` instance constant (`cap`) can never be rewritten, so
+// an instance method reads its initializer value even though this class has a
+// competing constructor.
 class ConstantInitCtor {
     private int count = 0;
     private final int cap = 5;

@@ -115,6 +115,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
+  * [Changed] tools/vcg: refining blocks (`//@ refining … //@ begin … //@ end`) are rejected with a dedicated `UnsupportedFeatureException` instead of the generic statement-kind error; their block contract is not modeled yet (feature branch `feat/refining-blocks`, commit `3857398ab`, PR #138).
   * [Added] tools/vcg: switch-expression pattern arms and `when` guards are lowered through `PatternSupport` instead of failing with an NPE or silently dropping the guard; `yield`/`throw` arms are rejected with a structured diagnostic (feature branch `weigl/vcg-switch-expr-patterns`, `2051619f2`, PR #139).
   * [Added] tools/vcg: instance initializer blocks and non-constant instance field initializers are executed when verifying constructors, so constructor postconditions can rely on them (pre-merge `eefeac45f`, PR #140).
   * [Fixed] tools/vcg: try-with-resources is rejected with a source-anchored UnsupportedFeatureException instead of silently ignoring resource declarations (feature branch `weigl/vcg-try-with-resources`, `ce5d9ef6a`, PR #141).
@@ -145,6 +146,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Added] Lint: rule registration re-enabled and seven new JML lint rules added — `AssignableLocsetValidator`, `DefaultNullityValidator`, `ExceptionVarCheck`, `JmlDuplicateNamesValidator`, `SignalsExceptionTypeCheck`, `SpecVisibilityValidator`, `TrivialFormulaValidator` — plus KSP-based export of rule documentation via the new `tools/build-helpers` processor module (`50560208f`, PR #68); the rules are exposed through the LSP. Fixes the missing KSP provider service file (the `build-*` ignore pattern hid `build-helpers`), rule initialization before use, and `DefaultNullityValidator` reading its config before initialization.
 
 * Area `tools/stat`
+  * [Changed] tools/stat: XML output recurses into refining blocks, so the contract and enclosed statements appear under the `jml-refining` element instead of being omitted (feature branch `feat/refining-blocks`, commit `3857398ab`, PR #138).
   * [Added] `tools/stat`: new AST-only specification metrics — `SPEC_LINES`, `SPEC_NODES`, `SPEC_COMPLEXITY`, top-level requires/ensures disjuncts, quantifier depth/alternations/rebindings/polarity flips, and model-method usages/unused models; `jmltk stat` now also supports `-t json`/`-t csv` and a working `--column` filter (`932c913`, feature branch `weigl/stat-spec-metrics`).
 
 * Area `tools/prettyprinting`

@@ -14,6 +14,8 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeS
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.smt.Z3
 import io.github.jmltoolkit.smt.solver.Solver
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
@@ -54,6 +56,39 @@ class Issue114CorpusTest {
     @Test
     fun `switch expression with null arm is proven`() {
         prove("SwitchExprNull.java", "f")
+    }
+
+    @Test
+    fun `switch expression with type pattern arms is proven`() {
+        prove("SwitchExprPattern.java", "typePattern")
+    }
+
+    @Test
+    fun `switch expression pattern guards are lowered and proven`() {
+        // `s == null` is impossible after a non-null `String` pattern matched, so the
+        // guarded arm is dead and the second arm must win: if the guard were dropped
+        // the first arm would produce 1 and the `\result == 2` postcondition would fail.
+        prove("SwitchExprPattern.java", "guard")
+    }
+
+    @Test
+    fun `switch expression yield arm is rejected with a structured diagnostic`() {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            vcg("SwitchExprYield.java", "f")
+        }
+        assertTrue(ex.message!!.contains("yield"), ex.message)
+        assertTrue(ex.message!!.contains("switch expression"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
+    fun `switch expression throw arm is rejected with a structured diagnostic`() {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            vcg("SwitchExprThrow.java", "f")
+        }
+        assertTrue(ex.message!!.contains("throw"), ex.message)
+        assertTrue(ex.message!!.contains("switch expression"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
 
     @Test

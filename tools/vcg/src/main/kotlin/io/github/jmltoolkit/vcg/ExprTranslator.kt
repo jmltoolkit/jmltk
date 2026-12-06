@@ -22,6 +22,7 @@ import com.github.javaparser.ast.expr.LongLiteralExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.NullLiteralExpr
+import com.github.javaparser.ast.expr.PatternExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
 import com.github.javaparser.ast.expr.SwitchExpr
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr
@@ -33,7 +34,11 @@ import com.github.javaparser.ast.jml.expr.JmlMatchExpr
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
+import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.ExpressionStmt
+import com.github.javaparser.ast.stmt.SwitchEntry
+import com.github.javaparser.ast.stmt.ThrowStmt
+import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.utils.JMLUtils
@@ -307,26 +312,100 @@ class ExprTranslator(
                     "unsupported: switch expression has no default arm",
                     n.range.orElse(null)
                 )
-        var result = switchExpressionArm(defaultEntry, arg)
+        var result = switchExpressionArm(defaultEntry, arg, emptyList())
         for (entry in n.entries.reversed()) {
-            if (entry.labels.isEmpty()) continue
-            val condition = term.or(entry.labels.map { label -> term.equality(selector, label.accept(this, arg)!!) })
-            result = term.ite(condition, switchExpressionArm(entry, arg), result)
+            // Each label is checked in source order, so the first matching label wins;
+            // pattern labels need their own bindings and therefore their own rewritten arm.
+            for (label in entry.labels.reversed()) {
+                val match = switchLabelMatch(entry, label, n.selector, selector, arg)
+                result = term.ite(match.condition, switchExpressionArm(entry, arg, match.bindings), result)
+            }
         }
         return result
     }
 
-    private fun switchExpressionArm(
-        entry: com.github.javaparser.ast.stmt.SwitchEntry,
+    /** The condition and pattern bindings of one switch label. Constant labels
+     *  (including `null`) stay plain selector equality; pattern labels become
+     *  `selector instanceof Type`, extended by the optional `when` guard. The
+     *  bindings' non-null assumptions are conjoined only when a guard is present:
+     *  they make guards over bindings (e.g. `when s == null`) reason correctly,
+     *  whereas adding them to the matching condition of a guardless arm would make
+     *  the arm spuriously fall through (`cast` is uninterpreted, so the solver cannot
+     *  derive non-nullness from `instanceof`). */
+    private fun switchLabelMatch(
+        entry: SwitchEntry,
+        label: Expression,
+        selectorExpr: Expression,
+        selector: SExpr,
         arg: Any?,
+    ): LabelMatch {
+        if (!PatternSupport.isPattern(label)) {
+            return LabelMatch(term.equality(selector, label.accept(this, arg)!!), emptyList())
+        }
+        val pattern =
+            label as? PatternExpr
+                ?: throw UnsupportedFeatureException(
+                    "unsupported: switch expression pattern arm ${label.javaClass.simpleName}",
+                    label.range.orElse(null)
+                )
+        val bindings = PatternSupport.bindings(pattern, selectorExpr)
+        var condition = PatternSupport.condition(pattern, selectorExpr).accept(this, arg)!!
+        entry.guard.orElse(null)?.let { guard ->
+            for (binding in bindings) {
+                for (assumption in binding.assumptions) {
+                    condition = term.and(condition, assumption.accept(this, arg)!!)
+                }
+            }
+            val rewritten = PatternSupport.replaceNames(guard, bindings)
+            condition = term.and(condition, rewritten.accept(this, arg)!!)
+        }
+        return LabelMatch(condition, bindings)
+    }
+
+    private data class LabelMatch(val condition: SExpr, val bindings: List<PatternSupport.Binding>)
+
+    private fun switchExpressionArm(
+        entry: SwitchEntry,
+        arg: Any?,
+        bindings: List<PatternSupport.Binding>,
     ): SExpr {
+        for (statement in entry.statements) {
+            when (statement) {
+                is ThrowStmt ->
+                    throw UnsupportedFeatureException(
+                        "unsupported: switch expression arm with a `throw` statement",
+                        statement.range.orElse(entry.range.orElse(null))
+                    )
+
+                is YieldStmt ->
+                    throw UnsupportedFeatureException(
+                        "unsupported: switch expression arm with a `yield` statement",
+                        statement.range.orElse(entry.range.orElse(null))
+                    )
+
+                is BlockStmt -> {
+                    val construct =
+                        if (statement.findAll(YieldStmt::class.java).isNotEmpty()) {
+                            "a `yield` statement (block arm)"
+                        } else {
+                            "a block body"
+                        }
+                    throw UnsupportedFeatureException(
+                        "unsupported: switch expression arm with $construct",
+                        statement.range.orElse(entry.range.orElse(null))
+                    )
+                }
+
+                else -> {}
+            }
+        }
         val expression =
             (entry.statements.singleOrNull() as? ExpressionStmt)?.expression
                 ?: throw UnsupportedFeatureException(
                     "unsupported: switch expression arm must be a single expression",
                     entry.range.orElse(null)
                 )
-        return expression.accept(this, arg)!!
+        return PatternSupport.replaceNames(expression, bindings).accept(this, arg)!!
     }
 
     override fun visit(n: NullLiteralExpr, arg: Any?): SExpr = term.makeNull()

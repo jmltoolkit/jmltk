@@ -120,6 +120,7 @@ public class MethodResolutionLogic {
         // The index of the final argument passed (on the method usage).
         int countOfNeedleArgumentsPassed = needleArgumentTypes.size();
         boolean methodIsDeclaredWithVariadicParameter = methodDeclaration.hasVariadicParameter();
+        boolean trailingArgumentsAreElements = false;
         if (!methodIsDeclaredWithVariadicParameter
                 && (countOfNeedleArgumentsPassed != countOfMethodParametersDeclared)) {
             // If it is not variadic, and the number of parameters/arguments are unequal -- this is not a match.
@@ -140,12 +141,15 @@ public class MethodResolutionLogic {
             for (ResolvedTypeParameterDeclaration tp : methodDeclaration.getTypeParameters()) {
                 expectedVariadicParameterType = replaceTypeParam(expectedVariadicParameterType, tp, typeSolver);
             }
-            if (countOfNeedleArgumentsPassed > countOfMethodParametersDeclared) {
-                // If it is variadic, and we have an "excess" of arguments, group the "trailing" arguments into an
-                // array.
-                // Confirm all of these grouped "trailing" arguments have the required type -- if not, this is not a
-                // valid type. (Maybe this is also done later..?)
-                for (int variadicArgumentIndex = countOfMethodParametersDeclared;
+            int firstVariadicArgumentIndex = countOfMethodParametersDeclared - 1;
+            // The trailing arguments are elements of the variadic array unless a single argument is the array.
+            trailingArgumentsAreElements = countOfNeedleArgumentsPassed > countOfMethodParametersDeclared
+                    || (countOfNeedleArgumentsPassed == countOfMethodParametersDeclared
+                            && !expectedVariadicParameterType.isAssignableBy(
+                                    needleArgumentTypes.get(firstVariadicArgumentIndex)));
+            if (trailingArgumentsAreElements) {
+                // Each element is checked against the component type, which admits widening and boxing.
+                for (int variadicArgumentIndex = firstVariadicArgumentIndex;
                         variadicArgumentIndex < countOfNeedleArgumentsPassed;
                         variadicArgumentIndex++) {
                     ResolvedType currentArgumentType = needleArgumentTypes.get(variadicArgumentIndex);
@@ -176,6 +180,10 @@ public class MethodResolutionLogic {
         Map<String, ResolvedType> matchedParameters = new HashMap<>();
         boolean needForWildCardTolerance = false;
         for (int i = 0; i < countOfMethodParametersDeclared; i++) {
+            if (trailingArgumentsAreElements && i == countOfMethodParametersDeclared - 1) {
+                // The elements of the variadic array are checked above.
+                continue;
+            }
             ResolvedType expectedDeclaredType = methodDeclaration.getParam(i).getType();
             ResolvedType actualArgumentType = needleArgumentTypes.get(i);
             if (actualArgumentType instanceof LambdaArgumentTypePlaceholder
@@ -651,11 +659,10 @@ public class MethodResolutionLogic {
                 return false;
             }
         }
-        // Unboxing (primitive expected, reference type provided)
+        // Two primitive types are compatible only if equal. Array element types require equality
+        // (JLS 5.2), and widening of a single argument is covered by isAssignableBy.
         if (expectedType.isPrimitive() && actualType.isPrimitive()) {
-            ResolvedPrimitiveType expectedPrimitive = expectedType.asPrimitive();
-            ResolvedPrimitiveType actualPrimitive = actualType.asPrimitive();
-            return expectedPrimitive.isAssignableBy(actualPrimitive);
+            return expectedType.asPrimitive().equals(actualType.asPrimitive());
         }
         // Both are reference types but one might be a constrained/wildcard type
         // This can happen after type variable substitution

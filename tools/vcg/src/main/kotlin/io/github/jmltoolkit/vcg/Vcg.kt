@@ -16,6 +16,7 @@ import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.expr.ArrayAccessExpr
 import com.github.javaparser.ast.expr.ArrayCreationExpr
+import com.github.javaparser.ast.expr.ArrayInitializerExpr
 import com.github.javaparser.ast.expr.AssignExpr
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.BooleanLiteralExpr
@@ -4176,6 +4177,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     e.range.orElse(null)
                 )
             }
+            // `new T[]{e0, e1, ...}`: the initializer supplies both the length and
+            // every element; bind one element store per value instead of leaving
+            // the array unconstrained. The normalizer rewrites `T[] a = {...}` to
+            // this shape, so declarations and explicit creations share the model.
+            e.initializer.orElse(null)?.let { init ->
+                return arrayInitializerValue(e, init.values, guard, mode)
+            }
             // A fresh anonymous array constant whose length is bound to the first
             // (possibly symbolic) dimension; a negative size is a runtime error.
             val dimension = if (e.levels.isNotEmpty() && e.levels[0].dimension.isPresent) {
@@ -4264,6 +4272,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 translatorOf().tr(e)
             }
         }
+
+        // A bare initializer has no type of its own; the supported positions
+        // (`new T[]{...}` and `T[] a = {...}` via the normalizer) never reach
+        // this case. Reject the remaining ones with a source-anchored diagnostic
+        // instead of falling into the translator's missing visitor (NPE).
+        is ArrayInitializerExpr -> throw UnsupportedFeatureException(
+            "unsupported: array initializer in expression position ${describe(e)}: $e",
+            e.range.orElse(null)
+        )
 
         is NameExpr, is ThisExpr, is LiteralExpr, is JmlExpression ->
             translatorOf().tr(e)
@@ -4402,6 +4419,48 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         val index = if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
         return SmtType.Array(index, element)
+    }
+
+    /**
+     * Binds a one-dimensional array initializer `{e0, e1, ...}` into an SMT array:
+     * a fresh array whose length is the number of values, followed by one guarded
+     * element store per value. Every store mirrors [execAssign]'s array-store path:
+     * the length and the reference identity are framed across the store, and an
+     * object-array element must be provably non-null (elements are non-null by
+     * default in this engine). An empty initializer therefore yields a fresh array
+     * of length zero, exactly like `new T[0]`.
+     */
+    private fun arrayInitializerValue(
+        e: ArrayCreationExpr,
+        values: List<Expression>,
+        guard: SExpr,
+        mode: Mode,
+    ): SExpr {
+        val type = arraySmtType(e)
+        val elementSort = (type as? SmtType.Array)?.to
+        val length = translator.makeInt(java.math.BigInteger.valueOf(values.size.toLong()))
+        var arr = translatorOf().createArray(tryExprType(e), type, length)
+        for ((i, value) in values.withIndex()) {
+            val vv = convertTo(atom(value, guard, mode), elementSort)
+            if (options.checkNull && elementSort === SmtType.JAVA_OBJECT) {
+                addObligation(
+                    "nullcheck", "store non-null element ${describe(e)}",
+                    term.impl(guard, term.nonNull(vv)), mode, e
+                )
+            }
+            val index = translator.makeInt(java.math.BigInteger.valueOf(i.toLong()))
+            val next = freshTemp(type)
+            emit(mode, guard, equality(next, term.store(arr, index, vv)))
+            // A store never makes the array reference null (Java), and keeps both
+            // the length and the reference identity of the stored-into array.
+            emit(mode, guard, nonNullArray(next))
+            emit(mode, guard, equality(arrayLengthOf(next), arrayLengthOf(arr)))
+            arrayRef(arr)?.let { refOld ->
+                arrayRef(next)?.let { refNew -> emit(mode, guard, equality(refNew, refOld)) }
+            }
+            arr = next
+        }
+        return arr
     }
     //endregion
 

@@ -5,8 +5,12 @@
 package io.github.jmltoolkit.vcg
 
 import com.github.javaparser.StaticJavaParser
+import com.github.javaparser.ast.ArrayCreationLevel
+import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.ArrayAccessExpr
+import com.github.javaparser.ast.expr.ArrayCreationExpr
+import com.github.javaparser.ast.expr.ArrayInitializerExpr
 import com.github.javaparser.ast.expr.AssignExpr
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.EnclosedExpr
@@ -38,6 +42,7 @@ import com.github.javaparser.ast.stmt.SwitchStmt
 import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.stmt.WhileStmt
+import com.github.javaparser.ast.type.ArrayType
 import io.github.jmltoolkit.vcg.ir.NfArray
 import io.github.jmltoolkit.vcg.ir.NfAssign
 import io.github.jmltoolkit.vcg.ir.NfAssert
@@ -384,9 +389,31 @@ class Normalizer {
 
     private fun normalizeDeclarator(v: VariableDeclarator): List<NfStmt> =
         if (v.initializer.isPresent) {
+            // `T[] a = {e0, e1, ...}` is rewritten to the equivalent creation
+            // `new T[]{e0, e1, ...}`: the initializer has no type of its own, and
+            // the ArrayCreationExpr path binds the length and every element store.
+            // The creation is installed on the declarator (still attached to the
+            // compilation unit) so symbol resolution keeps working.
+            val initializer = v.initializer.get()
+            if (initializer is ArrayInitializerExpr && v.type is ArrayType) {
+                val arrayType = v.type.asArrayType()
+                if (arrayType.componentType is ArrayType) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: multi-dimensional array initializer ${v.nameAsString}: $initializer",
+                        v.range.orElse(null)
+                    )
+                }
+                val creation = ArrayCreationExpr(
+                    arrayType.componentType.clone(),
+                    NodeList(ArrayCreationLevel()),
+                    initializer
+                )
+                v.setInitializer(creation)
+                return listOf(NfAssign(NfLocal(v.nameAsString, v.type), creation))
+            }
             // keep the original initializer: it stays attached to its compilation
             // unit, so symbol resolution (e.g. `new int[a.length]`) still works
-            listOf(NfAssign(NfLocal(v.nameAsString, v.type), v.initializer.get()))
+            listOf(NfAssign(NfLocal(v.nameAsString, v.type), initializer))
         } else {
             listOf(NfHavoc(NfLocal(v.nameAsString, v.type)))
         }

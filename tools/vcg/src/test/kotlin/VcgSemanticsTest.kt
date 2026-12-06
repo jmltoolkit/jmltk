@@ -599,6 +599,57 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testArrayInitializersProven() {
+        // constant, symbolic, `new T[]{...}` and object elements bind their stores
+        // and length in both arithmetic modes
+        for (opts in listOf(u, b)) {
+            expectAllProven(vcgFor("arrayInitializerConstant", opts))
+            expectAllProven(vcgFor("arrayInitializerNew", opts))
+            expectAllProven(vcgFor("arrayInitializerSymbolic", opts))
+            expectAllProven(vcgFor("arrayInitializerObject", opts))
+        }
+    }
+
+    @Test
+    fun testArrayInitializerBindsElementsInQuery() {
+        // `int[] a = {1,2,3}` must bind every element with a store instead of
+        // leaving the array unconstrained; the length is the initializer's size.
+        val res = vcgFor("arrayInitializerConstant", u)
+        val query = res.query.toString()
+        assertTrue(query.contains("(store "), "expected element stores in the query:\n$query")
+        expectAllProven(res)
+    }
+
+    @Test
+    fun testArrayInitializerNullElementFalsifiable() {
+        // object-array elements are non-null by default: a `null` initializer
+        // element must fail the store's non-null obligation
+        expectSomeFalsifiable(vcgFor("arrayInitializerNull", u.copy(checkNull = true)))
+        expectSomeFalsifiable(vcgFor("arrayInitializerNull", b.copy(checkNull = true)))
+    }
+
+    @Test
+    fun testMultiDimInitializerGenerationRejected() {
+        // `int[][] a = {{1},{2}}` (no `new`) has the same unsupported shape as
+        // the multi-dimensional creation it is equivalent to: reject it loudly
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("multiDimInitializer", u) }
+        assertTrue(ex.message!!.contains("multi-dimensional"), ex.message)
+        assertTrue(ex.message!!.contains("unsupported"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testArrayCreationWithoutInitializerUnchanged() {
+        // the initializer path must not change `new int[n]`: no element stores
+        val res = vcgFor("makeArray", u)
+        val query = res.query.toString()
+        assertTrue(query.contains("anon_array_"), "expected a fresh anonymous array:\n$query")
+        assertTrue(!query.contains("(store "), "unexpected element store for `new int[n]`:\n$query")
+        expectAllProven(res)
+    }
+
+    @Test
     fun testBlockContractRejected() {
         // A JML block contract (`/*@ requires ..; ensures ..; @*/` before a plain
         // statement block) parses and attaches to the BlockStmt, but the engine has

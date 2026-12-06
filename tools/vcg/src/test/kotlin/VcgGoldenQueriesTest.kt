@@ -101,6 +101,7 @@ class VcgGoldenQueriesTest {
             arrayOf("bytePlus", "B", "BOUNDED"),
             arrayOf("byteCompoundAssign", "B", "BOUNDED"),
             arrayOf("charArith", "B", "BOUNDED"),
+            arrayOf("charArrayZeroExtend", "B", "BOUNDED"),
             arrayOf("mixedIntByte", "B", "BOUNDED"),
             // constructor contracts at creation sites (P2.1): the construction
             // asserts the ctor's requires, assumes its ensures + the class

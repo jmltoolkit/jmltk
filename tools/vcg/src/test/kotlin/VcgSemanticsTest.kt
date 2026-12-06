@@ -342,6 +342,12 @@ class VcgSemanticsTest {
             Arguments.of("byteCompoundAssign", b),
             Arguments.of("byteCastArith", b),
             Arguments.of("charArith", b),
+            Arguments.of("charArrayZeroExtend", u),
+            Arguments.of("charArrayZeroExtend", b),
+            Arguments.of("charArrayZeroExtendFromLocal", u),
+            Arguments.of("charArrayZeroExtendFromLocal", b),
+            Arguments.of("byteArraySignExtend", u),
+            Arguments.of("byteArraySignExtend", b),
             Arguments.of("mixedIntByte", b),
             // switches: matching, fall-through, break scoping, in a loop, continue
             Arguments.of("switchBasic", u),

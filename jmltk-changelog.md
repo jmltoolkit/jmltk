@@ -111,6 +111,13 @@ child list. Breaking API and grammar change; carried on the 1.0.x release line
 - Fallback tests for the renamed expression-position constructs: `#createObject(…)`,
   `#lengthReference(…)` and `#staticEvaluate(…)` parse as `MethodCallExpr` and round-trip.
 
+**Fixed**
+
+- Symbol solver: qualified `this` expressions (`TypeName.this`) now resolve `TypeName` among the
+  lexically enclosing class declarations (JLS 15.8.4) instead of the innermost enclosing class;
+  field and method access on a qualified `this` resolve in the named enclosing class (pre-merge
+  `f5acb180b`, PR #128).
+
 **Docs**
 
 - The jmltoolkit.github.io documentation of the meta-construct names must be updated to the new

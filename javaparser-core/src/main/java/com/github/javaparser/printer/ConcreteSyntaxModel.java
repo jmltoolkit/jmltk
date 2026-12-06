@@ -1257,7 +1257,7 @@ public class ConcreteSyntaxModel {
                         space(),
                         token(OR),
                         space(),
-                        attribute(PREDICATE),
+                        attribute(ObservableProperty.PREDICATE),
                         space(),
                         token(RBRACE)));
         concreteSyntaxModelByClass.put(
@@ -1315,6 +1315,21 @@ public class ConcreteSyntaxModel {
                         token(LBRACE),
                         list(SCRIPT, space()),
                         token(RBRACE),
+                        semicolon()));
+        concreteSyntaxModelByClass.put(
+                JmlPredicateDeclaration.class,
+                sequence(
+                        modifiers(),
+                        token(GeneratedJavaParserConstants.PREDICATE),
+                        space(),
+                        child(NAME),
+                        token(LPAREN),
+                        list(PARAMETERS, sequence(comma(), space())),
+                        token(RPAREN),
+                        space(),
+                        token(GeneratedJavaParserConstants.ASSIGN),
+                        space(),
+                        child(BODY),
                         semicolon()));
         concreteSyntaxModelByClass.put(
                 JmlClassExprDeclaration.class,

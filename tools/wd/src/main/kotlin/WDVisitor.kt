@@ -6,6 +6,7 @@ package io.github.jmltoolkit.wd
 
 import com.github.javaparser.ast.expr.*
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
+import com.github.javaparser.ast.jml.body.JmlPredicateDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
@@ -189,6 +190,8 @@ class WDVisitorExpr(smtLog: SmtQuery, private val translator: ArithmeticTranslat
     // well-definedness of the lemma body is validated by the `\by` script, not
     // by the verification-condition generator.
     override fun visit(n: JmlLemmaDeclaration, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: JmlPredicateDeclaration, arg: Any?): SExpr = wd(n.body)
 
     override fun visit(n: JmlTypeExpr, arg: Any?): SExpr = term.makeTrue()
 

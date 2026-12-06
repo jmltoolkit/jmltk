@@ -15,6 +15,14 @@ dependencies {
     implementation(libs.gradle.versions)
     implementation(libs.jacoco.cobertura)
 
+    // Dokka 2.3.0 is the latest release and still depends on Jackson 2.22.2, which is affected by
+    // the Dependabot alerts for jackson-core and jackson-databind; pin the patched release for the
+    // plugin classpath.
+    constraints {
+        implementation("com.fasterxml.jackson.core:jackson-core:2.22.3")
+        implementation("com.fasterxml.jackson.core:jackson-databind:2.22.3")
+    }
+
     // https://github.com/Kotlin/dokka
     // Dokka is a documentation engine for Kotlin like JavaDoc for Java
     // add("implementation", libs.findLibrary("dokka-gradle").get())

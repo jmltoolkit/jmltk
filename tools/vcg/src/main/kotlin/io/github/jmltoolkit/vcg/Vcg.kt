@@ -3152,8 +3152,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // later clauses must additionally account for this one matching
             if (i < s.catches.size - 1) handled = term.or(handled, match)
             env = LinkedHashMap(snapshot)
+            // a union catch type (`catch (A | B e)`) is a reference type: binding the
+            // parameter to the int fallback of `safeType` would make `e == $excval`
+            // ill-sorted
             val paramType =
-                c.type?.let { safeType(tryResolve(it)) } ?: SmtType.JAVA_OBJECT
+                if (c.type == null || c.type is com.github.javaparser.ast.type.UnionType) {
+                    SmtType.JAVA_OBJECT
+                } else {
+                    safeType(tryResolve(c.type))
+                }
             val bound = freshVersion(c.parameter, paramType)
             emit(mode, cg, equality(bound, excval))
             exec(c.body, cg, mode)
@@ -3203,7 +3210,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  `(instanceof value sort_C)`, true iff the runtime type of `value` is a subtype
      *  of `C`. Unqualified standard-library names are resolved to `java.lang.*`. */
     private fun typeMatch(value: SExpr, type: com.github.javaparser.ast.type.Type): SExpr {
+        // a multi-catch union `A | B` matches when the value matches *any* alternative;
+        // rendering the whole union as one sort constant would emit an invalid symbol
+        if (type is com.github.javaparser.ast.type.UnionType) {
+            return term.or(type.elements.map { typeMatch(value, it) })
+        }
         val name = qualifyType(type.toString())
+        ensureTypeSort(name)
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,

@@ -606,6 +606,18 @@ public class VcgExamples {
         return r;
     }
 
+    // multi-catch: the union `ArithmeticException | NullPointerException` must be
+    // modeled as a disjunction of type matches, not a single (invalid) union sort
+    //@ ensures \result >= 1;
+    public int multiCatchUnion(int x) {
+        try {
+            if (x < 0) throw new ArithmeticException();
+            return 1;
+        } catch (ArithmeticException | NullPointerException e) {
+            return 2;
+        }
+    }
+
     //@ requires x >= -100 && x <= 100 && y >= -100 && y <= 100;
     //@ ensures \result == x * y;
     public int boundedMul(int x, int y) {

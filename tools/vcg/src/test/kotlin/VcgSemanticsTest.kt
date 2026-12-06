@@ -20,6 +20,7 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeS
 import io.github.jmltoolkit.smt.Z3
 import io.github.jmltoolkit.smt.solver.Solver
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -175,6 +176,8 @@ class VcgSemanticsTest {
             Arguments.of("tryFinallyOnly", b),
             Arguments.of("multiCatchFinally", u),
             Arguments.of("multiCatchFinally", b),
+            Arguments.of("multiCatchUnion", u),
+            Arguments.of("multiCatchUnion", b),
             // JML statements in the body
             Arguments.of("bodyAssert", u),
             Arguments.of("bodyAssert", b),
@@ -559,6 +562,26 @@ class VcgSemanticsTest {
         // a `continue` inside a switch case must jump to the enclosing loop head; the
         // loop contract/invariant machinery and the unroll merge must both be sound
         expectAllProven(vcgFor("switchContinueInLoop", u))
+    }
+
+    @Test
+    fun testMultiCatchUnionIsDisjunctionOfTypeMatches() {
+        // a multi-catch `catch (A | B e)` must lower to a disjunction
+        // `(or (instanceof value sort_A) (instanceof value sort_B))` instead of a
+        // single `instanceof` whose sort is the whole (malformed) union type text
+        val res = vcgFor("multiCatchUnion", u)
+        val q = res.query.toString()
+        assertTrue(
+            q.contains("(or (instanceof") &&
+                q.contains("sort_java_lang_arithmeticexception") &&
+                q.contains("sort_java_lang_nullpointerexception"),
+            "expected a disjunction of two instanceof type matches\n$q"
+        )
+        assertFalse(
+            q.contains("sort_arithmeticexception |"),
+            "the union type must not leak into the SMT query as a type constant\n$q"
+        )
+        expectAllProven(res)
     }
 
     @Test

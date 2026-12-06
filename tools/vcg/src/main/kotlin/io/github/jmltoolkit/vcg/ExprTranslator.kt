@@ -405,7 +405,7 @@ class ExprTranslator(
                     "unsupported: switch expression arm must be a single expression",
                     entry.range.orElse(null)
                 )
-        return PatternSupport.replaceNames(expression, bindings).accept(this, arg)!!
+        return (if (bindings.isEmpty()) expression else PatternSupport.replaceNames(expression, bindings)).accept(this, arg)!!
     }
 
     override fun visit(n: NullLiteralExpr, arg: Any?): SExpr = term.makeNull()

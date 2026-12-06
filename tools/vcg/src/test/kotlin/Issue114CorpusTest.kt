@@ -59,6 +59,14 @@ class Issue114CorpusTest {
     }
 
     @Test
+    fun `switch expression constant arm resolves a method call`() {
+        // the default/constant arm must not be cloned: a cloned call node loses
+        // its parent and cannot be resolved, so `helper()` would be treated as an
+        // unrefined call instead of the in-CU method it is
+        prove("SwitchExprMethodArm.java", "f")
+    }
+
+    @Test
     fun `switch expression with type pattern arms is proven`() {
         prove("SwitchExprPattern.java", "typePattern")
     }

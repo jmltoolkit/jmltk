@@ -12,6 +12,7 @@ import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.stmt.WhileStmt
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
@@ -645,6 +646,7 @@ class VcgSemanticsTest {
         val r =
             parser.parse(
                 """class TryResourceProbe {
+                       //@ ensures true;
                        public int read() {
                            try (java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(new byte[0])) {
                                return in.read();
@@ -654,6 +656,7 @@ class VcgSemanticsTest {
             )
         assertTrue(r.isSuccessful, r.problems.toString())
         val md = r.result.get().findAll(MethodDeclaration::class.java).first()
+        val tryStmt = r.result.get().findAll(TryStmt::class.java).first()
         val ex =
             assertThrows(UnsupportedFeatureException::class.java) {
                 Vcg(VcgContext.of(md), u).verify()
@@ -661,7 +664,7 @@ class VcgSemanticsTest {
         assertTrue(ex.message!!.contains("try-with-resources"), ex.message)
         assertTrue(ex.message!!.contains("unsupported"), ex.message)
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
-        assertTrue(ex.range!!.begin.line > 0, ex.message)
+        assertEquals(tryStmt.range.orElse(null), ex.range, "diagnostic must point at the try statement")
     }
 
     @Test
@@ -690,6 +693,50 @@ class VcgSemanticsTest {
         val md = r.result.get().findAll(MethodDeclaration::class.java).first()
         val result = Vcg(VcgContext.of(md), u).verify()
         assertTrue(result.conditions.isNotEmpty(), "plain try/catch/finally must still generate VCs")
+        expectAllProven(result)
+    }
+
+    @Test
+    fun testNestedTryWithResourcesRejected() {
+        // findAll(TryStmt) is recursive: a resource-bearing try nested in another
+        // try must be rejected too, not only a top-level one
+        val r =
+            parser.parse(
+                """class NestedTryResourceProbe {
+                       public int read() {
+                           try {
+                               try (java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(new byte[0])) {
+                                   return in.read();
+                               }
+                           } finally {
+                               //@ assert true;
+                           }
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findAll(MethodDeclaration::class.java).first()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { Vcg(VcgContext.of(md), u).verify() }
+        assertTrue(ex.message!!.contains("try-with-resources"), ex.message)
+    }
+
+    @Test
+    fun testConstructorTryWithResourcesRejected() {
+        // the rejection is callable-agnostic: constructors reach the same check
+        val r =
+            parser.parse(
+                """class CtorTryResourceProbe {
+                       public CtorTryResourceProbe() {
+                           try (java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(new byte[0])) {
+                               in.read();
+                           }
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val ctor = r.result.get().findAll(ConstructorDeclaration::class.java).first()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { Vcg(VcgContext.of(ctor), u).verify() }
+        assertTrue(ex.message!!.contains("try-with-resources"), ex.message)
     }
 
     @Test

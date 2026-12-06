@@ -403,6 +403,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                             clause.range.orElse(null)
                         )
                     }
+                    val forbidden =
+                        clause.findAll(MethodCallExpr::class.java)
+                            .map { it.nameAsString }
+                            .firstOrNull { it == "\\old" || it == "\\result" }
+                            ?: clause.findAll(NameExpr::class.java)
+                                .map { it.nameAsString }
+                                .firstOrNull { it == "\\old" || it == "\\result" }
+                    if (forbidden != null) {
+                        throw UnsupportedFeatureException(
+                            "unsupported: `$forbidden` in a refining clause; " +
+                                "refining contracts are evaluated at the block boundary " +
+                                "(no method-entry snapshot is modelled)",
+                            clause.range.orElse(null)
+                        )
+                    }
                 }
             }
         }

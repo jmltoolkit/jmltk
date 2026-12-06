@@ -1449,7 +1449,7 @@ public class ConcreteSyntaxModel {
                         space(),
                         child(NAME),
                         conditional(ITERABLE, IS_PRESENT, sequence(space(), token(COLON), space(), child(ITERABLE)))));
-        concreteSyntaxModelByClass.put(JmlRefiningStmt.class, sequence());
+        concreteSyntaxModelByClass.put(JmlRefiningStmt.class, sequence(list(CONTRACTS), list(STATEMENTS)));
         concreteSyntaxModelByClass.put(JmlRepresentsDeclaration.class, sequence());
         concreteSyntaxModelByClass.put(
                 JmlExpressionStmt.class,

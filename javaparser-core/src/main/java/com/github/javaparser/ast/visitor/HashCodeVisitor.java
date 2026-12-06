@@ -809,7 +809,9 @@ public class HashCodeVisitor implements GenericVisitor<Integer, Void> {
 
     @Override
     public Integer visit(final JmlRefiningStmt n, final Void arg) {
-        return (n.getJmlTags().accept(this, arg)) * 31
+        return (n.getContracts().accept(this, arg)) * 31
+                + (n.getJmlTags().accept(this, arg)) * 31
+                + (n.getStatements().accept(this, arg)) * 31
                 + (n.getComment().isPresent() ? n.getComment().get().accept(this, arg) : 0);
     }
 

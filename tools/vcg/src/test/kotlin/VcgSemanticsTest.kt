@@ -567,21 +567,37 @@ class VcgSemanticsTest {
     @Test
     fun testMultiCatchUnionIsDisjunctionOfTypeMatches() {
         // a multi-catch `catch (A | B e)` must lower to a disjunction
-        // `(or (instanceof value sort_A) (instanceof value sort_B))` instead of a
-        // single `instanceof` whose sort is the whole (malformed) union type text
-        val res = vcgFor("multiCatchUnion", u)
-        val q = res.query.toString()
-        assertTrue(
-            q.contains("(or (instanceof") &&
-                q.contains("sort_java_lang_arithmeticexception") &&
-                q.contains("sort_java_lang_nullpointerexception"),
-            "expected a disjunction of two instanceof type matches\n$q"
+        // `(or (instanceof value sort_A) (instanceof value sort_B))` over the *same*
+        // value, instead of a single `instanceof` whose sort is the whole (malformed)
+        // union type text. Run both modes: the int/BV32 fallback of the catch binding
+        // is mode-dependent.
+        val unionMatch = Regex(
+            """\(or \(instanceof (\S+) sort_java_lang_arithmeticexception\) """ +
+                """\(instanceof \1 sort_java_lang_nullpointerexception\)\)"""
         )
-        assertFalse(
-            q.contains("sort_arithmeticexception |"),
-            "the union type must not leak into the SMT query as a type constant\n$q"
-        )
-        expectAllProven(res)
+        val intBinding = Regex("""\(declare-const e (?:Int|\(_ BitVec 32\))\)""")
+        for (options in listOf(u, b)) {
+            val res = vcgFor("multiCatchUnion", options)
+            val q = res.query.toString()
+            assertTrue(
+                unionMatch.containsMatchIn(q),
+                "expected `(or (instanceof v sort_...ArithmeticException) " +
+                    "(instanceof v sort_...NullPointerException))` over one value\n$q"
+            )
+            assertTrue(
+                q.contains("(declare-const e U)"),
+                "the catch parameter must be bound to the reference sort `U`\n$q"
+            )
+            assertFalse(
+                intBinding.containsMatchIn(q),
+                "the catch parameter must not be bound to an int/BV32 sort\n$q"
+            )
+            assertFalse(
+                q.contains("sort_arithmeticexception |"),
+                "the union type must not leak into the SMT query as a type constant\n$q"
+            )
+            expectAllProven(res)
+        }
     }
 
     @Test

@@ -607,7 +607,9 @@ public class VcgExamples {
     }
 
     // multi-catch: the union `ArithmeticException | NullPointerException` must be
-    // modeled as a disjunction of type matches, not a single (invalid) union sort
+    // modeled as a disjunction of type matches, not a single (invalid) union sort.
+    // `proven()` is only a regression guard; the query assertions in
+    // `testMultiCatchUnionIsDisjunctionOfTypeMatches` are the real proof.
     //@ ensures \result >= 1;
     public int multiCatchUnion(int x) {
         try {

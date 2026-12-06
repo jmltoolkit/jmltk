@@ -617,10 +617,16 @@ class VcgSemanticsTest {
         // BOUNDED mode stores the promoted int literal at the array's element width
         // (`extract 7 0` for byte, `extract 15 0` for short/char); the read promotes
         // back, so the element-sort conversion path in convertTo is exercised
-        for (name in listOf("arrayInitializerByte", "arrayInitializerShort", "arrayInitializerChar")) {
+        val expectedExtract =
+            mapOf(
+                "arrayInitializerByte" to "((_ extract 7 0)",
+                "arrayInitializerShort" to "((_ extract 15 0)",
+                "arrayInitializerChar" to "((_ extract 15 0)",
+            )
+        for ((name, extract) in expectedExtract) {
             expectAllProven(vcgFor(name, b))
             val query = vcgFor(name, b).query.toString()
-            assertTrue(query.contains("((_ extract "), "expected a narrowing store in $name:\n$query")
+            assertTrue(query.contains(extract), "expected `$extract` in $name:\n$query")
         }
     }
 

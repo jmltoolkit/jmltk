@@ -23,6 +23,7 @@ import com.github.javaparser.ast.expr.CastExpr
 import com.github.javaparser.ast.expr.CharLiteralExpr
 import com.github.javaparser.ast.expr.ClassExpr
 import com.github.javaparser.ast.expr.ConditionalExpr
+import com.github.javaparser.ast.expr.DoubleLiteralExpr
 import com.github.javaparser.ast.expr.EnclosedExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
@@ -49,6 +50,7 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -227,6 +229,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  - generalized/numeric quantifier binders (`\num_of`, `\product`, `\min`,
      *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
      *    to be silently encoded as a universal quantifier),
+     *  - floating-point constructs (`float`/`double` literals and types, including
+     *    fields of the enclosing type — no floating-point model exists),
      *  - enumerations (verification would need an ordinal/constant model).
      */
     private fun validateSupported() {
@@ -250,6 +254,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 block.range.orElse(null)
             )
         }
+        // The enclosing type's fields are *siblings* of the callable, so the
+        // generic walk below never reaches them. A `float`/`double` field would be
+        // mapped to a REAL/FP sort while the arithmetic translators only implement
+        // integer/boolean operations, silently mis-modeling the query. Reject the
+        // first such field with its own range so verifying any member fails loudly.
+        for (field in ctx.enclosingType.fields) {
+            for (variable in field.variables) {
+                val type = variable.type as? PrimitiveType ?: continue
+                if (type.type == PrimitiveType.Primitive.FLOAT ||
+                    type.type == PrimitiveType.Primitive.DOUBLE
+                ) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
+                            " (floating-point values are not modeled)",
+                        field.range.orElse(variable.range.orElse(null))
+                    )
+                }
+            }
+        }
         checkSupported(ctx.callable)
         // JML contract clauses are walked explicitly so a detached or
         // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
@@ -264,6 +287,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is ObjectCreationExpr ->
                 if (node.anonymousClassBody.isPresent) "anonymous classes" else null
+
+            is DoubleLiteralExpr -> "float/double literals"
+
+            is PrimitiveType ->
+                if (node.type == PrimitiveType.Primitive.FLOAT ||
+                    node.type == PrimitiveType.Primitive.DOUBLE
+                ) {
+                    "float/double types"
+                } else {
+                    null
+                }
 
             is NameExpr -> unsupportedJmlKeyword(node.nameAsString)
 

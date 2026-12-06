@@ -12,6 +12,8 @@ import com.github.javaparser.ast.body.CallableDeclaration
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.EnumDeclaration
+import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.expr.ArrayAccessExpr
@@ -318,8 +320,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         collectNonNullArrayLocs()
         setupContext()
         assumeRequires()
+        val cd = ctx.callable as? ConstructorDeclaration
+        // JLS 12.5: instance field initializers and instance initializer blocks run
+        // before the constructor body. Execute them here so constructor
+        // postconditions may rely on them; methods and static initializers must
+        // not (see runInstanceInitializers).
+        if (cd != null) runInstanceInitializers()
         val md = ctx.callable as? MethodDeclaration
-        val cd = ctx.callable as? com.github.javaparser.ast.body.ConstructorDeclaration
         val body: BlockStmt = when {
             md != null -> md.body.orElseThrow {
                 IllegalArgumentException("Method has no body: ${md.nameAsString}")
@@ -1595,6 +1602,37 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (slot.smtType is SmtType.Array) query.addAssert(nonNullArray(slot))
         }
         oldEnv.putAll(env)
+    }
+
+    /**
+     * Executes the enclosing type's *instance* field initializers and instance
+     * initializer blocks in textual declaration order (JLS 12.5), immediately
+     * before the constructor body. Only constructors run these: an ordinary method
+     * may observe a receiver built by any constructor (which can overwrite the
+     * fields afterwards), and static initializer blocks are not modeled at all —
+     * both stay sound over-approximations.
+     */
+    private fun runInstanceInitializers() {
+        val normalizer = Normalizer()
+        for (member in ctx.enclosingType.members) {
+            when (member) {
+                is FieldDeclaration -> {
+                    if (member.isStatic) continue
+                    for (v in member.variables) {
+                        val init = v.initializer.orElse(null) ?: continue
+                        val target = NfField("this", "this." + v.nameAsString)
+                        exec(listOf(NfAssign(target, init)), term.makeTrue(), Mode.Real)
+                    }
+                }
+
+                is InitializerDeclaration -> {
+                    if (member.isStatic) continue
+                    exec(normalizer.normalize(member.body), term.makeTrue(), Mode.Real)
+                }
+
+                else -> {}
+            }
+        }
     }
 
     //region constant field initializers (P2.2)

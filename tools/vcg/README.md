@@ -42,7 +42,9 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
 references, anonymous classes, enums, block contracts, and JML keywords/binders
-outside the supported set.
+outside the supported set. Instance initializer blocks and non-constant instance
+field initializers are executed for constructor verification only; static
+initializer blocks are not modeled.
 
 ## CLI
 

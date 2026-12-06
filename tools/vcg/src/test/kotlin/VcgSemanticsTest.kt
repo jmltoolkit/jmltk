@@ -1115,6 +1115,153 @@ class VcgSemanticsTest {
 
     //endregion
 
+    //region instance initializer blocks and non-constant field initializers (P2.3)
+
+    /** Parses an inline compilation unit and returns the [typeName] constructor. */
+    private fun ctorFromSource(src: String, typeName: String): ConstructorDeclaration {
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cls = r.result.get().findAll(com.github.javaparser.ast.body.ClassOrInterfaceDeclaration::class.java)
+            .first { it.nameAsString == typeName }
+        return cls.constructors.first()
+    }
+
+    /** Parses an inline compilation unit and returns a method of [typeName]. */
+    private fun methodFromSource(src: String, typeName: String, methodName: String): MethodDeclaration {
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cls = r.result.get().findAll(com.github.javaparser.ast.body.ClassOrInterfaceDeclaration::class.java)
+            .first { it.nameAsString == typeName }
+        return cls.methods.first { it.nameAsString == methodName }
+    }
+
+    @Test
+    fun testInstanceInitializerBlockRunsBeforeConstructorBody() {
+        // JLS 12.5: an instance initializer block runs before the constructor body,
+        // so a postcondition may rely on the state it establishes
+        val ctor = ctorFromSource(
+            """
+            class InitBlockCtor {
+                int count;
+
+                { count = 5; }
+
+                //@ ensures count == 5;
+                public InitBlockCtor() {
+                }
+            }
+            """.trimIndent(),
+            "InitBlockCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testNonConstantFieldInitializerRunsBeforeConstructorBody() {
+        // a non-constant instance field initializer (a helper call) is executed
+        // before the body; the helper's contract supplies its result
+        val ctor = ctorFromSource(
+            """
+            class FieldInitCtor {
+                int x = compute();
+
+                //@ ensures \result == 7;
+                int compute() {
+                    return 7;
+                }
+
+                //@ ensures x == 7;
+                public FieldInitCtor() {
+                }
+            }
+            """.trimIndent(),
+            "FieldInitCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testInstanceInitializersRunInDeclarationOrder() {
+        // field initializers and blocks are interleaved in textual order (JLS 12.5),
+        // so a block may read a field initialized earlier in the class body
+        val ctor = ctorFromSource(
+            """
+            class InitOrderCtor {
+                int a = 2;
+                int b;
+
+                { b = a + 3; }
+
+                //@ ensures a == 2 && b == 5;
+                public InitOrderCtor() {
+                }
+            }
+            """.trimIndent(),
+            "InitOrderCtor"
+        )
+        for (options in listOf(u, b)) {
+            expectAllProven(Vcg(VcgContext.of(ctor), options).verify())
+        }
+    }
+
+    @Test
+    fun testMethodDoesNotRunInstanceInitializers() {
+        // soundness boundary: an ordinary method may run on a receiver built by any
+        // constructor (which may overwrite the field after the initializer), so
+        // methods must NOT assume the instance initializer's effect
+        val md = methodFromSource(
+            """
+            class InitMethodBoundary {
+                int count;
+
+                { count = 5; }
+
+                //@ ensures \result == 5;
+                public int countViaMethod() {
+                    return count;
+                }
+            }
+            """.trimIndent(),
+            "InitMethodBoundary",
+            "countViaMethod"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(md), options).verify())
+        }
+    }
+
+    @Test
+    fun testStaticInitializerBlockIsNotRun() {
+        // boundary: static initializer blocks are not modeled, so a constructor
+        // postcondition that depends on one stays falsifiable
+        val ctor = ctorFromSource(
+            """
+            class StaticInitBoundary {
+                static int count;
+
+                static { count = 9; }
+
+                //@ ensures count == 9;
+                public StaticInitBoundary() {
+                }
+            }
+            """.trimIndent(),
+            "StaticInitBoundary"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+        }
+    }
+
+    //endregion
+
     @Test
     fun testBodyAssertObligationCarriesSourceRange() {
         val res = vcgFor("bodyAssert", u)

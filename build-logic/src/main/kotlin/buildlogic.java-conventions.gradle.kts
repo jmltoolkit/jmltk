@@ -26,6 +26,21 @@ repositories {
 }
 
 dependencies {
+    constraints {
+        // JBehave 5.2.0 is the latest release and still depends on the vulnerable versions of
+        // freemarker, plexus-utils, commons-io and commons-lang3 (Dependabot alerts); pin the
+        // patched releases for the test classpath.
+        testImplementation("org.freemarker:freemarker:2.3.35")
+        testImplementation("org.codehaus.plexus:plexus-utils:4.0.3")
+        testImplementation("commons-io:commons-io:2.16.1")
+        testImplementation("org.apache.commons:commons-lang3:3.18.0")
+        // The same commons-lang3 release reaches the runtime classpath of :tools:cli and :tools:lsp
+        // through KeY's Isabelle translation (scala-isabelle).
+        implementation("org.apache.commons:commons-lang3:3.18.0")
+        // Google Truth requests the guava-android variant, which is older than the patched JRE build
+        // used by the rest of the build.
+        testImplementation(libs.findLibrary("com-google-guava-guava").get())
+    }
 }
 
 // Apply a specific Java toolchain to ease working on different environments.

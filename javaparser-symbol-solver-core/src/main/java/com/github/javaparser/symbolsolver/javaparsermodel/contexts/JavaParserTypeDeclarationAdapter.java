@@ -263,6 +263,7 @@ public class JavaParserTypeDeclarationAdapter {
                     // Consider methods declared on self
                     candidateMethods.addAll(ancestor.getAllMethodsVisibleToInheritors().stream()
                             .filter(m -> m.getName().equals(name))
+                            .filter(m -> typeDeclaration.isInheritedBy(m.accessSpecifier(), m.declaringType()))
                             .collect(Collectors.toList()));
 
                     // consider methods from superclasses and only default methods from interfaces :
@@ -270,7 +271,13 @@ public class JavaParserTypeDeclarationAdapter {
                     // abstract are removed in MethodResolutionLogic.isApplicable is necessary
                     SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
                             ancestorTypeDeclaration.get(), name, argumentsTypes, staticOnly, invocationContext);
-                    if (res.isSolved()) {
+                    // a private method, or a method without access modifier of another package, is not inherited;
+                    // a method of a class that encloses the ancestor is no member of the ancestor
+                    if (res.isSolved()
+                            && isMemberOf(ancestorTypeDeclaration.get(), res.getCorrespondingDeclaration())
+                            && typeDeclaration.isInheritedBy(
+                                    res.getCorrespondingDeclaration().accessSpecifier(),
+                                    res.getCorrespondingDeclaration().declaringType())) {
                         candidateMethods.add(res.getCorrespondingDeclaration());
                     }
                 }
@@ -302,6 +309,14 @@ public class JavaParserTypeDeclarationAdapter {
 
         return MethodResolutionLogic.findMostApplicable(
                 candidateMethods, name, argumentsTypes, typeSolver, invocationContext);
+    }
+
+    /**
+     * Returns whether a method is a member of a type: the type declares it or a supertype of the type declares it.
+     */
+    private static boolean isMemberOf(ResolvedReferenceTypeDeclaration type, ResolvedMethodDeclaration method) {
+        ResolvedReferenceTypeDeclaration declaring = method.declaringType();
+        return declaring.getQualifiedName().equals(type.getQualifiedName()) || type.canBeAssignedTo(declaring);
     }
 
     public SymbolReference<ResolvedConstructorDeclaration> solveConstructor(List<ResolvedType> argumentsTypes) {

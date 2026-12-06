@@ -4,8 +4,8 @@ buildscript {
     configurations.classpath {
         resolutionStrategy {
             force(
-                "com.fasterxml.jackson.core:jackson-core:2.22.3",
-                "com.fasterxml.jackson.core:jackson-databind:2.22.3",
+                "com.fasterxml.jackson.core:jackson-core:2.23.0",
+                "com.fasterxml.jackson.core:jackson-databind:2.23.0",
             )
         }
     }

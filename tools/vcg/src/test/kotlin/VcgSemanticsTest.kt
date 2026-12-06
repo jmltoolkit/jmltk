@@ -907,6 +907,54 @@ class VcgSemanticsTest {
         expectAllProven(res)
     }
 
+    /** Asserts the `null` store into [key] is a falsifiable, well-sorted nullcheck. */
+    private fun assertNullArrayStoreFalsifiable(result: VcgResult, key: String) {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val stores = result.conditions.filter {
+            it.kind == "nullcheck" && it.description.startsWith("store non-null into $key")
+        }
+        assertTrue(
+            stores.isNotEmpty(),
+            "expected a `store non-null into $key` nullcheck: " +
+                result.conditions.map { "${it.kind}: ${it.description}" }
+        )
+        val status = result.check()
+        for (vc in stores) {
+            assertEquals(
+                VcgResult.Status.FAILED, status[vc.id],
+                "the null store must be a real, falsifiable nullcheck (${vc.description})"
+            )
+        }
+        assertTrue(
+            status.values.none { it == VcgResult.Status.UNKNOWN },
+            "the query must be well-sorted (no solver error/unknown): $status"
+        )
+        assertTrue(
+            result.query.toString().contains("\$null_array_"),
+            "expected the per-sort null-array constant in the query"
+        )
+    }
+
+    @Test
+    fun testNonNullArrayNullStoreIsWellSortedFalsifiable() {
+        // P4.2: the `null` literal is the U-sorted reference constant. Storing it
+        // into a `non_null` array location must map it onto the per-sort
+        // null-array value — otherwise the non-null obligation is vacuously true
+        // and the SSA equality compares an array with a `U` constant (ill-sorted).
+        assertNullArrayStoreFalsifiable(vcgForCtorIn(8, u), "this.data")
+        assertNullArrayStoreFalsifiable(vcgForCtorIn(8, b), "this.data")
+        assertNullArrayStoreFalsifiable(vcgForIn("storeNullField", 8, u), "this.data")
+        assertNullArrayStoreFalsifiable(vcgForIn("storeNullField", 8, b), "this.data")
+    }
+
+    @Test
+    fun testNonNullArrayFreshStoreProves() {
+        // positive control: a provably non-null array value discharges the
+        // `store non-null into this.data` obligation
+        expectAllProven(vcgForIn("storeFreshField", 8, u))
+        expectAllProven(vcgForIn("storeFreshField", 8, b))
+    }
+
     @Test
     fun testStringIndexProvenAndFalsifiable() {
         // charAt/substring on a String literal are modeled reads (strval/strsub)

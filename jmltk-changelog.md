@@ -113,6 +113,11 @@ child list. Breaking API and grammar change; carried on the 1.0.x release line
 
 **Fixed**
 
+- Build: pin the patched transitive releases behind the open Dependabot alerts — freemarker
+  2.3.35, plexus-utils 4.0.3, commons-io 2.16.1, commons-lang3 3.18.0 and the catalog guava for the
+  test classpath (JBehave 5.2.0, Google Truth), jackson-core/jackson-databind 2.22.3 on the root and
+  build-logic plugin classpaths (Dokka), and commons-lang3 3.18.0 for `:tools:cli`/`:tools:lsp`
+  runtime through scala-isabelle (backport commit `23bd4a86e`, PR #137).
 - Symbol solver: qualified `this` expressions (`TypeName.this`) now resolve `TypeName` among the
   lexically enclosing class declarations (JLS 15.8.4) instead of the innermost enclosing class;
   field and method access on a qualified `this` resolve in the named enclosing class (pre-merge

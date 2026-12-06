@@ -52,6 +52,7 @@ import com.github.javaparser.ast.jml.expr.JmlExpression
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
+import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.type.ArrayType
@@ -325,6 +326,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     "are not modeled; use method contracts, loop contracts or JML " +
                     "assert/assume statements instead",
                 block.range.orElse(null)
+            )
+        }
+        // Refining regions (`//@ refining <contract> //@ begin ... //@ end`) carry the
+        // same kind of block contract, which the engine has no model for. Reject them
+        // with a dedicated message instead of the generic "statement kind" error from
+        // the normaliser. Root-scoped so an inlined callee body is covered too.
+        root.findAll(JmlRefiningStmt::class.java).firstOrNull()?.let { region ->
+            throw UnsupportedFeatureException(
+                "unsupported: refining blocks (`//@ refining ... //@ begin ... //@ end`) " +
+                    "are not modeled; use method contracts, loop contracts or JML " +
+                    "assert/assume statements instead",
+                region.range.orElse(null)
             )
         }
         // Try-with-resources: the normal form models only try/catch/finally

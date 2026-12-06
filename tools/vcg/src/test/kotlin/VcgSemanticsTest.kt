@@ -201,6 +201,9 @@ class VcgSemanticsTest {
             // JML statements in the body
             Arguments.of("bodyAssert", u),
             Arguments.of("bodyAssert", b),
+            // JML refining blocks: requires assumed on entry, ensures asserted on exit
+            Arguments.of("refiningBlockProven", u),
+            Arguments.of("refiningBlockProven", b),
             // expression forms inside statements
             Arguments.of("arrayNullInStmt", u),
             Arguments.of("arrayNullInStmt", b),
@@ -475,6 +478,8 @@ class VcgSemanticsTest {
             // returning early from a loop leaves a lower accumulator than the spec claims
             Arguments.of("returnEarlyNoContinue", u),
             Arguments.of("returnEarlyNoContinue", b),
+            // a refining-block ensures that the body does not establish
+            Arguments.of("refiningBlockFalsifiable", u),
             // break inside try: for n >= 2 the accumulator reaches 2, not 1
             Arguments.of("tryBreakOnly", u),
             Arguments.of("tryBreakOnly", b),

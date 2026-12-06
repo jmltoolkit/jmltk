@@ -43,6 +43,7 @@ import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.NodeWithContracts
+import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.clauses.JmlLabeledClause
@@ -250,6 +251,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun validateSupported() {
         rejectFloatDoubleFields()
         rejectEnumMember(ctx.callable)
+        validateRefiningBlocks()
         rejectUnsupported(ctx.callable)
         // Constructor initializers are executed by `runInstanceInitializers`, so
         // their bodies and field-initializer expressions must go through the same
@@ -328,18 +330,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 block.range.orElse(null)
             )
         }
-        // Refining regions (`//@ refining <contract> //@ begin ... //@ end`) carry the
-        // same kind of block contract, which the engine has no model for. Reject them
-        // with a dedicated message instead of the generic "statement kind" error from
-        // the normaliser. Root-scoped so an inlined callee body is covered too.
-        root.findAll(JmlRefiningStmt::class.java).firstOrNull()?.let { region ->
-            throw UnsupportedFeatureException(
-                "unsupported: refining blocks (`//@ refining ... //@ begin ... //@ end`) " +
-                    "are not modeled; use method contracts, loop contracts or JML " +
-                    "assert/assume statements instead",
-                region.range.orElse(null)
-            )
-        }
         // Try-with-resources: the normal form models only try/catch/finally
         // (`Normalizer.normalizeTry` never reads `resources`), so a resource
         // header would be silently dropped together with its implicit close().
@@ -377,6 +367,43 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     }
 
                 else -> emptyList()
+            }
+        }
+    }
+
+    private fun validateRefiningBlocks() {
+        for (region in ctx.callable.findAll(JmlRefiningStmt::class.java)) {
+            for (contract in region.contracts) {
+                contract.behavior.ifPresent { behavior ->
+                    if (behavior.value != JmlBehaviorKeyword.NONE) {
+                        throw UnsupportedFeatureException(
+                            "unsupported: refining behaviour `${behavior.value}`; " +
+                                "only plain refining contracts with requires/ensures are modelled",
+                            behavior.range.orElse(null)
+                        )
+                    }
+                }
+                if (contract.subContracts.isNotEmpty()) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: nested contracts inside a refining block",
+                        contract.subContracts[0].range.orElse(null)
+                    )
+                }
+                for (clause in contract.clauses) {
+                    val supported = when (clause) {
+                        is JmlSimpleExprClause -> clause.kind.value in REQUIRES || clause.kind.value in ENSURES
+                        is JmlMultiExprClause -> clause.kind.value in REQUIRES || clause.kind.value in ENSURES
+                        is JmlLabeledClause -> clause.kind.value in REQUIRES || clause.kind.value in ENSURES
+                        else -> false
+                    }
+                    if (!supported) {
+                        throw UnsupportedFeatureException(
+                            "unsupported: refining clause `${clause.kind.value.jmlSymbol}`; " +
+                                "only requires/ensures clauses are modelled",
+                            clause.range.orElse(null)
+                        )
+                    }
+                }
             }
         }
     }

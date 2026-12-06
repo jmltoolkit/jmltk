@@ -115,7 +115,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
-  * [Changed] tools/vcg: refining blocks (`//@ refining … //@ begin … //@ end`) are rejected with a dedicated `UnsupportedFeatureException` instead of the generic statement-kind error; their block contract is not modeled yet (feature branch `feat/refining-blocks`, commit `3857398ab`, PR #138).
+  * [Added] tools/vcg: refining blocks are verified — `requires` clauses are assumed on entry and `ensures` clauses asserted after the block; other clause kinds, nested contracts and non-NONE behaviours are rejected with a dedicated diagnostic (feature branch `feat/refining-blocks`, commit `c951d119f`, PR #138).
   * [Added] tools/vcg: switch-expression pattern arms and `when` guards are lowered through `PatternSupport` instead of failing with an NPE or silently dropping the guard; `yield`/`throw` arms are rejected with a structured diagnostic (feature branch `weigl/vcg-switch-expr-patterns`, `2051619f2`, PR #139).
   * [Added] tools/vcg: instance initializer blocks and non-constant instance field initializers are executed when verifying constructors, so constructor postconditions can rely on them (pre-merge `eefeac45f`, PR #140).
   * [Fixed] tools/vcg: try-with-resources is rejected with a source-anchored UnsupportedFeatureException instead of silently ignoring resource declarations (feature branch `weigl/vcg-try-with-resources`, `ce5d9ef6a`, PR #141).

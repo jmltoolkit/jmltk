@@ -236,13 +236,27 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 enumDecl.range.orElse(null)
             )
         }
+        rejectUnsupported(ctx.callable)
+        // JML contract clauses are walked explicitly so a detached or
+        // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
+        ctx.contracts.forEach { rejectUnsupported(it) }
+    }
+
+    /**
+     * Runs the pre-query P3.2 checks on [root] and everything below it: block
+     * contracts are rejected explicitly, then [checkSupported] rejects the
+     * remaining unsupported constructs. Used for the verified callable, its
+     * contract clauses, and — since an [CallStrategy.INLINE] call splices the
+     * callee body into the caller — the inlined callee body.
+     */
+    private fun rejectUnsupported(root: Node) {
         // Block contracts (`/*@ requires ..; ensures ..; @*/` attached to a plain
         // statement block) parse and attach to the BlockStmt, but the engine has
         // no model for them: without this check they would be *silently dropped*,
         // i.e. the block's requires/ensures/breaks/continues/returns would never
         // produce obligations. Reject loudly instead (P3.2), before the generic
         // clause walk reports confusing `\before`-style keyword diagnostics.
-        ctx.callable.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
+        root.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
             throw UnsupportedFeatureException(
                 "unsupported: block contracts (contracts attached to a statement block) " +
                     "are not modeled; use method contracts, loop contracts or JML " +
@@ -250,10 +264,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 block.range.orElse(null)
             )
         }
-        checkSupported(ctx.callable)
-        // JML contract clauses are walked explicitly so a detached or
-        // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
-        ctx.contracts.forEach { checkSupported(it) }
+        checkSupported(root)
     }
 
     private fun checkSupported(node: Node) {
@@ -5265,6 +5276,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val saved = env
         env = calleeEnv
         inlineDepth++
+        // The caller's own validateSupported() does not descend into the callee,
+        // so gate the spliced body explicitly; otherwise unsupported constructs
+        // would be silently modeled or fail later with an unrelated error.
+        rejectUnsupported(decl.body.get())
         val nf = Normalizer().normalize(decl.body.get())
         // keys introduced by callee-local declarations are not aliased caller state
         val calleeDeclared = HashSet<String>()

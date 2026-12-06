@@ -636,6 +636,39 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testUnsupportedConstructInInlinedCalleeRejected() {
+        // The caller itself is supported, so the P3.2 gate on the callable passes;
+        // only the callee body contains a construct the VCG cannot model. With
+        // CallStrategy.INLINE the callee body is spliced in and must be gated too,
+        // instead of being silently modeled or failing with an unrelated error.
+        val r = parser.parse(
+            """class InlineLambdaProbe {
+                   //@ ensures \result >= 0;
+                   public int caller(int x) {
+                       return shift(x);
+                   }
+
+                   public int shift(int x) {
+                       java.util.function.IntUnaryOperator f = y -> y + 1;
+                       return f.applyAsInt(x);
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
+        val call = md.findAll(MethodCallExpr::class.java).first { it.nameAsString == "shift" }
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(
+                VcgContext.of(md),
+                u.copy(callStrategies = mapOf(call to CallStrategy.INLINE))
+            ).verify()
+        }
+        assertTrue(ex.message!!.contains("lambda expressions"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
     fun testLabeledStatementRejected() {
         // `label: ...` statements are not part of the normal form; generation used
         // to fail with a raw class-name diagnostic (`Statement kind not supported

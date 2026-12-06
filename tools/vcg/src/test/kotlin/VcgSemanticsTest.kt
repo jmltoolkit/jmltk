@@ -573,7 +573,7 @@ class VcgSemanticsTest {
         // is mode-dependent.
         val unionMatch = Regex(
             """\(or \(instanceof (\S+) sort_java_lang_arithmeticexception\) """ +
-                """\(instanceof \1 sort_java_lang_nullpointerexception\)\)"""
+                """\(instanceof \1 sort_java_lang_indexoutofboundsexception\)\)"""
         )
         val intBinding = Regex("""\(declare-const e (?:Int|\(_ BitVec 32\))\)""")
         for (options in listOf(u, b)) {
@@ -582,7 +582,7 @@ class VcgSemanticsTest {
             assertTrue(
                 unionMatch.containsMatchIn(q),
                 "expected `(or (instanceof v sort_...ArithmeticException) " +
-                    "(instanceof v sort_...NullPointerException))` over one value\n$q"
+                    "(instanceof v sort_...IndexOutOfBoundsException))` over one value\n$q"
             )
             assertTrue(
                 q.contains("(declare-const e U)"),

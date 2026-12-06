@@ -3214,9 +3214,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         return resumeGuard
     }
     /** Builds an `instanceof`-style type match term for the reference encoding:
-     *  `(instanceof value sort_C)`, true iff the runtime type of `value` is a subtype
-     *  of `C`. A multi-catch union `A | B` matches when the value matches *any*
-     *  alternative, encoded as
+     *  `(instanceof value sort_C)` models the runtime type test “`value` is a `C`”.
+     *  The predicate is uninterpreted — no axiom links it to `typeof`/`subtype` —
+     *  so this is the intended reading, not a derived fact. A multi-catch union
+     *  `A | B` matches when the value matches *any* alternative, encoded as
      *  `(or (instanceof value sort_A) (instanceof value sort_B))`.
      *  Unqualified standard-library names are resolved to `java.lang.*`. */
     private fun typeMatch(value: SExpr, type: Type): SExpr {
@@ -4116,8 +4117,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 e.expression !is com.github.javaparser.ast.expr.NullLiteralExpr &&
                 e.type.isReferenceType && v.smtType === SmtType.JAVA_OBJECT
             ) {
-                val name = qualifyType(e.type.toString())
-                ensureTypeSort(name)
                 addObligation(
                     "castcheck", "cast ${describe(e)}",
                     term.impl(guard, typeMatch(v, e.type)), mode, e

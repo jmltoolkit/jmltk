@@ -82,21 +82,22 @@ jobs:
       - name: Pack JavaDoc
         run: tar cvfj dokka.tar.xz build/dokka/html/
 
-      - name: Delete previous nightly release
+      - name: Delete previous release
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: JMLtk-${{ steps.project_version.outputs.version }}
+          RELEASE_TAG: ${{ github.ref == 'refs/heads/main' && 'nightly' || format('JMLtk-{0}', steps.project_version.outputs.version) }}
         run: |
           gh release delete "${RELEASE_TAG}" --yes --cleanup-tag
 
-      - name: Create nightly release
+      - name: Create release
         id: create_release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: JMLtk-${{ steps.project_version.outputs.version }}
+          RELEASE_TAG: ${{ github.ref == 'refs/heads/main' && 'nightly' || format('JMLtk-{0}', steps.project_version.outputs.version) }}
+          RELEASE_TITLE: ${{ github.ref == 'refs/heads/main' && 'Weekly Release' || format('JMLtk v{0}', steps.project_version.outputs.version) }}
         run: |
-          gh release create --generate-notes --title "Weekly Release" \
+          gh release create --generate-notes --title "${RELEASE_TITLE}" \
              --prerelease "${RELEASE_TAG}" dokka.tar.xz tools/cli/build/distributions/jmltk-*.zip tools/cli/build/libs/*-all.jar
 
       - name: Upload to SNAPSHOT repository

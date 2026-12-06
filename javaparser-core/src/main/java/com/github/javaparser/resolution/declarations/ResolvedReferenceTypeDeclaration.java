@@ -210,12 +210,61 @@ public interface ResolvedReferenceTypeDeclaration extends ResolvedTypeDeclaratio
     List<ResolvedFieldDeclaration> getAllFields();
 
     /**
-     * Return a list of all fields declared and the inherited ones which are not private.
+     * Return a list of the fields that are members of this type: the declared fields and the inherited ones
+     * (JLS 8.3). A field of a direct supertype is inherited if it is a member of that supertype, it is not private,
+     * it is accessible from this type, and this type declares no field with the same name. A field without access
+     * modifier is accessible only from types in the same package.
      */
     default List<ResolvedFieldDeclaration> getVisibleFields() {
+        Set<String> members = new HashSet<>();
+        Set<String> declaredNames = new HashSet<>();
+        for (ResolvedFieldDeclaration f : getDeclaredFields()) {
+            members.add(f.declaringType().getQualifiedName() + "." + f.getName());
+            declaredNames.add(f.getName());
+        }
+        if (!isJavaLangObject()) {
+            for (ResolvedReferenceType ancestor : getAncestors(true)) {
+                Optional<ResolvedReferenceTypeDeclaration> declaration = ancestor.getTypeDeclaration();
+                if (!declaration.isPresent() || declaration.get() == this) {
+                    continue;
+                }
+                for (ResolvedFieldDeclaration f : declaration.get().getVisibleFields()) {
+                    if (!declaredNames.contains(f.getName()) && isInheritedBy(f.accessSpecifier(), f.declaringType())) {
+                        members.add(f.declaringType().getQualifiedName() + "." + f.getName());
+                    }
+                }
+            }
+        }
         return getAllFields().stream()
-                .filter(f -> f.declaringType().equals(this) || f.accessSpecifier() != AccessSpecifier.PRIVATE)
+                .filter(f -> members.contains(f.declaringType().getQualifiedName() + "." + f.getName()))
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * Returns whether a member of {@code declaringType} with the given access is inherited by this type, assuming
+     * that this type is a subtype of {@code declaringType} (JLS 8.2). A private member is not inherited. A member
+     * without access modifier is inherited only if this type and all types between it and {@code declaringType} are
+     * in the package of {@code declaringType}. A member of an interface is implicitly public (JLS 9.3, 9.4).
+     */
+    default boolean isInheritedBy(AccessSpecifier access, ResolvedTypeDeclaration declaringType) {
+        switch (access) {
+            case PRIVATE:
+                return false;
+            case NONE:
+                if (declaringType.isInterface() || declaringType.isAnnotation()) {
+                    return true;
+                }
+                return declaringType.getPackageName().equals(getPackageName())
+                        && getAncestors(true).stream()
+                                .map(ResolvedReferenceType::getTypeDeclaration)
+                                .filter(Optional::isPresent)
+                                .map(Optional::get)
+                                .anyMatch(d -> d.getQualifiedName().equals(declaringType.getQualifiedName())
+                                        || d.canBeAssignedTo(declaringType.asReferenceType())
+                                                && d.isInheritedBy(access, declaringType));
+            default:
+                return true;
+        }
     }
 
     /**

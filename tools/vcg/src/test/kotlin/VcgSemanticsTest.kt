@@ -636,6 +636,63 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testTryWithResourcesRejected() {
+        // `Normalizer.normalizeTry` reads only tryBlock/catchClauses/finallyBlock;
+        // a try-with-resources header was silently ignored, so the resource
+        // declaration and its implicit `close()` were verified as if absent.
+        // Generation must reject the construct loudly (P3.2) with the source
+        // range of the offending `try`.
+        val r =
+            parser.parse(
+                """class TryResourceProbe {
+                       public int read() {
+                           try (java.io.ByteArrayInputStream in = new java.io.ByteArrayInputStream(new byte[0])) {
+                               return in.read();
+                           }
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findAll(MethodDeclaration::class.java).first()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("try-with-resources"), ex.message)
+        assertTrue(ex.message!!.contains("unsupported"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testPlainTryCatchFinallyStillAccepted() {
+        // Guard against over-rejecting: a plain try/catch/finally without
+        // resources is modeled by the normal form and must still generate VCs.
+        val r =
+            parser.parse(
+                """class PlainTryProbe {
+                       //@ requires x >= 2;
+                       //@ ensures \result >= 0;
+                       public int m(int x) {
+                           int r = 0;
+                           try {
+                               r = 100 / (x - 1);
+                           } catch (ArithmeticException e) {
+                               r = 1;
+                           } finally {
+                               r = r + 1;
+                           }
+                           return r;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findAll(MethodDeclaration::class.java).first()
+        val result = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(result.conditions.isNotEmpty(), "plain try/catch/finally must still generate VCs")
+    }
+
+    @Test
     fun testLabeledStatementRejected() {
         // `label: ...` statements are not part of the normal form; generation used
         // to fail with a raw class-name diagnostic (`Statement kind not supported

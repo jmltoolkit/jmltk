@@ -1,3 +1,16 @@
+buildscript {
+    // The root build applies Dokka directly; its classpath resolves Jackson 2.22.2 transitively.
+    // Force the patched release (Dependabot alerts for jackson-core/jackson-databind).
+    configurations.classpath {
+        resolutionStrategy {
+            force(
+                "com.fasterxml.jackson.core:jackson-core:2.22.3",
+                "com.fasterxml.jackson.core:jackson-databind:2.22.3",
+            )
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.spotless) apply false
     id("standard-kotlin") apply false

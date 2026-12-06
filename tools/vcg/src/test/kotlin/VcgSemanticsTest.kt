@@ -1161,6 +1161,186 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testForwardReferenceReadsDefault() {
+        // JLS 8.3.3/12.5: `a` is initialized before `b`, so `this.b` reads the
+        // default 0 and `a` becomes 1; the eventual `b = 5` must not leak backwards
+        val ctor = ctorFromSource(
+            """
+            class ForwardRefCtor {
+                int a = this.b + 1;
+                int b = 5;
+
+                //@ ensures a == 1;
+                public ForwardRefCtor() {
+                }
+            }
+            """.trimIndent(),
+            "ForwardRefCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testForwardReferenceFalsePostconditionFalsifiable() {
+        // the unsound alternative: if the entry pin leaked `b == 5`, `a == 6`
+        // would be proved even though Java computes `a == 1`
+        val ctor = ctorFromSource(
+            """
+            class ForwardRefFalse {
+                int a = this.b + 1;
+                int b = 5;
+
+                //@ ensures a == 6;
+                public ForwardRefFalse() {
+                }
+            }
+            """.trimIndent(),
+            "ForwardRefFalse"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+        }
+    }
+
+    @Test
+    fun testInitializerBlockForwardReferenceReadsDefault() {
+        // the same default-value rule through an initializer block
+        val ctor = ctorFromSource(
+            """
+            class ForwardRefBlock {
+                int a;
+                int b;
+
+                { a = b + 1; b = 5; }
+
+                //@ ensures a == 1 && b == 5;
+                public ForwardRefBlock() {
+                }
+            }
+            """.trimIndent(),
+            "ForwardRefBlock"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testNonNullArrayFieldInitializer() {
+        // the synthetic field assignment now carries the declarator's origin; a
+        // non_null array field would otherwise NPE in the nullcheck path
+        val ctor = ctorFromSource(
+            """
+            class NonNullArrayInit {
+                /*@ non_null @*/ int[] data = new int[3];
+
+                //@ ensures data != null && data.length == 3;
+                public NonNullArrayInit() {
+                }
+            }
+            """.trimIndent(),
+            "NonNullArrayInit"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testInitializerLoopIdsDoNotCollideWithBody() {
+        // a break in an initializer loop must not disable the constructor body's
+        // loop: both normalisation passes share one Normalizer, so the IDs differ
+        val ctor = ctorFromSource(
+            """
+            class InitLoopBodyBreak {
+                int x;
+
+                {
+                    int i = 0;
+                    while (i < 3) {
+                        if (i == 2) break;
+                        i = i + 1;
+                    }
+                    x = i;
+                }
+
+                //@ ensures x == 11;
+                public InitLoopBodyBreak() {
+                    int j = 0;
+                    while (j < 3) {
+                        if (j == 1) break;
+                        j = j + 1;
+                    }
+                    x = j + 10;
+                }
+            }
+            """.trimIndent(),
+            "InitLoopBodyBreak"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testInitializerLambdaIsRejected() {
+        // initializer expressions are now executed, so they must go through the
+        // same supported-construct gate as the constructor body
+        val ctor = ctorFromSource(
+            """
+            class LambdaInit {
+                Runnable r = () -> {};
+
+                public LambdaInit() {
+                }
+            }
+            """.trimIndent(),
+            "LambdaInit"
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(ctor), u).verify()
+        }
+        assertTrue(ex.message!!.contains("lambda expressions"), ex.message)
+        assertNotNull(ex.range)
+    }
+
+    @Test
+    fun testInitializerJmlKeywordIsRejected() {
+        // `\fresh` inside an initializer previously failed with an unrelated
+        // resolver error; the P3.2 gate must report it with a source range
+        val ctor = ctorFromSource(
+            """
+            class FreshInit {
+                Object o;
+
+                {
+                    //@ assert \fresh(o);
+                }
+
+                public FreshInit() {
+                }
+            }
+            """.trimIndent(),
+            "FreshInit"
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(ctor), u).verify()
+        }
+        assertTrue(ex.message!!.contains("\\fresh"), ex.message)
+        assertNotNull(ex.range)
+    }
+
+    @Test
     fun testNonConstantFieldInitializerRunsBeforeConstructorBody() {
         // a non-constant instance field initializer (a helper call) is executed
         // before the body; the helper's contract supplies its result
@@ -1183,6 +1363,7 @@ class VcgSemanticsTest {
         )
         for (options in listOf(u, b)) {
             val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
             expectAllProven(res)
         }
     }
@@ -1207,7 +1388,32 @@ class VcgSemanticsTest {
             "InitOrderCtor"
         )
         for (options in listOf(u, b)) {
-            expectAllProven(Vcg(VcgContext.of(ctor), options).verify())
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testConstructorBodyWinsOverInitializer() {
+        // initializers run before the body, so the body's write is the final value
+        val ctor = ctorFromSource(
+            """
+            class InitBodyWins {
+                int x = 5;
+
+                //@ ensures x == 7;
+                public InitBodyWins() {
+                    x = 7;
+                }
+            }
+            """.trimIndent(),
+            "InitBodyWins"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
         }
     }
 

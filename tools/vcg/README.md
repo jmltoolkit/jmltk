@@ -44,7 +44,9 @@ Constructs without a sound model are rejected up front with a structured
 references, anonymous classes, enums, block contracts, and JML keywords/binders
 outside the supported set. Instance initializer blocks and non-constant instance
 field initializers are executed for constructor verification only; static
-initializer blocks are not modeled.
+initializer blocks are not modeled. Constructs inside those initializers go
+through the same supported-construct gate, and an unmodelled method call in an
+initializer fails loudly unless `--allow-unrefined-calls` is set.
 
 ## CLI
 

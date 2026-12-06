@@ -87,6 +87,7 @@ import io.github.jmltoolkit.vcg.ir.NfSwitchCase
 import io.github.jmltoolkit.vcg.ir.NfThrow
 import io.github.jmltoolkit.vcg.ir.NfTryCatch
 import io.github.jmltoolkit.vcg.ir.NfCatchClause
+import io.github.jmltoolkit.vcg.ir.withOrigin
 
 /**
  * Verification condition generator for Java + JML based on strongest postconditions
@@ -244,18 +245,49 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // i.e. the block's requires/ensures/breaks/continues/returns would never
         // produce obligations. Reject loudly instead (P3.2), before the generic
         // clause walk reports confusing `\before`-style keyword diagnostics.
-        ctx.callable.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
-            throw UnsupportedFeatureException(
-                "unsupported: block contracts (contracts attached to a statement block) " +
-                    "are not modeled; use method contracts, loop contracts or JML " +
-                    "assert/assume statements instead",
-                block.range.orElse(null)
-            )
+        // Constructor initializers are executed by `runInstanceInitializers`, so
+        // their bodies and field-initializer expressions must go through the same
+        // supported-construct gate as the constructor body itself.
+        val roots = listOf<Node>(ctx.callable) + initializerScopes()
+        for (root in roots) {
+            root.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
+                throw UnsupportedFeatureException(
+                    "unsupported: block contracts (contracts attached to a statement block) " +
+                        "are not modeled; use method contracts, loop contracts or JML " +
+                        "assert/assume statements instead",
+                    block.range.orElse(null)
+                )
+            }
+            checkSupported(root)
         }
-        checkSupported(ctx.callable)
         // JML contract clauses are walked explicitly so a detached or
         // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
         ctx.contracts.forEach { checkSupported(it) }
+    }
+
+    /** The instance initializer bodies and field-initializer expressions that
+     *  `runInstanceInitializers` executes for a constructor. They are siblings of
+     *  the callable, not part of its AST subtree, so [validateSupported] must walk
+     *  them explicitly; otherwise a lambda or a JML keyword inside an initializer
+     *  would bypass the P3.2 diagnostics and fail with an unrelated NPE/resolver
+     *  error. Empty for methods. */
+    private fun initializerScopes(): List<Node> {
+        if (ctx.callable !is ConstructorDeclaration) return emptyList()
+        return ctx.enclosingType.members.flatMap { member ->
+            when (member) {
+                is InitializerDeclaration ->
+                    if (member.isStatic) emptyList() else listOf(member.body)
+
+                is FieldDeclaration ->
+                    if (member.isStatic) {
+                        emptyList()
+                    } else {
+                        member.variables.mapNotNull { it.initializer.orElse(null) }
+                    }
+
+                else -> emptyList()
+            }
+        }
     }
 
     private fun checkSupported(node: Node) {
@@ -325,7 +357,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // before the constructor body. Execute them here so constructor
         // postconditions may rely on them; methods and static initializers must
         // not (see runInstanceInitializers).
-        if (cd != null) runInstanceInitializers()
+        val normalizer = Normalizer()
+        if (cd != null) {
+            // JLS 8.3.3/12.5: before the initializers run, every instance field has
+            // its default value (0/false/null). Pinning constants at entry would be
+            // unsound for a forward reference: `int a = this.b + 1; int b = 5;` reads
+            // the default 0, not the eventual 5.
+            assumeInstanceFieldDefaults()
+            runInstanceInitializers(normalizer)
+        }
         val md = ctx.callable as? MethodDeclaration
         val body: BlockStmt = when {
             md != null -> md.body.orElseThrow {
@@ -336,7 +376,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             else -> throw IllegalArgumentException("Unsupported callable: ${ctx.callable}")
         }
-        val nf = Normalizer().normalize(body)
+        val nf = normalizer.normalize(body)
         exec(nf, term.makeTrue(), Mode.Real)
         checkPostcondition(term.makeTrue())
         emitVcs()
@@ -1605,15 +1645,44 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
+     * Asserts the JLS default value of every instance field at constructor entry.
+     * Fields are default-initialized (JLS 8.3.3/12.5) before the instance field
+     * initializers and initializer blocks run, so a forward reference reads `0` /
+     * `false` / `null`, not the eventual initializer value. This is also what makes
+     * a constructor's `requires f == 0` meaningful instead of contradicted by a
+     * constant pin.
+     */
+    private fun assumeInstanceFieldDefaults() {
+        for (field in ctx.enclosingType.fields) {
+            if (field.isStatic) continue
+            for (v in field.variables) {
+                val slot = env["this." + v.nameAsString] ?: continue
+                val zero =
+                    when (val type = slot.smtType) {
+                        is SmtType.BitVec -> term.makeBitvector(type.width, BigInteger.ZERO)
+                        SmtType.INT -> translator.makeInt(BigInteger.ZERO)
+                        SmtType.BOOL -> term.makeBoolean(false)
+                        SmtType.JAVA_OBJECT -> term.makeNull()
+                        is SmtType.Array -> nullArrayValue(type)
+                        else -> null
+                    } ?: continue
+                query.addAssert(equality(slot, zero))
+            }
+        }
+    }
+
+    /**
      * Executes the enclosing type's *instance* field initializers and instance
      * initializer blocks in textual declaration order (JLS 12.5), immediately
      * before the constructor body. Only constructors run these: an ordinary method
      * may observe a receiver built by any constructor (which can overwrite the
      * fields afterwards), and static initializer blocks are not modeled at all —
      * both stay sound over-approximations.
+     *
+     * [normalizer] is shared with the constructor body so synthetic loop/break IDs
+     * (`$brkN`, `$cntN`) cannot collide across the two normalisation passes.
      */
-    private fun runInstanceInitializers() {
-        val normalizer = Normalizer()
+    private fun runInstanceInitializers(normalizer: Normalizer) {
         for (member in ctx.enclosingType.members) {
             when (member) {
                 is FieldDeclaration -> {
@@ -1621,7 +1690,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     for (v in member.variables) {
                         val init = v.initializer.orElse(null) ?: continue
                         val target = NfField("this", "this." + v.nameAsString)
-                        exec(listOf(NfAssign(target, init)), term.makeTrue(), Mode.Real)
+                        exec(listOf(NfAssign(target, init)).withOrigin(v), term.makeTrue(), Mode.Real)
                     }
                 }
 
@@ -1869,8 +1938,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         if (sType === SmtType.JAVA_OBJECT) return false // reference slots stay unconstrained
         return when {
             field.isStatic -> field.isFinal
-            ctx.callable is ConstructorDeclaration -> true
+
+            // Instance fields are default-initialized at constructor entry and then
+            // run through `runInstanceInitializers`; pinning the eventual constant
+            // here would be unsound for forward references (`int a = this.b + 1;
+            // int b = 5` reads the default 0, not 5).
+            ctx.callable is ConstructorDeclaration -> false
+
             field.isFinal -> !ctx.callable.isStatic
+
             else -> false
         }
     }

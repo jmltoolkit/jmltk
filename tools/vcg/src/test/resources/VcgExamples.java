@@ -1502,6 +1502,74 @@ public class VcgExamples {
         }
     }
 
+    // an unqualified catch type outside the old java.lang whitelist: the catch must
+    // resolve to `java.lang.IllegalStateException`, the same sort constant the
+    // `new IllegalStateException()` allocation binds. The outer catch of a
+    // whitelisted supertype is only reachable when the inner catch does *not*
+    // match, so the postcondition (result == 1) forces the inner match.
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchNonWhitelistedException() {
+        try {
+            try {
+                throw new IllegalStateException();
+            } catch (IllegalStateException e) {
+                return 1;
+            }
+        } catch (RuntimeException e) {
+            return 2;
+        }
+    }
+
+    // custom in-CU exception caught unqualified: the catch and the allocation must
+    // share the resolved `VcgExamples.MyErr` sort constant for the same reason
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchCustomExceptionAllocation() {
+        try {
+            try {
+                throw new MyErr();
+            } catch (MyErr e) {
+                return 1;
+            }
+        } catch (RuntimeException e) {
+            return 2;
+        }
+    }
+
+    // regression guard: a fully qualified catch type keeps matching its allocation
+    //@ requires true;
+    //@ ensures \result == 3;
+    public int catchFullyQualifiedMatch() {
+        try {
+            throw new java.lang.IllegalStateException();
+        } catch (java.lang.IllegalStateException e) {
+            return 3;
+        }
+    }
+
+    // regression guard: a java.lang.Exception subtype caught by its (whitelisted)
+    // unqualified name keeps matching its allocation
+    //@ requires true;
+    //@ ensures \result == 4;
+    public int catchRuntimeExceptionMatch() {
+        try {
+            throw new RuntimeException();
+        } catch (RuntimeException e) {
+            return 4;
+        }
+    }
+
+    //@ requires true;
+    //@ ensures \result == 5;
+    public int catchArithmeticExceptionMatch() {
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            return 5;
+        }
+    }
+
     // array store inside an unrolled loop -> locationKey(NfArray) in modifiedLocations
     // (the loop index reaches 2 for n == 3, so the array must hold three elements:
     // default-on index checks (P3.3) otherwise flag the third iteration's store)

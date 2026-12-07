@@ -29,7 +29,11 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
   including multi-catch (`catch (A | B e)`); the last catch’s handled path
   resumes after the try, and catch/`finally` rethrows are preserved. JML
-  `signals` clauses are parsed but not yet checked.
+  `signals` clauses are parsed but not yet checked. Catch and `instanceof`
+  types are resolved to their qualified names before becoming sort constants
+  (with the `java.lang.*` whitelist as a fallback for unresolvable nodes), so
+  an unqualified custom or library exception matches the same sort constant as
+  its allocation.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
   entry state (`0` / `false` / `null`); static initializer blocks are not
@@ -39,6 +43,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   `byte[]`/`short[]` sign-extend.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
+  `subtype`, `instanceof` and `typeof` are independent uninterpreted predicates:
+  only the ground `typeof`/`instanceof` facts emitted for an allocation (under
+  `checkCast`) tie a value to its sort, and no post-processing axiom derives
+  `instanceof` along the subtype edges. Relating those predicates globally is
+  future work; the VCG rejects or over-approximates such queries rather than
+  assuming a stronger type theory.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
 * Java 14 switch expressions with constant arrow arms (including `case null`) and

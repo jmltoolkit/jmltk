@@ -830,6 +830,75 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testUnqualifiedNonWhitelistedCatchTypeResolves() {
+        // `catch (IllegalStateException)` is outside the old java.lang whitelist.
+        // The type match must use the resolved `java.lang.IllegalStateException`
+        // sort so it agrees with the constant bound by `new IllegalStateException()`.
+        // The outer `RuntimeException` catch is only reachable when the inner catch
+        // does not match, so proving the postcondition (result == 1) is a
+        // non-vacuous check that the inner catch actually fired.
+        val qualifiedMatch =
+            Regex("""\(instanceof \S+ sort_java_lang_illegalstateexception\)""")
+        val syntheticMatch = Regex("""\(instanceof \S+ sort_illegalstateexception\)""")
+        for (options in listOf(u, b)) {
+            val res = vcgFor("catchNonWhitelistedException", options)
+            val q = res.query.toString()
+            assertTrue(
+                qualifiedMatch.containsMatchIn(q),
+                "the catch/allocation type match must use the resolved java.lang sort\n$q"
+            )
+            assertFalse(
+                syntheticMatch.containsMatchIn(q),
+                "the synthetic unqualified sort must not appear in a type match\n$q"
+            )
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testCustomExceptionCatchResolvesToQualifiedSort() {
+        // A custom in-CU exception caught unqualified must use the same resolved
+        // sort constant as its allocation, not the bare simple name.
+        val syntheticMatch = Regex("""\(instanceof \S+ sort_myerr\)""")
+        for (options in listOf(u, b)) {
+            val res = vcgFor("catchCustomExceptionAllocation", options)
+            val q = res.query.toString()
+            val catchType = method("catchCustomExceptionAllocation").body.get()
+                .findAll(TryStmt::class.java)
+                .flatMap { it.catchClauses }
+                .first { it.parameter.type.toString() == "MyErr" }
+                .parameter.type
+            val expected = "sort_" + catchType.resolve().asReferenceType().qualifiedName
+                .replace('.', '_').lowercase()
+            assertTrue(
+                Regex("""\(instanceof \S+ ${Regex.escape(expected)}\)""").containsMatchIn(q),
+                "the custom exception sort must be resolved to $expected\n$q"
+            )
+            assertFalse(
+                syntheticMatch.containsMatchIn(q),
+                "the unqualified custom class name must not appear in a type match\n$q"
+            )
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testQualifiedAndWhitelistedCatchTypesKeepMatching() {
+        // guards: a fully qualified catch type and the familiar java.lang exception
+        // subtypes keep matching their allocations after the resolution change
+        for (options in listOf(u, b)) {
+            val fq = vcgFor("catchFullyQualifiedMatch", options)
+            assertTrue(
+                fq.query.toString().contains("sort_java_lang_illegalstateexception"),
+                "fully qualified catch types must keep the qualified sort\n${fq.query}"
+            )
+            expectAllProven(fq)
+            expectAllProven(vcgFor("catchRuntimeExceptionMatch", options))
+            expectAllProven(vcgFor("catchArithmeticExceptionMatch", options))
+        }
+    }
+
+    @Test
     fun testSwitchInsideInlinedCallee() {
         // inlining a callee whose body contains a switch now works end to end
         expectAllProven(vcgFor("callInlineSwitch", uInline))

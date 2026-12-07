@@ -26,6 +26,16 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   precondition, havoc assignable locations, assume postcondition). The
   supported-construct gate is applied to inlined callee bodies and enum-member
   callees.
+* Frame self-check: the verified method's own *direct* heap writes — field stores
+  (`this.f`, `o.f`, static fields) and array element stores (`a[i] = v`) — are
+  checked at exit against its `assignable` clauses. A case without a clause is the
+  JML default `\everything` and imposes no check; `\everything` likewise; `\nothing`
+  rejects any direct write; field entries cover the matching normalized key (bare
+  `f` normalizes to `this.f`, a static field keeps its bare key); `a[*]` covers
+  every index and `a[i]` covers a write to the same, provably equal index. Writes
+  performed by called methods are out of scope (the callee's own frame and the
+  call-site havoc handle them), and unsupported frame shapes are rejected instead
+  of being treated as `\everything`.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
   including multi-catch (`catch (A | B e)`); the last catch’s handled path
   resumes after the try, and catch/`finally` rethrows are preserved. JML
@@ -54,7 +64,10 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
 references, anonymous classes, enums, block contracts, try-with-resources, and
-JML keywords/binders outside the supported set. Other unsupported Java
+JML keywords/binders outside the supported set. An `assignable` frame expression
+the self-check cannot reason about (for example a conditional or a cast over a
+location) is rejected the same way when the body has a direct heap write, rather
+than being widened to `\everything`. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
 multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
 not checked. Instance initializer blocks and

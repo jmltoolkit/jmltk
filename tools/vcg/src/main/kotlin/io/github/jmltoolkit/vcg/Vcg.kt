@@ -118,6 +118,32 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             BitVectorArithmeticTranslator(query)
         }
 
+    /** A direct heap write observed while executing the verified method's body.
+     *
+     *  Only *direct* writes are recorded: field stores (`this.f`, `o.f`, static
+     *  fields) and array element stores (`a[i] = v`). Local-variable writes are
+     *  not heap writes and are ignored, and writes performed by a called method
+     *  are out of scope (the callee's own frame or the call-site havoc models
+     *  them). [guard] is the execution guard of the store (plus the recording
+     *  premise when the write is observed while proving a loop invariant), so a
+     *  write on a dead path is vacuous. [index] is the translated index of an
+     *  array element store, `null` for field stores. */
+    private data class HeapWrite(
+        val key: String,
+        val isArray: Boolean,
+        val index: SExpr?,
+        val guard: SExpr,
+        val node: Node?,
+    )
+
+    /** Direct heap writes collected by [execAssign] while [trackHeapWrites] is
+     *  on (i.e. while the verified method's *body* runs, not its instance
+     *  initializers or inlined callee bodies). */
+    private val heapWrites = mutableListOf<HeapWrite>()
+
+    /** Whether [execAssign] should append to [heapWrites]. */
+    private var trackHeapWrites = false
+
     /** SSA environment: location key -> current symbol. */
     private var env = LinkedHashMap<String, SExpr>()
     private val envTypes = HashMap<String, SmtType>()
@@ -521,8 +547,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             else -> throw IllegalArgumentException("Unsupported callable: ${ctx.callable}")
         }
         val nf = normalizer.normalize(body)
+        // Track only the body's direct heap writes: instance initializers
+        // (constructor verification) and inlined callee bodies are not the
+        // verified method's own frame obligations.
+        trackHeapWrites = true
         exec(nf, term.makeTrue(), Mode.Real)
+        trackHeapWrites = false
         checkPostcondition(term.makeTrue())
+        checkAssignable()
         emitVcs()
         return VcgResult(query, obligations.toList())
     }
@@ -2444,6 +2476,170 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /** A parsed `assignable` frame entry of one spec case. */
+    private sealed interface FrameEntry {
+        /** `\everything` (or no frame clause at all): every write is covered. */
+        data object Everything : FrameEntry
+
+        /** `\nothing` / `\strictly_nothing`: no write is covered. */
+        data object Nothing : FrameEntry
+
+        /** A field location; [keys] holds the normalized key(s) the entry covers
+         *  (a bare static field name stays bare, a bare instance field name is
+         *  normalized to `this.f`). */
+        data class Field(val keys: Set<String>) : FrameEntry
+
+        /** An array element frame: [baseKey] is the normalized array location,
+         *  [wildcard] a `a[*]` entry, otherwise [index] is the assignable index. */
+        data class ArrayEntry(val baseKey: String, val wildcard: Boolean, val index: SExpr?) : FrameEntry
+    }
+
+    /**
+     * Checks the verified method's direct heap writes against its own
+     * `assignable` frame, the heap-write counterpart of [checkPostcondition].
+     *
+     * For every recorded [HeapWrite] and every applicable spec case the
+     * obligation is
+     * `caseRequires /\ writeGuard ==> supported-by-some-frame-entry`, where:
+     *  - a case without an `assignable` clause (JML default `\everything`) and a
+     *    case with `\everything` impose no check,
+     *  - `\nothing` / `\strictly_nothing` cover no write, so a direct write is a
+     *    falsifiable obligation,
+     *  - field entries (`this.f`, bare `f`, `o.f`, `C.f`) cover a write whose
+     *    normalized key matches,
+     *  - an array entry `a[*]` covers every element write to `a`, while `a[i]`
+     *    covers only a write to the same index (`written == assignable` is part
+     *    of the coverage condition, so a different index stays falsifiable).
+     *
+     * Writes performed by called methods are deliberately out of scope: the
+     * callee's own frame (verified when the callee is checked) and the call-site
+     * havoc already model them. Unsupported frame shapes abort generation with a
+     * structured [UnsupportedFeatureException] instead of being read as
+     * `\everything`.
+     */
+    private fun checkAssignable() {
+        if (heapWrites.isEmpty()) return
+        for ((i, case) in ctx.contracts.withIndex()) {
+            val clauses = clauseExprs(case, ASSIGNABLE)
+            // no assignable clause: JML's default \everything, no check
+            if (clauses.isEmpty()) continue
+            val entries = clauses.map { frameEntry(it) }
+            if (entries.any { it is FrameEntry.Everything }) continue
+            val requires = entryCaseRequires.getOrElse(i) { emptyList() }
+            for (write in heapWrites) {
+                var covered: SExpr = term.makeFalse()
+                for (entry in entries) covered = term.or(covered, covers(entry, write))
+                var ante = write.guard
+                for (r in requires) ante = term.and(ante, r)
+                addObligation(
+                    "assignable",
+                    "assignable frame covers ${describeWrite(write)} ${describe(write.node ?: ctx.callable)}",
+                    term.impl(ante, covered),
+                    Mode.Real,
+                    write.node
+                )
+            }
+        }
+    }
+
+    /** Parses one frame expression into a [FrameEntry], rejecting shapes the
+     *  self-check cannot reason about. */
+    private fun frameEntry(e: Expression): FrameEntry =
+        when (e) {
+            is NameExpr ->
+                when (e.nameAsString) {
+                    "\\everything" -> FrameEntry.Everything
+
+                    "\\nothing", "\\strictly_nothing" -> FrameEntry.Nothing
+
+                    else -> {
+                        val name = e.nameAsString
+                        when {
+                            // static fields keep their bare key (no `this.` prefix)
+                            isStaticFieldOfEnclosing(name) -> FrameEntry.Field(setOf(name))
+
+                            isFieldOfEnclosing(name) || env.containsKey("this.$name") ->
+                                FrameEntry.Field(setOf("this.$name"))
+
+                            else -> throw unsupportedFrame(e, "bare name `$name` is not a field of the enclosing type")
+                        }
+                    }
+                }
+
+            is FieldAccessExpr -> FrameEntry.Field(setOf(Normalizer().key(e)))
+
+            is ArrayAccessExpr -> {
+                val baseKey = localKey(Normalizer().key(e.name))
+                val index = e.index
+                if (index is NameExpr && index.nameAsString == "*") {
+                    FrameEntry.ArrayEntry(baseKey, true, null)
+                } else {
+                    FrameEntry.ArrayEntry(baseKey, false, translatorOf().tr(index))
+                }
+            }
+
+            // JML frame expressions are commonly parenthesized; look through the
+            // parentheses so a wrapped unsupported shape is named precisely
+            is EnclosedExpr -> frameEntry(e.inner)
+
+            else -> throw unsupportedFrame(e, frameShape(e))
+        }
+
+    /** Coverage of [write] by one [entry] as a boolean term (may mention the
+     *  written and the assignable index). */
+    private fun covers(entry: FrameEntry, write: HeapWrite): SExpr =
+        when (entry) {
+            FrameEntry.Everything -> term.makeTrue()
+
+            FrameEntry.Nothing -> term.makeFalse()
+
+            is FrameEntry.Field ->
+                if (write.isArray) {
+                    term.makeFalse()
+                } else {
+                    term.makeBoolean(write.key in entry.keys)
+                }
+
+            is FrameEntry.ArrayEntry ->
+                if (!write.isArray || write.key != entry.baseKey) {
+                    term.makeFalse()
+                } else if (entry.wildcard) {
+                    term.makeTrue()
+                } else {
+                    val written = write.index
+                    val assignable = entry.index
+                    if (written != null && assignable != null) {
+                        term.equality(written, assignable)
+                    } else {
+                        term.makeFalse()
+                    }
+                }
+        }
+
+    private fun describeWrite(write: HeapWrite): String =
+        if (write.isArray) "write to ${write.key}[...]" else "write to ${write.key}"
+
+    /** A human-readable shape name for an unsupported frame expression. */
+    private fun frameShape(e: Expression): String =
+        when (e) {
+            is ConditionalExpr -> "conditional expression"
+            is CastExpr -> "cast expression"
+            is MethodCallExpr -> "method call `${e.nameAsString}(...)`"
+            is EnclosedExpr -> "parenthesized expression"
+            is BinaryExpr -> "binary expression"
+            is UnaryExpr -> "unary expression"
+            is JmlExpression -> "JML expression"
+            else -> e.javaClass.simpleName
+        }
+
+    private fun unsupportedFrame(e: Expression, shape: String): UnsupportedFeatureException =
+        UnsupportedFeatureException(
+            "unsupported: assignable frame expression `$e` ($shape) is not modeled; " +
+                "supported frame entries are \\everything, \\nothing, field names " +
+                "(this.f, f, o.f, C.f) and array element ranges (a[*], a[i])",
+            e.range.orElse(null)
+        )
+
     /** `helper` methods neither assume nor preserve the class invariants. */
     private val isHelper: Boolean by lazy {
         try {
@@ -3160,6 +3356,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun isFieldOfEnclosing(name: String): Boolean =
         ctx.enclosingType.fields.any { f -> f.variables.any { it.nameAsString == name } }
 
+    private fun isStaticFieldOfEnclosing(name: String): Boolean =
+        ctx.enclosingType.fields.any { f -> f.isStatic && f.variables.any { it.nameAsString == name } }
+
     private fun emit(mode: Mode, guard: SExpr, formula: SExpr) {
         val f = if (guard == term.makeTrue() && guard.toString() == "true") formula else term.impl(guard, formula)
         when (mode) {
@@ -3695,6 +3894,30 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /** Records a direct heap write for the `assignable` self-check (see
+     *  [checkAssignable]). Skipped outside the verified body and inside an
+     *  inlined callee: writes of called methods are out of scope. In recording
+     *  mode (loop-invariant proof) the recording premise is part of the write's
+     *  guard, so the write is only required on the represented iteration. */
+    private fun recordHeapWrite(
+        key: String,
+        isArray: Boolean,
+        index: SExpr?,
+        s: NfAssign,
+        guard: SExpr,
+        mode: Mode,
+    ) {
+        if (!trackHeapWrites || inlineDepth > 0) return
+        val g = if (mode is Mode.Record) term.and(mode.rec.premise, guard) else guard
+        heapWrites.add(HeapWrite(key, isArray, index, g, s.origin))
+    }
+
+    /** The heap-location key of a bare `NfLocal` write, or `null` when the local
+     *  is an ordinary stack variable. Bare writes to an instance field of the
+     *  enclosing type normalize to `this.f`; a bare static field keeps its name. */
+    private fun heapLocalKey(key: String): String? =
+        if (key.startsWith("this.") || isStaticFieldOfEnclosing(key)) key else null
+
     private fun execAssign(s: NfAssign, guard: SExpr, mode: Mode) {
         val g = effectiveGuard(guard, s)
         // the stored value is shared by every target kind below (a scalar/object
@@ -3732,6 +3955,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // for a byte[] element that was computed at promoted int width.
                 val vv = convertTo(v, (arrType as? SmtType.Array)?.to)
                 val idx = atom(t.index, g, mode)
+                recordHeapWrite(key, isArray = true, index = idx, s = s, guard = g, mode = mode)
                 // P4.2: arrays are ordinary (nullable) references — storing an
                 // element dereferences the array, so the base must be non-null.
                 // `non_null`-declared locations skip the check (their deref safety
@@ -3809,6 +4033,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is NfField -> {
                 val fieldName = t.key.substringAfterLast('.')
+                recordHeapWrite(t.key, isArray = false, index = null, s = s, guard = g, mode = mode)
                 val recvTerm = if (t.receiver != "this") {
                     env[t.receiver] ?: env["this.${t.receiver}"]
                 } else {
@@ -3848,6 +4073,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         val sType = fieldSelectorType(recv, "this", fieldName).second
                         if (sType !is SmtType.Array) fieldMapStore(fieldName, sType, recv, convertTo(v, sType), g, mode)
                     }
+                }
+                if (t is NfLocal) {
+                    heapLocalKey(key)?.let { recordHeapWrite(it, isArray = false, index = null, s = s, guard = g, mode = mode) }
                 }
                 flatWrite(s, t, g, mode, v)
             }

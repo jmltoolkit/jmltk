@@ -2507,6 +2507,90 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testAssignableNothingRejectsDirectFieldWrite() {
+        // an empty frame with a direct heap write is a falsifiable obligation
+        val res = vcgFor("assignableNothingWritesField", u)
+        val vc = res.conditions.single { it.kind == "assignable" }
+        assertTrue(vc.description.contains("this.fieldV"), vc.description)
+        assertNotNull(vc.range, "assignable VC must carry the write's source range: ${vc.id}")
+        expectSomeFalsifiable(res)
+        val resB = vcgFor("assignableNothingWritesField", b)
+        assertTrue(resB.conditions.any { it.kind == "assignable" })
+        expectSomeFalsifiable(resB)
+    }
+
+    @Test
+    fun testAssignableNothingIgnoresLocalWrites() {
+        // local-variable stores are not heap writes: \nothing stays satisfiable
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("assignableNothingLocalOnly", opts)
+            assertTrue(res.conditions.none { it.kind == "assignable" }, "local writes are not heap writes")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testAssignableFieldFrames() {
+        // this.f / bare f / static field entries cover the matching write
+        for (name in listOf("assignableThisFieldCovered", "assignableBareFieldCovered", "assignableStaticFieldCovered")) {
+            for (opts in listOf(u, b)) {
+                val res = vcgFor(name, opts)
+                assertTrue(res.conditions.any { it.kind == "assignable" }, "$name: missing assignable VC")
+                expectAllProven(res)
+            }
+        }
+        // a write to a field outside the frame is falsifiable
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("assignableThisFieldUncovered", opts)
+            val vc = res.conditions.single { it.kind == "assignable" }
+            assertTrue(vc.description.contains("this.sumResult"), vc.description)
+            expectSomeFalsifiable(res)
+        }
+    }
+
+    @Test
+    fun testAssignableArrayFrames() {
+        for (opts in listOf(u, b)) {
+            // a[*] covers every index
+            val wildcard = vcgFor("assignableArrayWildcard", opts)
+            assertTrue(wildcard.conditions.any { it.kind == "assignable" })
+            expectAllProven(wildcard)
+            // a[0] covers index 0 ...
+            val covered = vcgFor("assignableArrayIndexCovered", opts)
+            assertTrue(covered.conditions.any { it.kind == "assignable" })
+            expectAllProven(covered)
+            // ... but not index 1
+            val uncovered = vcgFor("assignableArrayIndexUncovered", opts)
+            val vc = uncovered.conditions.single { it.kind == "assignable" }
+            assertTrue(vc.description.contains("a[...]"), vc.description)
+            expectSomeFalsifiable(uncovered)
+        }
+    }
+
+    @Test
+    fun testNoAssignableClauseAddsNoSelfCheck() {
+        // JML's default is \everything, so a method without a frame clause gets no
+        // new obligation from the self-check
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("assignableAbsentNoCheck", opts)
+            assertTrue(res.conditions.none { it.kind == "assignable" }, "default \\everything must not add a check")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testUnsupportedAssignableFrameRejected() {
+        // a conditional frame expression has no model: reject loudly instead of
+        // silently treating it as \everything
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            vcgFor("assignableUnsupportedFrame", u)
+        }
+        assertTrue(ex.message!!.contains("assignable frame expression"), ex.message)
+        assertTrue(ex.message!!.contains("conditional expression"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
     fun testStaticMethodNotConstrainedByInvariant() {
         // `staticCount = -1` violates `invariant staticCount >= 0`, but a static
         // method has no enclosing instance: no `\invariant_for(this)` is assumed on

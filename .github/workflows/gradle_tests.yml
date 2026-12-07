@@ -52,8 +52,8 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     # A stuck Windows test worker used to keep this job alive for the full
-    # GitHub default (6 h); fail after 30 min so a rerun can take over.
-    timeout-minutes: 30
+    # GitHub default (6 h); fail after 20 min so a rerun can take over.
+    timeout-minutes: 20
 
     steps:
       ## Checkout the current version of the code from the repo.
@@ -125,7 +125,7 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
       - name: Checkout latest code

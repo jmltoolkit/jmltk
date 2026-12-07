@@ -102,7 +102,9 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   diagnostics.
 * Java pattern matching: `instanceof` type patterns, record patterns, and pattern
   switches (including `when` guards) are lowered to guards plus per-branch
-  pattern bindings. Java `assert` is checked as an assertion obligation.
+  pattern bindings. Record-pattern components are matched individually (reference
+  components get an `instanceof` test and a non-null binding fact), so a `null`
+  component does not select the arm. Java `assert` is checked as an assertion obligation.
 
 ## Unsupported constructs
 

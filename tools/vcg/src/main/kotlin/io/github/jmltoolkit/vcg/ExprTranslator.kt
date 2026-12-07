@@ -322,7 +322,7 @@ class ExprTranslator(
                     try {
                         t.resolve()
                     } catch (e2: Exception) {
-                        castJavaTypes[t.toString()]
+                        castJavaTypes[t.toString()] ?: PatternSupport.resolvedCastType(t)
                     }
                 }
             SList(

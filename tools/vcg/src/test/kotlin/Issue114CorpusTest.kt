@@ -229,6 +229,22 @@ class Issue114CorpusTest {
     }
 
     @Test
+    fun `record pattern components are matched and bindings are non-null`() {
+        // A reference component pattern does not match `null`, so the arm must not
+        // select when the component is null; the binding carries a non-null fact.
+        prove("RecordPatternComponents.java", "nullComponent")
+        prove("RecordPatternComponents.java", "nullComponent", VcgOptions(mode = VerificationMode.BOUNDED))
+        // The arm-local receiver nullcheck is still emitted under the top-level guard
+        // (documented limitation), so disable it to isolate the component binding.
+        prove("RecordPatternComponents.java", "nonNullComponent", VcgOptions(mode = VerificationMode.UNBOUNDED, checkNull = false))
+        prove("RecordPatternComponents.java", "nestedNullComponent")
+        prove("RecordPatternComponents.java", "nestedNullInner")
+        // The pattern-statement lowering shares `PatternSupport` with switch
+        // expressions, so the same discriminator must hold for an `if` pattern.
+        prove("RecordPatternComponents.java", "statementNullComponent")
+    }
+
+    @Test
     fun `full instance pattern example is supported`() {
         prove("InstanceOfPatternFull.java", "testForNull")
         generate("InstanceOfPatternFull.java", "isString")

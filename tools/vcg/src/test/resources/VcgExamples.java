@@ -955,6 +955,50 @@ public class VcgExamples {
         return a[0];
     }
 
+    // A compound assignment normalizes to `a[0] = a[0] / 2` over a *cloned*
+    // array read that is detached from the compilation unit. The element type
+    // must survive that clone: the char read still zero-extends, so
+    // 0xFFFF / 2 == 32767 (a sign-extending read would compute 0xFFFF >> 1
+    // arithmetically as -1 and store 65535 back into the char cell).
+    //@ requires true;
+    //@ ensures \result == 32767;
+    public int charArrayCompoundDivide() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        a[0] /= 2;
+        return a[0];
+    }
+
+    // the same through the unsigned right shift: 0xFFFF >>> 1 == 32767
+    //@ requires true;
+    //@ ensures \result == 32767;
+    public int charArrayCompoundUnsignedShift() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        a[0] >>= 1;
+        return a[0];
+    }
+
+    // byte elements stay signed under a compound read too: promoting -1 gives
+    // -1, and -1 / 2 == 0 (an unsigned 255 / 2 would be 127).
+    //@ requires true;
+    //@ ensures \result == 0;
+    public int byteArrayCompoundDivide() {
+        byte[] a = {-1};
+        a[0] /= 2;
+        return a[0];
+    }
+
+    // the explicit cast form keeps its (already correct) behavior
+    //@ requires true;
+    //@ ensures \result == 32767;
+    public int charArrayExplicitCastDivide() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        a[0] = (char) (a[0] / 2);
+        return a[0];
+    }
+
     // a byte variable mixed with int literals arithmetic is well-sorted and
     // correct after promotion.
     //@ requires x >= 0 && x <= 127;
@@ -3072,6 +3116,16 @@ class NonNullHolder {
     public void storeFreshField() {
         data = new int[0];
     }
+
+    // A non-array-sorted RHS stored into an array location is unsupported: the
+    // cast `(int[]) o` is a `U`-sorted reference, which the flat model cannot
+    // relate to its SMT array slot without an unsound bridge. Generation rejects
+    // the store with a source-anchored diagnostic instead of emitting an
+    // ill-sorted equality plus a vacuous non-null check.
+    //@ ensures true;
+    public void storeNonArrayToNonNullField(Object o) {
+        data = (int[]) o;
+    }
 }
 
 // P4.1: the visible-state invariant check extends to an explicit receiver: the
@@ -3113,6 +3167,14 @@ class KeyReverseArray {
     public int[] a;
 
     public KeyReverseArray() {
+    }
+
+    // A plain (nullable) `int[]` field rejects the same unsupported non-array
+    // store: `(int[]) o` is `U`-sorted, not an SMT array.
+    //@ requires true;
+    //@ ensures true;
+    public void storeNonArrayToPlainField(Object o) {
+        a = (int[]) o;
     }
 
     /*@ public normal_behavior

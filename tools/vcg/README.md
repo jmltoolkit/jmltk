@@ -36,7 +36,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   modeled.
 * Arrays: one-dimensional initializers (`new T[]{...}`, `T[] a = {...}`) bind
   the length and every element store; `char[]` element reads zero-extend while
-  `byte[]`/`short[]` sign-extend.
+  `byte[]`/`short[]` sign-extend. Compound element assignments (`a[i] /= 2`,
+  `%=`, `>>=`, `>>>=`, …) keep the element type through the cloned read, so the
+  extension behavior is the same as for a direct read. Array locations hold SMT
+  arrays only: a non-array-sorted store such as `data = (int[]) o` (`U`-sorted)
+  is rejected with a structured diagnostic instead of an ill-sorted equality;
+  the literal `null` and array-valued stores are modeled as before.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed

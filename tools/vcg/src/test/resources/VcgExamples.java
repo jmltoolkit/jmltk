@@ -622,6 +622,117 @@ public class VcgExamples {
         }
     }
 
+    // The post-try merge must use the *matching* catch clause's post-body values,
+    // not only the last clause's. Here the thrown ArithmeticException matches the
+    // first clause (r = 2) even though a later RuntimeException clause would also
+    // match; r is 2, not the second clause's 3.
+    //@ ensures \result == 2;
+    public int multiCatchFirstClause() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // wrong version of the first-clause case: the handler stores 2, so claiming 3
+    // (the last clause's value) must be falsifiable, not vacuously proven
+    //@ ensures \result == 3;
+    public int multiCatchFirstClauseWrong() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // the second clause matches (NullPointerException is a RuntimeException) and
+    // stores 3. The first clause rethrows: the `instanceof` hierarchy edges are not
+    // axiomatized, so a spurious first-clause match must stay an exceptional path
+    // (rethrown) rather than yield a bogus value past the try.
+    //@ ensures \result == 3;
+    public int multiCatchSecondClause() {
+        int r = 0;
+        try {
+            throw new NullPointerException();
+        } catch (ArithmeticException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // wrong version of the second-clause case: claiming the first clause's 2 fails
+    //@ ensures \result == 2;
+    public int multiCatchSecondClauseWrong() {
+        int r = 0;
+        try {
+            throw new NullPointerException();
+        } catch (ArithmeticException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // a finally block must see the merged first-clause value (2) and add 1 -> 3
+    //@ ensures \result == 3;
+    public int multiCatchFirstClauseFinally() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        } finally {
+            r = r + 1;
+        }
+        return r;
+    }
+
+    // wrong finally case: taking the last clause's value (3) would yield 4
+    //@ ensures \result == 4;
+    public int multiCatchFirstClauseFinallyWrong() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        } finally {
+            r = r + 1;
+        }
+        return r;
+    }
+
+    // an exception matching no clause leaves the post-try path dead (`resumeGuard`
+    // is false). The catch `instanceof` predicates are uninterpreted over the
+    // exception hierarchy, so the handlers are kept empty: every (possibly
+    // over-approximated matching) branch leaves `r` untouched, and the postcondition
+    // holds vacuously on the genuinely unhandled path.
+    //@ ensures \result == 0;
+    public int multiCatchUnhandled() {
+        int r = 0;
+        try {
+            throw new Error();
+        } catch (ArithmeticException e) {
+        } catch (RuntimeException e) {
+        }
+        return r;
+    }
+
     //@ requires x >= -100 && x <= 100 && y >= -100 && y <= 100;
     //@ ensures \result == x * y;
     public int boundedMul(int x, int y) {

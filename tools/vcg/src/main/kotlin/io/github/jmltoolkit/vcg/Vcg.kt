@@ -3410,8 +3410,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val afterTry = LinkedHashMap(env)
         val exc = flag(ExprTranslator.EXC)
         val excval = flag(ExprTranslator.EXCVAL)
-        // the try body is kept as the continuing state unless a catch overrides it
-        var continueEnv = LinkedHashMap(afterTry)
+        // Each clause records its post-body environment together with its clause
+        // guard; the post-try merge then selects the *matching* clause's value.
+        val clauseEnvs = ArrayList<Pair<SExpr, Map<String, SExpr>>>()
 
         // (2) run the first matching catch clause.
         //     Each catch `C_i` matches when an exception was thrown and (if C_i has a
@@ -3424,7 +3425,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // exception state that survives the try/catch: the pending exception when
         // no clause handles it, or the state after the selected clause ran
         var resumeExc = exc
-        for ((i, c) in s.catches.withIndex()) {
+        for (c in s.catches) {
             val match =
                 if (c.type != null) {
                     term.and(exc, typeMatch(excval, c.type))
@@ -3462,12 +3463,37 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             emitPhi(mode, equality(bodyExc, iteTerm(cg, term.makeFalse(), exc)))
             env[ExprTranslator.EXC] = bodyExc
             exec(c.body, cg, mode)
-            // a handled exception's modifications continue past the try
-            if (i == s.catches.size - 1) continueEnv = LinkedHashMap(env)
+            // a handled exception's modifications continue past the try; keep every
+            // clause's post-body state, selected later by its clause guard
+            clauseEnvs += cg to LinkedHashMap(env)
             // the exception state after this clause only applies when it matched;
             // a clause that did not run leaves the pending state untouched
             resumeExc = iteTerm(cg, env[ExprTranslator.EXC] ?: exc, resumeExc)
             anyCatch = true
+        }
+
+        // Build the handled value per key as a nested `ite` over the clause guards:
+        //     ite(cg_1, env_1[key], ite(cg_2, env_2[key], ..., afterTry[key]))
+        // The first-match `!handled` conjunct already makes the guards mutually
+        // exclusive, so a first-clause match yields the first clause's value rather
+        // than the last clause's (the previous single `continueEnv` snapshot). Keys
+        // absent from a clause fall through to the try's own value; keys introduced
+        // by a clause alone are carried and filtered by the phi merge below.
+        val continueEnv = LinkedHashMap(afterTry)
+        if (anyCatch) {
+            val keys = LinkedHashSet<String>()
+            keys += afterTry.keys
+            for ((_, clauseEnv) in clauseEnvs) keys += clauseEnv.keys
+            for (key in keys) {
+                // `$exc` is not a value: [resumeExc] carries the exception state
+                if (key == ExprTranslator.EXC) continue
+                var merged: SExpr? = afterTry[key]
+                for ((cg, clauseEnv) in clauseEnvs.asReversed()) {
+                    val v = clauseEnv[key] ?: continue
+                    merged = if (merged == null) v else iteTerm(cg, v, merged)
+                }
+                if (merged != null) continueEnv[key] = merged
+            }
         }
 
         // (3) merge the normal (no exception) with the handled state, run finally,

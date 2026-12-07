@@ -27,9 +27,11 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   supported-construct gate is applied to inlined callee bodies and enum-member
   callees.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
-  including multi-catch (`catch (A | B e)`); the last catch’s handled path
-  resumes after the try, and catch/`finally` rethrows are preserved. JML
-  `signals` clauses are parsed but not yet checked.
+  including multi-catch (`catch (A | B e)`); every catch clause’s post-body
+  environment is merged into the post-try state as a first-match-guarded `ite`
+  over the clause guards, so the matching clause’s values resume and `finally`
+  sees them; catch/`finally` rethrows are preserved. JML `signals` clauses are
+  parsed but not yet checked.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
   entry state (`0` / `false` / `null`); static initializer blocks are not

@@ -969,10 +969,11 @@ public class VcgExamples {
         return a[0];
     }
 
-    // the same through the unsigned right shift: 0xFFFF >>> 1 == 32767
+    // the same through the right shift: the promoted char is positive, so signed
+    // and unsigned shifts agree and 0xFFFF >> 1 == 32767
     //@ requires true;
     //@ ensures \result == 32767;
-    public int charArrayCompoundUnsignedShift() {
+    public int charArrayCompoundShift() {
         char[] a = new char[1];
         a[0] = '\uFFFF';
         a[0] >>= 1;
@@ -980,11 +981,23 @@ public class VcgExamples {
     }
 
     // byte elements stay signed under a compound read too: promoting -1 gives
-    // -1, and -1 / 2 == 0 (an unsigned 255 / 2 would be 127).
+    // -1, and Java's truncating -1 / 2 == 0 (an unsigned 255 / 2 would be 127).
+    // Asserted in BOUNDED mode only: SMT `div` is Euclidean, so UNBOUNDED mode has
+    // no exact model for a negative division.
     //@ requires true;
     //@ ensures \result == 0;
     public int byteArrayCompoundDivide() {
         byte[] a = {-1};
+        a[0] /= 2;
+        return a[0];
+    }
+
+    // the same sign-extension check with a negative division that agrees in both
+    // models: -2 / 2 == -1 (an unsigned 254 / 2 would be 127).
+    //@ requires true;
+    //@ ensures \result == -1;
+    public int byteArrayCompoundDivideNegative() {
+        byte[] a = {-2};
         a[0] /= 2;
         return a[0];
     }

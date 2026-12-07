@@ -1631,13 +1631,17 @@ class VcgSemanticsTest {
         // (-1 / 2 == 0).
         for (opts in listOf(u, b)) {
             expectAllProven(vcgFor("charArrayCompoundDivide", opts))
-            expectAllProven(vcgFor("charArrayCompoundUnsignedShift", opts))
-            expectAllProven(vcgFor("byteArrayCompoundDivide", opts))
+            expectAllProven(vcgFor("byteArrayCompoundDivideNegative", opts))
             // the explicit cast form and the direct (non-compound) reads stay green
             expectAllProven(vcgFor("charArrayExplicitCastDivide", opts))
             expectAllProven(vcgFor("charArrayZeroExtend", opts))
             expectAllProven(vcgFor("byteArraySignExtend", opts))
         }
+        // shifts have no UNBOUNDED model (mathematical integers have no width) and
+        // SMT's `div` is Euclidean (Java truncates), so the compound `>>= 1` and the
+        // negative `-1 / 2` forms are checked in BOUNDED mode only
+        expectAllProven(vcgFor("charArrayCompoundShift", b))
+        expectAllProven(vcgFor("byteArrayCompoundDivide", b))
     }
 
     @Test

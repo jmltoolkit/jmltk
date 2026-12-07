@@ -179,38 +179,42 @@ public class JmlProcessor extends Processor {
                         .findFirst()
                         .orElse(-1);
                 assert pos >= 0;
+                BodyDeclaration<?> next = pos + 1 < members.size() ? members.get(pos + 1) : null;
                 int insertPos = pos;
-                if (pos + 1 >= members.size()) {
-                    // JML Documentation is last element, therefore it can only refer to upper element.
-                    for (Node child : t.getChildren()) {
-                        if (child instanceof BodyDeclaration<?>) {
-                            members.add(insertPos++, (BodyDeclaration<?>) child);
-                        } else if (child instanceof Modifier) {
-                            reporter.report(child, "JML modifier does not refer to any construct.");
-                        } else if (child instanceof JmlContract) {
-                            reporter.report(child, "JML contract without a method found.");
-                        } else {
-                            reporter.report(
-                                    child,
-                                    "JML construct " + child.getClass().getSimpleName()
-                                            + " not supported at this position.");
+                // Insert the declarations produced by this doc first, so that their
+                // modifiers/contracts attach to them rather than to the following member.
+                BodyDeclaration<?> produced = null;
+                for (Node child : t.getChildren()) {
+                    if (child instanceof BodyDeclaration<?> declaration) {
+                        members.add(insertPos++, declaration);
+                        if (produced == null) {
+                            produced = declaration;
                         }
                     }
-                } else {
-                    BodyDeclaration<?> next = members.get(pos + 1);
-                    for (Node child : t.getChildren()) {
-                        if (child instanceof BodyDeclaration<?>) {
-                            members.add(insertPos++, (BodyDeclaration<?>) child);
-                        } else if (child instanceof Modifier) {
-                            ((NodeWithModifiers<?>) next).getModifiers().add((Modifier) child);
-                        } else if (child instanceof JmlContract) {
-                            ((NodeWithContracts<?>) next).addContract((JmlContract) child);
+                }
+                for (Node child : t.getChildren()) {
+                    if (child instanceof BodyDeclaration<?>) {
+                        continue;
+                    }
+                    if (child instanceof Modifier modifier) {
+                        BodyDeclaration<?> target = produced instanceof NodeWithModifiers<?> ? produced : next;
+                        if (target instanceof NodeWithModifiers<?> nodeWithModifiers) {
+                            nodeWithModifiers.getModifiers().add(modifier);
                         } else {
-                            reporter.report(
-                                    child,
-                                    "JML construct " + child.getClass().getSimpleName()
-                                            + " not supported at this position.");
+                            reporter.report(child, "JML modifier does not refer to any construct.");
                         }
+                    } else if (child instanceof JmlContract contract) {
+                        BodyDeclaration<?> target = produced instanceof NodeWithContracts<?> ? produced : next;
+                        if (target instanceof NodeWithContracts<?> nodeWithContracts) {
+                            nodeWithContracts.addContract(contract);
+                        } else {
+                            reporter.report(child, "JML contract without a method found.");
+                        }
+                    } else {
+                        reporter.report(
+                                child,
+                                "JML construct " + child.getClass().getSimpleName()
+                                        + " not supported at this position.");
                     }
                 }
             }

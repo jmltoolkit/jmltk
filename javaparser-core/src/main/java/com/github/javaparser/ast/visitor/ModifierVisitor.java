@@ -2243,6 +2243,7 @@ public class ModifierVisitor<A> implements GenericVisitor<Visitable, A> {
     public Visitable visit(final JmlLemmaDeclaration n, final A arg) {
         NodeList<AnnotationExpr> annotations = modifyList(n.getAnnotations(), arg);
         NodeList<Modifier> modifiers = modifyList(n.getModifiers(), arg);
+        NodeList<JmlContract> contracts = modifyList(n.getContracts(), arg);
         NodeList<SimpleName> jmlTags = modifyList(n.getJmlTags(), arg);
         SimpleName name = (SimpleName) n.getName().accept(this, arg);
         NodeList<Parameter> parameters = modifyList(n.getParameters(), arg);
@@ -2251,6 +2252,7 @@ public class ModifierVisitor<A> implements GenericVisitor<Visitable, A> {
         if (name == null) return null;
         n.setAnnotations(annotations);
         n.setModifiers(modifiers);
+        n.setContracts(contracts);
         n.setJmlTags(jmlTags);
         n.setName(name);
         n.setParameters(parameters);

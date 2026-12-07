@@ -803,6 +803,9 @@ public final class JavaParserMetaModel {
         jmlLemmaDeclarationMetaModel
                 .getConstructorParameters()
                 .add(jmlLemmaDeclarationMetaModel.scriptPropertyMetaModel);
+        jmlLemmaDeclarationMetaModel
+                .getConstructorParameters()
+                .add(jmlLemmaDeclarationMetaModel.contractsPropertyMetaModel);
         keyCatchAllStmtMetaModel.getConstructorParameters().add(keyCatchAllStmtMetaModel.labelPropertyMetaModel);
         keyCatchAllStmtMetaModel.getConstructorParameters().add(keyCatchAllStmtMetaModel.blockPropertyMetaModel);
         keyCcatchBreakMetaModel.getConstructorParameters().add(keyCcatchBreakMetaModel.labelPropertyMetaModel);
@@ -5030,6 +5033,18 @@ public final class JavaParserMetaModel {
         jmlClassAccessibleDeclarationMetaModel
                 .getDeclaredPropertyMetaModels()
                 .add(jmlClassAccessibleDeclarationMetaModel.variablePropertyMetaModel);
+        jmlLemmaDeclarationMetaModel.contractsPropertyMetaModel = new PropertyMetaModel(
+                jmlLemmaDeclarationMetaModel,
+                "contracts",
+                com.github.javaparser.ast.jml.clauses.JmlContract.class,
+                Optional.of(jmlContractMetaModel),
+                false,
+                false,
+                true,
+                false);
+        jmlLemmaDeclarationMetaModel
+                .getDeclaredPropertyMetaModels()
+                .add(jmlLemmaDeclarationMetaModel.contractsPropertyMetaModel);
         jmlLemmaDeclarationMetaModel.jmlTagsPropertyMetaModel = new PropertyMetaModel(
                 jmlLemmaDeclarationMetaModel,
                 "jmlTags",

@@ -9,6 +9,7 @@ import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.expr.LambdaExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.stmt.BlockStmt
@@ -655,8 +656,11 @@ class VcgSemanticsTest {
                }"""
         )
         assertTrue(r.isSuccessful, r.problems.toString())
-        val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
+        val cu = r.result.get()
+        val md = cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
+        val callee = cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == "shift" }
         val call = md.findAll(MethodCallExpr::class.java).first { it.nameAsString == "shift" }
+        val lambda = callee.findFirst(LambdaExpr::class.java).get()
         val ex = assertThrows(UnsupportedFeatureException::class.java) {
             Vcg(
                 VcgContext.of(md),
@@ -665,7 +669,108 @@ class VcgSemanticsTest {
         }
         assertTrue(ex.message!!.contains("lambda expressions"), ex.message)
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
-        assertTrue(ex.range!!.begin.line > 0, ex.message)
+        assertEquals(lambda.range.get().begin.line, ex.range!!.begin.line)
+    }
+
+    @Test
+    fun testEnumMemberInInlinedCalleeRejected() {
+        // Direct verification of an enum method is rejected (no ordinal/constant
+        // model), but the caller here is a plain class: only the callee is declared
+        // in an enum. Inlining must apply the same enum rejection instead of
+        // accepting what direct verification refuses.
+        val r = parser.parse(
+            """class InlineEnumProbe {
+                   enum Mode {
+                       A;
+
+                       public int target(int x) {
+                           return x + 1;
+                       }
+                   }
+
+                   //@ ensures \result >= 0;
+                   public int caller(int x) {
+                       return Mode.A.target(x);
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
+        val call = md.findAll(MethodCallExpr::class.java).first { it.nameAsString == "target" }
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(
+                VcgContext.of(md),
+                u.copy(callStrategies = mapOf(call to CallStrategy.INLINE))
+            ).verify()
+        }
+        assertTrue(ex.message!!.contains("enum"), ex.message)
+        assertTrue(ex.message!!.contains("Mode"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
+    fun testBlockContractInInlinedCalleeRejected() {
+        // Block contracts are gated by rejectUnsupported; the inlined callee body
+        // must go through the same check as a directly verified callable.
+        val r = parser.parse(
+            """class InlineBlockProbe {
+                   //@ ensures \result >= 0;
+                   public int caller(int x) {
+                       return extra(x);
+                   }
+
+                   public int extra(int x) {
+                       int y = 0;
+                       /*@ requires x >= 0;
+                         @ ensures y == x;
+                         @*/
+                       {
+                           y = x;
+                       }
+                       return y;
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
+        val call = md.findAll(MethodCallExpr::class.java).first { it.nameAsString == "extra" }
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(
+                VcgContext.of(md),
+                u.copy(callStrategies = mapOf(call to CallStrategy.INLINE))
+            ).verify()
+        }
+        assertTrue(ex.message!!.contains("block contracts"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
+    fun testBoxedReturnInInlinedCalleeRejected() {
+        // A boxed return type is rejected for the directly verified callable; an
+        // inlined callee with the same signature must fail with the same structured
+        // diagnostic rather than a raw sort-mismatch later on.
+        val r = parser.parse(
+            """class InlineBoxedReturnProbe {
+                   //@ ensures \result >= 0;
+                   public int caller(int x) {
+                       return boxed(x);
+                   }
+
+                   public Integer boxed(int x) {
+                       return x;
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
+        val call = md.findAll(MethodCallExpr::class.java).first { it.nameAsString == "boxed" }
+        val ex = assertThrows(RuntimeException::class.java) {
+            Vcg(
+                VcgContext.of(md),
+                u.copy(callStrategies = mapOf(call to CallStrategy.INLINE))
+            ).verify()
+        }
+        assertTrue(ex.message!!.contains("boxed return type"), ex.message)
     }
 
     @Test

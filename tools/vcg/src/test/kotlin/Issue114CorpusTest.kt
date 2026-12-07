@@ -259,6 +259,7 @@ class Issue114CorpusTest {
     }
 
     private fun assertProven(result: VcgResult, label: String) {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $label")
         val answer = Solver().run(result.query)
         for (vc in result.conditions) {

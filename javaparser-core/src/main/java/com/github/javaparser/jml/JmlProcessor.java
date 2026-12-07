@@ -21,6 +21,7 @@ import com.github.javaparser.ast.jml.NodeWithJmlTags;
 import com.github.javaparser.ast.jml.body.JmlClassLevelDeclaration;
 import com.github.javaparser.ast.jml.body.JmlDatatypeDeclaration;
 import com.github.javaparser.ast.jml.body.JmlFieldDeclaration;
+import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration;
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration;
 import com.github.javaparser.ast.jml.clauses.JmlContract;
 import com.github.javaparser.ast.jml.doc.*;
@@ -180,6 +181,13 @@ public class JmlProcessor extends Processor {
                         .orElse(-1);
                 assert pos >= 0;
                 int insertPos = pos;
+                // A class-level JML contract written before a lemma belongs to that lemma. The
+                // lemma is one of the declarations this doc contributes (issue #151).
+                JmlLemmaDeclaration lemmaContractTarget = t.getChildren().stream()
+                        .filter(JmlLemmaDeclaration.class::isInstance)
+                        .map(JmlLemmaDeclaration.class::cast)
+                        .findFirst()
+                        .orElse(null);
                 if (pos + 1 >= members.size()) {
                     // JML Documentation is last element, therefore it can only refer to upper element.
                     for (Node child : t.getChildren()) {
@@ -187,8 +195,12 @@ public class JmlProcessor extends Processor {
                             members.add(insertPos++, (BodyDeclaration<?>) child);
                         } else if (child instanceof Modifier) {
                             reporter.report(child, "JML modifier does not refer to any construct.");
-                        } else if (child instanceof JmlContract) {
-                            reporter.report(child, "JML contract without a method found.");
+                        } else if (child instanceof JmlContract contract) {
+                            if (lemmaContractTarget != null) {
+                                addContract(lemmaContractTarget, contract);
+                            } else {
+                                reporter.report(child, "JML contract without a method found.");
+                            }
                         } else {
                             reporter.report(
                                     child,
@@ -203,8 +215,12 @@ public class JmlProcessor extends Processor {
                             members.add(insertPos++, (BodyDeclaration<?>) child);
                         } else if (child instanceof Modifier) {
                             ((NodeWithModifiers<?>) next).getModifiers().add((Modifier) child);
-                        } else if (child instanceof JmlContract) {
-                            ((NodeWithContracts<?>) next).addContract((JmlContract) child);
+                        } else if (child instanceof JmlContract contract) {
+                            if (lemmaContractTarget != null) {
+                                addContract(lemmaContractTarget, contract);
+                            } else {
+                                ((NodeWithContracts<?>) next).addContract(contract);
+                            }
                         } else {
                             reporter.report(
                                     child,
@@ -445,6 +461,22 @@ public class JmlProcessor extends Processor {
                     }
                 }
             }
+        }
+
+        /**
+         * Attaches a class-level contract to a lemma declaration. A lemma carries a single
+         * contract; additional contracts (`also` blocks) are kept as sub-contracts.
+         */
+        private static void addContract(JmlLemmaDeclaration lemma, JmlContract contract) {
+            if (lemma.getContract().isEmpty()) {
+                lemma.setContract(contract);
+                return;
+            }
+            JmlContract first = lemma.getContract().get();
+            NodeList<JmlContract> subContracts = new NodeList<>();
+            subContracts.addAll(first.getSubContracts());
+            subContracts.add(contract);
+            first.setSubContracts(subContracts);
         }
 
         @Override

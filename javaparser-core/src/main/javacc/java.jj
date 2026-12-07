@@ -8155,7 +8155,7 @@ JmlClassLevelDeclaration JmlLemmaDeclaration(ModifierHolder modifier):
     ";"
     {
         return new JmlLemmaDeclaration(range(begin, token()),
-            new NodeList<>(), modifier.modifiers, name, params.a, script);
+            new NodeList<>(), modifier.modifiers, name, params.a, script, null);
     }
 }
 

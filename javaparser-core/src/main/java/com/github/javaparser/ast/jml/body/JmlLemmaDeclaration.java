@@ -8,6 +8,7 @@ import com.github.javaparser.TokenRange;
 import com.github.javaparser.ast.*;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.expr.SimpleName;
+import com.github.javaparser.ast.jml.clauses.JmlContract;
 import com.github.javaparser.ast.jml.proof.JmlProofStmt;
 import com.github.javaparser.ast.nodeTypes.NodeWithModifiers;
 import com.github.javaparser.ast.nodeTypes.modifiers.NodeWithAccessModifiers;
@@ -17,7 +18,9 @@ import com.github.javaparser.ast.visitor.GenericVisitor;
 import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlLemmaDeclarationMetaModel;
+import com.github.javaparser.metamodel.OptionalProperty;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -55,6 +58,9 @@ public class JmlLemmaDeclaration extends JmlClassLevelDeclaration<JmlLemmaDeclar
 
     private NodeList<JmlProofStmt> script;
 
+    @OptionalProperty
+    private JmlContract contract;
+
     public JmlLemmaDeclaration() {
         super(null);
     }
@@ -65,8 +71,9 @@ public class JmlLemmaDeclaration extends JmlClassLevelDeclaration<JmlLemmaDeclar
             NodeList<Modifier> modifiers,
             SimpleName name,
             NodeList<Parameter> parameters,
-            NodeList<JmlProofStmt> script) {
-        this(null, jmlTags, modifiers, name, parameters, script);
+            NodeList<JmlProofStmt> script,
+            JmlContract contract) {
+        this(null, jmlTags, modifiers, name, parameters, script, contract);
     }
 
     /**
@@ -79,13 +86,15 @@ public class JmlLemmaDeclaration extends JmlClassLevelDeclaration<JmlLemmaDeclar
             NodeList<Modifier> modifiers,
             SimpleName name,
             NodeList<Parameter> parameters,
-            NodeList<JmlProofStmt> script) {
+            NodeList<JmlProofStmt> script,
+            JmlContract contract) {
         super(tokenRange);
         setJmlTags(jmlTags);
         setModifiers(modifiers);
         setName(name);
         setParameters(parameters);
         setScript(script);
+        setContract(contract);
         customInitialization();
     }
 
@@ -106,6 +115,12 @@ public class JmlLemmaDeclaration extends JmlClassLevelDeclaration<JmlLemmaDeclar
     public boolean remove(Node node) {
         if (node == null) {
             return false;
+        }
+        if (contract != null) {
+            if (node == contract) {
+                removeContract();
+                return true;
+            }
         }
         for (int i = 0; i < jmlTags.size(); i++) {
             if (jmlTags.get(i) == node) {
@@ -140,6 +155,12 @@ public class JmlLemmaDeclaration extends JmlClassLevelDeclaration<JmlLemmaDeclar
         if (node == null) {
             return false;
         }
+        if (contract != null) {
+            if (node == contract) {
+                setContract((JmlContract) replacementNode);
+                return true;
+            }
+        }
         for (int i = 0; i < jmlTags.size(); i++) {
             if (jmlTags.get(i) == node) {
                 jmlTags.set(i, (SimpleName) replacementNode);
@@ -169,6 +190,28 @@ public class JmlLemmaDeclaration extends JmlClassLevelDeclaration<JmlLemmaDeclar
             }
         }
         return super.replace(node, replacementNode);
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public Optional<JmlContract> getContract() {
+        return Optional.ofNullable(contract);
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public JmlLemmaDeclaration setContract(final @Nullable() JmlContract contract) {
+        if (contract == this.contract) {
+            return this;
+        }
+        notifyPropertyChange(ObservableProperty.CONTRACT, this.contract, contract);
+        if (this.contract != null) this.contract.setParentNode(null);
+        this.contract = contract;
+        setAsParentNodeOf(contract);
+        return this;
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.RemoveMethodGenerator")
+    public JmlLemmaDeclaration removeContract() {
+        return setContract((JmlContract) null);
     }
 
     @Override
@@ -326,5 +369,11 @@ public class JmlLemmaDeclaration extends JmlClassLevelDeclaration<JmlLemmaDeclar
     @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
     public JmlLemmaDeclarationMetaModel getMetaModel() {
         return JavaParserMetaModel.jmlLemmaDeclarationMetaModel;
+    }
+
+    @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public @Nullable() JmlContract contract() {
+        return contract;
     }
 }

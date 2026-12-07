@@ -1568,6 +1568,7 @@ public class NoCommentEqualsVisitor implements GenericVisitor<Boolean, Visitable
     @Override
     public Boolean visit(final JmlLemmaDeclaration n, final Visitable arg) {
         final JmlLemmaDeclaration n2 = (JmlLemmaDeclaration) arg;
+        if (!nodeEquals(n.getContract(), n2.getContract())) return false;
         if (!nodesEquals(n.getJmlTags(), n2.getJmlTags())) return false;
         if (!nodesEquals(n.getModifiers(), n2.getModifiers())) return false;
         if (!nodeEquals(n.getName(), n2.getName())) return false;

@@ -3347,6 +3347,10 @@ public abstract class GenericVisitorAdapter<R, A> implements GenericVisitor<R, A
     @Override
     public R visit(final JmlLemmaDeclaration n, final A arg) {
         R result;
+        if (n.getContract().isPresent()) {
+            result = n.getContract().get().accept(this, arg);
+            if (result != null) return result;
+        }
         {
             result = n.getJmlTags().accept(this, arg);
             if (result != null) return result;

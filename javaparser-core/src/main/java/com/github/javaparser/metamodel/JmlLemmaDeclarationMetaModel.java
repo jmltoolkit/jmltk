@@ -32,6 +32,8 @@ public class JmlLemmaDeclarationMetaModel extends JmlClassLevelDeclarationMetaMo
                 false);
     }
 
+    public PropertyMetaModel contractPropertyMetaModel;
+
     public PropertyMetaModel jmlTagsPropertyMetaModel;
 
     public PropertyMetaModel modifiersPropertyMetaModel;

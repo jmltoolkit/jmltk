@@ -3524,6 +3524,10 @@ public abstract class GenericListVisitorAdapter<R, A> implements GenericVisitor<
     public List<R> visit(final JmlLemmaDeclaration n, final A arg) {
         List<R> result = new ArrayList<>();
         List<R> tmp;
+        if (n.getContract().isPresent()) {
+            tmp = n.getContract().get().accept(this, arg);
+            if (tmp != null) result.addAll(tmp);
+        }
         {
             tmp = n.getJmlTags().accept(this, arg);
             if (tmp != null) result.addAll(tmp);

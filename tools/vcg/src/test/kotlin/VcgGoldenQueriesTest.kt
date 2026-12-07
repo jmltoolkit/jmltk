@@ -120,6 +120,12 @@ class VcgGoldenQueriesTest {
             arrayOf("nullableArrayBranch", "B", "BOUNDED"),
             arrayOf("nonNullParamArray", "U", "UNBOUNDED"),
             arrayOf("freshArrayNonNull", "U", "UNBOUNDED"),
+            // one-dimensional array initializers: length + per-element stores
+            arrayOf("arrayInitializerConstant", "U", "UNBOUNDED"),
+            arrayOf("arrayInitializerConstant", "B", "BOUNDED"),
+            // narrow element sorts: the promoted int literal is narrowed on store
+            // (`((_ extract 7 0) …)`) and promoted back on read
+            arrayOf("arrayInitializerByte", "B", "BOUNDED"),
             arrayOf("storeNonNullElement", "U", "UNBOUNDED"),
             arrayOf("derefNullableArray", "U", "UNBOUNDED"),
             // P4.1: visible-state class invariants at calls — the pre-call check

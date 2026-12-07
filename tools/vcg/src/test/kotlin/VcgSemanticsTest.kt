@@ -640,6 +640,113 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testArrayInitializersProven() {
+        // constant, symbolic, `new T[]{...}` and object elements bind their stores
+        // and length in both arithmetic modes; the declaration form goes through the
+        // normalizer's synthesized `new T[]{...}` rewrite
+        for (opts in listOf(u, b)) {
+            expectAllProven(vcgFor("arrayInitializerConstant", opts))
+            expectAllProven(vcgFor("arrayInitializerNew", opts))
+            expectAllProven(vcgFor("arrayInitializerSymbolic", opts))
+            expectAllProven(vcgFor("arrayInitializerObject", opts))
+            expectAllProven(vcgFor("arrayInitializerObjectDecl", opts))
+        }
+    }
+
+    @Test
+    fun testArrayInitializerNarrowElementSortsProven() {
+        // BOUNDED mode stores the promoted int literal at the array's element width
+        // (`extract 7 0` for byte, `extract 15 0` for short/char); the read promotes
+        // back, so the element-sort conversion path in convertTo is exercised
+        val expectedExtract =
+            mapOf(
+                "arrayInitializerByte" to "((_ extract 7 0)",
+                "arrayInitializerShort" to "((_ extract 15 0)",
+                "arrayInitializerChar" to "((_ extract 15 0)",
+            )
+        for ((name, extract) in expectedExtract) {
+            expectAllProven(vcgFor(name, b))
+            val query = vcgFor(name, b).query.toString()
+            assertTrue(query.contains(extract), "expected `$extract` in $name:\n$query")
+        }
+    }
+
+    @Test
+    fun testArrayInitializerBindsElementsInQuery() {
+        // `int[] a = {1,2,3}` must bind every element with a store instead of
+        // leaving the array unconstrained; the length is the initializer's size.
+        val res = vcgFor("arrayInitializerConstant", u)
+        val query = res.query.toString()
+        assertTrue(query.contains("(store "), "expected element stores in the query:\n$query")
+        expectAllProven(res)
+    }
+
+    @Test
+    fun testEmptyArrayInitializerDecl() {
+        // `int[] a = {}`: a fresh non-null array of length zero, no element stores
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("arrayInitializerEmptyDecl", opts)
+            val query = res.query.toString()
+            assertTrue(!query.contains("(store "), "unexpected element store for an empty initializer:\n$query")
+            expectAllProven(res)
+        }
+    }
+
+    /** The failing VCs must be the element-store nullchecks, anchored on an element. */
+    private fun expectElementStoreNullcheckFails(result: VcgResult, label: String): VerificationCondition {
+        val failed = result.failedConditions()
+        val stores = failed.filter {
+            it.kind == "nullcheck" && it.description.startsWith("store non-null element")
+        }
+        assertTrue(
+            stores.isNotEmpty(),
+            "$label: expected a falsifiable element-store nullcheck; failed=${failed.map { "${it.kind}: ${it.description}" }}"
+        )
+        for (vc in stores) {
+            assertNotNull(vc.range, "$label: element-store obligation lost its source location: ${vc.id}")
+            assertTrue(vc.range!!.begin.line > 0, "$label: ${vc.id}")
+            assertTrue(
+                !vc.description.contains("at line ?"),
+                "$label: element-store obligation prints an unknown line: ${vc.description}"
+            )
+        }
+        return stores.first()
+    }
+
+    @Test
+    fun testArrayInitializerNullElementFalsifiable() {
+        // object-array elements are non-null by default: a `null` initializer element
+        // must fail *the store's* non-null obligation — in both the `new T[]{null}`
+        // and the declaration (`T[] a = {null}`) form, and with a real source anchor
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u.copy(checkNull = true), b.copy(checkNull = true))) {
+            expectElementStoreNullcheckFails(vcgFor("arrayInitializerNull", opts), "new form $opts")
+            expectElementStoreNullcheckFails(vcgFor("arrayInitializerNullDecl", opts), "declaration form $opts")
+        }
+    }
+
+    @Test
+    fun testMultiDimInitializerGenerationRejected() {
+        // `int[][] a = {{1},{2}}` (no `new`) has the same unsupported shape as
+        // the multi-dimensional creation it is equivalent to: reject it loudly
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("multiDimInitializer", u) }
+        assertTrue(ex.message!!.contains("multi-dimensional"), ex.message)
+        assertTrue(ex.message!!.contains("unsupported"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testArrayCreationWithoutInitializerUnchanged() {
+        // the initializer path must not change `new int[n]`: no element stores
+        val res = vcgFor("makeArray", u)
+        val query = res.query.toString()
+        assertTrue(query.contains("anon_array_"), "expected a fresh anonymous array:\n$query")
+        assertTrue(!query.contains("(store "), "unexpected element store for `new int[n]`:\n$query")
+        expectAllProven(res)
+    }
+
+    @Test
     fun testBlockContractRejected() {
         // A JML block contract (`/*@ requires ..; ensures ..; @*/` before a plain
         // statement block) parses and attaches to the BlockStmt, but the engine has

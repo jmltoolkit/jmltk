@@ -1801,6 +1801,97 @@ public class VcgExamples {
         return new int[n];
     }
 
+    // ---- one-dimensional array initializers bind every element store ----
+
+    // constant initializer in a local declaration
+    //@ ensures \result == 6;
+    public int arrayInitializerConstant() {
+        int[] a = {1, 2, 3};
+        //@ assert a.length == 3 && a[0] == 1 && a[2] == 3;
+        return a[0] + a[1] + a[2];
+    }
+
+    // `new T[]{...}` in return position
+    //@ requires n >= 0;
+    //@ ensures \result.length == 3 && \result[0] == n && \result[2] == n + 2;
+    public int[] arrayInitializerNew(int n) {
+        return new int[]{n, n + 1, n + 2};
+    }
+
+    // symbolic element expressions
+    //@ ensures \result.length == 2 && \result[0] == x && \result[1] == x + 1;
+    public int[] arrayInitializerSymbolic(int x) {
+        int[] a = {x, x + 1};
+        return a;
+    }
+
+    // object array: the element non-null store obligation proves from `b != null`
+    //@ requires b != null;
+    //@ ensures \result.length == 1 && \result[0] == b;
+    public Box[] arrayInitializerObject(Box b) {
+        return new Box[]{b};
+    }
+
+    // object array with a null element: the non-null element store obligation
+    // is falsifiable
+    //@ ensures true;
+    public Box[] arrayInitializerNull() {
+        return new Box[]{null};
+    }
+
+    // declaration form (rewritten by the normalizer to `new Box[]{b}`): the element
+    // non-null store proves from `b != null`
+    //@ requires b != null;
+    //@ ensures \result.length == 1 && \result[0] == b;
+    public Box[] arrayInitializerObjectDecl(Box b) {
+        Box[] a = {b};
+        return a;
+    }
+
+    // declaration form with a null element: the element-store obligation must be
+    // falsifiable and keep a source location despite the synthesized creation
+    //@ ensures true;
+    public Box[] arrayInitializerNullDecl() {
+        Box[] a = {null};
+        return a;
+    }
+
+    // narrow primitive element sorts: the promoted int initializer values are
+    // narrowed to the array's element width on each store
+    //@ ensures \result.length == 2 && \result[0] == 1 && \result[1] == -1;
+    public byte[] arrayInitializerByte() {
+        byte[] a = {1, -1};
+        return a;
+    }
+
+    //@ ensures \result.length == 2 && \result[0] == 1 && \result[1] == -1;
+    public short[] arrayInitializerShort() {
+        short[] a = {1, -1};
+        return a;
+    }
+
+    // narrowing int literals into char elements exercises the same extract path
+    // as byte/short (`\result` elements are compared at promoted int width)
+    //@ ensures \result.length == 2 && \result[0] == 1 && \result[1] == 2;
+    public char[] arrayInitializerChar() {
+        char[] a = {1, 2};
+        return a;
+    }
+
+    // empty declaration-form initializer: a fresh array of length zero and no stores
+    //@ ensures \result != null && \result.length == 0;
+    public int[] arrayInitializerEmptyDecl() {
+        int[] a = {};
+        return a;
+    }
+
+    // a multi-dimensional *initializer* (no `new`) is rejected, like its
+    // multi-dimensional creation counterpart
+    public int multiDimInitializer() {
+        int[][] a = {{1}, {2}};
+        return a.length;
+    }
+
     // a method whose return type cannot be resolved -> returnTypeOf fallback
     //@ requires true;
     //@ ensures true;

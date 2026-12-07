@@ -222,14 +222,20 @@ internal object PatternSupport {
     private fun typedCast(type: Type, scope: Expression): CastExpr {
         val copy = type.clone()
         runCatching { type.resolve() }.getOrNull()?.let { copy.setData(RESOLVED_TYPE, it) }
-        return CastExpr(copy, scope.clone())
+        return CastExpr(copy, scope.clone()).apply { setData(SYNTHETIC_PATTERN_CAST, true) }
     }
 
     /** The resolved type attached by [typedCast], if any. */
     internal fun resolvedCastType(type: Type): ResolvedType? =
         if (type.containsData(RESOLVED_TYPE)) type.getData(RESOLVED_TYPE) else null
 
+    /** A cast synthesized for record-component access. It is only evaluated under
+     *  the pattern's `instanceof` component conditions, so it must not produce a
+     *  user-facing cast-check obligation. */
+    internal fun isSyntheticPatternCast(cast: CastExpr): Boolean = cast.containsData(SYNTHETIC_PATTERN_CAST)
+
     private val RESOLVED_TYPE = object : DataKey<ResolvedType>() {}
+    private val SYNTHETIC_PATTERN_CAST = object : DataKey<Boolean>() {}
 
     private fun recordParameters(type: Type): NodeList<Parameter>? =
         runCatching {

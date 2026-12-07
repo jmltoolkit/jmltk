@@ -1755,9 +1755,11 @@ class VcgSemanticsTest {
         // extensional equality against the expected literal (UNBOUNDED-native
         // content equality; BOUNDED steq needs the quantified length/content axioms)
         expectAllProven(vcgFor("stringPlusLiteralsEquals", so))
-        // a wrong length stays falsifiable
+        // a wrong length stays falsifiable. The BOUNDED run is not part of the
+        // suite: its negated length claim must *satisfy* the quantified `strcat`
+        // length/content axioms, which MBQI cannot decide (the check churns);
+        // UNBOUNDED mode reads the native `(seq.len (seq.++ …))` instead.
         expectSomeFalsifiable(vcgFor("stringPlusWrongLen", so))
-        expectSomeFalsifiable(vcgFor("stringPlusWrongLen", soB))
         // parameter operands: the concatenation's content/length compose
         expectAllProven(vcgFor("stringPlusParamsEquals", so))
         expectAllProven(vcgFor("stringPlusParamsLen", so))

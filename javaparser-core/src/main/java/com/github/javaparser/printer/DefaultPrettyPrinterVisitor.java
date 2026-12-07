@@ -1216,14 +1216,23 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     @Override
     public void visit(JmlLemmaDeclaration n, Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeeded(() -> {
+        wrapInJmlIfNeededBlock(n.getJmlTags(), () -> {
+            for (JmlContract contract : n.getContracts()) {
+                contract.accept(this, arg);
+            }
             printModifiers(n.getModifiers());
             printer.print("lemma ");
             n.getName().accept(this, arg);
             printer.print("(");
             printList(n.getParameters(), ", ");
             printer.print(")");
-            printSuffix(n.getScript());
+            printer.print(" \\by {");
+            for (JmlProofStmt stmt : n.getScript()) {
+                printer.println();
+                stmt.accept(this, arg);
+            }
+            printer.println();
+            printer.print("};");
         });
     }
 

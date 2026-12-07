@@ -23,10 +23,12 @@ import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.NullLiteralExpr
 import com.github.javaparser.ast.expr.PatternExpr
+import com.github.javaparser.ast.expr.RecordPatternExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
 import com.github.javaparser.ast.expr.SwitchExpr
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr
 import com.github.javaparser.ast.expr.ThisExpr
+import com.github.javaparser.ast.expr.TypePatternExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.jml.expr.JmlBinaryInfixExpr
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
@@ -123,11 +125,41 @@ class ExprTranslator(
     /** Recognises a JML `\match`; the callback receives the expression and a
      *  translator that installs the arm's binder map. */
     val matchHandler: ((JmlMatchExpr, (Expression, Map<String, SExpr>) -> SExpr) -> SExpr?)? = null,
+    /** Transient environment-overlay keys currently installed by [withEnvBindings].
+     *  Shared by all translators of one verification; the engine strips these names
+     *  from callee views so a callee field cannot capture a caller pattern binding. */
+    val overlayKeys: MutableSet<String> = HashSet(),
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
     /** Pattern binders installed for the current arm/function body. */
     private val bindings = HashMap<String, SExpr>()
+
+    /** Resolved pattern declaration types, keyed by source spelling. Detached cast
+     *  nodes created by [PatternSupport] (record component accessors) cannot resolve
+     *  their type from the AST; this map supplies it. */
+    private val castJavaTypes = HashMap<String, ResolvedType>()
+
+    private fun hintPatternTypes(pattern: PatternExpr) {
+        when (pattern) {
+            is RecordPatternExpr -> {
+                hintType(pattern.type)
+                for (child in pattern.patternList) if (child is PatternExpr) hintPatternTypes(child)
+            }
+
+            is TypePatternExpr -> hintType(pattern.type)
+
+            else -> {}
+        }
+    }
+
+    private fun hintType(type: Type) {
+        try {
+            castJavaTypes.putIfAbsent(type.toString(), type.resolve())
+        } catch (e: Exception) {
+            // unresolved declaration: leave the cast untyped
+        }
+    }
 
     private fun <T> withBindings(map: Map<String, SExpr>, body: () -> T): T {
         val saved = HashMap(bindings)
@@ -154,16 +186,20 @@ class ExprTranslator(
         if (bindings.isEmpty()) return body()
         val mutable = env as? MutableMap<String, SExpr> ?: return body()
         val saved = LinkedHashMap<String, SExpr?>()
+        val savedOverlay = HashSet(overlayKeys)
         for ((name, value) in bindings) {
             saved[name] = mutable[name]
             mutable[name] = value
         }
+        overlayKeys.addAll(bindings.keys)
         return try {
             body()
         } finally {
             for ((name, old) in saved) {
                 if (old == null) mutable.remove(name) else mutable[name] = old
             }
+            overlayKeys.clear()
+            overlayKeys.addAll(savedOverlay)
         }
     }
 
@@ -273,7 +309,7 @@ class ExprTranslator(
                     try {
                         t.resolve()
                     } catch (e2: Exception) {
-                        null
+                        castJavaTypes[t.toString()]
                     }
                 }
             SList(
@@ -354,15 +390,24 @@ class ExprTranslator(
         val selectorExpr = NameExpr(selectorName)
         return withBindings(mapOf(selectorName to selector)) {
             val defaultEntry =
-                n.entries.firstOrNull { it.labels.isEmpty() }
+                n.entries.firstOrNull { it.labels.isEmpty() || it.isDefault }
                     ?: throw UnsupportedFeatureException(
                         "unsupported: switch expression has no default arm",
                         n.range.orElse(null)
                     )
             var result = switchExpressionArm(defaultEntry, arg, emptyMap())
             for (entry in n.entries.reversed()) {
-                // Each label is checked in source order, so the first matching label wins;
-                // pattern labels need their own bindings and therefore their own arm view.
+                if (entry === defaultEntry) continue
+                if (entry.labels.none { it is PatternExpr }) {
+                    // Constant labels share one match condition and one arm
+                    // translation (`case 1, 2 -> f()` must call `f` once).
+                    val condition =
+                        term.or(entry.labels.map { label -> term.equality(selector, label.accept(this, arg)!!) })
+                    result = term.ite(condition, switchExpressionArm(entry, arg, emptyMap()), result)
+                    continue
+                }
+                // Each pattern label is checked in source order, so the first matching
+                // label wins; labels need their own bindings and arm view.
                 for (label in entry.labels.reversed()) {
                     val match = switchLabelMatch(entry, label, selectorExpr, selector, arg)
                     result = term.ite(match.condition, switchExpressionArm(entry, arg, match.bindings), result)
@@ -390,6 +435,7 @@ class ExprTranslator(
         if (label !is PatternExpr) {
             return LabelMatch(term.equality(selector, label.accept(this, arg)!!), emptyMap())
         }
+        hintPatternTypes(label)
         assertPatternMatchFacts(selector, PatternSupport.typeOf(label))
         val patternBindings = PatternSupport.bindings(label, selectorExpr)
         val values = LinkedHashMap<String, SExpr>()
@@ -535,7 +581,7 @@ class ExprTranslator(
             fieldAccessHandler = fieldAccessHandler, arrayRefHandler = arrayRefHandler,
             arrayMayBeNull = arrayMayBeNull, arrayNullTerm = arrayNullTerm,
             arrayLengthHandler = arrayLengthHandler, invariantForHandler = invariantForHandler,
-            anonArrayCounter = anonArrayCounter, sumState = sumState
+            anonArrayCounter = anonArrayCounter, sumState = sumState, overlayKeys = overlayKeys
         )
         val conjuncts = { exprs: List<Expression> ->
             exprs.fold(term.makeTrue() as SExpr) { acc, e -> term.and(acc, e.accept(inner, arg)!!) }
@@ -892,7 +938,8 @@ class ExprTranslator(
                 fieldAccessHandler = fieldAccessHandler, thisFieldRead = thisFieldRead,
                 arrayRefHandler = arrayRefHandler, arrayMayBeNull = arrayMayBeNull,
                 arrayNullTerm = arrayNullTerm, arrayLengthHandler = arrayLengthHandler,
-                invariantForHandler = invariantForHandler, anonArrayCounter = anonArrayCounter
+                invariantForHandler = invariantForHandler, anonArrayCounter = anonArrayCounter,
+                overlayKeys = overlayKeys
             )
             return n.arguments[0].accept(inner, arg)!!
         }

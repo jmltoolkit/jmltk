@@ -85,6 +85,29 @@ public class SwitchExprPattern {
     }
 
     /*@ normal_behavior
+      @ ensures \result >= 0;
+      @*/
+    int noPrecondition(Object o) {
+        return switch (o) {
+            case String s -> s.length();
+            default -> 0;
+        };
+    }
+
+    record Text(String value) { }
+
+    /*@ normal_behavior
+      @ requires o instanceof Text;
+      @ ensures \result >= 0;
+      @*/
+    int recordReference(Object o) {
+        return switch (o) {
+            case Text(String v) -> v.length();
+            default -> 0;
+        };
+    }
+
+    /*@ normal_behavior
       @ ensures \result == 5;
       @*/
     int helper() {

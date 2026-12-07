@@ -68,6 +68,30 @@ class Issue114CorpusTest {
     }
 
     @Test
+    fun `switch expression constant multi-label arm is translated once`() {
+        // `case 1, 2 -> this.helper()` is a single constant group: one OR-ed match
+        // condition and one arm translation (one call-result temp), not one helper
+        // call per label.
+        val result = vcg("SwitchExprMultiLabel.java", "f")
+        val query = result.query.toString()
+        val evaluations = query.lines().count { it.startsWith("(declare-const ${'$'}t") }
+        assertEquals(1, evaluations, "constant multi-label arm must be translated once\n$query")
+        assertProven(result, "SwitchExprMultiLabel.java#f")
+    }
+
+    @Test
+    fun `inlined callee does not capture caller pattern bindings`() {
+        // The callee's `FIELD` is its own static final field, not the caller's
+        // pattern binding of the same name: the transient bindings installed for
+        // the receiver translation must be stripped from the inlined callee view.
+        prove(
+            "SwitchExprInlineShadow.java",
+            "f",
+            VcgOptions(mode = VerificationMode.UNBOUNDED, defaultCallStrategy = CallStrategy.INLINE)
+        )
+    }
+
+    @Test
     fun `switch expression selector is evaluated once`() {
         // A method-call selector must be translated exactly once. The pattern
         // condition and every binding rewrite refer to the synthetic selector
@@ -102,14 +126,51 @@ class Issue114CorpusTest {
     fun `switch expression pattern binding is usable in the arm`() {
         prove("SwitchExprPattern.java", "fieldRead")
         prove("SwitchExprPattern.java", "scopedHelper")
-        // `s.length()` resolves against the original (non-cloned) arm; the receiver
-        // itself is not bound to the pattern term yet, so disable the unrelated
-        // receiver nullcheck to isolate the binding/method-resolution behaviour.
+        // stock options: the `requires o instanceof String` assertion and the ground
+        // pattern-match fact discharge the receiver nullcheck on the binding
+        prove("SwitchExprPattern.java", "bindingCall")
+    }
+
+    @Test
+    fun `switch expression binding call without precondition documents the arm-guard gap`() {
+        // Known limitation: call obligations are emitted with the engine's top-level
+        // guard, not the switch arm's match condition. Without `requires o instanceof
+        // String`, the receiver nullcheck on the binding cannot be discharged even
+        // though the arm only runs after the pattern matched.
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val result = vcg("SwitchExprPattern.java", "noPrecondition")
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for SwitchExprPattern.java#noPrecondition")
+        val answer = Solver().run(result.query)
+        var unproven = 0
+        for (vc in result.conditions) {
+            answer.consumeErrors()
+            if (!answer.isSymbol("unsat")) unproven++
+            answer.consume()
+        }
+        assertTrue(
+            unproven > 0,
+            "expected at least one unproven arm-local call obligation\n${result.query}"
+        )
+    }
+
+    @Test
+    fun `record pattern switch expression with a reference component is proven`() {
+        // The component accessor is cast to the record type before the field read, so
+        // `v` has the String sort (not an Int fallback). Component non-nullness is not
+        // part of the record-pattern condition yet, so disable the unrelated receiver
+        // nullcheck to isolate the accessor-sort behaviour.
         prove(
             "SwitchExprPattern.java",
-            "bindingCall",
+            "recordReference",
             VcgOptions(mode = VerificationMode.UNBOUNDED, checkNull = false)
         )
+    }
+
+    @Test
+    fun `switch expression case null default arm is accepted`() {
+        // `case null, default ->` has a non-empty label list but is the default arm;
+        // it must be detected as the fallback entry and its (redundant) labels skipped.
+        prove("SwitchExprNull.java", "g")
     }
 
     @Test
@@ -194,8 +255,11 @@ class Issue114CorpusTest {
         options: VcgOptions = VcgOptions(mode = VerificationMode.UNBOUNDED),
     ) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val result = vcg(file, methodName, options)
-        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $file#$methodName")
+        assertProven(vcg(file, methodName, options), "$file#$methodName")
+    }
+
+    private fun assertProven(result: VcgResult, label: String) {
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $label")
         val answer = Solver().run(result.query)
         for (vc in result.conditions) {
             answer.consumeErrors()

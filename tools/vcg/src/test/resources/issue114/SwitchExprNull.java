@@ -9,4 +9,13 @@ public class SwitchExprNull {
             default -> 0;
         };
     }
+
+    /*@ normal_behavior
+      @ ensures \result == -1;
+      @*/
+    int g(String s) {
+        return switch (s) {
+            case null, default -> -1;
+        };
+    }
 }

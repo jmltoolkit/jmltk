@@ -30,6 +30,11 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   including multi-catch (`catch (A | B e)`); the last catch’s handled path
   resumes after the try, and catch/`finally` rethrows are preserved. JML
   `signals` clauses are parsed but not yet checked.
+* JML termination and read-frame clauses: `diverges true` /
+  `diverges_redundantly true` (“may diverge”, no termination obligation) and
+  `accessible \everything` (no read restriction) are accepted as no-ops. Every
+  other `diverges`/`accessible` shape is rejected with a source-anchored
+  diagnostic, because termination reasoning and read frames are not modeled.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
   entry state (`0` / `false` / `null`); static initializer blocks are not
@@ -57,7 +62,9 @@ references, anonymous classes, enums, block contracts, try-with-resources, and
 JML keywords/binders outside the supported set. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
 multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
-not checked. Instance initializer blocks and
+not checked. `diverges` clauses other than `diverges true` and `accessible`
+clauses other than `accessible \everything` are rejected: termination and read
+frames are not modeled. Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
 verification only; static initializer blocks are not modeled. Constructs inside
 those initializers go through the same supported-construct gate, and an

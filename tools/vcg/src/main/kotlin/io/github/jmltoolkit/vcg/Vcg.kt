@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.vcg
 
+import com.github.javaparser.Range
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.Node
@@ -16,6 +17,7 @@ import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.ArrayAccessExpr
 import com.github.javaparser.ast.expr.ArrayCreationExpr
 import com.github.javaparser.ast.expr.ArrayInitializerExpr
@@ -243,11 +245,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *    to be silently encoded as a universal quantifier),
      *  - floating-point constructs (`float`/`double` literals and types, including
      *    fields of the enclosing type — no floating-point model exists),
+     *  - boxed primitive types (`Integer`, `Boolean`, … in parameters, returns,
+     *    locals, casts and enclosing fields — auto- (un-)boxing is not modeled),
      *  - enumerations (verification would need an ordinal/constant model),
      *  - try-with-resources (`Normalizer` models only try/catch/finally).
      */
     private fun validateSupported() {
         rejectFloatDoubleFields()
+        rejectBoxedTypes()
         rejectEnumMember(ctx.callable)
         rejectUnsupported(ctx.callable)
         // Constructor initializers are executed by `runInstanceInitializers`, so
@@ -303,6 +308,59 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
+     * Rejects boxed primitive types (`Integer`, `Boolean`, `Long`, …) in the
+     * verified callable's signature and in the enclosing type. The VCG has no
+     * auto-boxing/unboxing model: a boxed value is a reference whose conversion
+     * to/from its primitive would be silently ignored, so later arithmetic or
+     * comparison fails with an unrelated `Could not handle types` or — worse — is
+     * mis-modeled. Parameters and the return type belong to the callable subtree;
+     * locals and casts are checked by [rejectUnsupported] (which also covers an
+     * inlined callee body); fields are siblings of the callable and need this
+     * dedicated walk, mirroring [rejectFloatDoubleFields]. Ordinary reference
+     * types (`String`, user classes, `List<String>`, …) are untouched.
+     */
+    private fun rejectBoxedTypes() {
+        rejectBoxedSignature(ctx.callable)
+        for (field in ctx.enclosingType.fields) {
+            for (variable in field.variables) {
+                val declared = resolveType(variable.type) ?: continue
+                rejectBoxed(declared, variable.range.orElse(field.range.orElse(null)))
+            }
+        }
+    }
+
+    /** Rejects a boxed parameter or return type of [callable] (shared with an
+     *  inlined callee, whose signature is spliced into the caller's query). */
+    private fun rejectBoxedSignature(callable: CallableDeclaration<*>) {
+        if (callable is MethodDeclaration) {
+            val returnType = resolveType(callable.type)
+            if (returnType != null) {
+                rejectBoxed(returnType, callable.type.range.orElse(callable.range.orElse(null)))
+            }
+        }
+        for (parameter in callable.parameters) {
+            val type = resolveType(parameter.type) ?: continue
+            rejectBoxed(type, parameter.type.range.orElse(parameter.range.orElse(null)))
+        }
+    }
+
+    /**
+     * Throws the uniform structured diagnostic when [type] — or the element type
+     * of an array of it, since `Integer[]` still stores boxed elements — is a
+     * boxed primitive type (see [isBoxedType]). [range] should be the offending
+     * declaration's source range.
+     */
+    private fun rejectBoxed(type: ResolvedType, range: Range?) {
+        var element = type
+        while (element.isArray) element = element.asArrayType().componentType
+        if (!isBoxedType(element)) return
+        throw UnsupportedFeatureException(
+            "unsupported: boxed type '${describeType(element)}' (auto-boxing/unboxing is not modeled)",
+            range
+        )
+    }
+
+    /**
      * Runs the pre-query P3.2 checks on [root] and everything below it: block
      * contracts are rejected explicitly, then [checkSupported] rejects the
      * remaining unsupported constructs. Used for the verified callable, its
@@ -338,6 +396,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     "use an explicit local variable and try/finally with close()",
                 tryStmt.range.orElse(null)
             )
+        }
+        // Boxed primitive types have no auto- (un-)boxing model (see
+        // rejectBoxedTypes). Locals/casts are root-scoped so an inlined callee
+        // body gets the same diagnostic; a boxed type that only appears as a
+        // method-call result (e.g. `Integer.valueOf(1)`) is a residual limitation
+        // and may still fail later.
+        root.findAll(VariableDeclarator::class.java).forEach { variable ->
+            resolveType(variable.type)?.let { type ->
+                rejectBoxed(type, variable.range.orElse(variable.type.range.orElse(null)))
+            }
+        }
+        root.findAll(CastExpr::class.java).forEach { cast ->
+            resolveType(cast.type)?.let { type ->
+                rejectBoxed(type, cast.type.range.orElse(cast.range.orElse(null)))
+            }
         }
         checkSupported(root)
     }
@@ -2083,16 +2156,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /**
      * Returns the callable's resolved result type, rejecting boxed types with the
-     * same structured diagnostic for a directly verified callable and — with
-     * [CallStrategy.INLINE] — a spliced callee. Constructors have no result.
+     * same structured diagnostic used for boxed parameters/locals/fields — for a
+     * directly verified callable and, with [CallStrategy.INLINE], a spliced
+     * callee. Constructors have no result.
      */
     private fun checkedReturnType(callable: CallableDeclaration<*>): ResolvedType? {
         val returnType = returnTypeOf(callable) ?: return null
-        if (isBoxedType(returnType)) {
-            throw RuntimeException(
-                "Cannot model boxed return type '${describeType(returnType)}' (auto-boxing is not supported)"
-            )
+        val range = if (callable is MethodDeclaration) {
+            callable.type.range.orElse(callable.range.orElse(null))
+        } else {
+            callable.range.orElse(null)
         }
+        rejectBoxed(returnType, range)
         return returnType
     }
 
@@ -5572,6 +5647,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // the caller's own validation does not descend into the callee, so gate
         // the enum enclosing type, the spliced body and its result signature here.
         rejectEnumMember(decl)
+        rejectBoxedSignature(decl)
         rejectUnsupported(decl.body.get())
         val jRet = checkedReturnType(decl)
         val args = call.arguments.map { atom(it, guard, mode) }

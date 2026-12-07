@@ -540,7 +540,9 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double literals"
+                "float/double literals",
+                "",
+                0
             ),
             // ... and in a contract clause (the callable walk and the explicit
             // contract walk must both reach it)
@@ -554,7 +556,9 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double literals"
+                "float/double literals",
+                "",
+                0
             ),
             Arguments.of(
                 "double parameter",
@@ -566,7 +570,9 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double types"
+                "float/double types",
+                "",
+                0
             ),
             Arguments.of(
                 "double return type",
@@ -578,7 +584,9 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double types"
+                "float/double types",
+                "",
+                0
             ),
             Arguments.of(
                 "double local",
@@ -591,10 +599,13 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double types"
+                "float/double types",
+                "",
+                0
             ),
             // enclosing-type fields are siblings of the callable, so they need
-            // the dedicated check in validateSupported()
+            // the dedicated check in validateSupported(); pin that path and its
+            // field range (line 2 of each snippet) rather than only the fragment
             Arguments.of(
                 "double field of enclosing class",
                 """
@@ -606,7 +617,9 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double types"
+                "float/double types",
+                "enclosing field d",
+                2
             ),
             Arguments.of(
                 "float parameter",
@@ -618,7 +631,9 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double types"
+                "float/double types",
+                "",
+                0
             ),
             Arguments.of(
                 "float field of enclosing class",
@@ -631,7 +646,73 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent(),
-                "float/double types"
+                "float/double types",
+                "enclosing field f",
+                2
+            ),
+            // array fields must be unwrapped to their component type by the
+            // dedicated validateSupported() check, else the FP element sort
+            // slips through and produces a raw Type mismatch
+            Arguments.of(
+                "double array field of enclosing class",
+                """
+                class DoubleArrayField {
+                    double[] a;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "enclosing field a",
+                2
+            ),
+            Arguments.of(
+                "float array field of enclosing class",
+                """
+                class FloatArrayField {
+                    float[] a;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "enclosing field a",
+                2
+            ),
+            // parameters and locals are reached by the shared checkSupported()
+            // walk through their ArrayType's component type
+            Arguments.of(
+                "double array parameter",
+                """
+                class DoubleArrayParam {
+                    //@ ensures true;
+                    public int m(double[] a) {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
+            ),
+            Arguments.of(
+                "double array local",
+                """
+                class DoubleArrayLocal {
+                    //@ ensures true;
+                    public int m() {
+                        double[] a = null;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
             ),
         )
     }
@@ -747,7 +828,13 @@ class VcgSemanticsTest {
 
     @ParameterizedTest(name = "[{index}] {0} -> {2}")
     @MethodSource("floatDoubleRejections")
-    fun testFloatDoubleRejected(name: String, src: String, fragment: String) {
+    fun testFloatDoubleRejected(
+        name: String,
+        src: String,
+        fragment: String,
+        detail: String,
+        fieldLine: Int,
+    ) {
         // The VCG has no floating-point model: `DoubleLiteralExpr` (which covers
         // both `1.0` and `1.0f`) and `float`/`double` types must abort generation
         // with a structured, source-anchored diagnostic instead of falling into an
@@ -759,8 +846,14 @@ class VcgSemanticsTest {
             Vcg(VcgContext.of(md), u).verify()
         }
         assertTrue(ex.message!!.contains(fragment), "unexpected message: ${ex.message}")
+        if (detail.isNotEmpty()) {
+            assertTrue(ex.message!!.contains(detail), "missing detail '$detail': ${ex.message}")
+        }
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
         assertTrue(ex.range!!.begin.line > 0, ex.message)
+        if (fieldLine > 0) {
+            assertEquals(fieldLine, ex.range!!.begin.line, "diagnostic must point at the field: ${ex.message}")
+        }
     }
 
     @Test

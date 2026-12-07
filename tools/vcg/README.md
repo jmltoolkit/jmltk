@@ -42,7 +42,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
 references, anonymous classes, enums, block contracts, and JML keywords/binders
-outside the supported set.
+outside the supported set. Floating-point is not modeled either: `float`/`double`
+literals and types (parameters, returns, locals, casts and contract expressions)
+are rejected, as are `float`/`double` fields of the enclosing type — including
+`float[]`/`double[]` arrays — so a class with such a field is not verifiable.
+Known gaps (not rejected yet): `float`/`double` fields inherited from a
+supertype, and `\datatype` components of those types.
 
 ## CLI
 

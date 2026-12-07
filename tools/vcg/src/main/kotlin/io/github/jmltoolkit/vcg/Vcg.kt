@@ -50,6 +50,7 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
@@ -255,15 +256,20 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
         }
         // The enclosing type's fields are *siblings* of the callable, so the
-        // generic walk below never reaches them. A `float`/`double` field would be
-        // mapped to a REAL/FP sort while the arithmetic translators only implement
-        // integer/boolean operations, silently mis-modeling the query. Reject the
-        // first such field with its own range so verifying any member fails loudly.
+        // generic walk below never reaches them. A `float`/`double` field (scalar
+        // or array) would be mapped to a REAL/FP sort while the arithmetic
+        // translators only implement integer/boolean operations, silently
+        // mis-modeling the query. Reject the first such field with its own range
+        // so verifying any member fails loudly.
         for (field in ctx.enclosingType.fields) {
             for (variable in field.variables) {
-                val type = variable.type as? PrimitiveType ?: continue
-                if (type.type == PrimitiveType.Primitive.FLOAT ||
-                    type.type == PrimitiveType.Primitive.DOUBLE
+                // Unwrap `float[]`/`double[]` (and nested arrays) to their element
+                // type: an array of FP elements still forces the FP element sort.
+                var element = variable.type
+                while (element is ArrayType) element = element.componentType
+                val primitive = element as? PrimitiveType ?: continue
+                if (primitive.type == PrimitiveType.Primitive.FLOAT ||
+                    primitive.type == PrimitiveType.Primitive.DOUBLE
                 ) {
                     throw UnsupportedFeatureException(
                         "unsupported: float/double types in enclosing field ${variable.nameAsString}" +

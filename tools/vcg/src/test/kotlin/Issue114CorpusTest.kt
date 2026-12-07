@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.nio.file.Path
 
 /**
@@ -27,6 +28,7 @@ import java.nio.file.Path
  * case, a parse-only coverage fixture, or a generation-only case for constructs whose
  * JDK calls are deliberately left unrefined.
  */
+@Timeout(300)
 class Issue114CorpusTest {
     private val resourceDir = Path.of("src/test/resources/issue114")
     private val parser =

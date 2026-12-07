@@ -685,7 +685,14 @@ class ExprTranslator(
         // element in BOUNDED mode, `Int` in UNBOUNDED. Hardcoding `Int` would make
         // bounded-mode array reads ill-sorted against BV32 literals and arrays.
         val elementType = (array.smtType as? SmtType.Array)?.to ?: SmtType.INT
-        return term.select(elementType, null, array, index)
+        // Carry the resolved element type so integer promotion can tell an
+        // unsigned `char` (zero-extend) from a signed `byte`/`short`.
+        val javaType = try {
+            n.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        return term.select(elementType, javaType, array, index)
     }
 
     override fun visit(n: ArrayCreationExpr, arg: Any?): SExpr {

@@ -918,6 +918,43 @@ public class VcgExamples {
         return '\uFFFF' + 0;
     }
 
+    // a char[] element read is a char, so promoting it zero-extends:
+    // a[0] (0xFFFF) is 65535, not -1.
+    //@ requires true;
+    //@ ensures \result == 65535;
+    public int charArrayZeroExtend() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        return a[0];
+    }
+
+    // the element type also survives a copy through a char local.
+    //@ requires true;
+    //@ ensures \result == 65535;
+    public int charArrayZeroExtendFromLocal() {
+        char c = '\uFFFF';
+        char[] a = new char[1];
+        a[0] = c;
+        return a[0];
+    }
+
+    // the clause/expression path (ExprTranslator) must also see the char element
+    // type: reading a[0] in the postcondition zero-extends 0xFFFF to 65535.
+    //@ requires a != null && a.length >= 1;
+    //@ ensures a[0] == 65535;
+    public void charArrayClauseZeroExtend(char[] a) {
+        a[0] = '\uFFFF';
+    }
+
+    // byte elements stay signed: promoting a[0] sign-extends -1.
+    //@ requires true;
+    //@ ensures \result == -1;
+    public int byteArraySignExtend() {
+        byte[] a = new byte[1];
+        a[0] = -1;
+        return a[0];
+    }
+
     // a byte variable mixed with int literals arithmetic is well-sorted and
     // correct after promotion.
     //@ requires x >= 0 && x <= 127;

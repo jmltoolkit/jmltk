@@ -4447,7 +4447,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val indexS: SExpr = atom(e.index, guard, mode)
             checkIndex(e, arrayS, indexS, guard, mode)
             val elementType = (arrayS.smtType as? SmtType.Array)?.to ?: SmtType.INT
-            term.select(elementType, null, arrayS, indexS)
+            // Carry the resolved element type so integer promotion can tell an
+            // unsigned `char` (zero-extend) from a signed `byte`/`short`.
+            term.select(elementType, tryExprType(e), arrayS, indexS)
         }
 
         is FieldAccessExpr -> {

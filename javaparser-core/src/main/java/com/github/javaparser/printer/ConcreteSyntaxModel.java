@@ -1302,6 +1302,7 @@ public class ConcreteSyntaxModel {
         concreteSyntaxModelByClass.put(
                 JmlLemmaDeclaration.class,
                 sequence(
+                        list(CONTRACTS),
                         modifiers(),
                         token(LEMMA),
                         space(),

@@ -1296,6 +1296,7 @@ public abstract class VoidVisitorAdapter<A> implements VoidVisitor<A> {
 
     @Override
     public void visit(final JmlLemmaDeclaration n, final A arg) {
+        n.getContracts().forEach(p -> p.accept(this, arg));
         n.getJmlTags().forEach(p -> p.accept(this, arg));
         n.getModifiers().forEach(p -> p.accept(this, arg));
         n.getName().accept(this, arg);

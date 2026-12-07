@@ -7912,21 +7912,32 @@ void JmlClassLevelInner(ModifierHolder modifiers,  NodeList<Node> ret):
 	| LOOKAHEAD(1) element = JmlDatatypeDeclaration(modifiers) { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlLemmaDeclaration(modifiers)  { ret.add(element); }
 	| LOOKAHEAD(3) contracts = JmlContractsM(modifiers.modifiers)
-		[ LOOKAHEAD(10)
+		(
+			LOOKAHEAD(Modifiers() <LEMMA>)
 			modifiers = Modifiers()
-			method=MethodDeclaration(modifiers) ]
-		{
-			if( method != null )  {
-				method.setContracts(contracts);
-                JmlUtility.fixRangeContracts(method);
-				ret.add(new JmlMethodDeclaration(
-								range(contracts.get(0), method),
-								new NodeList<>(), method, null));
-				method = null;
+			element = JmlLemmaDeclaration(modifiers)
+			{
+				((JmlLemmaDeclaration) element).setContracts(contracts);
+				JmlUtility.fixRangeContracts((JmlLemmaDeclaration) element);
+				ret.add(element);
 			}
-			else
-				ret.addAll(contracts);
-		}
+		|
+			[ LOOKAHEAD(10)
+				modifiers = Modifiers()
+				method=MethodDeclaration(modifiers) ]
+			{
+				if( method != null )  {
+					method.setContracts(contracts);
+	                JmlUtility.fixRangeContracts(method);
+					ret.add(new JmlMethodDeclaration(
+									range(contracts.get(0), method),
+									new NodeList<>(), method, null));
+					method = null;
+				}
+				else
+					ret.addAll(contracts);
+			}
+		)
 	| LOOKAHEAD(4) element = JmlFieldDeclaration(modifiers)  { ret.add(element); }
 	| method = MethodDeclaration(modifiers)
 	  { ret.add(new JmlMethodDeclaration(range(method, method), new NodeList<>(), method, null)); }
@@ -8155,7 +8166,7 @@ JmlClassLevelDeclaration JmlLemmaDeclaration(ModifierHolder modifier):
     ";"
     {
         return new JmlLemmaDeclaration(range(begin, token()),
-            new NodeList<>(), modifier.modifiers, name, params.a, script);
+            new NodeList<>(), modifier.modifiers, name, params.a, script, new NodeList<>());
     }
 }
 

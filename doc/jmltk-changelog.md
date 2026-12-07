@@ -114,6 +114,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 
 * Area `tools/vcg`
   * [Fixed] tools/vcg: try-with-resources is rejected with a source-anchored UnsupportedFeatureException instead of silently ignoring resource declarations (feature branch `weigl/vcg-try-with-resources`, `ce5d9ef6a`, PR #141).
+  * [Added] tools/vcg: multi-catch clauses (`catch (A | B e)`) are modeled as a disjunction of type matches instead of emitting an invalid union type constant (feature branch `weigl/vcg-multi-catch`, `1f47cd4e5`, PR #142).
   * [Fixed] tools/vcg: `CallStrategy.INLINE` runs the supported-construct gate on the inlined callee body, so rejected constructs are diagnosed instead of silently modeled (feature branch `weigl/vcg-inline-validation`, `27553a3c2`, PR #147).
   * [Added] tools/vcg: `declare-datatypes` emission, constructor/selector/function terms, `\match` lowering to nested `ite`, all functions declared before their quantified axioms, correct nullary/parametric constructor encoding, and a Z3-backed ground-fact test (feature branch `weigl/jml-datatypes`, `50046f301`..`892cc9ed0`, PR #123).
   * [Added] tools/vcg: Java `instanceof` type patterns, record patterns, pattern switches (including `when` guards) and Java `assert` are lowered/checked; the full #114 corpus now passes at generation or proof level (`e56830923`, PR #115).

@@ -50,6 +50,8 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.TryStmt
+import com.github.javaparser.ast.type.Type
+import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -461,7 +463,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 )
             }
         }
-        // exceptions are Object subtypes (transitively handled by z3 via the subtype axiom)
+        // exceptions are part of `allTypes`, so their Object-subtype edges are asserted
+        // above like any other type; `subtype` and `instanceof` are independent
+        // uninterpreted predicates (no axiom links them), so nothing is inferred here
     }
 
     /**
@@ -3161,11 +3165,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /**
      * Lowers `try/catch/finally`. The try body is executed; if it threw an exception
-     * (`$exc`) whose type matches a catch clause (via the subtype relation of the
-     * reference encoding), the first matching catch body runs with the bound variable
-     * equal to the thrown value. If `finally` is present it runs on the handled and
-     * normal paths. The exception flag is reset so the enclosing path continues
-     * normally whenever the exception was handled or none was thrown.
+     * (`$exc`) whose runtime type matches a catch clause (via the `instanceof`
+     * predicate of the reference encoding), the first matching catch body runs with
+     * the bound variable equal to the thrown value. If `finally` is present it runs on
+     * the handled and normal paths. The exception flag is reset so the enclosing path
+     * continues normally whenever the exception was handled or none was thrown.
      */
     private fun execTryCatch(s: NfTryCatch, guard: SExpr, mode: Mode): SExpr {
         val g = effectiveGuard(guard, s)
@@ -3200,8 +3204,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // later clauses must additionally account for this one matching
             if (i < s.catches.size - 1) handled = term.or(handled, match)
             env = LinkedHashMap(snapshot)
+            // a union catch type (`catch (A | B e)`) is a reference type, and an
+            // unresolvable type must not fall back to the `safeType` int sort either:
+            // binding the parameter to an int-sorted constant would make
+            // `e == $excval` (a `U`-sorted value) ill-sorted
+            val resolvedCatch =
+                if (c.type == null || c.type is UnionType) null else tryResolve(c.type)
             val paramType =
-                c.type?.let { safeType(tryResolve(it)) } ?: SmtType.JAVA_OBJECT
+                if (resolvedCatch == null) {
+                    SmtType.JAVA_OBJECT
+                } else {
+                    safeType(resolvedCatch)
+                }
             val bound = freshVersion(c.parameter, paramType)
             emit(mode, cg, equality(bound, excval))
             exec(c.body, cg, mode)
@@ -3248,10 +3262,22 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         return resumeGuard
     }
     /** Builds an `instanceof`-style type match term for the reference encoding:
-     *  `(instanceof value sort_C)`, true iff the runtime type of `value` is a subtype
-     *  of `C`. Unqualified standard-library names are resolved to `java.lang.*`. */
-    private fun typeMatch(value: SExpr, type: com.github.javaparser.ast.type.Type): SExpr {
+     *  `(instanceof value sort_C)` models the runtime type test “`value` is a `C`”.
+     *  The predicate is uninterpreted — no axiom links it to `typeof`/`subtype` —
+     *  so this is the intended reading, not a derived fact. A multi-catch union
+     *  `A | B` matches when the value matches *any* alternative, encoded as
+     *  `(or (instanceof value sort_A) (instanceof value sort_B))`.
+     *  Unqualified standard-library names are resolved to `java.lang.*`. */
+    private fun typeMatch(value: SExpr, type: Type): SExpr {
+        // rendering the whole union as one sort constant would emit an invalid symbol
+        if (type is UnionType) {
+            // a programmatically built empty union has no alternative and matches nothing;
+            // `(or)` would be an invalid SMT term
+            if (type.elements.isEmpty()) return term.makeFalse()
+            return term.or(type.elements.map { typeMatch(value, it) })
+        }
         val name = qualifyType(type.toString())
+        ensureTypeSort(name)
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
@@ -4139,8 +4165,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 e.expression !is com.github.javaparser.ast.expr.NullLiteralExpr &&
                 e.type.isReferenceType && v.smtType === SmtType.JAVA_OBJECT
             ) {
-                val name = qualifyType(e.type.toString())
-                ensureTypeSort(name)
                 addObligation(
                     "castcheck", "cast ${describe(e)}",
                     term.impl(guard, typeMatch(v, e.type)), mode, e

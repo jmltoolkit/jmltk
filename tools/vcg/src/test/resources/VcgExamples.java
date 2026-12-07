@@ -606,6 +606,22 @@ public class VcgExamples {
         return r;
     }
 
+    // multi-catch: the union `ArithmeticException | IndexOutOfBoundsException` must be
+    // modeled as a disjunction of type matches, not a single (invalid) union sort.
+    // `IndexOutOfBoundsException` is not in the eagerly declared hierarchy set, so this
+    // also exercises the lazy `ensureTypeSort` declaration.
+    // `proven()` is only a regression guard; the query assertions in
+    // `testMultiCatchUnionIsDisjunctionOfTypeMatches` are the real proof.
+    //@ ensures \result >= 1;
+    public int multiCatchUnion(int x) {
+        try {
+            if (x < 0) throw new ArithmeticException();
+            return 1;
+        } catch (ArithmeticException | IndexOutOfBoundsException e) {
+            return 2;
+        }
+    }
+
     //@ requires x >= -100 && x <= 100 && y >= -100 && y <= 100;
     //@ ensures \result == x * y;
     public int boundedMul(int x, int y) {

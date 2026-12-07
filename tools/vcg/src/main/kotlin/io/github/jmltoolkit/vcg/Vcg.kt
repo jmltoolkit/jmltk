@@ -49,6 +49,7 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -227,7 +228,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  - generalized/numeric quantifier binders (`\num_of`, `\product`, `\min`,
      *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
      *    to be silently encoded as a universal quantifier),
-     *  - enumerations (verification would need an ordinal/constant model).
+     *  - enumerations (verification would need an ordinal/constant model),
+     *  - try-with-resources (`Normalizer` models only try/catch/finally).
      */
     private fun validateSupported() {
         ctx.callable.findAncestor(EnumDeclaration::class.java).ifPresent { enumDecl ->
@@ -248,6 +250,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     "are not modeled; use method contracts, loop contracts or JML " +
                     "assert/assume statements instead",
                 block.range.orElse(null)
+            )
+        }
+        // Try-with-resources: the normal form models only try/catch/finally
+        // (`Normalizer.normalizeTry` never reads `resources`), so a resource
+        // header would be silently dropped together with its implicit close().
+        // Reject loudly instead (P3.2).
+        ctx.callable.findAll(TryStmt::class.java).firstOrNull { it.resources.isNotEmpty() }?.let { tryStmt ->
+            throw UnsupportedFeatureException(
+                "unsupported: try-with-resources (`try (R r = ...)`) is not modeled; " +
+                    "use an explicit local variable and try/finally with close()",
+                tryStmt.range.orElse(null)
             )
         }
         checkSupported(ctx.callable)

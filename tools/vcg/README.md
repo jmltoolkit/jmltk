@@ -45,11 +45,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   spec case, so `\nothing` forbids every escaping exception and `\everything`
   is vacuous). A *callee's* `signals`/`signals_only` clauses are **not** assumed
   at a call site: the contract-call encoding does not model callee exceptions
-  yet, so a call is treated as completing normally. Catch and `instanceof`
-  types are resolved to their qualified names before becoming sort constants
-  (with the `java.lang.*` whitelist as a fallback for unresolvable nodes), so
-  an unqualified custom or library exception matches the same sort constant as
-  its allocation.
+  yet, so a call is treated as completing normally. Catch, cast and
+  `instanceof`/pattern types are resolved to their qualified names before
+  becoming sort constants (with the `java.lang.*` whitelist as a fallback for
+  unresolvable nodes); the type hierarchy declares every in-CU type under its
+  resolved qualified name as well, so an unqualified custom or library
+  exception matches the same sort constant as its allocation.
 * JML termination and read-frame clauses: `diverges true` /
   `diverges_redundantly true` (“may diverge”, no termination obligation) and
   `accessible \everything` (no read restriction) are accepted as no-ops. Every

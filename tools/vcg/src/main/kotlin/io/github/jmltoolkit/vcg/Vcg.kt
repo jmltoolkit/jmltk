@@ -911,8 +911,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val cu = ctx.callable.findAncestor(com.github.javaparser.ast.CompilationUnit::class.java)
             .orElse(null)
         if (cu != null) {
+            // declare the user types under the symbol solver's qualified name so a
+            // resolved catch/cast/pattern sort constant always has a declaration
+            // (nested types would otherwise be declared under their simple name only)
             cu.findAll(com.github.javaparser.ast.body.TypeDeclaration::class.java)
-                .forEach { allTypes.add(it.nameAsString) }
+                .forEach { declaration ->
+                    val name = try {
+                        declaration.resolve().qualifiedName
+                    } catch (e: Exception) {
+                        declaration.fullyQualifiedName.orElse(declaration.nameAsString)
+                    }
+                    allTypes.add(name)
+                }
         }
         allTypes.addAll(
             setOf(

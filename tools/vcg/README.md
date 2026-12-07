@@ -29,11 +29,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
   including multi-catch (`catch (A | B e)`); the last catch’s handled path
   resumes after the try, and catch/`finally` rethrows are preserved. JML
-  `signals` clauses are parsed but not yet checked. Catch and `instanceof`
-  types are resolved to their qualified names before becoming sort constants
-  (with the `java.lang.*` whitelist as a fallback for unresolvable nodes), so
-  an unqualified custom or library exception matches the same sort constant as
-  its allocation.
+  `signals` clauses are parsed but not yet checked. Catch, cast and
+  `instanceof`/pattern types are resolved to their qualified names before
+  becoming sort constants (with the `java.lang.*` whitelist as a fallback for
+  unresolvable nodes); the type hierarchy declares every in-CU type under its
+  resolved qualified name as well, so an unqualified custom or library
+  exception matches the same sort constant as its allocation.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
   entry state (`0` / `false` / `null`); static initializer blocks are not

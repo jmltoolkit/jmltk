@@ -114,6 +114,8 @@ jobs:
         run: python3 scripts/shelltester.py tools/cli/shell-tests
 
   gradle_test_on_branch:
+    # Disabled by request; the merge-queue job still runs the test suite.
+    if: ${{ false }}
     strategy:
       fail-fast: false
       matrix:

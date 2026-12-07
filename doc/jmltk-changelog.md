@@ -56,6 +56,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 **Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)** — Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols, server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
 
 * Area `core`
+  * [Fixed] core: a class-level JML contract written before a `lemma` stays on the lemma instead of leaking onto the next member or being dropped at the end of the class; `JmlLemmaDeclaration` now implements `NodeWithContracts` and owns its `requires`/`ensures` clauses (`java.jj`, `JmlProcessor`, pretty printer; `a988a787b`, feature branch, #151).
   * [Added] core: JML algebraic data types — spec-only `\datatype` declarations with constructors, selectors, functions/equations and exhaustive `\match`, plus AST, grammar, CSM/printing and `JmlDatatypeIndex`/`JmlDatatypeValidator` (feature branch `weigl/jml-datatypes`, `aeeaf3eb9`..`e6466190f`, PR #123).
   * [Fixed] core: JML documentation comments inside enum bodies are parsed instead of reaching the modifier-only grammar, so method contracts in enums and invariants before, between or after the constants parse; docs before an enum constant are kept as `JmlDocDeclaration` members (`java.jj`, `Issues` tests; `dbfeba263`, PR #133).
   * [Fixed] core: class-level ghost fields keep their source order in `ClassOrInterfaceDeclaration#getMembers()` instead of being inserted in reverse (`5bef21ca1`, PR #118).

@@ -32,5 +32,9 @@ public class JmlRefiningStmtMetaModel extends JmlStatementMetaModel {
                 false);
     }
 
+    public PropertyMetaModel contractsPropertyMetaModel;
+
     public PropertyMetaModel jmlTagsPropertyMetaModel;
+
+    public PropertyMetaModel statementsPropertyMetaModel;
 }

@@ -43,6 +43,7 @@ import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.NodeWithContracts
+import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.clauses.JmlLabeledClause
@@ -52,6 +53,7 @@ import com.github.javaparser.ast.jml.expr.JmlExpression
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
+import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.type.ArrayType
@@ -249,6 +251,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun validateSupported() {
         rejectFloatDoubleFields()
         rejectEnumMember(ctx.callable)
+        validateRefiningBlocks()
         rejectUnsupported(ctx.callable)
         // Constructor initializers are executed by `runInstanceInitializers`, so
         // their bodies and field-initializer expressions must go through the same
@@ -364,6 +367,58 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     }
 
                 else -> emptyList()
+            }
+        }
+    }
+
+    private fun validateRefiningBlocks() {
+        for (region in ctx.callable.findAll(JmlRefiningStmt::class.java)) {
+            for (contract in region.contracts) {
+                contract.behavior.ifPresent { behavior ->
+                    if (behavior.value != JmlBehaviorKeyword.NONE) {
+                        throw UnsupportedFeatureException(
+                            "unsupported: refining behaviour `${behavior.value}`; " +
+                                "only plain refining contracts with requires/ensures are modelled",
+                            behavior.range.orElse(null)
+                        )
+                    }
+                }
+                if (contract.subContracts.isNotEmpty()) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: nested contracts inside a refining block",
+                        contract.subContracts[0].range.orElse(null)
+                    )
+                }
+                for (clause in contract.clauses) {
+                    val supported = when (clause) {
+                        is JmlSimpleExprClause -> clause.kind.value in REQUIRES || clause.kind.value in ENSURES
+                        is JmlMultiExprClause -> clause.kind.value in REQUIRES || clause.kind.value in ENSURES
+                        is JmlLabeledClause -> clause.kind.value in REQUIRES || clause.kind.value in ENSURES
+                        else -> false
+                    }
+                    if (!supported) {
+                        throw UnsupportedFeatureException(
+                            "unsupported: refining clause `${clause.kind.value.jmlSymbol}`; " +
+                                "only requires/ensures clauses are modelled",
+                            clause.range.orElse(null)
+                        )
+                    }
+                    val forbidden =
+                        clause.findAll(MethodCallExpr::class.java)
+                            .map { it.nameAsString }
+                            .firstOrNull { it == "\\old" || it == "\\result" }
+                            ?: clause.findAll(NameExpr::class.java)
+                                .map { it.nameAsString }
+                                .firstOrNull { it == "\\old" || it == "\\result" }
+                    if (forbidden != null) {
+                        throw UnsupportedFeatureException(
+                            "unsupported: `$forbidden` in a refining clause; " +
+                                "refining contracts are evaluated at the block boundary " +
+                                "(no method-entry snapshot is modelled)",
+                            clause.range.orElse(null)
+                        )
+                    }
+                }
             }
         }
     }

@@ -2774,6 +2774,30 @@ public class VcgExamples {
     public int stringCodePointAt(int i) {
         return "ab".codePointAt(i);
     }
+
+    //@ requires true;
+    //@ ensures true;
+    public int refiningBlockProven() {
+        int y = 0;
+        //@ refining
+        //@ ensures y == 42;
+        //@ begin
+        y = 42;
+        //@ end
+        return y;
+    }
+
+    //@ requires true;
+    //@ ensures true;
+    public int refiningBlockFalsifiable() {
+        int y = 0;
+        //@ refining
+        //@ ensures y == 43;
+        //@ begin
+        y = 42;
+        //@ end
+        return y;
+    }
 }
 
 // ---- \invariant_for fixtures: separate top-level types so the class-level

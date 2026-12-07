@@ -25,6 +25,9 @@ import com.github.javaparser.ast.jml.body.JmlMethodDeclaration;
 import com.github.javaparser.ast.jml.clauses.JmlContract;
 import com.github.javaparser.ast.jml.doc.*;
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable;
+import com.github.javaparser.ast.jml.stmt.JmlBeginStmt;
+import com.github.javaparser.ast.jml.stmt.JmlEndStmt;
+import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
 import com.github.javaparser.ast.jml.stmt.JmlStatement;
 import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations;
 import com.github.javaparser.ast.nodeTypes.NodeWithModifiers;
@@ -292,8 +295,67 @@ public class JmlProcessor extends Processor {
                     s.accept(this, arg);
                 }
             }
+            handleRefiningBlocks(n.getStatements());
             n.getComment().ifPresent(l -> l.accept(this, arg));
             return n;
+        }
+
+        /**
+         * Groups {@code //@ refining <contract> //@ begin ... //@ end} into a single
+         * {@link JmlRefiningStmt} that carries the contract and the enclosed statements.
+         */
+        private void handleRefiningBlocks(NodeList<Statement> statements) {
+            int i = 0;
+            while (i < statements.size()) {
+                Statement s = statements.get(i);
+                if (s instanceof JmlRefiningStmt refining) {
+                    if (refining.getStatements().isNonEmpty()) {
+                        i++;
+                        continue;
+                    }
+                    if (i + 1 >= statements.size() || !(statements.get(i + 1) instanceof JmlBeginStmt)) {
+                        reporter.report(s, "A refining contract must be followed by a 'begin' marker.");
+                        i++;
+                        continue;
+                    }
+                    int depth = 0;
+                    int end = -1;
+                    for (int k = i + 1; k < statements.size(); k++) {
+                        if (statements.get(k) instanceof JmlBeginStmt) {
+                            depth++;
+                        } else if (statements.get(k) instanceof JmlEndStmt) {
+                            depth--;
+                            if (depth == 0) {
+                                end = k;
+                                break;
+                            }
+                        }
+                    }
+                    if (end < 0) {
+                        reporter.report(s, "Missing 'end' marker for this refining block.");
+                        i++;
+                        continue;
+                    }
+                    NodeList<Statement> body = new NodeList<>();
+                    for (int k = i + 2; k < end; k++) {
+                        body.add(statements.get(k));
+                    }
+                    for (int k = end; k >= i + 1; k--) {
+                        statements.remove(k);
+                    }
+                    refining.setStatements(body);
+                    handleRefiningBlocks(refining.getStatements());
+                    i++;
+                } else if (s instanceof JmlBeginStmt) {
+                    reporter.report(s, "'begin' marker without a preceding refining contract.");
+                    i++;
+                } else if (s instanceof JmlEndStmt) {
+                    reporter.report(s, "'end' marker without a matching 'begin' marker.");
+                    i++;
+                } else {
+                    i++;
+                }
+            }
         }
 
         private int handleJmlStatementLevel(BlockStmt p, JmlDocStmt n, int pos) {

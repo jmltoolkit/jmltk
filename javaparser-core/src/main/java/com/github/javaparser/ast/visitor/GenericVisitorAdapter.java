@@ -2138,7 +2138,15 @@ public abstract class GenericVisitorAdapter<R, A> implements GenericVisitor<R, A
     public R visit(final JmlRefiningStmt n, final A arg) {
         R result;
         {
+            result = n.getContracts().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
             result = n.getJmlTags().accept(this, arg);
+            if (result != null) return result;
+        }
+        {
+            result = n.getStatements().accept(this, arg);
             if (result != null) return result;
         }
         if (n.getComment().isPresent()) {

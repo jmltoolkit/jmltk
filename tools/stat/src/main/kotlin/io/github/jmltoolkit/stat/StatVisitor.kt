@@ -300,6 +300,7 @@ class StatVisitor(
     override fun visit(n: JmlRefiningStmt, arg: Element) {
         if (active(n)) {
             val e = newElement(arg, "jml-refining")
+            super.visit(n, e)
         }
     }
 

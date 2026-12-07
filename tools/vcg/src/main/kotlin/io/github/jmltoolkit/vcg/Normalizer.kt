@@ -24,7 +24,12 @@ import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
+import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
+import com.github.javaparser.ast.jml.clauses.JmlLabeledClause
+import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
+import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
 import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
+import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt
 import com.github.javaparser.ast.stmt.AssertStmt
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.BreakStmt
@@ -80,6 +85,12 @@ import io.github.jmltoolkit.vcg.ir.withOrigin
  * Original variable names are preserved; the engine only adds version suffixes
  * and keeps a mapping back to the original names.
  */
+private val REFINING_REQUIRES =
+    setOf(JmlClauseKeyword.REQUIRES, JmlClauseKeyword.REQUIRES_FREE, JmlClauseKeyword.PRE)
+
+private val REFINING_ENSURES =
+    setOf(JmlClauseKeyword.ENSURES, JmlClauseKeyword.ENSURES_FREE, JmlClauseKeyword.POST)
+
 class Normalizer {
     private var tmpCounter = 0
 
@@ -137,6 +148,8 @@ class Normalizer {
         is SwitchStmt -> normalizeSwitch(stmt)
 
         is JmlExpressionStmt -> normalizeJmlStmt(stmt)
+
+        is JmlRefiningStmt -> normalizeRefining(stmt)
 
         is LabeledStmt -> throw UnsupportedFeatureException(
             "labeled statements (`label: ...`) are not supported by the normal form",
@@ -355,6 +368,43 @@ class Normalizer {
 
             else -> emptyList()
         }.withOrigin(stmt)
+
+    /**
+     * Encodes a refining region as a Hoare triple at the region's program point:
+     * `requires` clauses are assumed on entry, the region's statements are executed,
+     * and the `ensures` clauses are asserted on exit. Other clause kinds are rejected
+     * by [io.github.jmltoolkit.vcg.Vcg.validateSupported].
+     */
+    private fun normalizeRefining(region: JmlRefiningStmt): List<NfStmt> {
+        val result = mutableListOf<NfStmt>()
+        for (contract in region.contracts) {
+            result += refiningClauseExpressions(contract, REFINING_REQUIRES).map {
+                NfAssume(it).also { s -> s.origin = region }
+            }
+        }
+        result += region.statements.flatMap { normalizeStmt(it) }
+        for (contract in region.contracts) {
+            result += refiningClauseExpressions(contract, REFINING_ENSURES).map {
+                NfAssert(it).also { s -> s.origin = region }
+            }
+        }
+        return result
+    }
+
+    private fun refiningClauseExpressions(
+        contract: com.github.javaparser.ast.jml.clauses.JmlContract,
+        kinds: Set<JmlClauseKeyword>
+    ): List<Expression> {
+        val result = mutableListOf<Expression>()
+        for (clause in contract.clauses) {
+            when (clause) {
+                is JmlSimpleExprClause -> if (clause.kind.value in kinds) result += clause.expression
+                is JmlMultiExprClause -> if (clause.kind.value in kinds) result += clause.expressions
+                is JmlLabeledClause -> if (clause.kind.value in kinds) result += clause.expression
+            }
+        }
+        return result
+    }
 
     private fun normalizeExprStmt(stmt: ExpressionStmt): List<NfStmt> {
         val e = stmt.expression

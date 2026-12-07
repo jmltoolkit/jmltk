@@ -7111,6 +7111,7 @@ ArbitraryNodeContainer JmlMethodLevelStart():
     JmlStatement statement = null;
     NodeList<Modifier> mods = new NodeList<>();
     NodeList<JmlContract> contracts = new NodeList<>();
+    ArbitraryNodeContainer refining;
     JavaToken semi = null, end = null;
     SimpleName label;
 }
@@ -7130,21 +7131,31 @@ ArbitraryNodeContainer JmlMethodLevelStart():
       )
       statement = JmlMergePoint()    { ret.getChildren().add(statement); }
   | LOOKAHEAD(4)
-    contracts = JmlRefiningContract() { ret.getChildren().addAll(contracts); }
+    refining = JmlRefiningContract() { ret.getChildren().addAll(refining.getChildren()); }
   | jmlModifiersInner(mods)           { ret.getChildren().addAll(mods); mods.clear();}
   )+
   <EOF>
   { return ret; }
 }
 
-NodeList<JmlContract> JmlRefiningContract():
+ArbitraryNodeContainer JmlRefiningContract():
 {
-    NodeList<JmlContract> ret = new NodeList<>();
+    ArbitraryNodeContainer ret = new ArbitraryNodeContainer();
+    NodeList<JmlContract> contracts;
+    JavaToken begin = null;
 }
 {
-    [<REFINING>]
-    ret=JmlContracts()
-    {return ret;}
+    [ <REFINING> { begin = token(); } ]
+    contracts=JmlContracts()
+    {
+        if (begin != null) {
+            ret.getChildren().add(
+                new JmlRefiningStmt(range(begin, token()), new NodeList<>(), contracts, new NodeList<>()));
+        } else {
+            ret.getChildren().addAll(contracts);
+        }
+        return ret;
+    }
 }
 
 NodeList<JmlStatement> JmlStatements():
@@ -7199,10 +7210,16 @@ JmlStatement JmlSpecialStatement():
     LOOKAHEAD(3)
     label=SimpleName() {begin=token();} ":"
 	{ ret =  new JmlLabelStmt(range(begin, token()), new NodeList<>(), label); }
+  | LOOKAHEAD({ getToken(1).kind == IDENTIFIER && "begin".equals(getToken(1).image) })
+    <IDENTIFIER>
+    { ret =  new JmlBeginStmt(range(token(), token()), new NodeList<>()); }
+  | LOOKAHEAD({ getToken(1).kind == IDENTIFIER && "end".equals(getToken(1).image) })
+    <IDENTIFIER>
+    { ret =  new JmlEndStmt(range(token(), token()), new NodeList<>()); }
   | <BEGIN>
     { ret =  new JmlBeginStmt(range(token(), token()), new NodeList<>()); }
   | <END>
-    { ret =  new JmlBeginStmt(range(token(), token()), new NodeList<>()); }
+    { ret =  new JmlEndStmt(range(token(), token()), new NodeList<>()); }
   )
   { return ret; }
 }

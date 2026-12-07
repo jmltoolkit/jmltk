@@ -1493,9 +1493,11 @@ public class CloneVisitor implements GenericVisitor<Visitable, Object> {
 
     @Override
     public Visitable visit(final JmlRefiningStmt n, final Object arg) {
+        NodeList<JmlContract> contracts = cloneList(n.getContracts(), arg);
         NodeList<SimpleName> jmlTags = cloneList(n.getJmlTags(), arg);
+        NodeList<Statement> statements = cloneList(n.getStatements(), arg);
         Comment comment = cloneNode(n.getComment(), arg);
-        JmlRefiningStmt r = new JmlRefiningStmt(n.getTokenRange().orElse(null), jmlTags);
+        JmlRefiningStmt r = new JmlRefiningStmt(n.getTokenRange().orElse(null), jmlTags, contracts, statements);
         r.setComment(comment);
         n.getOrphanComments().stream().map(Comment::clone).forEach(r::addOrphanComment);
         copyData(n, r);

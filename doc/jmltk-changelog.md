@@ -56,6 +56,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 **Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)** — Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols, server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
 
 * Area `core`
+  * [Added] core: JML refining blocks — `//@ refining` introduces the contract of the following `//@ begin … //@ end` region, which is grouped into a `JmlRefiningStmt` carrying the contract and its statements; `begin`/`end` are contextual JML keywords and stray or unbalanced markers are reported (feature branch `feat/refining-blocks`, commit `6733eea82`, PR #138).
   * [Fixed] core: a class-level JML contract written before a `lemma` stays on the lemma instead of leaking onto the next member or being dropped at the end of the class; `JmlLemmaDeclaration` now implements `NodeWithContracts` and owns its `requires`/`ensures` clauses (`java.jj`, `JmlProcessor`, pretty printer; `a988a787b`, feature branch, #151).
   * [Added] core: JML algebraic data types — spec-only `\datatype` declarations with constructors, selectors, functions/equations and exhaustive `\match`, plus AST, grammar, CSM/printing and `JmlDatatypeIndex`/`JmlDatatypeValidator` (feature branch `weigl/jml-datatypes`, `aeeaf3eb9`..`e6466190f`, PR #123).
   * [Fixed] core: JML documentation comments inside enum bodies are parsed instead of reaching the modifier-only grammar, so method contracts in enums and invariants before, between or after the constants parse; docs before an enum constant are kept as `JmlDocDeclaration` members (`java.jj`, `Issues` tests; `dbfeba263`, PR #133).
@@ -114,6 +115,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
+  * [Added] tools/vcg: refining blocks are verified — `requires` clauses are assumed on entry and `ensures` clauses asserted after the block; other clause kinds, nested contracts, non-NONE behaviours and `\old`/`\result` in the clauses are rejected with a dedicated diagnostic (feature branch `feat/refining-blocks`, commits `c951d119f`, `7d92616e3`, PR #138).
   * [Added] tools/vcg: switch-expression pattern arms and `when` guards are lowered through `PatternSupport` instead of failing with an NPE or silently dropping the guard; `yield`/`throw` arms are rejected with a structured diagnostic (feature branch `weigl/vcg-switch-expr-patterns`, `2051619f2`, PR #139).
   * [Added] tools/vcg: instance initializer blocks and non-constant instance field initializers are executed when verifying constructors, so constructor postconditions can rely on them (pre-merge `eefeac45f`, PR #140).
   * [Fixed] tools/vcg: try-with-resources is rejected with a source-anchored UnsupportedFeatureException instead of silently ignoring resource declarations (feature branch `weigl/vcg-try-with-resources`, `ce5d9ef6a`, PR #141).
@@ -144,6 +146,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Added] Lint: rule registration re-enabled and seven new JML lint rules added — `AssignableLocsetValidator`, `DefaultNullityValidator`, `ExceptionVarCheck`, `JmlDuplicateNamesValidator`, `SignalsExceptionTypeCheck`, `SpecVisibilityValidator`, `TrivialFormulaValidator` — plus KSP-based export of rule documentation via the new `tools/build-helpers` processor module (`50560208f`, PR #68); the rules are exposed through the LSP. Fixes the missing KSP provider service file (the `build-*` ignore pattern hid `build-helpers`), rule initialization before use, and `DefaultNullityValidator` reading its config before initialization.
 
 * Area `tools/stat`
+  * [Changed] tools/stat: XML output recurses into refining blocks, so the contract and enclosed statements appear under the `jml-refining` element instead of being omitted (feature branch `feat/refining-blocks`, commit `3857398ab`, PR #138).
   * [Added] `tools/stat`: new AST-only specification metrics — `SPEC_LINES`, `SPEC_NODES`, `SPEC_COMPLEXITY`, top-level requires/ensures disjuncts, quantifier depth/alternations/rebindings/polarity flips, and model-method usages/unused models; `jmltk stat` now also supports `-t json`/`-t csv` and a working `--column` filter (`932c913`, feature branch `weigl/stat-spec-metrics`).
 
 * Area `tools/prettyprinting`

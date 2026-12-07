@@ -1152,10 +1152,23 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
     @Override
     public void visit(JmlRefiningStmt n, Void arg) {
         printOrphanCommentsBeforeThisChildNode(n);
-        wrapInJmlIfNeeded(() -> {
-            printer.print("refining");
-        });
-        // TODO weigl
+        startJmlComment(true, n.getJmlTags());
+        printer.print("refining");
+        endJmlComment();
+        for (JmlContract c : n.getContracts()) {
+            c.accept(this, arg);
+        }
+        if (!n.getStatements().isEmpty()) {
+            startJmlComment(true, new NodeList<>());
+            printer.print("begin");
+            endJmlComment();
+            for (Statement s : n.getStatements()) {
+                s.accept(this, arg);
+            }
+            startJmlComment(true, new NodeList<>());
+            printer.print("end");
+            endJmlComment();
+        }
     }
 
     @Override

@@ -11,7 +11,9 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.SimpleName;
 import com.github.javaparser.ast.jml.NodeWithJmlTags;
+import com.github.javaparser.ast.jml.clauses.JmlContract;
 import com.github.javaparser.ast.observer.ObservableProperty;
+import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.ast.visitor.GenericVisitor;
 import com.github.javaparser.ast.visitor.VoidVisitor;
@@ -36,9 +38,14 @@ public class JmlRefiningStmt extends JmlStatement implements NodeWithJmlTags<Jml
 
     private NodeList<SimpleName> jmlTags;
 
+    private NodeList<JmlContract> contracts;
+
+    private NodeList<Statement> statements;
+
     @AllFieldsConstructor
-    public JmlRefiningStmt(NodeList<SimpleName> jmlTags) {
-        this(null, jmlTags);
+    public JmlRefiningStmt(
+            NodeList<SimpleName> jmlTags, NodeList<JmlContract> contracts, NodeList<Statement> statements) {
+        this(null, jmlTags, contracts, statements);
     }
 
     @Override
@@ -75,6 +82,22 @@ public class JmlRefiningStmt extends JmlStatement implements NodeWithJmlTags<Jml
         customInitialization();
     }
 
+    /**
+     * This constructor is used by the parser and is considered private.
+     */
+    @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
+    public JmlRefiningStmt(
+            TokenRange tokenRange,
+            NodeList<SimpleName> jmlTags,
+            NodeList<JmlContract> contracts,
+            NodeList<Statement> statements) {
+        super(tokenRange);
+        setJmlTags(jmlTags);
+        setContracts(contracts);
+        setStatements(statements);
+        customInitialization();
+    }
+
     @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
     public NodeList<SimpleName> getJmlTags() {
         return jmlTags;
@@ -93,15 +116,63 @@ public class JmlRefiningStmt extends JmlStatement implements NodeWithJmlTags<Jml
         return this;
     }
 
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public NodeList<JmlContract> getContracts() {
+        return contracts;
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public JmlRefiningStmt setContracts(final @NonNull() NodeList<JmlContract> contracts) {
+        assertNotNull(contracts);
+        if (contracts == this.contracts) {
+            return this;
+        }
+        notifyPropertyChange(ObservableProperty.CONTRACTS, this.contracts, contracts);
+        if (this.contracts != null) this.contracts.setParentNode(null);
+        this.contracts = contracts;
+        setAsParentNodeOf(contracts);
+        return this;
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public NodeList<Statement> getStatements() {
+        return statements;
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public JmlRefiningStmt setStatements(final @NonNull() NodeList<Statement> statements) {
+        assertNotNull(statements);
+        if (statements == this.statements) {
+            return this;
+        }
+        notifyPropertyChange(ObservableProperty.STATEMENTS, this.statements, statements);
+        if (this.statements != null) this.statements.setParentNode(null);
+        this.statements = statements;
+        setAsParentNodeOf(statements);
+        return this;
+    }
+
     @Override
     @Generated("com.github.javaparser.generator.core.node.RemoveMethodGenerator")
     public boolean remove(Node node) {
         if (node == null) {
             return false;
         }
+        for (int i = 0; i < contracts.size(); i++) {
+            if (contracts.get(i) == node) {
+                contracts.remove(i);
+                return true;
+            }
+        }
         for (int i = 0; i < jmlTags.size(); i++) {
             if (jmlTags.get(i) == node) {
                 jmlTags.remove(i);
+                return true;
+            }
+        }
+        for (int i = 0; i < statements.size(); i++) {
+            if (statements.get(i) == node) {
+                statements.remove(i);
                 return true;
             }
         }
@@ -114,9 +185,21 @@ public class JmlRefiningStmt extends JmlStatement implements NodeWithJmlTags<Jml
         if (node == null) {
             return false;
         }
+        for (int i = 0; i < contracts.size(); i++) {
+            if (contracts.get(i) == node) {
+                contracts.set(i, (JmlContract) replacementNode);
+                return true;
+            }
+        }
         for (int i = 0; i < jmlTags.size(); i++) {
             if (jmlTags.get(i) == node) {
                 jmlTags.set(i, (SimpleName) replacementNode);
+                return true;
+            }
+        }
+        for (int i = 0; i < statements.size(); i++) {
+            if (statements.get(i) == node) {
+                statements.set(i, (Statement) replacementNode);
                 return true;
             }
         }
@@ -151,5 +234,17 @@ public class JmlRefiningStmt extends JmlStatement implements NodeWithJmlTags<Jml
     @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
     public void ifJmlRefiningStmt(Consumer<JmlRefiningStmt> action) {
         action.accept(this);
+    }
+
+    @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public @NonNull() NodeList<JmlContract> contracts() {
+        return Objects.requireNonNull(contracts);
+    }
+
+    @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public @NonNull() NodeList<Statement> statements() {
+        return Objects.requireNonNull(statements);
     }
 }

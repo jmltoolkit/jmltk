@@ -601,6 +601,8 @@ public final class JavaParserMetaModel {
                 .getConstructorParameters()
                 .add(jmlMergePointStmtMetaModel.predicatesPropertyMetaModel);
         jmlRefiningStmtMetaModel.getConstructorParameters().add(jmlRefiningStmtMetaModel.jmlTagsPropertyMetaModel);
+        jmlRefiningStmtMetaModel.getConstructorParameters().add(jmlRefiningStmtMetaModel.contractsPropertyMetaModel);
+        jmlRefiningStmtMetaModel.getConstructorParameters().add(jmlRefiningStmtMetaModel.statementsPropertyMetaModel);
         jmlUnreachableStmtMetaModel
                 .getConstructorParameters()
                 .add(jmlUnreachableStmtMetaModel.jmlTagsPropertyMetaModel);
@@ -4121,6 +4123,18 @@ public final class JavaParserMetaModel {
         jmlMergePointStmtMetaModel
                 .getDeclaredPropertyMetaModels()
                 .add(jmlMergePointStmtMetaModel.predicatesPropertyMetaModel);
+        jmlRefiningStmtMetaModel.contractsPropertyMetaModel = new PropertyMetaModel(
+                jmlRefiningStmtMetaModel,
+                "contracts",
+                com.github.javaparser.ast.jml.clauses.JmlContract.class,
+                Optional.of(jmlContractMetaModel),
+                false,
+                false,
+                true,
+                false);
+        jmlRefiningStmtMetaModel
+                .getDeclaredPropertyMetaModels()
+                .add(jmlRefiningStmtMetaModel.contractsPropertyMetaModel);
         jmlRefiningStmtMetaModel.jmlTagsPropertyMetaModel = new PropertyMetaModel(
                 jmlRefiningStmtMetaModel,
                 "jmlTags",
@@ -4131,6 +4145,18 @@ public final class JavaParserMetaModel {
                 true,
                 false);
         jmlRefiningStmtMetaModel.getDeclaredPropertyMetaModels().add(jmlRefiningStmtMetaModel.jmlTagsPropertyMetaModel);
+        jmlRefiningStmtMetaModel.statementsPropertyMetaModel = new PropertyMetaModel(
+                jmlRefiningStmtMetaModel,
+                "statements",
+                com.github.javaparser.ast.stmt.Statement.class,
+                Optional.of(statementMetaModel),
+                false,
+                false,
+                true,
+                false);
+        jmlRefiningStmtMetaModel
+                .getDeclaredPropertyMetaModels()
+                .add(jmlRefiningStmtMetaModel.statementsPropertyMetaModel);
         jmlUnreachableStmtMetaModel.jmlTagsPropertyMetaModel = new PropertyMetaModel(
                 jmlUnreachableStmtMetaModel,
                 "jmlTags",

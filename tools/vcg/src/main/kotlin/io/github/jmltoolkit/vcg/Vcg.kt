@@ -536,6 +536,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 tryStmt.range.orElse(null)
             )
         }
+        // Run the generic gate before the boxed-local/cast walk: a non-array
+        // for-each over an `Iterable<Integer>` has an `Integer` loop variable,
+        // but the *construct* (for-each) is the actionable diagnostic, not the
+        // boxed element type.
+        checkSupported(root)
         // Boxed primitive types have no auto- (un-)boxing model (see
         // rejectBoxedTypes). Locals/casts are root-scoped so an inlined callee
         // body gets the same diagnostic; a boxed type that only appears as a
@@ -552,7 +557,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         }
         rejectUnsupportedContractClauses(root)
-        checkSupported(root)
     }
 
     /**

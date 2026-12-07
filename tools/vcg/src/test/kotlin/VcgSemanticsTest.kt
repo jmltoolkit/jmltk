@@ -180,6 +180,24 @@ class VcgSemanticsTest {
             Arguments.of("multiCatchFinally", b),
             Arguments.of("multiCatchUnion", u),
             Arguments.of("multiCatchUnion", b),
+            // the last catch clause's handled path reaches the post-try merge:
+            // both the caught and the normal path establish the postcondition
+            Arguments.of("lastCatchPositive", u),
+            Arguments.of("lastCatchPositive", b),
+            Arguments.of("lastCatchNormalPath", u),
+            Arguments.of("lastCatchNormalPath", b),
+            // resumeGuard is conjoined with the statement guard, so a try in dead
+            // code after a matching throw is not resurrected
+            Arguments.of("deadTryAfterThrow", u),
+            Arguments.of("deadTryAfterThrow", b),
+            // a catch-body rethrow stays an exception: it does not resume normally
+            Arguments.of("catchRethrow", u),
+            Arguments.of("catchRethrow", b),
+            Arguments.of("catchRethrowFinally", u),
+            Arguments.of("catchRethrowFinally", b),
+            // finally runs on the caught path and its modification continues
+            Arguments.of("finallyOnCaughtPath", u),
+            Arguments.of("finallyOnCaughtPath", b),
             // JML statements in the body
             Arguments.of("bodyAssert", u),
             Arguments.of("bodyAssert", b),
@@ -460,6 +478,11 @@ class VcgSemanticsTest {
             // break inside try: for n >= 2 the accumulator reaches 2, not 1
             Arguments.of("tryBreakOnly", u),
             Arguments.of("tryBreakOnly", b),
+            // the last catch clause falls through with r == 2, violating the
+            // postcondition: the caught path must not be vacuously excluded from
+            // the post-try merge
+            Arguments.of("lastCatchViolates", u),
+            Arguments.of("lastCatchViolates", b),
             // continue + return: for n < 4 the loop never returns and yields 0
             Arguments.of("continueThenReturn", u),
             Arguments.of("continueThenReturn", b),

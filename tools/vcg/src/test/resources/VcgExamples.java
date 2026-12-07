@@ -1359,6 +1359,119 @@ public class VcgExamples {
         return r - 2;
     }
 
+    // the last catch clause's handled path must reach the post-try merge: the
+    // caught path falls through with r == 2, violating the postcondition
+    //@ requires x < 0;
+    //@ ensures \result == 1;
+    public int lastCatchViolates(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // positive version: the caught path's r == 2 satisfies the postcondition
+    //@ requires x < 0;
+    //@ ensures \result == 2;
+    public int lastCatchPositive(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // the normal (no exception) path must still prove with the same shape
+    //@ requires x >= 0;
+    //@ ensures \result == 1;
+    public int lastCatchNormalPath(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // a try in dead code after a matching throw must not be resurrected by the
+    // catch clause's `handled` match: the post-try path is unreachable
+    //@ requires x == 0;
+    //@ ensures \result == 1;
+    public int deadTryAfterThrow(int x) {
+        int r = 0;
+        if (x == 0) {
+            throw new RuntimeException();
+        }
+        try {
+            r = 1;
+        } catch (RuntimeException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // a catch body that rethrows must not resume as a normal path
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchRethrow(int x) {
+        int r = 0;
+        try {
+            throw new RuntimeException();
+        } catch (RuntimeException e) {
+            throw e;
+        }
+        return r;
+    }
+
+    // a rethrowing catch with a finally block: the finally may run, but the
+    // outstanding exception must not resume as a normal path
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchRethrowFinally(int x) {
+        int r = 0;
+        try {
+            throw new RuntimeException();
+        } catch (RuntimeException e) {
+            throw e;
+        } finally {
+            r = 5;
+        }
+        return r;
+    }
+
+    // finally runs on the caught path and its modification continues
+    //@ requires x == 0;
+    //@ ensures \result == 3;
+    public int finallyOnCaughtPath(int x) {
+        int r = 0;
+        try {
+            if (x == 0) {
+                throw new RuntimeException();
+            }
+            r = 1;
+        } catch (RuntimeException e) {
+            r = 2;
+        } finally {
+            r = r + 1;
+        }
+        return r;
+    }
+
     // ---- coverage-batch: targeted engine branches (Vcg.kt) ----
 
     static class MyErr extends RuntimeException {

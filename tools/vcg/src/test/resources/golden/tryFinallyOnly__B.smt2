@@ -198,7 +198,7 @@
 (declare-const z (_ BitVec 32))
 (assert (=> (and (and (and true (not false)) (not $ret$1)) (not false)) (= z $t1)))
 (declare-const $exc$1 Bool)
-(assert (= $exc$1 (ite (and true (not false)) false false)))
+(assert (= $exc$1 false))
 (push)
 (assert (! (not (=> (and (and true true) $ret$1) (and true (= $result$1 ((_ int2bv 32) 5))))) :named v1))
 (check-sat)

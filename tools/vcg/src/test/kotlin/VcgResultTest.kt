@@ -228,6 +228,8 @@ class VcgResultTest {
             Arguments.of("returnEarlyNoContinue", b),
             Arguments.of("tryBreakOnly", u),
             Arguments.of("tryBreakOnly", b),
+            Arguments.of("lastCatchViolates", u),
+            Arguments.of("lastCatchViolates", b),
             Arguments.of("continueThenReturn", u),
             Arguments.of("continueThenReturn", b),
             Arguments.of("loopContinueNoTry", u),

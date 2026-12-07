@@ -48,6 +48,8 @@ import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.clauses.JmlLabeledClause
 import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
+import com.github.javaparser.ast.jml.clauses.JmlSignalsClause
+import com.github.javaparser.ast.jml.clauses.JmlSignalsOnlyClause
 import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
 import com.github.javaparser.ast.jml.expr.JmlExpression
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
@@ -57,6 +59,7 @@ import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
@@ -523,6 +526,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val nf = normalizer.normalize(body)
         exec(nf, term.makeTrue(), Mode.Real)
         checkPostcondition(term.makeTrue())
+        checkSignals()
         emitVcs()
         return VcgResult(query, obligations.toList())
     }
@@ -2444,6 +2448,98 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /**
+     * Self-verifies the verified callable's own JML exceptional postconditions.
+     * The normal form has executed the body, so the abrupt-completion flags
+     * `$exc`/`$excval` and the final environment are live; these obligations are
+     * therefore *guarded by `$exc` instead of `$ret`* (cf. [checkPostcondition]).
+     *
+     * For every spec case with entry requires `ante`:
+     *  * `signals (E e) P;` becomes `ante /\ $exc /\ typeMatch($excval, E) ==> P[e := $excval]`
+     *    (one obligation per clause; a union parameter is a disjunction of matches).
+     *  * `signals_only T1, T2, ...;` becomes `ante /\ $exc ==> \/ typeMatch($excval, Ti)`.
+     *    Several `signals_only` clauses are combined by taking the union of their
+     *    listed types (JML also permits them per clause; the union is the weaker,
+     *    still sound reading used here).
+     *
+     * `\nothing` in either clause makes the type test unsatisfiable (skip for
+     * `signals`, `false` for `signals_only`); `\everything` removes the restriction.
+     *
+     * A *callee's* `signals`/`signals_only` clauses are **not** assumed at a call
+     * site: the contract-call encoding does not model callee exceptions yet (see
+     * `tools/vcg/README.md`). Only the callable under verification is checked.
+     */
+    private fun checkSignals() {
+        val exc = flag(ExprTranslator.EXC)
+        val excval = flag(ExprTranslator.EXCVAL)
+        for ((i, case) in ctx.contracts.withIndex()) {
+            var ante = term.makeTrue()
+            for (r in entryCaseRequires.getOrElse(i) { emptyList() }) {
+                ante = term.and(ante, r)
+            }
+            for (clause in case.clauses.filterIsInstance<JmlSignalsClause>()) {
+                if (clause.kind.value !in SIGNALS_KINDS) continue
+                val type = clause.parameter.type
+                // `signals (\nothing e) P` can never match an escaping exception: the
+                // obligation would be vacuous, so no condition is emitted.
+                if (isJmlKeywordType(type, "\\nothing")) continue
+                val typeGuard =
+                    if (isJmlKeywordType(type, "\\everything")) {
+                        term.makeTrue()
+                    } else {
+                        typeMatch(excval, type)
+                    }
+                // bind the clause's exception parameter to the thrown value; `\old`
+                // still resolves through the separate pre-state environment
+                val bound = env + (clause.parameter.nameAsString to excval)
+                val post = translatorOf(envOverride = bound).tr(clause.expression)
+                addObligation(
+                    "signals",
+                    "signals clause ${describe(clause)}",
+                    term.impl(term.and(ante, exc, typeGuard), post),
+                    Mode.Real,
+                    clause,
+                )
+            }
+            val onlyClauses = case.clauses.filterIsInstance<JmlSignalsOnlyClause>()
+                .filter { it.kind.value in SIGNALS_ONLY_KINDS }
+            if (onlyClauses.isEmpty()) continue
+            // the union of every listed type is the permitted exception set
+            var allowed: SExpr? = null // null = the empty set
+            var unbounded = false
+            for (clause in onlyClauses) {
+                for (type in clause.types) {
+                    if (isJmlKeywordType(type, "\\everything")) {
+                        unbounded = true
+                    } else if (!isJmlKeywordType(type, "\\nothing")) {
+                        val m = typeMatch(excval, type)
+                        allowed = if (allowed == null) m else term.or(allowed, m)
+                    }
+                }
+            }
+            if (unbounded) continue
+            // one obligation per spec case, anchored at the case's first clause
+            val node = onlyClauses.first()
+            addObligation(
+                "signals-only",
+                "signals_only clause ${describe(node)}",
+                term.impl(term.and(ante, exc), allowed ?: term.makeFalse()),
+                Mode.Real,
+                node,
+            )
+        }
+    }
+
+    /** `\nothing`/`\everything` in an exception clause parse as a class type whose
+     *  name is the keyword itself (the grammar accepts a `JML_IDENTIFIER` type name);
+     *  returns whether [type] is exactly that keyword. */
+    private fun isJmlKeywordType(type: Type, keyword: String): Boolean =
+        type is ClassOrInterfaceType &&
+            !type.scope.isPresent &&
+            !type.typeArguments.isPresent &&
+            type.annotations.isEmpty() &&
+            type.nameAsString == keyword
+
     /** `helper` methods neither assume nor preserve the class invariants. */
     private val isHelper: Boolean by lazy {
         try {
@@ -2669,6 +2765,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val BREAKS = setOf(JmlClauseKeyword.BREAKS, JmlClauseKeyword.BREAKS_REDUNDANTLY)
         val CONTINUES = setOf(JmlClauseKeyword.CONTINUES, JmlClauseKeyword.CONTINUES_REDUNDANTLY)
         val RETURNS = setOf(JmlClauseKeyword.RETURNS, JmlClauseKeyword.RETURNS_REDUNDANTLY)
+        val SIGNALS_KINDS = setOf(JmlClauseKeyword.SIGNALS, JmlClauseKeyword.SIGNALS_REDUNDANTLY)
+        val SIGNALS_ONLY_KINDS = setOf(JmlClauseKeyword.SIGNALS_ONLY)
     }
 
     private fun clauseExprs(contract: JmlContract, kinds: Set<JmlClauseKeyword>): List<Expression> {

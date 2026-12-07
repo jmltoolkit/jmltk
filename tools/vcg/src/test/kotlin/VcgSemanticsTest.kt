@@ -537,6 +537,197 @@ class VcgSemanticsTest {
             // body-level `atom()` path covered by `shiftOps`
             Arguments.of("shiftDistanceMasking", "bit-shift"),
         )
+
+        /** Floating-point constructs have no model: source snippet + message fragment. */
+        @JvmStatic
+        fun floatDoubleRejections(): Stream<Arguments> = Stream.of(
+            // `1.0` in a method body; the cast keeps the local/return type integral
+            // so the failing node is unambiguously the literal itself
+            Arguments.of(
+                "literal in body",
+                """
+                class FloatLiteralBody {
+                    //@ ensures true;
+                    public int m(int x) {
+                        return x + (int) 1.5;
+                    }
+                }
+                """.trimIndent(),
+                "float/double literals",
+                "",
+                0
+            ),
+            // ... and in a contract clause (the callable walk and the explicit
+            // contract walk must both reach it)
+            Arguments.of(
+                "literal in ensures",
+                """
+                class FloatLiteralEnsures {
+                    //@ ensures \result == (int) 1.5;
+                    public int m() {
+                        return 1;
+                    }
+                }
+                """.trimIndent(),
+                "float/double literals",
+                "",
+                0
+            ),
+            Arguments.of(
+                "double parameter",
+                """
+                class DoubleParam {
+                    //@ ensures true;
+                    public int m(double d) {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
+            ),
+            Arguments.of(
+                "double return type",
+                """
+                class DoubleReturn {
+                    //@ ensures true;
+                    public double m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
+            ),
+            Arguments.of(
+                "double local",
+                """
+                class DoubleLocal {
+                    //@ ensures true;
+                    public int m() {
+                        double d = 0;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
+            ),
+            // enclosing-type fields are siblings of the callable, so they need
+            // the dedicated check in validateSupported(); pin that path and its
+            // field range (line 2 of each snippet) rather than only the fragment
+            Arguments.of(
+                "double field of enclosing class",
+                """
+                class DoubleField {
+                    double d;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "enclosing field d",
+                2
+            ),
+            Arguments.of(
+                "float parameter",
+                """
+                class FloatParam {
+                    //@ ensures true;
+                    public int m(float f) {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
+            ),
+            Arguments.of(
+                "float field of enclosing class",
+                """
+                class FloatField {
+                    float f;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "enclosing field f",
+                2
+            ),
+            // array fields must be unwrapped to their component type by the
+            // dedicated validateSupported() check, else the FP element sort
+            // slips through and produces a raw Type mismatch
+            Arguments.of(
+                "double array field of enclosing class",
+                """
+                class DoubleArrayField {
+                    double[] a;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "enclosing field a",
+                2
+            ),
+            Arguments.of(
+                "float array field of enclosing class",
+                """
+                class FloatArrayField {
+                    float[] a;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "enclosing field a",
+                2
+            ),
+            // parameters and locals are reached by the shared checkSupported()
+            // walk through their ArrayType's component type
+            Arguments.of(
+                "double array parameter",
+                """
+                class DoubleArrayParam {
+                    //@ ensures true;
+                    public int m(double[] a) {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
+            ),
+            Arguments.of(
+                "double array local",
+                """
+                class DoubleArrayLocal {
+                    //@ ensures true;
+                    public int m() {
+                        double[] a = null;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "float/double types",
+                "",
+                0
+            ),
+        )
     }
 
     @ParameterizedTest(name = "[{index}] {0} {1}")
@@ -789,6 +980,57 @@ class VcgSemanticsTest {
         assertTrue(ex.message!!.contains("not modeled"), ex.message)
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
         assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @ParameterizedTest(name = "[{index}] {0} -> {2}")
+    @MethodSource("floatDoubleRejections")
+    fun testFloatDoubleRejected(
+        name: String,
+        src: String,
+        fragment: String,
+        detail: String,
+        fieldLine: Int,
+    ) {
+        // The VCG has no floating-point model: `DoubleLiteralExpr` (which covers
+        // both `1.0` and `1.0f`) and `float`/`double` types must abort generation
+        // with a structured, source-anchored diagnostic instead of falling into an
+        // unhandled node or mapping to a REAL/FP sort the arithmetic leaves.
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains(fragment), "unexpected message: ${ex.message}")
+        if (detail.isNotEmpty()) {
+            assertTrue(ex.message!!.contains(detail), "missing detail '$detail': ${ex.message}")
+        }
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+        if (fieldLine > 0) {
+            assertEquals(fieldLine, ex.range!!.begin.line, "diagnostic must point at the field: ${ex.message}")
+        }
+    }
+
+    @Test
+    fun testIntegralMethodStillVerifies() {
+        // Guard against over-rejection: only float/double is unsupported, so an
+        // int/long method (with an integral field) must still be verified.
+        val r = parser.parse(
+            """class IntegralProbe {
+                   long total;
+                   //@ ensures \result == x + 1L;
+                   public long m(int x) {
+                       long y = x;
+                       return y + 1L;
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val result = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for an integral method")
+        expectAllProven(result)
     }
 
     @Test

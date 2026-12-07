@@ -51,6 +51,12 @@ unmodelled method call in an initializer fails loudly unless
 instance field sees the field's default value; a non-default requirement makes
 the constructor uncallable and its postconditions vacuously proved. Datatype- and
 record-sorted fields have no modelled default and stay unconstrained.
+Floating-point is not modeled either: `float`/`double`
+literals and types (parameters, returns, locals, casts and contract expressions)
+are rejected, as are `float`/`double` fields of the enclosing type — including
+`float[]`/`double[]` arrays — so a class with such a field is not verifiable.
+Known gaps (not rejected yet): `float`/`double` fields inherited from a
+supertype, and `\datatype` components of those types.
 
 ## CLI
 

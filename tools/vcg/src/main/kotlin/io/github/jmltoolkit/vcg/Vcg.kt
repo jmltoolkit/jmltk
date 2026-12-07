@@ -26,6 +26,7 @@ import com.github.javaparser.ast.expr.CastExpr
 import com.github.javaparser.ast.expr.CharLiteralExpr
 import com.github.javaparser.ast.expr.ClassExpr
 import com.github.javaparser.ast.expr.ConditionalExpr
+import com.github.javaparser.ast.expr.DoubleLiteralExpr
 import com.github.javaparser.ast.expr.EnclosedExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
@@ -53,6 +54,8 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.TryStmt
+import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
@@ -234,10 +237,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  - generalized/numeric quantifier binders (`\num_of`, `\product`, `\min`,
      *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
      *    to be silently encoded as a universal quantifier),
+     *  - floating-point constructs (`float`/`double` literals and types, including
+     *    fields of the enclosing type — no floating-point model exists),
      *  - enumerations (verification would need an ordinal/constant model),
      *  - try-with-resources (`Normalizer` models only try/catch/finally).
      */
     private fun validateSupported() {
+        rejectFloatDoubleFields()
         rejectEnumMember(ctx.callable)
         rejectUnsupported(ctx.callable)
         // Constructor initializers are executed by `runInstanceInitializers`, so
@@ -261,6 +267,34 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 "unsupported: enum types (verifying members of ${enumDecl.nameAsString})",
                 enumDecl.range.orElse(null)
             )
+        }
+    }
+
+    /**
+     * Rejects `float`/`double` fields of the enclosing type. Fields are siblings
+     * of the callable, so the generic [checkSupported] walk never reaches them; a
+     * `float`/`double` field (scalar or array) would be mapped to a REAL/FP sort
+     * while the arithmetic translators only implement integer/boolean operations.
+     * Verifying any member of such a class fails loudly with the field's range.
+     */
+    private fun rejectFloatDoubleFields() {
+        for (field in ctx.enclosingType.fields) {
+            for (variable in field.variables) {
+                // Unwrap `float[]`/`double[]` (and nested arrays) to their element
+                // type: an array of FP elements still forces the FP element sort.
+                var element = variable.type
+                while (element is ArrayType) element = element.componentType
+                val primitive = element as? PrimitiveType ?: continue
+                if (primitive.type == PrimitiveType.Primitive.FLOAT ||
+                    primitive.type == PrimitiveType.Primitive.DOUBLE
+                ) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
+                            " (floating-point values are not modeled)",
+                        field.range.orElse(variable.range.orElse(null))
+                    )
+                }
+            }
         }
     }
 
@@ -338,6 +372,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is ObjectCreationExpr ->
                 if (node.anonymousClassBody.isPresent) "anonymous classes" else null
+
+            is DoubleLiteralExpr -> "float/double literals"
+
+            is PrimitiveType ->
+                if (node.type == PrimitiveType.Primitive.FLOAT ||
+                    node.type == PrimitiveType.Primitive.DOUBLE
+                ) {
+                    "float/double types"
+                } else {
+                    null
+                }
 
             is NameExpr -> unsupportedJmlKeyword(node.nameAsString)
 

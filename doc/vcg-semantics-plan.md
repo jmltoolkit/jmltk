@@ -120,17 +120,18 @@ Implemented (2026-10-16):
   - `static final` constants: bound for every callable (class-init runs first,
     `final` forbids later writes) — this also delivers "fold constants into
     reads" for the enclosing class;
-  - any constant instance initializer: bound when verifying a *constructor*
-    (JLS 12.5: initializers run before the body) — e.g. an empty default ctor
-    now establishes `count == 0` and the class invariant through the folded
-    initializer alone;
-  - `final` instance constants: additionally bound for instance methods (no
-    constructor can rewrite a `final`-with-initializer field);
+  - constructors pin *no* instance field: fields start at the JLS defaults and
+    the instance initializers are then executed in textual order (P2.3). Pinning
+    the eventual constant would be unsound for a forward reference (`int a =
+    this.b + 1; int b = 5` reads the default 0, not 5);
+  - `final` instance constants: bound for instance methods (no constructor can
+    rewrite a `final`-with-initializer field);
   - never bound: mutable `static` fields (another method may have written them
     before entry), mutable instance fields in methods (a competing constructor
-    may have overwritten them), reference-typed fields (unconstrained slots).
+    may have overwritten them), reference-typed fields and datatype/record-sorted
+    fields (no modelled default — unconstrained slots).
 - **Pins are SSA-first-class**: they assert on the base entry constant, so later
-  writes version the slot normally, `\old` sees the pinned value, and the
+  writes version the slot normally, `\old` sees the pinned entry value, and the
   identity-keyed field-map anchor (`select(base, this) == this.<f>`) carries the
   constant into alias reads for free.
 Tests: `p22StaticFinalBlocks` (`static final` arithmetic chain proves — was
@@ -138,7 +139,7 @@ unprovable), `p22ConstantShapes` (minus/hex/char/long/comparison shapes, U+B),
 `p22NonConstInit` (method-call initializer stays unconstrained — falsifiable),
 `p22ForwardRefInstance` (JLS textual order: stays unconstrained, falsifiable);
 `ConstantInitCtor` fixture: default ctor proves `count == 0` + `invariant count
->= 0` from the folded initializer, `capacity()` reads the `final` instance
+>= 0` by executing the instance initializer, `capacity()` reads the `final` instance
 constant, `countAfterAnyCtor` stays falsifiable (mutable instance field is NOT
 folded into methods — the `(int n)` ctor overwrites it, soundness boundary).
 Golden guardrail: `p22StaticFinalBlocks__U` (shows `(= P22_BLOCK 1024)` /
@@ -147,6 +148,51 @@ absent from the pins). 36 existing goldens regenerated — only the new type
 constant, the new field slots/pins and the two new instance slots havoced by the
 `\everything`-contract frame.
 Effort: small–medium. Impact: medium.
+
+### P2.3 Instance initializer execution for constructors — DONE
+
+Where: `Vcg.verify`, `assumeInstanceFieldDefaults`, `runInstanceInitializers` and
+`initializerScopes` (`Vcg.kt`).
+
+JLS 12.5 runs the superclass constructor, then the instance field initializers
+and instance initializer blocks in textual declaration order, then the
+constructor body. For a constructor the VCG now:
+1. asserts the JLS default of every instance field (`0` / `false` / `null`) at
+   entry — never a constant pin, so forward references read the default and stay
+   sound;
+2. executes the enclosing type's non-static field initializers and non-static
+   initializer blocks in textual order; the synthetic field assignments carry the
+   declarator's `withOrigin`;
+3. executes the constructor body with the *same* `Normalizer` instance, so the
+   synthetic loop/break/continue ids cannot collide between the two passes.
+
+Constructor `requires` clauses are assumed *before* the defaults are asserted, so
+a `requires` naming an instance field sees that field's default. Requiring a
+non-default value makes the entry state unsatisfiable: the constructor is
+uncallable and every postcondition is vacuously proven. This is sound under the
+JLS/JML default pre-state, documented, and covered by
+`testRequiresOnInstanceFieldSeesDefault`.
+
+Initializer bodies and field-initializer expressions are siblings of the
+callable, so `validateSupported` walks them explicitly (`initializerScopes`):
+lambdas and unsupported JML keywords inside an initializer are rejected with the
+usual source-anchored diagnostic instead of an unrelated resolver error.
+
+Boundaries: static initializer blocks are not executed; superclass initializers
+(and the superclass constructor) are not executed, so inherited fields stay
+unconstrained; explicit `this(…)`/`super(…)` chaining remains unsupported;
+instance initializers are not executed for ordinary methods (the receiver may
+have been built by any constructor); datatype/record-sorted fields have no
+modelled default and stay unconstrained.
+
+Tests (`VcgSemanticsTest`, UNBOUNDED + BOUNDED): initializer block, non-constant
+field initializer through a contracted helper, declaration order, body-wins,
+entry defaults (int/boolean/`Object`/`int[]`), `\old` sees the default, final
+constant initializer, forward references (field and block), `non_null` array
+initializer, the falsifiable forward-reference postcondition, loop-id collision,
+lambda and `\fresh` rejection, method boundary, static-initializer boundary,
+superclass-field boundary, and the constructor-`requires`/default vacuity pair.
+Effort: medium. Impact: medium-high.
 
 ## Phase 3 — Diagnostics & explicit-limiting (cheap wins)
 

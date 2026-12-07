@@ -1396,6 +1396,502 @@ class VcgSemanticsTest {
 
     //endregion
 
+    //region instance initializer blocks and non-constant field initializers (P2.3)
+
+    /** Parses an inline compilation unit and returns the [typeName] constructor. */
+    private fun ctorFromSource(src: String, typeName: String): ConstructorDeclaration {
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cls = r.result.get().findAll(com.github.javaparser.ast.body.ClassOrInterfaceDeclaration::class.java)
+            .first { it.nameAsString == typeName }
+        return cls.constructors.first()
+    }
+
+    /** Parses an inline compilation unit and returns a method of [typeName]. */
+    private fun methodFromSource(src: String, typeName: String, methodName: String): MethodDeclaration {
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cls = r.result.get().findAll(com.github.javaparser.ast.body.ClassOrInterfaceDeclaration::class.java)
+            .first { it.nameAsString == typeName }
+        return cls.methods.first { it.nameAsString == methodName }
+    }
+
+    @Test
+    fun testInstanceInitializerBlockRunsBeforeConstructorBody() {
+        // JLS 12.5: an instance initializer block runs before the constructor body,
+        // so a postcondition may rely on the state it establishes
+        val ctor = ctorFromSource(
+            """
+            class InitBlockCtor {
+                int count;
+
+                { count = 5; }
+
+                //@ ensures count == 5;
+                public InitBlockCtor() {
+                }
+            }
+            """.trimIndent(),
+            "InitBlockCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testForwardReferenceReadsDefault() {
+        // JLS 8.3.3/12.5: `a` is initialized before `b`, so `this.b` reads the
+        // default 0 and `a` becomes 1; the eventual `b = 5` must not leak backwards
+        val ctor = ctorFromSource(
+            """
+            class ForwardRefCtor {
+                int a = this.b + 1;
+                int b = 5;
+
+                //@ ensures a == 1;
+                public ForwardRefCtor() {
+                }
+            }
+            """.trimIndent(),
+            "ForwardRefCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testForwardReferenceFalsePostconditionFalsifiable() {
+        // the unsound alternative: if the entry pin leaked `b == 5`, `a == 6`
+        // would be proved even though Java computes `a == 1`
+        val ctor = ctorFromSource(
+            """
+            class ForwardRefFalse {
+                int a = this.b + 1;
+                int b = 5;
+
+                //@ ensures a == 6;
+                public ForwardRefFalse() {
+                }
+            }
+            """.trimIndent(),
+            "ForwardRefFalse"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+        }
+    }
+
+    @Test
+    fun testInitializerBlockForwardReferenceReadsDefault() {
+        // the same default-value rule through an initializer block
+        val ctor = ctorFromSource(
+            """
+            class ForwardRefBlock {
+                int a;
+                int b;
+
+                { a = b + 1; b = 5; }
+
+                //@ ensures a == 1 && b == 5;
+                public ForwardRefBlock() {
+                }
+            }
+            """.trimIndent(),
+            "ForwardRefBlock"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testNonNullArrayFieldInitializer() {
+        // the synthetic field assignment now carries the declarator's origin; a
+        // non_null array field would otherwise NPE in the nullcheck path
+        val ctor = ctorFromSource(
+            """
+            class NonNullArrayInit {
+                /*@ non_null @*/ int[] data = new int[3];
+
+                //@ ensures data != null && data.length == 3;
+                public NonNullArrayInit() {
+                }
+            }
+            """.trimIndent(),
+            "NonNullArrayInit"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testInitializerLoopIdsDoNotCollideWithBody() {
+        // a break in an initializer loop must not disable the constructor body's
+        // loop: both normalisation passes share one Normalizer, so the IDs differ
+        val ctor = ctorFromSource(
+            """
+            class InitLoopBodyBreak {
+                int x;
+
+                {
+                    int i = 0;
+                    while (i < 3) {
+                        if (i == 2) break;
+                        i = i + 1;
+                    }
+                    x = i;
+                }
+
+                //@ ensures x == 11;
+                public InitLoopBodyBreak() {
+                    int j = 0;
+                    while (j < 3) {
+                        if (j == 1) break;
+                        j = j + 1;
+                    }
+                    x = j + 10;
+                }
+            }
+            """.trimIndent(),
+            "InitLoopBodyBreak"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testInitializerLambdaIsRejected() {
+        // initializer expressions are now executed, so they must go through the
+        // same supported-construct gate as the constructor body
+        val ctor = ctorFromSource(
+            """
+            class LambdaInit {
+                Runnable r = () -> {};
+
+                public LambdaInit() {
+                }
+            }
+            """.trimIndent(),
+            "LambdaInit"
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(ctor), u).verify()
+        }
+        assertTrue(ex.message!!.contains("lambda expressions"), ex.message)
+        assertNotNull(ex.range)
+    }
+
+    @Test
+    fun testInitializerJmlKeywordIsRejected() {
+        // `\fresh` inside an initializer previously failed with an unrelated
+        // resolver error; the P3.2 gate must report it with a source range
+        val ctor = ctorFromSource(
+            """
+            class FreshInit {
+                Object o;
+
+                {
+                    //@ assert \fresh(o);
+                }
+
+                public FreshInit() {
+                }
+            }
+            """.trimIndent(),
+            "FreshInit"
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(ctor), u).verify()
+        }
+        assertTrue(ex.message!!.contains("\\fresh"), ex.message)
+        assertNotNull(ex.range)
+    }
+
+    @Test
+    fun testNonConstantFieldInitializerRunsBeforeConstructorBody() {
+        // a non-constant instance field initializer (a helper call) is executed
+        // before the body; the helper's contract supplies its result
+        val ctor = ctorFromSource(
+            """
+            class FieldInitCtor {
+                int x = compute();
+
+                //@ ensures \result == 7;
+                int compute() {
+                    return 7;
+                }
+
+                //@ ensures x == 7;
+                public FieldInitCtor() {
+                }
+            }
+            """.trimIndent(),
+            "FieldInitCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testInstanceInitializersRunInDeclarationOrder() {
+        // field initializers and blocks are interleaved in textual order (JLS 12.5),
+        // so a block may read a field initialized earlier in the class body
+        val ctor = ctorFromSource(
+            """
+            class InitOrderCtor {
+                int a = 2;
+                int b;
+
+                { b = a + 3; }
+
+                //@ ensures a == 2 && b == 5;
+                public InitOrderCtor() {
+                }
+            }
+            """.trimIndent(),
+            "InitOrderCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testConstructorBodyWinsOverInitializer() {
+        // initializers run before the body, so the body's write is the final value
+        val ctor = ctorFromSource(
+            """
+            class InitBodyWins {
+                int x = 5;
+
+                //@ ensures x == 7;
+                public InitBodyWins() {
+                    x = 7;
+                }
+            }
+            """.trimIndent(),
+            "InitBodyWins"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testConstructorEntryDefaults() {
+        // before the instance initializers run, every instance field holds its
+        // JLS default (0 / false / null), for primitives, references and arrays
+        val ctor = ctorFromSource(
+            """
+            class EntryDefaultsCtor {
+                int i;
+                boolean flag;
+                Object o;
+                int[] arr;
+
+                //@ ensures i == 0 && flag == false && o == null && arr == null;
+                public EntryDefaultsCtor() {
+                }
+            }
+            """.trimIndent(),
+            "EntryDefaultsCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testOldInConstructorPostcondition() {
+        // `\old` in a constructor sees the entry state, i.e. the JLS default, not
+        // the value the initializer establishes
+        val ctor = ctorFromSource(
+            """
+            class OldInitCtor {
+                int x;
+
+                { x = 5; }
+
+                //@ ensures x == 5 && \old(x) == 0;
+                public OldInitCtor() {
+                }
+            }
+            """.trimIndent(),
+            "OldInitCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testFinalConstantInitializerInConstructor() {
+        // a final instance constant is established by executing its initializer,
+        // not by an entry pin (constructors pin no instance fields any more)
+        val ctor = ctorFromSource(
+            """
+            class FinalInitCtor {
+                final int f = 3;
+
+                //@ ensures f == 3;
+                public FinalInitCtor() {
+                }
+            }
+            """.trimIndent(),
+            "FinalInitCtor"
+        )
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(ctor), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSuperclassFieldStaysUnconstrained() {
+        // boundary: the superclass constructor/initializers are not executed, so an
+        // inherited field stays unconstrained in the subclass constructor
+        val ctor = ctorFromSource(
+            """
+            class SuperFieldBase {
+                int b = 99;
+            }
+
+            class SuperFieldCtor extends SuperFieldBase {
+                //@ ensures b == 0;
+                public SuperFieldCtor() {
+                }
+            }
+            """.trimIndent(),
+            "SuperFieldCtor"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+        }
+    }
+
+    @Test
+    fun testRequiresOnInstanceFieldSeesDefault() {
+        // Defaults are asserted after `assumeRequires()`, so a constructor
+        // `requires` that mentions an instance field sees its JLS default. A
+        // non-default requirement makes the entry state unsatisfiable, so every
+        // postcondition is vacuously proven (documented, sound under the default
+        // pre-state).
+        val vacuous = ctorFromSource(
+            """
+            class RequiresFieldVacuous {
+                int x = 5;
+
+                //@ requires x == 5;
+                //@ ensures x == 6;
+                public RequiresFieldVacuous() {
+                }
+            }
+            """.trimIndent(),
+            "RequiresFieldVacuous"
+        )
+        // ...whereas a requirement that matches the default is genuine: the
+        // initializer then establishes the postcondition for real.
+        val genuine = ctorFromSource(
+            """
+            class RequiresFieldDefaultOk {
+                int x = 5;
+
+                //@ requires x == 0;
+                //@ ensures x == 5;
+                public RequiresFieldDefaultOk() {
+                }
+            }
+            """.trimIndent(),
+            "RequiresFieldDefaultOk"
+        )
+        for (options in listOf(u, b)) {
+            val vacuousRes = Vcg(VcgContext.of(vacuous), options).verify()
+            assertTrue(vacuousRes.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(vacuousRes)
+
+            val genuineRes = Vcg(VcgContext.of(genuine), options).verify()
+            assertTrue(genuineRes.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(genuineRes)
+        }
+    }
+
+    @Test
+    fun testMethodDoesNotRunInstanceInitializers() {
+        // soundness boundary: an ordinary method may run on a receiver built by any
+        // constructor (which may overwrite the field after the initializer), so
+        // methods must NOT assume the instance initializer's effect
+        val md = methodFromSource(
+            """
+            class InitMethodBoundary {
+                int count;
+
+                { count = 5; }
+
+                //@ ensures \result == 5;
+                public int countViaMethod() {
+                    return count;
+                }
+            }
+            """.trimIndent(),
+            "InitMethodBoundary",
+            "countViaMethod"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(md), options).verify())
+        }
+    }
+
+    @Test
+    fun testStaticInitializerBlockIsNotRun() {
+        // boundary: static initializer blocks are not modeled, so a constructor
+        // postcondition that depends on one stays falsifiable
+        val ctor = ctorFromSource(
+            """
+            class StaticInitBoundary {
+                static int count;
+
+                static { count = 9; }
+
+                //@ ensures count == 9;
+                public StaticInitBoundary() {
+                }
+            }
+            """.trimIndent(),
+            "StaticInitBoundary"
+        )
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+        }
+    }
+
+    //endregion
+
     @Test
     fun testBodyAssertObligationCarriesSourceRange() {
         val res = vcgFor("bodyAssert", u)

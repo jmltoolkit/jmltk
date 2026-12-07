@@ -42,7 +42,15 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
 references, anonymous classes, enums, block contracts, try-with-resources, and
-JML keywords/binders outside the supported set.
+JML keywords/binders outside the supported set. Instance initializer blocks and
+non-constant instance field initializers are executed for constructor
+verification only; static initializer blocks are not modeled. Constructs inside
+those initializers go through the same supported-construct gate, and an
+unmodelled method call in an initializer fails loudly unless
+`--allow-unrefined-calls` is set. A constructor `requires` that mentions an
+instance field sees the field's default value; a non-default requirement makes
+the constructor uncallable and its postconditions vacuously proved. Datatype- and
+record-sorted fields have no modelled default and stay unconstrained.
 
 ## CLI
 

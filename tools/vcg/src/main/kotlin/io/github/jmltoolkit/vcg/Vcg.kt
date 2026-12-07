@@ -65,6 +65,7 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
+import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -252,12 +253,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *    fields of the enclosing type — no floating-point model exists),
      *  - boxed primitive types (`Integer`, `Boolean`, … in parameters, returns,
      *    locals, casts and enclosing fields — auto- (un-)boxing is not modeled),
+     *  - `var` local variable declarations (type inference is not modeled) and
+     *    generic type variables in the verified callable or its enclosing type
+     *    (VCG type arguments are erased to the reference sort),
      *  - enumerations (verification would need an ordinal/constant model),
      *  - try-with-resources (`Normalizer` models only try/catch/finally).
      */
     private fun validateSupported() {
         rejectFloatDoubleFields()
         rejectBoxedTypes()
+        rejectGenericTypeVariables()
         rejectEnumMember(ctx.callable)
         validateRefiningBlocks()
         // Class initialization is not modeled: a non-empty static initializer
@@ -397,6 +402,70 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
+     * Rejects generic type variables in positions the generator would otherwise
+     * erase to the reference sort (or fall back to `int`): parameters, return
+     * type and locals of the verified callable, plus fields of the enclosing
+     * type. A *use* of a type variable (`T x`, `T value`, `T m()`) resolves to a
+     * `ResolvedTypeVariable`; ordinary parameterized reference types such as
+     * `List<String>` resolve to a `ResolvedReferenceType` and stay supported.
+     * Class- and method-level type-parameter *declarations* without a use in
+     * those positions are not rejected.
+     */
+    private fun rejectGenericTypeVariables() {
+        for (parameter in ctx.callable.parameters) {
+            rejectGenericTypeVariable(parameter.type, parameter.range.orElse(null))
+        }
+        (ctx.callable as? MethodDeclaration)?.let { method ->
+            rejectGenericTypeVariable(method.type, method.type.range.orElse(method.range.orElse(null)))
+        }
+        for (declaration in ctx.callable.findAll(VariableDeclarationExpr::class.java)) {
+            for (variable in declaration.variables) {
+                rejectGenericTypeVariable(variable.type, variable.range.orElse(declaration.range.orElse(null)))
+            }
+        }
+        for (field in ctx.enclosingType.fields) {
+            for (variable in field.variables) {
+                rejectGenericTypeVariable(variable.type, field.range.orElse(variable.range.orElse(null)))
+            }
+        }
+    }
+
+    /**
+     * Rejects [type] when it resolves to a type variable. Unresolvable types are
+     * left to the existing `safeType` fallback: only a *resolved* type variable
+     * proves that the declared type is generic, so a resolution failure must not
+     * turn into a rejection here.
+     */
+    private fun rejectGenericTypeVariable(type: Type, range: com.github.javaparser.Range?) {
+        val resolved = tryResolve(type) ?: return
+        if (!resolved.isTypeVariable) return
+        val name = type.asString()
+        throw UnsupportedFeatureException(
+            "unsupported: generic type variable '$name' (type arguments are erased in the VCG)",
+            range
+        )
+    }
+
+    /**
+     * Rejects `var` local variable declarations: type inference is not modeled,
+     * so the declared type would otherwise fail to resolve and fall back to the
+     * mode's `int` sort. Scoped to Java locals (`VariableDeclarationExpr`), so
+     * `var` in JML quantifier binders and record patterns is unaffected.
+     */
+    private fun rejectVarLocals(root: Node) {
+        for (declaration in root.findAll(VariableDeclarationExpr::class.java)) {
+            for (variable in declaration.variables) {
+                if (variable.type is VarType) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: var local variable (type inference is not modeled)",
+                        variable.range.orElse(declaration.range.orElse(null))
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * Runs the pre-query P3.2 checks on [root] and everything below it: block
      * contracts are rejected explicitly, then [checkSupported] rejects the
      * remaining unsupported constructs. Used for the verified callable, its
@@ -404,6 +473,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * callee body into the caller — the inlined callee body.
      */
     private fun rejectUnsupported(root: Node) {
+        rejectVarLocals(root)
         // Any root-scoped rejection added by another change (e.g. the
         // try-with-resources/TryStmt gate in #141) must live here rather than only
         // in validateSupported, otherwise inlined callee bodies bypass it.

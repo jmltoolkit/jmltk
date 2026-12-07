@@ -3728,7 +3728,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         // a local of a narrow primitive type (`byte b = 127 + 1`) truncates the
         // promoted right-hand side to its declared width (Java wrap-around).
-        val vv = convertTo(v, type)
+        // P4.2: `null` is the U-sorted reference constant; an array-typed location
+        // needs the per-sort null-array value instead, so the non-null obligation
+        // below is a real (falsifiable) `!= $null_array_<sort>` and the SSA
+        // equality is well-sorted.
+        val vv = if (type is SmtType.Array && (v as? SAtom)?.value == "null") {
+            nullArrayValue(type)
+        } else {
+            convertTo(v, type)
+        }
         // P4.2: a `non_null`-declared array location never holds null — every
         // stored value must be provably non-null (the entry assumption covers
         // parameters/fields; this obligation covers locals and reassignments).

@@ -2878,6 +2878,26 @@ class NonNullHolder {
     public void storeNonNullField() {
         this.data[0] = 5;
     }
+
+    // A `null` store into a `non_null` array location maps the `null` literal to
+    // the per-sort null-array value: the obligation becomes a real (falsifiable)
+    // `store non-null into …` nullcheck and the SSA equality stays well-sorted.
+    //@ ensures true;
+    public NonNullHolder() {
+        data = null;
+    }
+
+    // the same store through a non-constructor body
+    //@ ensures true;
+    public void storeNullField() {
+        this.data = null;
+    }
+
+    // a provably non-null store into the same location still discharges
+    //@ ensures data != null;
+    public void storeFreshField() {
+        data = new int[0];
+    }
 }
 
 // P4.1: the visible-state invariant check extends to an explicit receiver: the

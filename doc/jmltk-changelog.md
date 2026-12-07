@@ -115,6 +115,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
+  * [Fixed] tools/vcg: catch, cast and `instanceof` type sorts are resolved to the symbol solver's qualified name (whitelist fallback for detached nodes), so an unqualified `IllegalStateException` or custom exception catch matches the sort constant of its allocation (feature branch `weigl/vcg-typehierarchy-qualify`, `1ac6ebf55`, PR #164).
   * [Added] tools/vcg: refining blocks are verified — `requires` clauses are assumed on entry and `ensures` clauses asserted after the block; other clause kinds, nested contracts, non-NONE behaviours and `\old`/`\result` in the clauses are rejected with a dedicated diagnostic (feature branch `feat/refining-blocks`, commits `c951d119f`, `7d92616e3`, PR #138).
   * [Added] tools/vcg: switch-expression pattern arms and `when` guards are lowered through `PatternSupport` instead of failing with an NPE or silently dropping the guard; `yield`/`throw` arms are rejected with a structured diagnostic (feature branch `weigl/vcg-switch-expr-patterns`, `2051619f2`, PR #139).
   * [Added] tools/vcg: instance initializer blocks and non-constant instance field initializers are executed when verifying constructors, so constructor postconditions can rely on them (pre-merge `eefeac45f`, PR #140).

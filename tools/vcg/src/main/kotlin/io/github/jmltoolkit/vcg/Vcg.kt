@@ -43,6 +43,7 @@ import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.NodeWithContracts
+import com.github.javaparser.ast.jml.body.JmlDatatypeDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
@@ -61,6 +62,7 @@ import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
@@ -244,12 +246,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
      *    to be silently encoded as a universal quantifier),
      *  - floating-point constructs (`float`/`double` literals and types, including
-     *    fields of the enclosing type — no floating-point model exists),
+     *    fields of the enclosing type and inherited from its supertypes, and
+     *    `\datatype` components — no floating-point model exists),
      *  - enumerations (verification would need an ordinal/constant model),
      *  - try-with-resources (`Normalizer` models only try/catch/finally).
      */
     private fun validateSupported() {
         rejectFloatDoubleFields()
+        rejectFloatDoubleDatatypeComponents()
         rejectEnumMember(ctx.callable)
         validateRefiningBlocks()
         rejectUnsupported(ctx.callable)
@@ -278,31 +282,154 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
-     * Rejects `float`/`double` fields of the enclosing type. Fields are siblings
-     * of the callable, so the generic [checkSupported] walk never reaches them; a
-     * `float`/`double` field (scalar or array) would be mapped to a REAL/FP sort
-     * while the arithmetic translators only implement integer/boolean operations.
-     * Verifying any member of such a class fails loudly with the field's range.
+     * Rejects `float`/`double` fields of the enclosing type and of its resolved
+     * supertype hierarchy. Fields are siblings of the callable, so the generic
+     * [checkSupported] walk never reaches them; and a subclass reading an inherited
+     * `float`/`double` field (scalar or array) would otherwise leave the field
+     * undeclared in the query, silently modeling an unconstrained value. Such a
+     * field would also map to a REAL/FP sort while the arithmetic translators only
+     * implement integer/boolean operations. Verifying any member of such a class
+     * fails loudly with the field's range.
+     *
+     * Ancestors that cannot be resolved are skipped (the JavaParser hierarchy is
+     * only partially available for external or missing types); the verification
+     * then keeps its previous behaviour for those fields rather than failing on an
+     * unrelated resolver error. See `tools/vcg/README.md`.
      */
     private fun rejectFloatDoubleFields() {
         for (field in ctx.enclosingType.fields) {
             for (variable in field.variables) {
-                // Unwrap `float[]`/`double[]` (and nested arrays) to their element
-                // type: an array of FP elements still forces the FP element sort.
-                var element = variable.type
-                while (element is ArrayType) element = element.componentType
-                val primitive = element as? PrimitiveType ?: continue
-                if (primitive.type == PrimitiveType.Primitive.FLOAT ||
-                    primitive.type == PrimitiveType.Primitive.DOUBLE
-                ) {
-                    throw UnsupportedFeatureException(
-                        "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
-                            " (floating-point values are not modeled)",
-                        field.range.orElse(variable.range.orElse(null))
+                if (!isFloatDoubleType(variable.type)) continue
+                throw UnsupportedFeatureException(
+                    "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
+                        " (floating-point values are not modeled)",
+                    field.range.orElse(variable.range.orElse(null))
+                )
+            }
+        }
+        for (declaration in enclosingTypeAncestors()) {
+            val fields = try {
+                declaration.declaredFields
+            } catch (e: Exception) {
+                emptyList()
+            }
+            for (field in fields) {
+                if (!isFloatDoubleType(field.type)) continue
+                val range = field.toAst(FieldDeclaration::class.java)
+                    .orElse(null)
+                    ?.range?.orElse(null)
+                    ?: ctx.enclosingType.range.orElse(null)
+                throw UnsupportedFeatureException(
+                    "unsupported: float/double types in inherited field ${field.name}" +
+                        " (floating-point values are not modeled)",
+                    range
+                )
+            }
+        }
+    }
+
+    /**
+     * The resolved supertype declarations of the enclosing type, nearest first.
+     * Resolution is best-effort: a missing/unresolved ancestor is skipped rather
+     * than aborting generation with an unrelated resolver error.
+     */
+    private fun enclosingTypeAncestors(): List<ResolvedReferenceTypeDeclaration> {
+        val root = try {
+            ctx.enclosingType.resolve()
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        val seen = LinkedHashSet<String>()
+        seen.add(root.qualifiedName)
+        val result = ArrayList<ResolvedReferenceTypeDeclaration>()
+        val queue = ArrayDeque<ResolvedReferenceTypeDeclaration>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val ancestors = try {
+                current.getAncestors(true)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            for (ancestor in ancestors) {
+                val declaration = try {
+                    ancestor.typeDeclaration.orElse(null)
+                } catch (e: Exception) {
+                    null
+                } ?: continue
+                if (seen.add(declaration.qualifiedName)) {
+                    result.add(declaration)
+                    queue.add(declaration)
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Rejects JML `\datatype` constructor components and function signatures of
+     * `float`/`double` (scalar or array). [DatatypeEncoder] maps those to a
+     * REAL/FP sort that the arithmetic translators do not implement, so a datatype
+     * must not be emitted at all. The check runs before the encoder is set up and
+     * points at the offending component.
+     */
+    private fun rejectFloatDoubleDatatypeComponents() {
+        val cu = ctx.callable.findAncestor(CompilationUnit::class.java).orElse(null) ?: return
+        for (datatype in cu.findAll(JmlDatatypeDeclaration::class.java)) {
+            for (constructor in datatype.constructors) {
+                for (parameter in constructor.parameters) {
+                    rejectFloatDoubleDatatypeComponent(
+                        datatype,
+                        parameter.type,
+                        "constructor ${constructor.nameAsString} component ${parameter.nameAsString}"
+                    )
+                }
+            }
+            for (function in datatype.functions) {
+                rejectFloatDoubleDatatypeComponent(
+                    datatype,
+                    function.type,
+                    "function ${function.nameAsString} result"
+                )
+                for (parameter in function.parameters) {
+                    rejectFloatDoubleDatatypeComponent(
+                        datatype,
+                        parameter.type,
+                        "function ${function.nameAsString} parameter ${parameter.nameAsString}"
                     )
                 }
             }
         }
+    }
+
+    private fun rejectFloatDoubleDatatypeComponent(
+        datatype: JmlDatatypeDeclaration,
+        type: Type,
+        component: String,
+    ) {
+        if (!isFloatDoubleType(type)) return
+        throw UnsupportedFeatureException(
+            "unsupported: float/double types in \\datatype ${datatype.nameAsString}" +
+                " ($component; floating-point values are not modeled)",
+            type.range.orElse(datatype.range.orElse(null))
+        )
+    }
+
+    /** True for `float`/`double`, unwrapping arrays (and nested arrays). */
+    private fun isFloatDoubleType(type: Type): Boolean {
+        var element = type
+        while (element is ArrayType) element = element.componentType
+        val primitive = element as? PrimitiveType ?: return false
+        return primitive.type == PrimitiveType.Primitive.FLOAT ||
+            primitive.type == PrimitiveType.Primitive.DOUBLE
+    }
+
+    /** True for a resolved `float`/`double` type, unwrapping arrays. */
+    private fun isFloatDoubleType(type: ResolvedType): Boolean {
+        var element = type
+        while (element.isArray) element = element.asArrayType().componentType
+        val primitive = if (element.isPrimitive) element.asPrimitive() else return false
+        return primitive == ResolvedPrimitiveType.FLOAT || primitive == ResolvedPrimitiveType.DOUBLE
     }
 
     /**

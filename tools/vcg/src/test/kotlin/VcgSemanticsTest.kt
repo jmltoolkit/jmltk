@@ -1041,6 +1041,107 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testInheritedFloatDoubleFieldsRejected() {
+        // The dedicated field check originally walked only the enclosing type's
+        // own `fields`. An inherited `double`/`double[]` field is not declared in
+        // the query at all, so a subclass reading it silently verified an
+        // unconstrained value; it must be rejected with the ancestor field's range.
+        val cases =
+            listOf(
+                listOf(
+                    "inherited double field",
+                    """
+                    class InheritedDoubleBase {
+                        double d;
+                    }
+                    class InheritedDoubleSub extends InheritedDoubleBase {
+                        //@ ensures true;
+                        public int m() {
+                            return 0;
+                        }
+                    }
+                    """.trimIndent(),
+                    "InheritedDoubleSub",
+                    "inherited field d"
+                ),
+                listOf(
+                    "inherited double array field",
+                    """
+                    class InheritedDoubleArrayBase {
+                        double[] ds;
+                    }
+                    class InheritedDoubleArraySub extends InheritedDoubleArrayBase {
+                        //@ ensures true;
+                        public int m() {
+                            return 0;
+                        }
+                    }
+                    """.trimIndent(),
+                    "InheritedDoubleArraySub",
+                    "inherited field ds"
+                ),
+                listOf(
+                    "inherited float field via intermediate supertype",
+                    """
+                    class InheritedFloatRoot {
+                        float f;
+                    }
+                    class InheritedFloatMiddle extends InheritedFloatRoot {
+                    }
+                    class InheritedFloatLeaf extends InheritedFloatMiddle {
+                        //@ ensures true;
+                        public int m() {
+                            return 0;
+                        }
+                    }
+                    """.trimIndent(),
+                    "InheritedFloatLeaf",
+                    "inherited field f"
+                ),
+            )
+        for ((name, src, typeName, detail) in cases) {
+            for (options in listOf(u, b)) {
+                val md = methodFromSource(src, typeName, "m")
+                val ex =
+                    assertThrows(
+                        UnsupportedFeatureException::class.java,
+                        { Vcg(VcgContext.of(md), options).verify() },
+                        name
+                    )
+                assertTrue(ex.message!!.contains("float/double types"), "$name: ${ex.message}")
+                assertTrue(ex.message!!.contains(detail), "$name: missing detail '$detail': ${ex.message}")
+                assertNotNull(ex.range, "$name: diagnostic must carry the source range: ${ex.message}")
+                assertEquals(2, ex.range?.begin?.line, "$name: diagnostic must point at the ancestor field: ${ex.message}")
+            }
+        }
+    }
+
+    @Test
+    fun testInheritedIntegralAndStringFieldsStillVerify() {
+        // Guard against over-rejection: only float/double ancestors are rejected.
+        // An inherited `int`/`String` field must keep verifying.
+        val src =
+            """
+            class IntegralSuper {
+                int count;
+                String label;
+            }
+            class IntegralSub extends IntegralSuper {
+                //@ ensures \result == 1;
+                public int m() {
+                    return 1;
+                }
+            }
+            """.trimIndent()
+        for (options in listOf(u, b)) {
+            val md = methodFromSource(src, "IntegralSub", "m")
+            val result = Vcg(VcgContext.of(md), options).verify()
+            assertTrue(result.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(result)
+        }
+    }
+
+    @Test
     fun testIntegralMethodStillVerifies() {
         // Guard against over-rejection: only float/double is unsupported, so an
         // int/long method (with an integral field) must still be verified.

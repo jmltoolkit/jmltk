@@ -88,6 +88,15 @@ are rejected, as are `float`/`double` fields of the enclosing type — including
 Known gaps (not rejected yet): `float`/`double` fields inherited from a
 supertype, and `\datatype` components of those types.
 
+Boxed primitive types are not modeled either: `Integer`, `Long`, `Boolean`,
+`Character`, `Short` and `Byte` (and the reference types `Float`/`Double`) are
+rejected in parameters, return types, locals, casts and enclosing-type fields —
+including arrays of boxed elements — with
+`unsupported: boxed type 'java.lang.Integer' (auto-boxing/unboxing is not modeled)`,
+so a class with such a field is not verifiable. A boxed type that only appears as
+a method-call result (for example `Integer.valueOf(1)`) is a residual limitation:
+it is currently not rejected up front and may still fail later.
+
 ## CLI
 
 The `jmltk` CLI exposes a `vcg` subcommand:

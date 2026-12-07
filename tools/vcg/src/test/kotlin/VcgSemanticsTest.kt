@@ -758,6 +758,113 @@ class VcgSemanticsTest {
                 0
             ),
         )
+
+        /** Boxed primitive types have no (un-)boxing model: source snippet + type. */
+        @JvmStatic
+        fun boxedTypeRejections(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                "Integer parameter",
+                """
+                class BoxedParam {
+                    //@ ensures true;
+                    public int m(Integer x) {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Integer return type",
+                """
+                class BoxedReturn {
+                    //@ ensures true;
+                    public Integer m() {
+                        return 1;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Integer local",
+                """
+                class BoxedLocal {
+                    //@ ensures true;
+                    public int m() {
+                        Integer x = 1;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Boolean parameter",
+                """
+                class BoxedBooleanParam {
+                    //@ ensures true;
+                    public boolean m(Boolean b) {
+                        return true;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Boolean"
+            ),
+            Arguments.of(
+                "Long local",
+                """
+                class BoxedLongLocal {
+                    //@ ensures true;
+                    public long m() {
+                        Long x = 1L;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Long"
+            ),
+            // field ranges pin the dedicated enclosing-type walk; fields are
+            // siblings of the callable, so no callable-scoped walk reaches them
+            Arguments.of(
+                "Integer field of enclosing class",
+                """
+                class BoxedField {
+                    Integer n;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Integer array field of enclosing class",
+                """
+                class BoxedArrayField {
+                    Integer[] ns;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "cast to Integer",
+                """
+                class BoxedCast {
+                    //@ ensures true;
+                    public int m(Object o) {
+                        return ((Integer) o).intValue();
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+        )
     }
 
     @ParameterizedTest(name = "[{index}] {0} {1}")
@@ -990,18 +1097,88 @@ class VcgSemanticsTest {
     @Test
     fun testAutoboxingRejectedByGeneration() {
         // auto- (un-)boxing of a boxed parameter is not modeled; the engine must
-        // fail with an explicit "Could not handle types" error instead of producing
-        // a silently wrong condition
-        val ex = assertThrows(RuntimeException::class.java) { vcgFor("unboxedIncrement", u) }
-        assertTrue(ex.message!!.contains("Could not handle types"), ex.message)
+        // reject the signature up front with the structured boxed-type diagnostic
+        // instead of producing a silently wrong condition (or failing later with a
+        // generic "Could not handle types" error)
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("unboxedIncrement", u) }
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertTrue(ex.message!!.contains("java.lang.Integer"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
 
     @Test
     fun testBoxedReturnTypeRejectedByGeneration() {
         // a boxed (reference) return type such as Integer is not modeled soundly;
-        // generation must reject it up front instead of emitting an ill-sorted query
-        val ex = assertThrows(RuntimeException::class.java) { vcgFor("boxedIdentity", u) }
-        assertTrue(ex.message!!.contains("boxed return type"), ex.message)
+        // generation must reject it up front with the same structured diagnostic
+        // used for boxed parameters/locals/fields
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("boxedIdentity", u) }
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertTrue(ex.message!!.contains("java.lang.Integer"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("boxedTypeRejections")
+    fun testBoxedTypesRejected(name: String, src: String, expectedType: String) {
+        // The engine has no auto-boxing/unboxing model: a boxed parameter, return,
+        // local, cast or enclosing field must be rejected up front with one
+        // structured, source-anchored diagnostic instead of failing later with an
+        // unrelated "Could not handle types" or being silently treated as a plain
+        // reference.
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("unsupported"), ex.message)
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertTrue(ex.message!!.contains(expectedType), "expected type '$expectedType': ${ex.message}")
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testOrdinaryReferenceTypesStillVerify() {
+        // the boxed-type gate must not catch ordinary reference types: both a
+        // library reference (String, List<String>) and a user class still generate
+        // conditions
+        val r = parser.parse(
+            """class OrdinaryReferenceProbe {
+                   String label;
+                   //@ ensures true;
+                   public int intIdentity(int x) {
+                       return x;
+                   }
+                   //@ ensures true;
+                   public long longIdentity(long x) {
+                       return x;
+                   }
+                   //@ ensures true;
+                   public String stringIdentity(String s) {
+                       return s;
+                   }
+                   //@ ensures true;
+                   public java.util.List<String> listIdentity(java.util.List<String> xs) {
+                       return xs;
+                   }
+                   //@ ensures true;
+                   public Widget widgetIdentity(Widget w) {
+                       return w;
+                   }
+                   static class Widget {
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        for (name in listOf("intIdentity", "longIdentity", "stringIdentity", "listIdentity", "widgetIdentity")) {
+            val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == name }
+            val res = Vcg(VcgContext.of(md), u).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated for $name")
+        }
     }
 
     @Test
@@ -1444,13 +1621,15 @@ class VcgSemanticsTest {
         assertTrue(r.isSuccessful, r.problems.toString())
         val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
         val call = md.findAll(MethodCallExpr::class.java).first { it.nameAsString == "boxed" }
-        val ex = assertThrows(RuntimeException::class.java) {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
             Vcg(
                 VcgContext.of(md),
                 u.copy(callStrategies = mapOf(call to CallStrategy.INLINE))
             ).verify()
         }
-        assertTrue(ex.message!!.contains("boxed return type"), ex.message)
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
 
     @Test

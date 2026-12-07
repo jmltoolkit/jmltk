@@ -34,7 +34,7 @@ object SmtTermFactory {
 
     //endregion
     fun ite(cond: SExpr, then: SExpr, otherwise: SExpr): SExpr =
-        fnApply(then.javaType!!, then.smtType!!, "ite", cond, then, otherwise)
+        fnApply(then.javaType ?: otherwise.javaType, then.smtType!!, "ite", cond, then, otherwise)
 
     fun fnApply(javaType: ResolvedType?, smtType: SmtType, fn: String, arg: SExpr): SExpr =
         SList(smtType, javaType, listOf(symbol(fn), arg))

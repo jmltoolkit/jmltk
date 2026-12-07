@@ -136,6 +136,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  (keyed by value so equal literals alias within one query). */
     private val stringLiteralConsts = HashMap<String, String>()
     private var stringLengthDeclared = false
+    /** Pattern-binding names currently installed as a transient environment overlay by
+     *  `ExprTranslator.withEnvBindings`. Callee views strip them: a callee field may
+     *  share a caller pattern binding's name and must keep its own value. */
+    private val patternOverlayKeys = HashSet<String>()
     /** `stringLength` is non-negative on every reference (Java `String.length()`
      *  >= 0); asserted once per query so the slice functions can never derive a
      *  negative runtime length (which let model-based instantiation synthesize
@@ -2533,6 +2537,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private fun bindInvariantReceiver(receiver: SExpr, type: TypeDeclaration<*>): Map<String, SExpr> {
         val m = HashMap(env)
+        m.keys.removeAll(patternOverlayKeys)
         m["this"] = receiver
         m.keys.removeAll { it.startsWith("this.") }
         val cls = type as? ClassOrInterfaceDeclaration ?: return m
@@ -2661,7 +2666,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
                 }
             },
-            matchHandler = { match, tr -> encoder?.matchTerm(match, tr) }
+            matchHandler = { match, tr -> encoder?.matchTerm(match, tr) },
+            overlayKeys = patternOverlayKeys
         )
     }
 
@@ -5226,6 +5232,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         /** The callee view of the environment: current state + params + result + receiver. */
         fun calleeView(): HashMap<String, SExpr> {
             val m = HashMap(env)
+            m.keys.removeAll(patternOverlayKeys)
             decl.parameters.forEachIndexed { i, p ->
                 if (i < args.size) {
                     // Reference-typed parameters (arrays/objects) are passed by
@@ -5368,6 +5375,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         /** The callee view of the creation: current state + params + the fresh `this`. */
         fun ctorView(): HashMap<String, SExpr> {
             val m = HashMap(env)
+            m.keys.removeAll(patternOverlayKeys)
             // drop the enclosing method's own `this.*` flat slots so the clauses'
             // field reads refer to the constructed object
             m.keys.removeAll { it.startsWith("this.") }
@@ -5569,6 +5577,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val args = call.arguments.map { atom(it, guard, mode) }
         val calleeParams = decl.parameters.map { it.nameAsString }.toSet()
         val calleeEnv = LinkedHashMap(env)
+        calleeEnv.keys.removeAll(patternOverlayKeys)
         calleeEnv.remove(ExprTranslator.RET)
         calleeEnv.remove(ExprTranslator.RESULT)
         decl.parameters.forEachIndexed { i, p ->

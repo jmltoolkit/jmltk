@@ -40,8 +40,10 @@ import com.github.javaparser.ast.expr.LongLiteralExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.MethodReferenceExpr
 import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.expr.NullLiteralExpr
 import com.github.javaparser.ast.expr.ObjectCreationExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
+import com.github.javaparser.ast.expr.TextBlockLiteralExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
@@ -1030,10 +1032,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  replacement for the quantified `strcat`/`strsub`/`strsub2` wrapper axioms
      *  (see [anonStringCounter]). */
     private fun freshStringConst(content: SExpr): SExpr {
-        val name = "str\$c${anonStringCounter.incrementAndGet()}"
-        query.addCommand(term.command("declare-const", term.symbol(name), term.symbol("U")))
-        val v = term.variable(SmtType.JAVA_OBJECT, null, name)
-        query.addAssert(term.nonNull(v))
+        val v = freshStringRef()
         query.addAssert(
             term.equality(
                 term.list(null, stringSeqType, term.symbol("strContent"), v),
@@ -1043,14 +1042,54 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         return v
     }
 
+    /** A fresh non-null `String`-like reference constant. Like [freshStringConst],
+     *  but with no content binding, for result terms that bind their own content
+     *  (`String + char` in BOUNDED mode binds length and `strval` instead). */
+    private fun freshStringRef(): SExpr {
+        val name = "str\$c${anonStringCounter.incrementAndGet()}"
+        query.addCommand(term.command("declare-const", term.symbol(name), term.symbol("U")))
+        val v = term.variable(SmtType.JAVA_OBJECT, null, name)
+        query.addAssert(term.nonNull(v))
+        return v
+    }
+
+    /** The one-character string for a `char` operand of `String +` (P4.3):
+     *  the native `(seq.unit c)` in UNBOUNDED mode; in BOUNDED mode a fresh
+     *  reference whose length is 1 and whose only content position is `c`, so the
+     *  `strcat` length/content axioms see a proper string. */
+    private fun charStringOf(c: SExpr): SExpr {
+        val code = if (c.smtType === SmtType.BV16) convertTo(c, intSort) else c
+        if (options.mode == VerificationMode.UNBOUNDED) {
+            return freshStringConst(
+                term.list(null, stringSeqType, term.symbol("seq.unit"), code)
+            )
+        }
+        ensureStringModel("charAt")
+        val v = freshStringRef()
+        query.addAssert(term.equality(stringLengthOf(v), translator.makeInt(1L)))
+        query.addAssert(
+            term.equality(
+                term.list(
+                    null, intSort, term.symbol("strval"), v,
+                    translator.makeInt(java.math.BigInteger.ZERO)
+                ),
+                code
+            )
+        )
+        return v
+    }
+
     /** The `String` methods modeled as abstract-string reads under the
      *  string-index feature (P4.3): char-level reads and concatenation, plus
-     *  substring/startsWith/replace and both `indexOf` overloads (the
+     *  substring/startsWith/replace, both `indexOf` overloads (the
      *  single-character search `strindex` and the `String` substring search
-     *  `strfind`). All other `String` methods stay on the unrefined/contract
-     *  paths. */
+     *  `strfind`), `isEmpty` (length zero) and `contains` (substring search).
+     *  All other `String` methods stay on the unrefined/contract paths. */
     private val stringModeledOps =
-        setOf("equals", "charAt", "codePointAt", "concat", "indexOf", "substring", "startsWith", "replace")
+        setOf(
+            "equals", "charAt", "codePointAt", "concat", "indexOf", "substring",
+            "startsWith", "replace", "isEmpty", "contains"
+        )
 
     /**
      * P4.3 abstract-string model: a per-position character-code view `strval`,
@@ -1872,6 +1911,99 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         ensureStringModel("indexOf")
         return term.list(null, intSort, term.symbol("strindex"), s, c)
     }
+
+    /** The resolved Java type name of [e], with structural fallbacks for the JML
+     *  clause path, where a detached/enclosed node may not resolve through the
+     *  symbol solver. `null` when the type is unknown. */
+    private fun operandTypeName(e: Expression): String? = when (e) {
+        is StringLiteralExpr, is TextBlockLiteralExpr -> "java.lang.String"
+
+        is CharLiteralExpr -> "char"
+
+        is NullLiteralExpr -> "null"
+
+        is EnclosedExpr -> operandTypeName(e.inner)
+
+        is BinaryExpr ->
+            if (e.operator == BinaryExpr.Operator.PLUS) {
+                val l = operandTypeName(e.left)
+                val r = operandTypeName(e.right)
+                if (l == "java.lang.String" || r == "java.lang.String") {
+                    "java.lang.String"
+                } else {
+                    resolvedTypeName(e) ?: l ?: r
+                }
+            } else {
+                resolvedTypeName(e)
+            }
+
+        else -> resolvedTypeName(e)
+    }
+
+    private fun resolvedTypeName(e: Expression): String? = try {
+        e.calculateResolvedType().describe()
+    } catch (ex: Exception) {
+        null
+    }
+
+    /** True if [e] is a Java string concatenation: a `+` whose resolved type is
+     *  `java.lang.String` or with at least one `String` operand. */
+    private fun isStringConcat(e: BinaryExpr): Boolean =
+        e.operator == BinaryExpr.Operator.PLUS &&
+            (
+                resolvedTypeName(e) == "java.lang.String" ||
+                    operandTypeName(e.left) == "java.lang.String" ||
+                    operandTypeName(e.right) == "java.lang.String"
+                )
+
+    /** The operand types `String +` can model without a `String.valueOf`
+     *  decimal/`toString` theory. */
+    private val stringConcatOperandTypes = setOf("java.lang.String", "char", "null")
+
+    /** Lowers a Java `String + …` concatenation to the abstract-string model.
+     *  Returns `null` when [e] is not a string concatenation. Supported are
+     *  `String`, `char` and the `null` literal operands; any other operand type
+     *  (int, long, boolean, objects, `char[]`, …) needs Java's `String.valueOf`
+     *  conversion, which the model does not have, so it is rejected with a
+     *  source-anchored diagnostic instead of reaching the numeric translator's
+     *  ill-sorted `+`. Without `--check-string-index` the same node is rejected
+     *  loudly rather than silently mis-modeled. The result is always a non-null
+     *  fresh/model reference (Java `+` never returns `null`). */
+    private fun stringConcatTerm(e: BinaryExpr, translate: (Expression) -> SExpr): SExpr? {
+        if (!isStringConcat(e)) return null
+        val leftType = operandTypeName(e.left) ?: "unknown"
+        val rightType = operandTypeName(e.right) ?: "unknown"
+        if (!options.checkStringIndex) {
+            throw UnsupportedFeatureException(
+                "unsupported: String concatenation `+` requires the string model (--check-string-index); " +
+                    "operands are $leftType + $rightType; at: $e",
+                e.range.orElse(null)
+            )
+        }
+        for ((operand, type) in listOf(e.left to leftType, e.right to rightType)) {
+            if (type !in stringConcatOperandTypes) {
+                throw UnsupportedFeatureException(
+                    "unsupported: String concatenation `+` with a $type operand " +
+                        "(only String, char and null operands are modeled; " +
+                        "other types need String.valueOf conversion); at: $e",
+                    operand.range.orElse(e.range.orElse(null))
+                )
+            }
+        }
+        val left = stringConcatOperandOf(translate(e.left), leftType)
+        val right = stringConcatOperandOf(translate(e.right), rightType)
+        return strcatOf(left, right, tryExprType(e))
+    }
+
+    /** Maps a validated `String +` operand to its string-model term: references
+     *  as-is, `char` through [charStringOf], and a `null` literal through the
+     *  literal `"null"` reference (Java renders `null` as `"null"`). */
+    private fun stringConcatOperandOf(value: SExpr, type: String): SExpr =
+        when (type) {
+            "char" -> charStringOf(value)
+            "null" -> literalConst("null")
+            else -> value
+        }
 
     /** `(strfind s t)`: the first position where `t` occurs in `s`, or `-1` if
      *  it never does — `indexOf(String)` (P4.3 indexOfString). In UNBOUNDED mode
@@ -3306,6 +3438,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
             },
             matchHandler = { match, tr -> encoder?.matchTerm(match, tr) },
+            stringPlusHandler = { n, tr -> stringConcatTerm(n, tr) },
             overlayKeys = patternOverlayKeys
         )
     }
@@ -4945,6 +5078,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private fun atom(e: Expression, guard: SExpr, mode: Mode): SExpr = when (e) {
         is BinaryExpr -> {
+            // `String + …` is a Java string concatenation: lower it through the
+            // abstract-string model before the numeric path emits an ill-sorted
+            // `+` on `U`-sorted operands (and before overflow/division checks).
+            stringConcatTerm(e) { sub -> atom(sub, guard, mode) }?.let { res ->
+                return if (res.smtType == SmtType.BOOL) res else tempAssign(res, guard, mode, e)
+            }
             val l = atom(e.left, guard, mode)
             val r = atom(e.right, guard, mode)
             // Java binary numeric promotion (JLS 5.6): byte/short/char operands are
@@ -5610,6 +5749,35 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                             val a = if (args[0].smtType === SmtType.BV16) convertTo(args[0], intSort) else args[0]
                             val b = if (args[1].smtType === SmtType.BV16) convertTo(args[1], intSort) else args[1]
                             return strrepOf(recv, a, b)
+                        }
+                    }
+
+                    "isEmpty" -> if (call.arguments.isEmpty()) {
+                        // an empty string is exactly one whose model length is 0
+                        return term.equality(
+                            stringLengthOf(recv),
+                            translator.makeInt(java.math.BigInteger.ZERO)
+                        )
+                    }
+
+                    "contains" -> if (call.arguments.size == 1) {
+                        val p0 = paramTypes().firstOrNull()
+                        if (p0 == "java.lang.CharSequence" || p0 == "java.lang.String") {
+                            // `s.contains(t)` is substring search (`strfind`): the
+                            // argument occurs iff the first occurrence is >= 0. As
+                            // in Java, a null argument throws (NPE), so it carries
+                            // the same nullcheck obligation as indexOf(String).
+                            if (options.checkNull && args[0].smtType === SmtType.JAVA_OBJECT) {
+                                addObligation(
+                                    "nullcheck", "null argument to ${describe(call)}",
+                                    term.impl(guard, term.nonNull(args[0])), mode, call
+                                )
+                            }
+                            return term.lessOrEquals(
+                                translator.makeInt(java.math.BigInteger.ZERO),
+                                strfindOf(recv, args[0]),
+                                true
+                            )
                         }
                     }
                 }

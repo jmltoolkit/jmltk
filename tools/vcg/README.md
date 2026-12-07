@@ -23,16 +23,28 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 * Loops: unrolling (with a global default depth and per-loop overrides) or abstraction
   by invariant / loop contract (including `decreases`, `breaks`, `continues`).
 * Method calls: inlining or replacement by the callee's JML contract (assert
-  precondition, havoc assignable locations, assume postcondition).
-* Exceptions: `try/catch/finally` and `signals` are encoded via abrupt-completion
-  flags.
+  precondition, havoc assignable locations, assume postcondition). The
+  supported-construct gate is applied to inlined callee bodies and enum-member
+  callees.
+* Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
+  including multi-catch (`catch (A | B e)`); the last catch’s handled path
+  resumes after the try, and catch/`finally` rethrows are preserved. JML
+  `signals` clauses are parsed but not yet checked.
+* Constructors: instance field initializers and instance initializer blocks run
+  in JLS 12.5 textual order before the constructor body, over the JLS default
+  entry state (`0` / `false` / `null`); static initializer blocks are not
+  modeled.
+* Arrays: one-dimensional initializers (`new T[]{...}`, `T[] a = {...}`) bind
+  the length and every element store; `char[]` element reads zero-extend while
+  `byte[]`/`short[]` sign-extend.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
-* Java 14 switch expressions with constant arrow arms (including `case null`) are
-  lowered to guarded expressions; text blocks are translated as their string
-  content.
+* Java 14 switch expressions with constant arrow arms (including `case null`) and
+  text blocks are translated. Switch expressions also lower type/record pattern
+  arms and `when` guards; block/`yield`/`throw` arms are rejected with structured
+  diagnostics.
 * Java pattern matching: `instanceof` type patterns, record patterns, and pattern
   switches (including `when` guards) are lowered to guards plus per-branch
   pattern bindings. Java `assert` is checked as an assertion obligation.
@@ -42,7 +54,10 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
 references, anonymous classes, enums, block contracts, try-with-resources, and
-JML keywords/binders outside the supported set. Instance initializer blocks and
+JML keywords/binders outside the supported set. Other unsupported Java
+constructs include labeled statements, `synchronized` blocks, local classes, and
+multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
+not checked. Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
 verification only; static initializer blocks are not modeled. Constructs inside
 those initializers go through the same supported-construct gate, and an

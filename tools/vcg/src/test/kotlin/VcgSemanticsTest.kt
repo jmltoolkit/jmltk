@@ -829,6 +829,156 @@ class VcgSemanticsTest {
         }
     }
 
+    //region signals / signals_only self-verification
+
+    private fun vcsOfKind(result: VcgResult, kind: String): List<VerificationCondition> =
+        result.conditions.filter { it.kind == kind }
+
+    private fun describeKinds(result: VcgResult): String =
+        result.conditions.joinToString(", ") { "${it.kind}: ${it.description}" }
+
+    @Test
+    fun testSignalsExactTypeProven() {
+        // `signals (ArithmeticException e) P` is an exit obligation guarded by the
+        // thrown flag; `e` is bound to the thrown value. The VC must exist, carry
+        // the clause's kind/range, and be provable in both arithmetic modes.
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsExactType", opts)
+            val signals = vcsOfKind(res, "signals")
+            assertEquals(1, signals.size, "expected one signals obligation: ${describeKinds(res)}")
+            val vc = signals.single()
+            assertTrue(vc.description.contains("signals"), vc.description)
+            val range = vc.range
+            assertNotNull(range, "the signals obligation must carry its clause's range: ${vc.id}")
+            assertTrue(range!!.begin.line > 0, vc.id)
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsUnionParameterProven() {
+        // `signals (A | B e)` lowers to a disjunction of type matches over one value
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsUnion", opts)
+            assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+            val q = res.query.toString()
+            assertTrue(q.contains("sort_java_lang_arithmeticexception"), q)
+            assertTrue(q.contains("sort_java_lang_nullpointerexception"), q)
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsEverythingHasNoTypeGuard() {
+        // `signals (\everything e) P`: the clause applies to any escaping exception
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsEverything", opts)
+            assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsVacuousWithoutThrow() {
+        // a `signals` clause whose body value never throws is vacuously satisfied —
+        // but still emitted (generation never depends on the body's throw behavior)
+        val res = vcgFor("signalsVacuous", u)
+        assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+        expectAllProven(res)
+    }
+
+    @Test
+    fun testSignalsWrongConditionFalsifiable() {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u, b)) {
+            val failed = vcgFor("signalsWrongCondition", opts).failedConditions()
+            assertEquals(
+                listOf("signals"),
+                failed.map { it.kind },
+                "the wrong exceptional postcondition must fail exactly the signals clause: " +
+                    failed.map { "${it.kind}: ${it.description}" }
+            )
+        }
+    }
+
+    @Test
+    fun testSignalsCheckedPerSpecCase() {
+        // case 1 guards the exceptional exit by its own requires, case 2 the normal one
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsTwoCases", opts)
+            assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+            assertEquals(1, vcsOfKind(res, "postcondition").size, describeKinds(res))
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyMatchProven() {
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsOnlyMatch", opts)
+            val only = vcsOfKind(res, "signals-only")
+            assertEquals(1, only.size, "expected one signals_only obligation: ${describeKinds(res)}")
+            assertTrue(only.single().description.contains("signals_only"), only.single().description)
+            assertNotNull(only.single().range, "the signals_only obligation must carry its range: ${only.single().id}")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyMismatchFalsifiable() {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u, b)) {
+            val failed = vcgFor("signalsOnlyMismatch", opts).failedConditions()
+            assertEquals(
+                listOf("signals-only"),
+                failed.map { it.kind },
+                "permitting only NullPointerException must fail for a thrown ArithmeticException: " +
+                    failed.map { "${it.kind}: ${it.description}" }
+            )
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyNothingProvenForNonThrowingMethod() {
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsNothingNonThrowing", opts)
+            assertEquals(1, vcsOfKind(res, "signals-only").size, describeKinds(res))
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyNothingFalsifiableForThrowingMethod() {
+        // `signals_only \nothing` with a throwing body: `ante /\ $exc ==> false`
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u, b)) {
+            val failed = vcgFor("signalsNothingThrowing", opts).failedConditions()
+            assertEquals(
+                listOf("signals-only"),
+                failed.map { it.kind },
+                failed.map { "${it.kind}: ${it.description}" }.toString()
+            )
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyEverythingEmitsNoObligation() {
+        // `signals_only \everything` permits every exception type: no condition
+        val res = vcgFor("signalsOnlyEverything", u)
+        assertTrue(vcsOfKind(res, "signals-only").isEmpty(), describeKinds(res))
+        expectAllProven(res)
+    }
+
+    @Test
+    fun testNoSignalsClauseGeneratesNoObligation() {
+        // regression: a contract without signals clauses is unchanged
+        val res = vcgFor("abs", u)
+        assertTrue(vcsOfKind(res, "signals").isEmpty(), describeKinds(res))
+        assertTrue(vcsOfKind(res, "signals-only").isEmpty(), describeKinds(res))
+    }
+
+    //endregion
+
     @Test
     fun testSwitchInsideInlinedCallee() {
         // inlining a callee whose body contains a switch now works end to end

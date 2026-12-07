@@ -28,8 +28,14 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   callees.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
   including multi-catch (`catch (A | B e)`); the last catch’s handled path
-  resumes after the try, and catch/`finally` rethrows are preserved. JML
-  `signals` clauses are parsed but not yet checked.
+  resumes after the try, and catch/`finally` rethrows are preserved. A
+  callable's *own* JML `signals`/`signals_only` clauses are checked as exit
+  obligations (guarded by `$exc`, with the `signals` exception parameter bound
+  to the thrown value; `signals_only` takes the union of all listed types in a
+  spec case, so `\nothing` forbids every escaping exception and `\everything`
+  is vacuous). A *callee's* `signals`/`signals_only` clauses are **not** assumed
+  at a call site: the contract-call encoding does not model callee exceptions
+  yet, so a call is treated as completing normally.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
   entry state (`0` / `false` / `null`); static initializer blocks are not
@@ -56,8 +62,9 @@ Constructs without a sound model are rejected up front with a structured
 references, anonymous classes, enums, block contracts, try-with-resources, and
 JML keywords/binders outside the supported set. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
-multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
-not checked. Instance initializer blocks and
+multi-dimensional arrays. A *callee's* JML `signals`/`signals_only` clauses are
+not assumed at a call site (the contract-call encoding does not model callee
+exceptions); the verified callable's own clauses are checked (see above). Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
 verification only; static initializer blocks are not modeled. Constructs inside
 those initializers go through the same supported-construct gate, and an

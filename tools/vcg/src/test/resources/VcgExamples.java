@@ -2798,6 +2798,132 @@ public class VcgExamples {
         //@ end
         return y;
     }
+
+    // ---- JML `signals` / `signals_only` self-verification ----
+    //
+    // The verified method's *own* exceptional postconditions are checked at exit,
+    // guarded by the abrupt-completion flag `$exc` (never by `$ret`). Assuming a
+    // *callee's* signals clauses at a call site is not implemented: the contract-call
+    // encoding does not model callee exceptions yet.
+
+    // exact-type signals; the exception parameter is bound to the thrown value
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (ArithmeticException e) x < 0 && e != null;
+    public int signalsExactType(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // the exceptional postcondition is wrong: the `signals` obligation is falsifiable
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (ArithmeticException e) x > 0;
+    public int signalsWrongCondition(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // a union parameter matches either thrown alternative
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (ArithmeticException | NullPointerException e) e != null;
+    public int signalsUnion(int x) {
+        if (x == -1) {
+            throw new ArithmeticException();
+        }
+        if (x == -2) {
+            throw new NullPointerException();
+        }
+        return x;
+    }
+
+    // `signals (\everything e)` places no restriction on the exception's type
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (\everything e) e != null;
+    public int signalsEverything(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // no exception is thrown: the signals clause is vacuous but still emitted
+    //@ ensures \result == x + 1;
+    //@ signals (ArithmeticException e) false;
+    public int signalsVacuous(int x) {
+        return x + 1;
+    }
+
+    // per spec case: case 1 constrains the exceptional exit, case 2 the normal one
+    //@ requires x < 0;
+    //@ signals (ArithmeticException e) e != null;
+    //@ also
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    public int signalsTwoCases(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // `signals_only` permits exactly the listed exception type
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only ArithmeticException;
+    public int signalsOnlyMatch(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // a `signals_only` naming a different exception type is falsifiable
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only NullPointerException;
+    public int signalsOnlyMismatch(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // `signals_only \nothing`: a non-throwing method proves ...
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals_only \nothing;
+    public int signalsNothingNonThrowing(int x) {
+        return x;
+    }
+
+    // ... while a throwing method violates it
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only \nothing;
+    public int signalsNothingThrowing(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // `signals_only \everything` restricts nothing: no obligation is emitted
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only \everything;
+    public int signalsOnlyEverything(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
 }
 
 // ---- \invariant_for fixtures: separate top-level types so the class-level

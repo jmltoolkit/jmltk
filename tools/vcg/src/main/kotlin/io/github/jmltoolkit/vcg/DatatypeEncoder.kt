@@ -107,8 +107,17 @@ class DatatypeEncoder(
                 when (type.type) {
                     PrimitiveType.Primitive.BOOLEAN -> SmtType.BOOL
 
+                    // There is no floating-point model: mapping to REAL/FP32/FP64
+                    // would emit a sort the arithmetic translators do not implement.
+                    // `Vcg.validateSupported` rejects these ahead of the encoder;
+                    // this backstop covers direct/other encoder entry points.
                     PrimitiveType.Primitive.FLOAT,
-                    PrimitiveType.Primitive.DOUBLE -> SmtType.REAL
+                    PrimitiveType.Primitive.DOUBLE ->
+                        throw UnsupportedFeatureException(
+                            "unsupported: float/double types in \\datatype declarations" +
+                                " (floating-point values are not modeled)",
+                            type.range.orElse(null),
+                        )
 
                     else -> translator.getType(ResolvedPrimitiveType.byName(type.type.name))
                 }

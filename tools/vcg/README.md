@@ -135,10 +135,14 @@ the constructor uncallable and its postconditions vacuously proved. Datatype- an
 record-sorted fields have no modelled default and stay unconstrained.
 Floating-point is not modeled either: `float`/`double`
 literals and types (parameters, returns, locals, casts and contract expressions)
-are rejected, as are `float`/`double` fields of the enclosing type — including
-`float[]`/`double[]` arrays — so a class with such a field is not verifiable.
-Known gaps (not rejected yet): `float`/`double` fields inherited from a
-supertype, and `\datatype` components of those types.
+are rejected, as are `float`/`double` fields of the enclosing type and of its
+resolved supertype hierarchy — including `float[]`/`double[]` arrays — so a class
+with such a field, or extending one, is not verifiable. JML `\datatype`
+constructor components and function signatures of those types (scalar or array)
+are rejected before the datatype sort is declared, instead of emitting a REAL/FP
+sort the arithmetic translators do not implement. Residual path: an ancestor that
+the symbol solver cannot resolve is skipped, so an inherited `float`/`double`
+field declared only in such an unresolvable supertype is not detected.
 
 Boxed primitive types are not modeled either: `Integer`, `Long`, `Boolean`,
 `Character`, `Short` and `Byte` (and the reference types `Float`/`Double`) are

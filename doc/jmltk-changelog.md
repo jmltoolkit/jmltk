@@ -114,6 +114,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
+  * [Changed] tools/vcg: non-empty `static { ... }` initializer blocks of the enclosing type are rejected with a source-anchored `UnsupportedFeatureException` instead of being silently ignored; empty blocks stay verifiable, `static final` field initializers keep folding, and constant-final assignments inside a block are rejected too (feature branch `weigl/vcg-static-initializers`, pre-merge `1fd7176`).
   * [Added] tools/vcg: switch-expression pattern arms and `when` guards are lowered through `PatternSupport` instead of failing with an NPE or silently dropping the guard; `yield`/`throw` arms are rejected with a structured diagnostic (feature branch `weigl/vcg-switch-expr-patterns`, `2051619f2`, PR #139).
   * [Added] tools/vcg: instance initializer blocks and non-constant instance field initializers are executed when verifying constructors, so constructor postconditions can rely on them (pre-merge `eefeac45f`, PR #140).
   * [Fixed] tools/vcg: try-with-resources is rejected with a source-anchored UnsupportedFeatureException instead of silently ignoring resource declarations (feature branch `weigl/vcg-try-with-resources`, `ce5d9ef6a`, PR #141).

@@ -105,7 +105,9 @@ internal object PatternSupport {
 
     private fun typeBinding(pattern: TypePatternExpr, scope: Expression): Binding {
         val type = pattern.type
-        val cast = CastExpr(type.clone(), scope.clone())
+        // Synthesized binding cast: the surrounding `instanceof` pattern already
+        // guarantees the type, so it must not emit a user-facing cast-check.
+        val cast = typedCast(type, scope)
         return Binding(pattern.nameAsString, type.clone(), cast, listOf(nonNull(cast.clone())))
     }
 
@@ -124,7 +126,9 @@ internal object PatternSupport {
                         Binding(
                             child.nameAsString,
                             declared,
-                            CastExpr(declared.clone(), accessor(pattern.type, scope, accessorName)),
+                            // Synthesized binding cast; the component condition already
+                            // checks the type, so it must not emit a cast-check.
+                            typedCast(declared, accessor(pattern.type, scope, accessorName)),
                             // A reference component that matched its type pattern is
                             // non-null; a primitive component cannot be null and needs
                             // no assumption.

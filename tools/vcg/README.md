@@ -54,7 +54,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
 references, anonymous classes, enums, block contracts, try-with-resources, and
-JML keywords/binders outside the supported set. Other unsupported Java
+JML keywords/binders outside the supported set. `var` local variable
+declarations (type inference is not modeled) and generic type variables in the
+verified callable or its enclosing type (parameters, return types, locals and
+fields whose resolved type is a type variable) are rejected as well; ordinary
+parameterized reference types such as `List<String>` remain supported because
+their type arguments are erased to the reference sort. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
 multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
 not checked. Instance initializer blocks and

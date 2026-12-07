@@ -1057,6 +1057,157 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testVarLocalRejected() {
+        // `var x = 1;` has no modeled type inference: without an up-front
+        // rejection the unresolvable `VarType` fell back to the mode's int sort.
+        val r =
+            parser.parse(
+                """class VarLocalProbe {
+                       //@ ensures true;
+                       public int m() {
+                           var x = 1;
+                           return x;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("var"), ex.message)
+        assertTrue(ex.message!!.contains("type inference"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testGenericMethodRejected() {
+        // `<T> T id(T x)` resolves `T` to a type variable; erasing it to the
+        // reference sort would produce an ill-sorted call contract.
+        val r =
+            parser.parse(
+                """class GenericMethodProbe {
+                       //@ ensures true;
+                       public <T> T id(T x) {
+                           return x;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("generic type variable"), ex.message)
+        assertTrue(ex.message!!.contains("'T'"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testGenericClassFieldRejected() {
+        // A type-variable field of the enclosing type is a sibling of the
+        // callable, so it needs the dedicated enclosing-type check.
+        val r =
+            parser.parse(
+                """class GenericFieldProbe<T> {
+                       T value;
+                       //@ ensures true;
+                       public int m() {
+                           return 0;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("generic type variable"), ex.message)
+        assertTrue(ex.message!!.contains("'T'"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testGenericClassMethodUsingFieldRejected() {
+        // `<T> class Box { T value; T get() { return value; } }`: both the
+        // return type and the field are type variables, so verification fails.
+        val r =
+            parser.parse(
+                """class GenericBoxProbe<T> {
+                       T value;
+                       //@ ensures true;
+                       public T get() {
+                           return value;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("generic type variable"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
+    fun testConcreteParameterizedAndPrimitiveTypesStillVerify() {
+        // Guard against over-rejection: `List<String>` is a parameterized
+        // *reference* type (erased to the reference sort), and `String`/`int`
+        // remain supported — only type *variables* are rejected.
+        val r =
+            parser.parse(
+                """import java.util.List;
+                   class ErasedTypesProbe {
+                       //@ ensures \result == 1;
+                       public int m(List<String> xs, String s) {
+                           List<String> ys = xs;
+                           int n = 1;
+                           return n;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val result = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for concrete parameterized types")
+        expectAllProven(result)
+    }
+
+    @Test
+    fun testVarInJmlQuantifierBinderIsNotRejectedAsLocal() {
+        // The `var` rejection is scoped to Java locals; a `var` binding in a JML
+        // quantifier (normalized to VarType by the core) must not trip it even if
+        // the binder is later rejected for an unrelated, binder-specific reason.
+        val r =
+            parser.parse(
+                """class VarQuantifierProbe {
+                       //@ ensures (\forall var i; 0 <= i && i < 3; true);
+                       public void m() {
+                       }
+                   }"""
+            )
+        if (!r.isSuccessful) {
+            // `var` binders are a core extension; if this fixture does not parse,
+            // the scope note in the test name is the only coverage possible.
+            return
+        }
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val thrown = runCatching { Vcg(VcgContext.of(md), u).verify() }.exceptionOrNull()
+        assertFalse(
+            thrown?.message?.contains("var local variable") == true,
+            "JML binder `var` must not be rejected as a Java local: ${thrown?.message}"
+        )
+    }
+
+    @Test
     fun testTryWithResourcesRejected() {
         // `Normalizer.normalizeTry` reads only tryBlock/catchClauses/finallyBlock;
         // a try-with-resources header was silently ignored, so the resource

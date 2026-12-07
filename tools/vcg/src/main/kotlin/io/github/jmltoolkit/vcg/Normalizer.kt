@@ -505,6 +505,9 @@ class Normalizer {
     }
 
     private fun normalizeForEach(s: ForEachStmt): List<NfStmt> {
+        // Only array operands reach this point: `Vcg.checkSupported` rejects a
+        // non-array (`Iterable`/collection) operand, whose iteration cannot be
+        // modeled by an index loop.
         // for (T x : arr) BODY  ~~>
         //   int $i = 0; while ($i < arr.length) { T x = arr[$i]; BODY; $i = $i + 1; }
         val iterKey = key(s.iterable as Expression)

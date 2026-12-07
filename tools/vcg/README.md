@@ -36,7 +36,11 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   modeled.
 * Arrays: one-dimensional initializers (`new T[]{...}`, `T[] a = {...}`) bind
   the length and every element store; `char[]` element reads zero-extend while
-  `byte[]`/`short[]` sign-extend.
+  `byte[]`/`short[]` sign-extend. For-each is modeled for array operands only:
+  `for (T x : arr)` is desugared to an index loop over `arr.length`/`arr[i]`.
+  An `Iterable`/collection operand is rejected up front with a structured
+  diagnostic — the engine does not execute `iterator()`/`hasNext()`/`next()`,
+  so an index-loop desugaring would be unsound.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
@@ -53,8 +57,9 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
-references, anonymous classes, enums, block contracts, try-with-resources, and
-JML keywords/binders outside the supported set. Other unsupported Java
+references, anonymous classes, enums, block contracts, try-with-resources,
+for-each over a non-array `Iterable`/collection operand (only array for-each is
+modeled), and JML keywords/binders outside the supported set. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
 multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
 not checked. Instance initializer blocks and

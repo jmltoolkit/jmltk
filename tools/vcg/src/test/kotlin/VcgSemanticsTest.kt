@@ -13,6 +13,7 @@ import com.github.javaparser.ast.expr.LambdaExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.ForEachStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.stmt.WhileStmt
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
@@ -559,6 +560,76 @@ class VcgSemanticsTest {
             // exercising the ExprTranslator/tr() rejection path — distinct from the
             // body-level `atom()` path covered by `shiftOps`
             Arguments.of("shiftDistanceMasking", "bit-shift"),
+        )
+
+        /**
+         * For-each operands the normal form cannot model: `Normalizer` lowers only
+         * array for-each to an index loop, so an `Iterable`/collection operand must
+         * be rejected with a structured diagnostic instead of a mis-desugared
+         * `length`/`[]` access (source snippet per operand kind).
+         */
+        @JvmStatic
+        fun nonArrayForEachRejections(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                "List",
+                """
+                import java.util.List;
+
+                class ForEachListProbe {
+                    //@ ensures true;
+                    public void m(List<String> list) {
+                        for (String s : list) {
+                        }
+                    }
+                }
+                """.trimIndent()
+            ),
+            Arguments.of(
+                "ArrayList",
+                """
+                import java.util.ArrayList;
+
+                class ForEachArrayListProbe {
+                    //@ ensures true;
+                    public void m(ArrayList<String> list) {
+                        for (String s : list) {
+                        }
+                    }
+                }
+                """.trimIndent()
+            ),
+            Arguments.of(
+                "Set",
+                """
+                import java.util.Set;
+
+                class ForEachSetProbe {
+                    //@ ensures true;
+                    public void m(Set<Integer> values) {
+                        for (Integer v : values) {
+                        }
+                    }
+                }
+                """.trimIndent()
+            ),
+            Arguments.of(
+                "custom Iterable",
+                """
+                class ForEachCustomIterableProbe {
+                    //@ ensures true;
+                    public void m(MyIterable values) {
+                        for (String s : values) {
+                        }
+                    }
+                }
+
+                class MyIterable implements java.lang.Iterable<String> {
+                    public java.util.Iterator<String> iterator() {
+                        throw new UnsupportedOperationException();
+                    }
+                }
+                """.trimIndent()
+            ),
         )
 
         /** Floating-point constructs have no model: source snippet + message fragment. */
@@ -1323,6 +1394,126 @@ class VcgSemanticsTest {
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
         assertTrue(ex.range!!.begin.line > 0, ex.message)
     }
+
+    //region for-each over Iterable/collection operands (P3.2)
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("nonArrayForEachRejections")
+    fun testNonArrayForEachRejected(name: String, src: String) {
+        // `Normalizer.normalizeForEach` desugars only arrays
+        // (`for (T x : arr)` → `arr.length`/`arr[i]`). An `Iterable`/collection
+        // operand used to be lowered into that shape, i.e. mis-modeled or failed
+        // with an unrelated resolver error on `length`/`[]`. Generation must
+        // reject it up front instead, naming the construct and carrying the range
+        // of the offending for-each.
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cu = r.result.get()
+        val md = cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == "m" }
+        val loop = cu.findFirst(ForEachStmt::class.java).orElseThrow()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("for-each"), "unexpected message: ${ex.message}")
+        assertTrue(ex.message!!.contains("Iterable"), "unexpected message: ${ex.message}")
+        assertTrue(
+            ex.message!!.contains("only array for-each is modeled"),
+            "message must explain the array-only model: ${ex.message}"
+        )
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertEquals(loop.range.orElse(null), ex.range, "diagnostic must point at the for-each: ${ex.message}")
+    }
+
+    @Test
+    fun testNonArrayForEachRejectedBeforeQueryWork() {
+        // The rejection is a supported-construct gate at verify entry, not a
+        // query-time accident: a loop contract (invariant/decreasing) does not
+        // rescue the mis-desugaring. Before the gate, this failed with an
+        // unrelated error from the `length`/`size()` translation or a
+        // missing-invariant diagnostic, neither of which names the for-each.
+        val r = parser.parse(
+            """import java.util.List;
+
+               class ForEachContractProbe {
+                   //@ ensures true;
+                   public void m(List<String> list) {
+                       int n = 0;
+                       /*@ maintaining n >= 0;
+                         @ decreasing list.size() - n;
+                         @ assignable \strictly_nothing;
+                         @*/
+                       for (String s : list) {
+                           n = n + 1;
+                       }
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cu = r.result.get()
+        val md = cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == "m" }
+        val loop = cu.findFirst(ForEachStmt::class.java).orElseThrow()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u.copy(defaultLoopStrategy = LoopStrategy.INVARIANT)).verify()
+        }
+        assertTrue(ex.message!!.contains("for-each"), "unexpected message: ${ex.message}")
+        assertTrue(ex.message!!.contains("Iterable"), "unexpected message: ${ex.message}")
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertEquals(loop.range.orElse(null), ex.range, "diagnostic must point at the for-each: ${ex.message}")
+    }
+
+    @Test
+    fun testArrayForEachStillVerifies() {
+        // Guard against over-rejection: array for-each keeps its index-loop
+        // desugaring and must still verify in both arithmetic modes.
+        val r = parser.parse(
+            """class ForEachArrayProbe {
+                   //@ requires a != null && a.length == 3;
+                   //@ ensures \result == a[0] + a[1] + a[2];
+                   public int sum(int[] a) {
+                       int s = 0;
+                       for (int x : a) {
+                           s += x;
+                       }
+                       return s;
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(md), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated for array for-each")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testNestedArrayForEachStillVerifies() {
+        // Two nested array for-each loops are desugared independently; both index
+        // variables (`$idxN`) must stay distinct and bound correctly.
+        val r = parser.parse(
+            """class NestedForEachArrayProbe {
+                   //@ requires a != null && a.length == 2 && b != null && b.length == 2;
+                   //@ ensures \result == 2 * (a[0] + a[1]) + 2 * (b[0] + b[1]);
+                   public int sum(int[] a, int[] b) {
+                       int s = 0;
+                       for (int x : a) {
+                           for (int y : b) {
+                               s += x + y;
+                           }
+                       }
+                       return s;
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val res = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(res.conditions.isNotEmpty(), "no VCs generated for nested array for-each")
+        expectAllProven(res)
+    }
+
+    //endregion
 
     @ParameterizedTest(name = "[{index}] {0} -> unsupported: {1}")
     @MethodSource("unsupportedConstructs")

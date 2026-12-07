@@ -15,7 +15,9 @@ import com.github.javaparser.ast.body.EnumDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.ArrayAccessExpr
 import com.github.javaparser.ast.expr.ArrayCreationExpr
 import com.github.javaparser.ast.expr.ArrayInitializerExpr
@@ -53,12 +55,14 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.ForEachStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
+import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
@@ -244,7 +248,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  - floating-point constructs (`float`/`double` literals and types, including
      *    fields of the enclosing type — no floating-point model exists),
      *  - enumerations (verification would need an ordinal/constant model),
-     *  - try-with-resources (`Normalizer` models only try/catch/finally).
+     *  - try-with-resources (`Normalizer` models only try/catch/finally),
+     *  - for-each over a non-array `Iterable`/collection operand (only array
+     *    for-each has a normal-form desugaring).
      */
     private fun validateSupported() {
         rejectFloatDoubleFields()
@@ -370,6 +376,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     private fun checkSupported(node: Node) {
         val what: String? = when (node) {
+            is ForEachStmt ->
+                if (isArrayForEach(node.iterable)) {
+                    null
+                } else {
+                    // The normal form desugars only array for-each
+                    // (`for (T x : arr)` → an index loop over `arr.length`/`arr[i]`).
+                    // An `Iterable`/collection operand would be mis-desugared into
+                    // non-existent `length`/`[]` members, and iteration through
+                    // `iterator()`/`hasNext()`/`next()` is not modeled (library
+                    // calls with mutable cursor state).
+                    "for-each over a non-array iterable (`Iterable`/`Collection`/`List`/`Set`):" +
+                        " only array for-each is modeled" +
+                        " (iteration through iterator()/hasNext()/next() is not executed)"
+                }
+
             is LambdaExpr -> "lambda expressions"
 
             is MethodReferenceExpr -> "method references"
@@ -422,6 +443,43 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
         }
         for (child in node.childNodes) checkSupported(child)
+    }
+
+    /**
+     * Whether [iterable] is an array — the only for-each operand the normal form
+     * can lower (`for (T x : arr)` becomes an index loop over
+     * `arr.length`/`arr[i]`). The resolved static type decides when the symbol
+     * solver is available. Otherwise the syntactic declaration type of a plain
+     * name or field access is used, so an array parameter/local/field on a
+     * detached AST is still recognized; an operand that cannot be shown to be an
+     * array is rejected rather than mis-desugared.
+     */
+    private fun isArrayForEach(iterable: Expression): Boolean {
+        val resolved = try {
+            iterable.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved != null) return resolved is ResolvedArrayType
+        var target: Expression = iterable
+        while (target is EnclosedExpr) target = target.inner
+        if (target is ArrayCreationExpr || target is ArrayInitializerExpr) return true
+        val declaration = try {
+            when (target) {
+                is NameExpr -> target.resolve()
+                is FieldAccessExpr -> target.resolve()
+                else -> return false
+            }
+        } catch (e: Exception) {
+            return false
+        }
+        val declaredType: Type? = declaration.toAst(VariableDeclarator::class.java)
+            .map { it.type }.orElse(null)
+            ?: declaration.toAst(Parameter::class.java).map { it.type }.orElse(null)
+            ?: declaration.toAst(FieldDeclaration::class.java)
+                .map { field -> field.variables.firstOrNull { it.nameAsString == declaration.name }?.type }
+                .orElse(null)
+        return declaredType is ArrayType
     }
 
     private fun unsupportedJmlKeyword(name: String): String? =

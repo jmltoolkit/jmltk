@@ -5425,6 +5425,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         is CastExpr -> {
             val v = atom(e.expression, guard, mode)
             if (options.checkCast &&
+                !PatternSupport.isSyntheticPatternCast(e) &&
                 e.expression !is com.github.javaparser.ast.expr.NullLiteralExpr &&
                 e.type.isReferenceType && v.smtType === SmtType.JAVA_OBJECT
             ) {
@@ -5446,6 +5447,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val converted = convertTo(v, jType?.let { translator.getType(it) })
                 if (jType != null) converted.javaType = jType
                 converted
+            } else if (PatternSupport.isSyntheticPatternCast(e)) {
+                // Keep the record-scope cast as a `cast` term (instead of eliding it
+                // like user-written reference casts) so the match condition, the
+                // accessor field reads and the contract's uncast field reads are
+                // connected by the pattern's `(T) scope == scope` identity.
+                val qualified = qualifyType(e.type.toString())
+                ensureTypeSort(qualified)
+                SList(
+                    SmtType.JAVA_OBJECT,
+                    PatternSupport.resolvedCastType(e.type),
+                    listOf(term.symbol("cast"), v, term.symbol(typeSortName(qualified)))
+                )
             } else {
                 v
             }
@@ -5567,6 +5580,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // arrays are nullable references, so `a.length` on a possibly null
             // array carries a nullcheck obligation.
             val scopeExpr = e.scope
+            val syntheticAccessor = (scopeExpr as? CastExpr)?.let { PatternSupport.isSyntheticPatternCast(it) } == true
             if (e.nameAsString == "length" && scopeExpr != null) {
                 val scopeTerm = atom(scopeExpr, guard, mode)
                 if (scopeTerm.smtType is SmtType.Array) {
@@ -5579,12 +5593,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     return arrayLengthOf(scopeTerm)
                 }
             }
+            // A synthesized record-component accessor reads a receiver that the
+            // match condition already proves an instance of the record type, so it
+            // carries no user-facing dereference obligation.
             if (options.checkNull && scopeExpr != null) {
                 if (scopeExpr is ThisExpr) {
                     translatorOf().tr(e)
                 } else {
                     val scopeTerm = atom(scopeExpr, guard, mode)
-                    if (scopeTerm.smtType === SmtType.JAVA_OBJECT) {
+                    if (!syntheticAccessor && scopeTerm.smtType === SmtType.JAVA_OBJECT) {
                         addObligation(
                             "nullcheck", "dereference ${describe(e)}",
                             term.impl(guard, term.nonNull(scopeTerm)), mode, e

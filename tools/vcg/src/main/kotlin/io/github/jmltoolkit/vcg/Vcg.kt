@@ -232,19 +232,46 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  - try-with-resources (`Normalizer` models only try/catch/finally).
      */
     private fun validateSupported() {
-        ctx.callable.findAncestor(EnumDeclaration::class.java).ifPresent { enumDecl ->
+        rejectEnumMember(ctx.callable)
+        rejectUnsupported(ctx.callable)
+        // JML contract clauses are walked explicitly so a detached or
+        // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
+        ctx.contracts.forEach { rejectUnsupported(it) }
+    }
+
+    /**
+     * Rejects members of an enum declaration: verification would need an
+     * ordinal/constant model. Shared by the verified callable and — since an
+     * [CallStrategy.INLINE] call splices the callee body into the caller — the
+     * inlined callee, which may be declared in an enum even when the caller is not.
+     */
+    private fun rejectEnumMember(node: Node) {
+        node.findAncestor(EnumDeclaration::class.java).ifPresent { enumDecl ->
             throw UnsupportedFeatureException(
                 "unsupported: enum types (verifying members of ${enumDecl.nameAsString})",
                 enumDecl.range.orElse(null)
             )
         }
+    }
+
+    /**
+     * Runs the pre-query P3.2 checks on [root] and everything below it: block
+     * contracts are rejected explicitly, then [checkSupported] rejects the
+     * remaining unsupported constructs. Used for the verified callable, its
+     * contract clauses, and — since an [CallStrategy.INLINE] call splices the
+     * callee body into the caller — the inlined callee body.
+     */
+    private fun rejectUnsupported(root: Node) {
+        // Any root-scoped rejection added by another change (e.g. the
+        // try-with-resources/TryStmt gate in #141) must live here rather than only
+        // in validateSupported, otherwise inlined callee bodies bypass it.
         // Block contracts (`/*@ requires ..; ensures ..; @*/` attached to a plain
         // statement block) parse and attach to the BlockStmt, but the engine has
         // no model for them: without this check they would be *silently dropped*,
         // i.e. the block's requires/ensures/breaks/continues/returns would never
         // produce obligations. Reject loudly instead (P3.2), before the generic
         // clause walk reports confusing `\before`-style keyword diagnostics.
-        ctx.callable.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
+        root.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
             throw UnsupportedFeatureException(
                 "unsupported: block contracts (contracts attached to a statement block) " +
                     "are not modeled; use method contracts, loop contracts or JML " +
@@ -255,18 +282,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // Try-with-resources: the normal form models only try/catch/finally
         // (`Normalizer.normalizeTry` never reads `resources`), so a resource
         // header would be silently dropped together with its implicit close().
-        // Reject loudly instead (P3.2).
-        ctx.callable.findAll(TryStmt::class.java).firstOrNull { it.resources.isNotEmpty() }?.let { tryStmt ->
+        // Reject loudly instead (P3.2). This is root-scoped so it also covers an
+        // inlined callee body, not only the verified callable.
+        root.findAll(TryStmt::class.java).firstOrNull { it.resources.isNotEmpty() }?.let { tryStmt ->
             throw UnsupportedFeatureException(
                 "unsupported: try-with-resources (`try (R r = ...)`) is not modeled; " +
                     "use an explicit local variable and try/finally with close()",
                 tryStmt.range.orElse(null)
             )
         }
-        checkSupported(ctx.callable)
-        // JML contract clauses are walked explicitly so a detached or
-        // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
-        ctx.contracts.forEach { checkSupported(it) }
+        checkSupported(root)
     }
 
     private fun checkSupported(node: Node) {
@@ -1584,13 +1609,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         env[ExprTranslator.EXCVAL] = term.makeNull()
         envTypes[ExprTranslator.EXC] = SmtType.BOOL
         envTypes[ExprTranslator.EXCVAL] = SmtType.JAVA_OBJECT
-        val returnType = returnTypeOf(callable)
+        val returnType = checkedReturnType(callable)
         if (returnType != null) {
-            if (isBoxedType(returnType)) {
-                throw RuntimeException(
-                    "Cannot model boxed return type '${describeType(returnType)}' (auto-boxing is not supported)"
-                )
-            }
             val sType = safeType(returnType)
             declareSmtConst(ExprTranslator.RESULT, sType)
             env[ExprTranslator.RESULT] = term.variable(sType, returnType, ExprTranslator.RESULT)
@@ -1882,6 +1902,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             "java.lang.Integer", "java.lang.Long", "java.lang.Boolean", "java.lang.Character",
             "java.lang.Short", "java.lang.Byte", "java.lang.Float", "java.lang.Double"
         )
+    }
+
+    /**
+     * Returns the callable's resolved result type, rejecting boxed types with the
+     * same structured diagnostic for a directly verified callable and — with
+     * [CallStrategy.INLINE] — a spliced callee. Constructors have no result.
+     */
+    private fun checkedReturnType(callable: CallableDeclaration<*>): ResolvedType? {
+        val returnType = returnTypeOf(callable) ?: return null
+        if (isBoxedType(returnType)) {
+            throw RuntimeException(
+                "Cannot model boxed return type '${describeType(returnType)}' (auto-boxing is not supported)"
+            )
+        }
+        return returnType
     }
 
     private fun returnTypeOf(callable: CallableDeclaration<*>): ResolvedType? {
@@ -5208,6 +5243,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         mode: Mode,
         decl: com.github.javaparser.ast.body.MethodDeclaration
     ): SExpr {
+        // Fail fast, before argument translation or any env/inlineDepth mutation:
+        // the caller's own validation does not descend into the callee, so gate
+        // the enum enclosing type, the spliced body and its result signature here.
+        rejectEnumMember(decl)
+        rejectUnsupported(decl.body.get())
+        val jRet = checkedReturnType(decl)
         val args = call.arguments.map { atom(it, guard, mode) }
         val calleeParams = decl.parameters.map { it.nameAsString }.toSet()
         val calleeEnv = LinkedHashMap(env)
@@ -5217,7 +5258,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (i < args.size) calleeEnv[p.nameAsString] = args[i]
         }
         // local declarations of the callee shadow nothing; declare its result variable
-        val jRet = try { decl.type.resolve() } catch (e: Exception) { null }
         val sRet = safeType(jRet)
         val name = "\$res_${++uid}"
         declareSmtConst(name, sRet)

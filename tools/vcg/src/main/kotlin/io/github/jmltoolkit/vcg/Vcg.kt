@@ -255,6 +255,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         rejectFloatDoubleFields()
         rejectEnumMember(ctx.callable)
         validateRefiningBlocks()
+        // Class initialization is not modeled: a non-empty static initializer
+        // block may write mutable static state or call methods. Its effects are
+        // neither executed at callable entry (the state may already differ) nor
+        // assumed, so reject the enclosing type's callables loudly instead of
+        // silently dropping the block.
+        rejectUnsupportedStaticInitializers()
         rejectUnsupported(ctx.callable)
         // Constructor initializers are executed by `runInstanceInitializers`, so
         // their bodies and field-initializer expressions must go through the same
@@ -306,6 +312,30 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
             }
         }
+    }
+
+    /**
+     * Rejects non-empty `static { ... }` initializer blocks of the enclosing
+     * type. Class initialization is not modeled: such a block may write mutable
+     * static fields or call methods, and its effects are neither executed at
+     * callable entry (the field may already hold a later value) nor assumed as a
+     * postcondition. The block is not executed — assuming its values would be
+     * unsound — and verification of every callable of the class aborts with the
+     * block's source range. Empty blocks have no effect and are allowed;
+     * non-constant static field initializers stay unmodeled (a sound
+     * over-approximation, see `tools/vcg/README.md`).
+     */
+    private fun rejectUnsupportedStaticInitializers() {
+        val block = ctx.enclosingType.members
+            .filterIsInstance<InitializerDeclaration>()
+            .firstOrNull { it.isStatic && it.body.statements.isNotEmpty() }
+            ?: return
+        throw UnsupportedFeatureException(
+            "unsupported: static initializer block; class initialization is not " +
+                "modeled, so the block's effects are neither executed at entry nor " +
+                "assumed (a mutable static field may have been modified earlier)",
+            block.range.orElse(null)
+        )
     }
 
     /**

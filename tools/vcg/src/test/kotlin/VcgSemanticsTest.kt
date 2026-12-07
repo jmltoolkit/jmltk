@@ -7,7 +7,9 @@ package io.github.jmltoolkit.vcg
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.Node
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
+import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.expr.LambdaExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
@@ -2451,26 +2453,139 @@ class VcgSemanticsTest {
     }
 
     @Test
-    fun testStaticInitializerBlockIsNotRun() {
-        // boundary: static initializer blocks are not modeled, so a constructor
-        // postcondition that depends on one stays falsifiable
-        val ctor = ctorFromSource(
+    fun testNonEmptyStaticInitializerBlockRejected() {
+        // class initialization is not modeled: a non-empty `static { ... }` block
+        // may write mutable static state or call methods, so its effects cannot be
+        // executed at callable entry (the field may already differ from the
+        // initializer's value). Reject it with a source-anchored diagnostic instead
+        // of silently ignoring the block and leaving the field unconstrained.
+        val md = methodFromSource(
             """
-            class StaticInitBoundary {
-                static int count;
+            class StaticInitMutable {
+                static int MUTABLE;
 
-                static { count = 9; }
+                static { MUTABLE = 5; }
 
-                //@ ensures count == 9;
-                public StaticInitBoundary() {
+                //@ ensures \result == 5;
+                public int probe() {
+                    return MUTABLE;
                 }
             }
             """.trimIndent(),
-            "StaticInitBoundary"
+            "StaticInitMutable",
+            "probe"
+        )
+        val block = md.findAncestor(ClassOrInterfaceDeclaration::class.java).orElseThrow()
+            .members.filterIsInstance<InitializerDeclaration>().first()
+        for (options in listOf(u, b)) {
+            val ex = assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), options).verify()
+            }
+            assertTrue(ex.message!!.contains("static initializer"), ex.message)
+            assertEquals(block.range.orElse(null), ex.range, "diagnostic must anchor at the block")
+        }
+    }
+
+    @Test
+    fun testEmptyStaticInitializerBlockAllowed() {
+        // an empty `static { }` has no effect, so it stays verifiable
+        val md = methodFromSource(
+            """
+            class EmptyStaticInit {
+                static { }
+
+                //@ ensures \result == 1;
+                public int one() {
+                    return 1;
+                }
+            }
+            """.trimIndent(),
+            "EmptyStaticInit",
+            "one"
         )
         for (options in listOf(u, b)) {
-            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+            expectAllProven(Vcg(VcgContext.of(md), options).verify())
         }
+    }
+
+    @Test
+    fun testConstantFinalFieldWithoutBlockStillFolded() {
+        // existing behavior: a `static final` field initializer is folded at entry,
+        // independent of the static-initializer boundary
+        val md = methodFromSource(
+            """
+            class ConstantFinalNoBlock {
+                static final int C = 5;
+
+                //@ ensures \result == 5;
+                public int get() {
+                    return C;
+                }
+            }
+            """.trimIndent(),
+            "ConstantFinalNoBlock",
+            "get"
+        )
+        for (options in listOf(u, b)) {
+            expectAllProven(Vcg(VcgContext.of(md), options).verify())
+        }
+    }
+
+    @Test
+    fun testConstantFinalAssignmentStaticBlockRejected() {
+        // narrower support (documented): assigning a constant to a `static final`
+        // field from a static block is still a non-empty block and is rejected
+        // rather than executed or folded
+        val md = methodFromSource(
+            """
+            class ConstantFinalInBlock {
+                static final int C;
+
+                static { C = 5; }
+
+                //@ ensures \result == 5;
+                public int get() {
+                    return C;
+                }
+            }
+            """.trimIndent(),
+            "ConstantFinalInBlock",
+            "get"
+        )
+        for (options in listOf(u, b)) {
+            val ex = assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), options).verify()
+            }
+            assertTrue(ex.message!!.contains("static initializer"), ex.message)
+        }
+    }
+
+    @Test
+    fun testStaticInitializerBlockWithMethodCallRejected() {
+        // a static block that calls a method may mutate arbitrary state; it must be
+        // rejected, not approximated by the field's default or its constant value
+        val md = methodFromSource(
+            """
+            class StaticInitCall {
+                static int count;
+
+                private static int assign() { return 9; }
+
+                static { count = assign(); }
+
+                //@ ensures \result == 9;
+                public int probe() {
+                    return count;
+                }
+            }
+            """.trimIndent(),
+            "StaticInitCall",
+            "probe"
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("static initializer"), ex.message)
     }
 
     //endregion

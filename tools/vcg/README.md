@@ -38,8 +38,8 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   yet, so a call is treated as completing normally.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
-  entry state (`0` / `false` / `null`); static initializer blocks are not
-  modeled.
+  entry state (`0` / `false` / `null`); static initializer blocks are rejected
+  unless empty (class initialization is not modeled).
 * Arrays: one-dimensional initializers (`new T[]{...}`, `T[] a = {...}`) bind
   the length and every element store; `char[]` element reads zero-extend while
   `byte[]`/`short[]` sign-extend.
@@ -66,7 +66,15 @@ multi-dimensional arrays. A *callee's* JML `signals`/`signals_only` clauses are
 not assumed at a call site (the contract-call encoding does not model callee
 exceptions); the verified callable's own clauses are checked (see above). Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
-verification only; static initializer blocks are not modeled. Constructs inside
+verification only. Class initialization is not modeled: a non-empty
+`static { ... }` initializer block of the enclosing type is rejected with a
+source-anchored `UnsupportedFeatureException` (an empty block is allowed, and a
+`static final` field initializer keeps folding to its constant value), because
+its effects are neither executed at callable entry nor soundly assumable — a
+mutable static field may have been modified by earlier code. Constant-final
+assignments inside a static block are not folded either: such a block is
+non-empty and therefore rejected. Non-constant static field initializers remain
+unmodeled (left unconstrained). Constructs inside
 those initializers go through the same supported-construct gate, and an
 unmodelled method call in an initializer fails loudly unless
 `--allow-unrefined-calls` is set. A constructor `requires` that mentions an

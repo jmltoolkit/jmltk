@@ -2345,16 +2345,20 @@ public class VcgExamples {
 
     // parameter operands: the assumed contents pin the concatenation's content
     //@ requires a != null && b != null && a.equals("a") && b.equals("b");
-    //@ ensures \result.equals("ab");
+    //@ ensures true;
     public String stringPlusParamsEquals(String a, String b) {
-        return a + b;
+        String r = a + b;
+        //@ assert r.equals("ab");
+        return r;
     }
 
     // the concatenation's length is the sum of the parts (BOUNDED-friendly)
     //@ requires a != null && b != null;
-    //@ ensures \result.length() == a.length() + b.length();
+    //@ ensures true;
     public String stringPlusParamsLen(String a, String b) {
-        return a + b;
+        String r = a + b;
+        //@ assert r.length() == a.length() + b.length();
+        return r;
     }
 
     // String + char: a fresh one-character string is appended

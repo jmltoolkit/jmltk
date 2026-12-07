@@ -12,10 +12,13 @@ import com.github.javaparser.ast.body.CallableDeclaration
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.EnumDeclaration
+import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.expr.ArrayAccessExpr
 import com.github.javaparser.ast.expr.ArrayCreationExpr
+import com.github.javaparser.ast.expr.ArrayInitializerExpr
 import com.github.javaparser.ast.expr.AssignExpr
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.BooleanLiteralExpr
@@ -23,6 +26,7 @@ import com.github.javaparser.ast.expr.CastExpr
 import com.github.javaparser.ast.expr.CharLiteralExpr
 import com.github.javaparser.ast.expr.ClassExpr
 import com.github.javaparser.ast.expr.ConditionalExpr
+import com.github.javaparser.ast.expr.DoubleLiteralExpr
 import com.github.javaparser.ast.expr.EnclosedExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
@@ -49,6 +53,11 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.TryStmt
+import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.PrimitiveType
+import com.github.javaparser.ast.type.Type
+import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -85,6 +94,7 @@ import io.github.jmltoolkit.vcg.ir.NfSwitchCase
 import io.github.jmltoolkit.vcg.ir.NfThrow
 import io.github.jmltoolkit.vcg.ir.NfTryCatch
 import io.github.jmltoolkit.vcg.ir.NfCatchClause
+import io.github.jmltoolkit.vcg.ir.withOrigin
 
 /**
  * Verification condition generator for Java + JML based on strongest postconditions
@@ -126,6 +136,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  (keyed by value so equal literals alias within one query). */
     private val stringLiteralConsts = HashMap<String, String>()
     private var stringLengthDeclared = false
+    /** Pattern-binding names currently installed as a transient environment overlay by
+     *  `ExprTranslator.withEnvBindings`. Callee views strip them: a callee field may
+     *  share a caller pattern binding's name and must keep its own value. */
+    private val patternOverlayKeys = HashSet<String>()
     /** `stringLength` is non-negative on every reference (Java `String.length()`
      *  >= 0); asserted once per query so the slice functions can never derive a
      *  negative runtime length (which let model-based instantiation synthesize
@@ -227,22 +241,85 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  - generalized/numeric quantifier binders (`\num_of`, `\product`, `\min`,
      *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
      *    to be silently encoded as a universal quantifier),
-     *  - enumerations (verification would need an ordinal/constant model).
+     *  - floating-point constructs (`float`/`double` literals and types, including
+     *    fields of the enclosing type — no floating-point model exists),
+     *  - enumerations (verification would need an ordinal/constant model),
+     *  - try-with-resources (`Normalizer` models only try/catch/finally).
      */
     private fun validateSupported() {
-        ctx.callable.findAncestor(EnumDeclaration::class.java).ifPresent { enumDecl ->
+        rejectFloatDoubleFields()
+        rejectEnumMember(ctx.callable)
+        rejectUnsupported(ctx.callable)
+        // Constructor initializers are executed by `runInstanceInitializers`, so
+        // their bodies and field-initializer expressions must go through the same
+        // supported-construct gate as the constructor body itself.
+        initializerScopes().forEach { rejectUnsupported(it) }
+        // JML contract clauses are walked explicitly so a detached or
+        // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
+        ctx.contracts.forEach { rejectUnsupported(it) }
+    }
+
+    /**
+     * Rejects members of an enum declaration: verification would need an
+     * ordinal/constant model. Shared by the verified callable and — since an
+     * [CallStrategy.INLINE] call splices the callee body into the caller — the
+     * inlined callee, which may be declared in an enum even when the caller is not.
+     */
+    private fun rejectEnumMember(node: Node) {
+        node.findAncestor(EnumDeclaration::class.java).ifPresent { enumDecl ->
             throw UnsupportedFeatureException(
                 "unsupported: enum types (verifying members of ${enumDecl.nameAsString})",
                 enumDecl.range.orElse(null)
             )
         }
+    }
+
+    /**
+     * Rejects `float`/`double` fields of the enclosing type. Fields are siblings
+     * of the callable, so the generic [checkSupported] walk never reaches them; a
+     * `float`/`double` field (scalar or array) would be mapped to a REAL/FP sort
+     * while the arithmetic translators only implement integer/boolean operations.
+     * Verifying any member of such a class fails loudly with the field's range.
+     */
+    private fun rejectFloatDoubleFields() {
+        for (field in ctx.enclosingType.fields) {
+            for (variable in field.variables) {
+                // Unwrap `float[]`/`double[]` (and nested arrays) to their element
+                // type: an array of FP elements still forces the FP element sort.
+                var element = variable.type
+                while (element is ArrayType) element = element.componentType
+                val primitive = element as? PrimitiveType ?: continue
+                if (primitive.type == PrimitiveType.Primitive.FLOAT ||
+                    primitive.type == PrimitiveType.Primitive.DOUBLE
+                ) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
+                            " (floating-point values are not modeled)",
+                        field.range.orElse(variable.range.orElse(null))
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs the pre-query P3.2 checks on [root] and everything below it: block
+     * contracts are rejected explicitly, then [checkSupported] rejects the
+     * remaining unsupported constructs. Used for the verified callable, its
+     * contract clauses, and — since an [CallStrategy.INLINE] call splices the
+     * callee body into the caller — the inlined callee body.
+     */
+    private fun rejectUnsupported(root: Node) {
+        // Any root-scoped rejection added by another change (e.g. the
+        // try-with-resources/TryStmt gate in #141) must live here rather than only
+        // in validateSupported, otherwise inlined callee bodies bypass it.
         // Block contracts (`/*@ requires ..; ensures ..; @*/` attached to a plain
         // statement block) parse and attach to the BlockStmt, but the engine has
         // no model for them: without this check they would be *silently dropped*,
         // i.e. the block's requires/ensures/breaks/continues/returns would never
         // produce obligations. Reject loudly instead (P3.2), before the generic
         // clause walk reports confusing `\before`-style keyword diagnostics.
-        ctx.callable.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
+        root.findAll(BlockStmt::class.java).firstOrNull { it.contracts.isNotEmpty() }?.let { block ->
             throw UnsupportedFeatureException(
                 "unsupported: block contracts (contracts attached to a statement block) " +
                     "are not modeled; use method contracts, loop contracts or JML " +
@@ -250,10 +327,45 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 block.range.orElse(null)
             )
         }
-        checkSupported(ctx.callable)
-        // JML contract clauses are walked explicitly so a detached or
-        // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
-        ctx.contracts.forEach { checkSupported(it) }
+        // Try-with-resources: the normal form models only try/catch/finally
+        // (`Normalizer.normalizeTry` never reads `resources`), so a resource
+        // header would be silently dropped together with its implicit close().
+        // Reject loudly instead (P3.2). This is root-scoped so it also covers an
+        // inlined callee body, not only the verified callable.
+        root.findAll(TryStmt::class.java).firstOrNull { it.resources.isNotEmpty() }?.let { tryStmt ->
+            throw UnsupportedFeatureException(
+                "unsupported: try-with-resources (`try (R r = ...)`) is not modeled; " +
+                    "use an explicit local variable and try/finally with close()",
+                tryStmt.range.orElse(null)
+            )
+        }
+        checkSupported(root)
+    }
+
+    /** The instance initializer bodies and field-initializer expressions that
+     *  `runInstanceInitializers` executes for a constructor. They are siblings of
+     *  the callable, not part of its AST subtree, so [validateSupported] must walk
+     *  them explicitly; otherwise a lambda or a JML keyword inside an initializer
+     *  would bypass the P3.2 diagnostics and fail with an unrelated NPE/resolver
+     *  error. Empty for methods. Keep the member walk in sync with
+     *  [runInstanceInitializers]. */
+    private fun initializerScopes(): List<Node> {
+        if (ctx.callable !is ConstructorDeclaration) return emptyList()
+        return ctx.enclosingType.members.flatMap { member ->
+            when (member) {
+                is InitializerDeclaration ->
+                    if (member.isStatic) emptyList() else listOf(member.body)
+
+                is FieldDeclaration ->
+                    if (member.isStatic) {
+                        emptyList()
+                    } else {
+                        member.variables.mapNotNull { it.initializer.orElse(null) }
+                    }
+
+                else -> emptyList()
+            }
+        }
     }
 
     private fun checkSupported(node: Node) {
@@ -264,6 +376,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is ObjectCreationExpr ->
                 if (node.anonymousClassBody.isPresent) "anonymous classes" else null
+
+            is DoubleLiteralExpr -> "float/double literals"
+
+            is PrimitiveType ->
+                if (node.type == PrimitiveType.Primitive.FLOAT ||
+                    node.type == PrimitiveType.Primitive.DOUBLE
+                ) {
+                    "float/double types"
+                } else {
+                    null
+                }
 
             is NameExpr -> unsupportedJmlKeyword(node.nameAsString)
 
@@ -318,8 +441,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         collectNonNullArrayLocs()
         setupContext()
         assumeRequires()
+        val cd = ctx.callable as? ConstructorDeclaration
+        // JLS 12.5: instance field initializers and instance initializer blocks run
+        // before the constructor body. Execute them here so constructor
+        // postconditions may rely on them; methods and static initializers must
+        // not (see runInstanceInitializers).
+        val normalizer = Normalizer()
+        if (cd != null) {
+            // JLS 8.3.3/12.5: before the initializers run, every instance field has
+            // its default value (0/false/null). Pinning constants at entry would be
+            // unsound for a forward reference: `int a = this.b + 1; int b = 5;` reads
+            // the default 0, not the eventual 5.
+            assumeInstanceFieldDefaults()
+            runInstanceInitializers(normalizer)
+        }
         val md = ctx.callable as? MethodDeclaration
-        val cd = ctx.callable as? com.github.javaparser.ast.body.ConstructorDeclaration
         val body: BlockStmt = when {
             md != null -> md.body.orElseThrow {
                 IllegalArgumentException("Method has no body: ${md.nameAsString}")
@@ -329,7 +465,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             else -> throw IllegalArgumentException("Unsupported callable: ${ctx.callable}")
         }
-        val nf = Normalizer().normalize(body)
+        val nf = normalizer.normalize(body)
         exec(nf, term.makeTrue(), Mode.Real)
         checkPostcondition(term.makeTrue())
         emitVcs()
@@ -423,7 +559,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 )
             }
         }
-        // exceptions are Object subtypes (transitively handled by z3 via the subtype axiom)
+        // exceptions are part of `allTypes`, so their Object-subtype edges are asserted
+        // above like any other type; `subtype` and `instanceof` are independent
+        // uninterpreted predicates (no axiom links them), so nothing is inferred here
     }
 
     /**
@@ -1526,10 +1664,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         // P2.2: constant field initializers. `foldFieldConstants` folds the
         // enclosing type's initializers in declaration order (JLS 8.3.3: an
-        // initializer sees only *earlier*-declared fields); the folded values are
-        // then pinned to the slots at method entry where the language guarantees
-        // them (`bindFieldConstant`), closing the gap where a field with a constant
-        // initializer was previously unconstrained (havoced).
+        // initializer sees only *earlier*-declared fields). `static final`
+        // constants are pinned to their slot at entry, and `final` instance
+        // constants for methods. Constructors pin no instance slot: their fields
+        // start at the JLS defaults and the initializers are then executed (P2.3,
+        // `assumeInstanceFieldDefaults` + `runInstanceInitializers`), so a forward
+        // reference reads the default instead of the eventual value.
         val fieldConsts = foldFieldConstants()
         for (field in ctx.enclosingType.fields) {
             for (v in field.variables) {
@@ -1552,9 +1692,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
                 val c = fieldConsts[v.nameAsString]
                 if (c != null && bindFieldConstant(field, sType)) {
-                    // pin the slot's entry value: `static final` constants for every
-                    // callable; for constructors the instance initializer runs before
-                    // the body, and a `final` instance constant can never be rewritten
+                    // pin the slot's entry value where the language guarantees it:
+                    // `static final` constants for every callable, `final` instance
+                    // constants for methods (constructors execute the initializers
+                    // instead of pinning, see runInstanceInitializers)
                     val valTerm = when (c) {
                         is FieldConst.Bool ->
                             if (sType === SmtType.BOOL) term.makeBoolean(c.value) else null
@@ -1571,13 +1712,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         env[ExprTranslator.EXCVAL] = term.makeNull()
         envTypes[ExprTranslator.EXC] = SmtType.BOOL
         envTypes[ExprTranslator.EXCVAL] = SmtType.JAVA_OBJECT
-        val returnType = returnTypeOf(callable)
+        val returnType = checkedReturnType(callable)
         if (returnType != null) {
-            if (isBoxedType(returnType)) {
-                throw RuntimeException(
-                    "Cannot model boxed return type '${describeType(returnType)}' (auto-boxing is not supported)"
-                )
-            }
             val sType = safeType(returnType)
             declareSmtConst(ExprTranslator.RESULT, sType)
             env[ExprTranslator.RESULT] = term.variable(sType, returnType, ExprTranslator.RESULT)
@@ -1595,6 +1731,69 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (slot.smtType is SmtType.Array) query.addAssert(nonNullArray(slot))
         }
         oldEnv.putAll(env)
+    }
+
+    /**
+     * Asserts the JLS default value of every instance field at constructor entry.
+     * Fields are default-initialized (JLS 8.3.3/12.5) before the instance field
+     * initializers and initializer blocks run, so a forward reference reads `0` /
+     * `false` / `null`, not the eventual initializer value. This is also what makes
+     * a constructor's `requires f == 0` meaningful instead of contradicted by a
+     * constant pin.
+     *
+     * Datatype/record-sorted fields have no modelled default value, so they stay
+     * unconstrained (a sound over-approximation).
+     */
+    private fun assumeInstanceFieldDefaults() {
+        for (field in ctx.enclosingType.fields) {
+            if (field.isStatic) continue
+            for (v in field.variables) {
+                val slot = env["this." + v.nameAsString] ?: continue
+                val zero =
+                    when (val type = slot.smtType) {
+                        is SmtType.BitVec -> term.makeBitvector(type.width, BigInteger.ZERO)
+                        SmtType.INT -> translator.makeInt(BigInteger.ZERO)
+                        SmtType.BOOL -> term.makeBoolean(false)
+                        SmtType.JAVA_OBJECT -> term.makeNull()
+                        is SmtType.Array -> nullArrayValue(type)
+                        else -> null
+                    } ?: continue
+                query.addAssert(equality(slot, zero))
+            }
+        }
+    }
+
+    /**
+     * Executes the enclosing type's *instance* field initializers and instance
+     * initializer blocks in textual declaration order (JLS 12.5), immediately
+     * before the constructor body. Only constructors run these: an ordinary method
+     * may observe a receiver built by any constructor (which can overwrite the
+     * fields afterwards), and static initializer blocks are not modeled at all —
+     * both stay sound over-approximations.
+     *
+     * [normalizer] is shared with the constructor body so synthetic loop/break IDs
+     * (`$brkN`, `$cntN`) cannot collide across the two normalisation passes.
+     */
+    private fun runInstanceInitializers(normalizer: Normalizer) {
+        for (member in ctx.enclosingType.members) {
+            when (member) {
+                is FieldDeclaration -> {
+                    if (member.isStatic) continue
+                    for (v in member.variables) {
+                        val init = v.initializer.orElse(null) ?: continue
+                        val target = NfField("this", "this." + v.nameAsString)
+                        exec(listOf(NfAssign(target, init)).withOrigin(v), term.makeTrue(), Mode.Real)
+                    }
+                }
+
+                is InitializerDeclaration -> {
+                    if (member.isStatic) continue
+                    exec(normalizer.normalize(member.body), term.makeTrue(), Mode.Real)
+                }
+
+                else -> {}
+            }
+        }
     }
 
     //region constant field initializers (P2.2)
@@ -1814,25 +2013,36 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
-     * Whether a folded field constant is bound at method entry. The entry value
-     * is only pinned where *every* legal execution reaches the entry state with
-     * that value:
+     * Whether a folded field constant is bound at entry. The entry value is only
+     * pinned where *every* legal execution reaches the entry state with that
+     * value:
      *  - `static final` constants hold for any callable (the class initializer
      *    runs before every use and `final` prevents later writes);
-     *  - an instance constant initializer holds inside a constructor body (JLS
-     *    12.5: initializers run before the body), but *not* in an arbitrary
-     *    instance method, which may run on an object built by a constructor that
-     *    overwrote the field — except a `final` field, which no constructor can
-     *    rewrite, so its initializer value holds for every instance;
+     *  - a `final` instance constant holds for every instance method (no
+     *    constructor can rewrite a `final`-with-initializer field);
+     *  - constructors pin *no* instance field: fields start at the JLS defaults
+     *    (see [assumeInstanceFieldDefaults]) and the instance initializers are then
+     *    executed in textual order (see [runInstanceInitializers]). A pin here
+     *    would be unsound for a forward reference (`int a = this.b + 1; int b = 5`
+     *    reads the default 0, not 5);
      *  - mutable static fields are never bound (another method may have written
-     *    them before entry), and neither are nested non-`final`-instance cases.
+     *    them before entry); mutable instance fields are never bound in methods (a
+     *    competing constructor may have overwritten them); reference-typed fields
+     *    stay unconstrained.
      */
     private fun bindFieldConstant(field: com.github.javaparser.ast.body.FieldDeclaration, sType: SmtType): Boolean {
         if (sType === SmtType.JAVA_OBJECT) return false // reference slots stay unconstrained
         return when {
             field.isStatic -> field.isFinal
-            ctx.callable is ConstructorDeclaration -> true
+
+            // Instance fields are default-initialized at constructor entry and then
+            // run through `runInstanceInitializers`; pinning the eventual constant
+            // here would be unsound for forward references (`int a = this.b + 1;
+            // int b = 5` reads the default 0, not 5).
+            ctx.callable is ConstructorDeclaration -> false
+
             field.isFinal -> !ctx.callable.isStatic
+
             else -> false
         }
     }
@@ -1869,6 +2079,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             "java.lang.Integer", "java.lang.Long", "java.lang.Boolean", "java.lang.Character",
             "java.lang.Short", "java.lang.Byte", "java.lang.Float", "java.lang.Double"
         )
+    }
+
+    /**
+     * Returns the callable's resolved result type, rejecting boxed types with the
+     * same structured diagnostic for a directly verified callable and — with
+     * [CallStrategy.INLINE] — a spliced callee. Constructors have no result.
+     */
+    private fun checkedReturnType(callable: CallableDeclaration<*>): ResolvedType? {
+        val returnType = returnTypeOf(callable) ?: return null
+        if (isBoxedType(returnType)) {
+            throw RuntimeException(
+                "Cannot model boxed return type '${describeType(returnType)}' (auto-boxing is not supported)"
+            )
+        }
+        return returnType
     }
 
     private fun returnTypeOf(callable: CallableDeclaration<*>): ResolvedType? {
@@ -2312,6 +2537,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private fun bindInvariantReceiver(receiver: SExpr, type: TypeDeclaration<*>): Map<String, SExpr> {
         val m = HashMap(env)
+        m.keys.removeAll(patternOverlayKeys)
         m["this"] = receiver
         m.keys.removeAll { it.startsWith("this.") }
         val cls = type as? ClassOrInterfaceDeclaration ?: return m
@@ -2440,7 +2666,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
                 }
             },
-            matchHandler = { match, tr -> encoder?.matchTerm(match, tr) }
+            matchHandler = { match, tr -> encoder?.matchTerm(match, tr) },
+            overlayKeys = patternOverlayKeys
         )
     }
 
@@ -3113,11 +3340,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /**
      * Lowers `try/catch/finally`. The try body is executed; if it threw an exception
-     * (`$exc`) whose type matches a catch clause (via the subtype relation of the
-     * reference encoding), the first matching catch body runs with the bound variable
-     * equal to the thrown value. If `finally` is present it runs on the handled and
-     * normal paths. The exception flag is reset so the enclosing path continues
-     * normally whenever the exception was handled or none was thrown.
+     * (`$exc`) whose runtime type matches a catch clause (via the `instanceof`
+     * predicate of the reference encoding), the first matching catch body runs with
+     * the bound variable equal to the thrown value. If `finally` is present it runs on
+     * the handled and normal paths. The exception flag is reset so the enclosing path
+     * continues normally whenever the exception was handled or none was thrown.
      */
     private fun execTryCatch(s: NfTryCatch, guard: SExpr, mode: Mode): SExpr {
         val g = effectiveGuard(guard, s)
@@ -3139,6 +3366,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val snapshot = LinkedHashMap(env)
         var handled = term.makeFalse()
         var anyCatch = false
+        // exception state that survives the try/catch: the pending exception when
+        // no clause handles it, or the state after the selected clause ran
+        var resumeExc = exc
         for ((i, c) in s.catches.withIndex()) {
             val match =
                 if (c.type != null) {
@@ -3149,29 +3379,60 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // a clause matches when an exception is thrown and it matches and no
             // earlier clause already matched
             val cg = term.and(g, match, term.not(handled))
-            // later clauses must additionally account for this one matching
-            if (i < s.catches.size - 1) handled = term.or(handled, match)
+            // every clause's match (including the last one) must be part of
+            // `handled`, which drives the post-try resume guard; a clause's own
+            // guard still uses the pre-update `handled` for first-match semantics
+            handled = term.or(handled, match)
             env = LinkedHashMap(snapshot)
+            // a union catch type (`catch (A | B e)`) is a reference type, and an
+            // unresolvable type must not fall back to the `safeType` int sort either:
+            // binding the parameter to an int-sorted constant would make
+            // `e == $excval` (a `U`-sorted value) ill-sorted
+            val resolvedCatch =
+                if (c.type == null || c.type is UnionType) null else tryResolve(c.type)
             val paramType =
-                c.type?.let { safeType(tryResolve(it)) } ?: SmtType.JAVA_OBJECT
+                if (resolvedCatch == null) {
+                    SmtType.JAVA_OBJECT
+                } else {
+                    safeType(resolvedCatch)
+                }
             val bound = freshVersion(c.parameter, paramType)
             emit(mode, cg, equality(bound, excval))
+            // The body runs *because* this clause caught the exception. Clear `$exc`
+            // under the clause guard before executing it: `effectiveGuard` conjoins
+            // the negated flags of the current env, so leaving the caught exception
+            // set would conjoin `!$exc` with the clause's own `$exc` match and make
+            // every statement of the body dead.
+            val bodyExc = freshVersion(ExprTranslator.EXC, SmtType.BOOL)
+            emitPhi(mode, equality(bodyExc, iteTerm(cg, term.makeFalse(), exc)))
+            env[ExprTranslator.EXC] = bodyExc
             exec(c.body, cg, mode)
             // a handled exception's modifications continue past the try
             if (i == s.catches.size - 1) continueEnv = LinkedHashMap(env)
+            // the exception state after this clause only applies when it matched;
+            // a clause that did not run leaves the pending state untouched
+            resumeExc = iteTerm(cg, env[ExprTranslator.EXC] ?: exc, resumeExc)
             anyCatch = true
         }
 
         // (3) merge the normal (no exception) with the handled state, run finally,
         //     and reset the exception flag.
         val normalGuard = term.and(g, term.not(exc))
-        val resumeGuard = if (anyCatch) term.or(normalGuard, handled) else normalGuard
+        // the resume guard keeps the statement guard: `handled` is a disjunction of
+        // `match` terms that contain `$exc`, so after a throw the try's own `g` is
+        // false while a catch could still "match"; conjoining `g` prevents such a
+        // dead try from resurrecting the post-try path
+        val resumeGuard =
+            if (anyCatch) term.or(normalGuard, term.and(g, handled)) else normalGuard
         // phi-merge between the try-normal state (`afterTry`) and the handled state
         // (`continueEnv`), selected by the `handled` predicate, so the value on the
         // no-exception path is the try's own modification.
         if (anyCatch) {
             env = LinkedHashMap(afterTry)
             for (key in afterTry.keys.union(continueEnv.keys)) {
+                // `$exc` is not a value: [resumeExc] carries the merged exception
+                // state so an *unhandled* exception stays visible after the try
+                if (key == ExprTranslator.EXC) continue
                 val normalV = afterTry[key]
                 val handledV = continueEnv[key]
                 if (normalV != handledV && normalV != null && handledV != null) {
@@ -3189,21 +3450,40 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } else {
             env = LinkedHashMap(afterTry)
         }
+        // the caught exception is cleared on a handled path, so `finally` sees a
+        // resumable state; an unhandled exception remains pending for the caller
+        env[ExprTranslator.EXC] = resumeExc
         if (s.finallyBody.isNotEmpty()) {
             exec(s.finallyBody, resumeGuard, mode)
         }
-        // reset the exception flag on all paths that continue past the try
+        // `$exc` is already cleared by the per-clause `bodyExc`/`resumeExc`
+        // bookkeeping on a handled path, so it stays set only when the catch body
+        // or the `finally` block raised a new exception. Forcing it false under the
+        // resume guard would discard such a rethrow and "resume" a path that
+        // actually propagates; keep the surviving exception instead.
         val prevExc = env[ExprTranslator.EXC] ?: term.makeFalse()
         val excFresh = freshVersion(ExprTranslator.EXC, SmtType.BOOL)
-        emitPhi(mode, equality(excFresh, iteTerm(resumeGuard, term.makeFalse(), prevExc)))
+        emitPhi(mode, equality(excFresh, prevExc))
         // an unhandled exception keeps the path unreachable for the caller level
         return resumeGuard
     }
     /** Builds an `instanceof`-style type match term for the reference encoding:
-     *  `(instanceof value sort_C)`, true iff the runtime type of `value` is a subtype
-     *  of `C`. Unqualified standard-library names are resolved to `java.lang.*`. */
-    private fun typeMatch(value: SExpr, type: com.github.javaparser.ast.type.Type): SExpr {
+     *  `(instanceof value sort_C)` models the runtime type test “`value` is a `C`”.
+     *  The predicate is uninterpreted — no axiom links it to `typeof`/`subtype` —
+     *  so this is the intended reading, not a derived fact. A multi-catch union
+     *  `A | B` matches when the value matches *any* alternative, encoded as
+     *  `(or (instanceof value sort_A) (instanceof value sort_B))`.
+     *  Unqualified standard-library names are resolved to `java.lang.*`. */
+    private fun typeMatch(value: SExpr, type: Type): SExpr {
+        // rendering the whole union as one sort constant would emit an invalid symbol
+        if (type is UnionType) {
+            // a programmatically built empty union has no alternative and matches nothing;
+            // `(or)` would be an invalid SMT term
+            if (type.elements.isEmpty()) return term.makeFalse()
+            return term.or(type.elements.map { typeMatch(value, it) })
+        }
         val name = qualifyType(type.toString())
+        ensureTypeSort(name)
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
@@ -3317,6 +3597,49 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun locType(l: NfLocation): SmtType =
         envTypes[locationKey(l)] ?: SmtType.INT
 
+    /**
+     * Emits the framing shared by every SMT element store `arr[idx := vv]`: the
+     * stored-into version [next] is bound to the store on live paths (phi-style,
+     * so a dead guard keeps [arr] instead of an unconstrained constant), and a
+     * store never makes the array reference null, never changes its length, and
+     * never changes its reference identity.
+     *
+     * Aliases of [arr] are *not* framed here: [execAssign] does that afterwards
+     * for every other live array key, while a fresh array built by an initializer
+     * ([arrayInitializerValue]) cannot be aliased yet.
+     */
+    private fun emitElementStoreFrame(
+        g: SExpr,
+        arr: SExpr,
+        next: SExpr,
+        idx: SExpr,
+        vv: SExpr,
+        mode: Mode,
+    ) {
+        // phi-style store: on paths where the store does not execute (dead
+        // guard, e.g. statements after a `break`), the array keeps its old
+        // value instead of becoming a fresh unconstrained constant.
+        emitPhi(mode, equality(next, phiIt(g, term.store(arr, idx, vv), arr)))
+        // P4.2: an element store never makes the array reference null
+        // (Java) — axiomatize the stored version non-null, otherwise the
+        // SMT solver could conflate the `store(..)` application (a fresh
+        // value) with the per-sort null-array constant and later derefs of
+        // this SSA version could not discharge their nullchecks.
+        emit(mode, g, nonNullArray(next))
+        // frame the array length across the store: len(a[i := v]) == len(a).
+        // Without this, a fresh version introduced by the store has an
+        // unconstrained length and bounds checks on a read *afterwards*
+        // can no longer be discharged from the `a.length` constraints.
+        emit(mode, g, equality(arrayLengthOf(next), arrayLengthOf(arr)))
+        // An element store does not change the array's *reference identity*;
+        // preserving it keeps later frames and `==` comparisons sound.
+        arrayRef(arr)?.let { refOld ->
+            arrayRef(next)?.let { refNew ->
+                emit(mode, g, equality(refNew, refOld))
+            }
+        }
+    }
+
     private fun execAssign(s: NfAssign, guard: SExpr, mode: Mode) {
         val g = effectiveGuard(guard, s)
         // the stored value is shared by every target kind below (a scalar/object
@@ -3391,28 +3714,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     )
                 }
                 val next = freshVersion(key, arrType)
-                // phi-style store: on paths where the store does not execute (dead
-                // guard, e.g. statements after a `break`), the array keeps its old
-                // value instead of becoming a fresh unconstrained constant.
-                emitPhi(mode, equality(next, phiIt(g, term.store(arr, idx, vv), arr)))
-                // P4.2: an element store never makes the array reference null
-                // (Java) — axiomatize the stored version non-null, otherwise the
-                // SMT solver could conflate the `store(..)` application (a fresh
-                // value) with the per-sort null-array constant and later derefs of
-                // this SSA version could not discharge their nullchecks.
-                emit(mode, g, nonNullArray(next))
-                // frame the array length across the store: len(a[i := v]) == len(a).
-                // Without this, a fresh version introduced by the store has an
-                // unconstrained length and bounds checks on a read *afterwards*
-                // can no longer be discharged from the `a.length` constraints.
-                emit(mode, g, equality(arrayLengthOf(next), arrayLengthOf(arr)))
-                // An element store does not change the array's *reference identity*;
-                // preserving it keeps later frames and `==` comparisons sound.
-                arrayRef(arr)?.let { refOld ->
-                    arrayRef(next)?.let { refNew ->
-                        emit(mode, g, equality(refNew, refOld))
-                    }
-                }
+                emitElementStoreFrame(g, arr, next, idx, vv, mode)
                 // The store to `arr` must be visible through every other live array
                 // value that provably denotes the same array (reference identity
                 // equal). Each other array key is bumped to `ite(refEq, store, old)`,
@@ -3508,7 +3810,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         // a local of a narrow primitive type (`byte b = 127 + 1`) truncates the
         // promoted right-hand side to its declared width (Java wrap-around).
-        val vv = convertTo(v, type)
+        // P4.2: `null` is the U-sorted reference constant; an array-typed location
+        // needs the per-sort null-array value instead, so the non-null obligation
+        // below is a real (falsifiable) `!= $null_array_<sort>` and the SSA
+        // equality is well-sorted.
+        val vv = if (type is SmtType.Array && (v as? SAtom)?.value == "null") {
+            nullArrayValue(type)
+        } else {
+            convertTo(v, type)
+        }
         // P4.2: a `non_null`-declared array location never holds null — every
         // stored value must be provably non-null (the entry assumption covers
         // parameters/fields; this obligation covers locals and reassignments).
@@ -4091,8 +4401,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 e.expression !is com.github.javaparser.ast.expr.NullLiteralExpr &&
                 e.type.isReferenceType && v.smtType === SmtType.JAVA_OBJECT
             ) {
-                val name = qualifyType(e.type.toString())
-                ensureTypeSort(name)
                 addObligation(
                     "castcheck", "cast ${describe(e)}",
                     term.impl(guard, typeMatch(v, e.type)), mode, e
@@ -4176,6 +4484,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     e.range.orElse(null)
                 )
             }
+            // `new T[]{e0, e1, ...}`: the initializer supplies both the length and
+            // every element; bind one element store per value instead of leaving
+            // the array unconstrained. The normalizer rewrites `T[] a = {...}` to
+            // this shape, so declarations and explicit creations share the model.
+            e.initializer.orElse(null)?.let { init ->
+                return arrayInitializerValue(e, init.values, guard, mode)
+            }
             // A fresh anonymous array constant whose length is bound to the first
             // (possibly symbolic) dimension; a negative size is a runtime error.
             val dimension = if (e.levels.isNotEmpty() && e.levels[0].dimension.isPresent) {
@@ -4214,7 +4529,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val indexS: SExpr = atom(e.index, guard, mode)
             checkIndex(e, arrayS, indexS, guard, mode)
             val elementType = (arrayS.smtType as? SmtType.Array)?.to ?: SmtType.INT
-            term.select(elementType, null, arrayS, indexS)
+            // Carry the resolved element type so integer promotion can tell an
+            // unsigned `char` (zero-extend) from a signed `byte`/`short`.
+            term.select(elementType, tryExprType(e), arrayS, indexS)
         }
 
         is FieldAccessExpr -> {
@@ -4264,6 +4581,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 translatorOf().tr(e)
             }
         }
+
+        // A bare initializer has no type of its own; the supported positions
+        // (`new T[]{...}` and `T[] a = {...}` via the normalizer) never reach
+        // this case. Reject the remaining ones with a source-anchored diagnostic
+        // instead of falling into the translator's missing visitor (NPE).
+        is ArrayInitializerExpr -> throw UnsupportedFeatureException(
+            "unsupported: array initializer in expression position ${describe(e)}: $e",
+            e.range.orElse(null)
+        )
 
         is NameExpr, is ThisExpr, is LiteralExpr, is JmlExpression ->
             translatorOf().tr(e)
@@ -4402,6 +4728,51 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         val index = if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
         return SmtType.Array(index, element)
+    }
+
+    /**
+     * Binds a one-dimensional array initializer `{e0, e1, ...}` into an SMT array:
+     * a fresh array whose length is the number of values, followed by one guarded
+     * element store per value. Every store mirrors [execAssign]'s array-store path:
+     * the length and the reference identity are framed across the store, and an
+     * object-array element must be provably non-null (elements are non-null by
+     * default in this engine). An empty initializer therefore yields a fresh array
+     * of length zero, exactly like `new T[0]`.
+     *
+     * Known gap (pre-existing, tracked as a follow-up): [convertTo] only narrows
+     * bit-vectors, so an `int`-literal element of a `float[]`/`double[]` initializer
+     * is stored at its integer sort and the query is ill-sorted — the same gap as a
+     * plain `a[0] = 1` on such an array, not introduced here.
+     */
+    private fun arrayInitializerValue(
+        e: ArrayCreationExpr,
+        values: List<Expression>,
+        guard: SExpr,
+        mode: Mode,
+    ): SExpr {
+        val type = arraySmtType(e)
+        // an array creation always denotes an array sort; fail loudly instead of
+        // silently skipping the element conversion if that ever changes
+        val elementSort = requireNotNull(type as? SmtType.Array).to
+        val length = translator.makeInt(java.math.BigInteger.valueOf(values.size.toLong()))
+        var arr = translatorOf().createArray(tryExprType(e), type, length)
+        for ((i, value) in values.withIndex()) {
+            val vv = convertTo(atom(value, guard, mode), elementSort)
+            if (options.checkNull && elementSort === SmtType.JAVA_OBJECT) {
+                // anchor the obligation (and its `at line N`) on the offending
+                // element: the synthesized ArrayCreationExpr of the declaration form
+                // `T[] a = {...}` has no token range, but its elements keep theirs
+                addObligation(
+                    "nullcheck", "store non-null element ${describe(value)}",
+                    term.impl(guard, term.nonNull(vv)), mode, value
+                )
+            }
+            val index = translator.makeInt(java.math.BigInteger.valueOf(i.toLong()))
+            val next = freshTemp(type)
+            emitElementStoreFrame(guard, arr, next, index, vv, mode)
+            arr = next
+        }
+        return arr
     }
     //endregion
 
@@ -4861,6 +5232,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         /** The callee view of the environment: current state + params + result + receiver. */
         fun calleeView(): HashMap<String, SExpr> {
             val m = HashMap(env)
+            m.keys.removeAll(patternOverlayKeys)
             decl.parameters.forEachIndexed { i, p ->
                 if (i < args.size) {
                     // Reference-typed parameters (arrays/objects) are passed by
@@ -5003,6 +5375,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         /** The callee view of the creation: current state + params + the fresh `this`. */
         fun ctorView(): HashMap<String, SExpr> {
             val m = HashMap(env)
+            m.keys.removeAll(patternOverlayKeys)
             // drop the enclosing method's own `this.*` flat slots so the clauses'
             // field reads refer to the constructed object
             m.keys.removeAll { it.startsWith("this.") }
@@ -5195,16 +5568,22 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         mode: Mode,
         decl: com.github.javaparser.ast.body.MethodDeclaration
     ): SExpr {
+        // Fail fast, before argument translation or any env/inlineDepth mutation:
+        // the caller's own validation does not descend into the callee, so gate
+        // the enum enclosing type, the spliced body and its result signature here.
+        rejectEnumMember(decl)
+        rejectUnsupported(decl.body.get())
+        val jRet = checkedReturnType(decl)
         val args = call.arguments.map { atom(it, guard, mode) }
         val calleeParams = decl.parameters.map { it.nameAsString }.toSet()
         val calleeEnv = LinkedHashMap(env)
+        calleeEnv.keys.removeAll(patternOverlayKeys)
         calleeEnv.remove(ExprTranslator.RET)
         calleeEnv.remove(ExprTranslator.RESULT)
         decl.parameters.forEachIndexed { i, p ->
             if (i < args.size) calleeEnv[p.nameAsString] = args[i]
         }
         // local declarations of the callee shadow nothing; declare its result variable
-        val jRet = try { decl.type.resolve() } catch (e: Exception) { null }
         val sRet = safeType(jRet)
         val name = "\$res_${++uid}"
         declareSmtConst(name, sRet)

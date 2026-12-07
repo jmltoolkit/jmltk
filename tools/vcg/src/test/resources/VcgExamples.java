@@ -606,6 +606,22 @@ public class VcgExamples {
         return r;
     }
 
+    // multi-catch: the union `ArithmeticException | IndexOutOfBoundsException` must be
+    // modeled as a disjunction of type matches, not a single (invalid) union sort.
+    // `IndexOutOfBoundsException` is not in the eagerly declared hierarchy set, so this
+    // also exercises the lazy `ensureTypeSort` declaration.
+    // `proven()` is only a regression guard; the query assertions in
+    // `testMultiCatchUnionIsDisjunctionOfTypeMatches` are the real proof.
+    //@ ensures \result >= 1;
+    public int multiCatchUnion(int x) {
+        try {
+            if (x < 0) throw new ArithmeticException();
+            return 1;
+        } catch (ArithmeticException | IndexOutOfBoundsException e) {
+            return 2;
+        }
+    }
+
     //@ requires x >= -100 && x <= 100 && y >= -100 && y <= 100;
     //@ ensures \result == x * y;
     public int boundedMul(int x, int y) {
@@ -900,6 +916,43 @@ public class VcgExamples {
     //@ ensures \result == 65535;
     public int charArith() {
         return '\uFFFF' + 0;
+    }
+
+    // a char[] element read is a char, so promoting it zero-extends:
+    // a[0] (0xFFFF) is 65535, not -1.
+    //@ requires true;
+    //@ ensures \result == 65535;
+    public int charArrayZeroExtend() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        return a[0];
+    }
+
+    // the element type also survives a copy through a char local.
+    //@ requires true;
+    //@ ensures \result == 65535;
+    public int charArrayZeroExtendFromLocal() {
+        char c = '\uFFFF';
+        char[] a = new char[1];
+        a[0] = c;
+        return a[0];
+    }
+
+    // the clause/expression path (ExprTranslator) must also see the char element
+    // type: reading a[0] in the postcondition zero-extends 0xFFFF to 65535.
+    //@ requires a != null && a.length >= 1;
+    //@ ensures a[0] == 65535;
+    public void charArrayClauseZeroExtend(char[] a) {
+        a[0] = '\uFFFF';
+    }
+
+    // byte elements stay signed: promoting a[0] sign-extends -1.
+    //@ requires true;
+    //@ ensures \result == -1;
+    public int byteArraySignExtend() {
+        byte[] a = new byte[1];
+        a[0] = -1;
+        return a[0];
     }
 
     // a byte variable mixed with int literals arithmetic is well-sorted and
@@ -1304,6 +1357,119 @@ public class VcgExamples {
             r = r + 1;
         }
         return r - 2;
+    }
+
+    // the last catch clause's handled path must reach the post-try merge: the
+    // caught path falls through with r == 2, violating the postcondition
+    //@ requires x < 0;
+    //@ ensures \result == 1;
+    public int lastCatchViolates(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // positive version: the caught path's r == 2 satisfies the postcondition
+    //@ requires x < 0;
+    //@ ensures \result == 2;
+    public int lastCatchPositive(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // the normal (no exception) path must still prove with the same shape
+    //@ requires x >= 0;
+    //@ ensures \result == 1;
+    public int lastCatchNormalPath(int x) {
+        int r = 0;
+        try {
+            if (x < 0) {
+                throw new ArithmeticException();
+            }
+            r = 1;
+        } catch (ArithmeticException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // a try in dead code after a matching throw must not be resurrected by the
+    // catch clause's `handled` match: the post-try path is unreachable
+    //@ requires x == 0;
+    //@ ensures \result == 1;
+    public int deadTryAfterThrow(int x) {
+        int r = 0;
+        if (x == 0) {
+            throw new RuntimeException();
+        }
+        try {
+            r = 1;
+        } catch (RuntimeException e) {
+            r = 2;
+        }
+        return r;
+    }
+
+    // a catch body that rethrows must not resume as a normal path
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchRethrow(int x) {
+        int r = 0;
+        try {
+            throw new RuntimeException();
+        } catch (RuntimeException e) {
+            throw e;
+        }
+        return r;
+    }
+
+    // a rethrowing catch with a finally block: the finally may run, but the
+    // outstanding exception must not resume as a normal path
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchRethrowFinally(int x) {
+        int r = 0;
+        try {
+            throw new RuntimeException();
+        } catch (RuntimeException e) {
+            throw e;
+        } finally {
+            r = 5;
+        }
+        return r;
+    }
+
+    // finally runs on the caught path and its modification continues
+    //@ requires x == 0;
+    //@ ensures \result == 3;
+    public int finallyOnCaughtPath(int x) {
+        int r = 0;
+        try {
+            if (x == 0) {
+                throw new RuntimeException();
+            }
+            r = 1;
+        } catch (RuntimeException e) {
+            r = 2;
+        } finally {
+            r = r + 1;
+        }
+        return r;
     }
 
     // ---- coverage-batch: targeted engine branches (Vcg.kt) ----
@@ -1783,6 +1949,97 @@ public class VcgExamples {
     //@ ensures \result.length == n;
     public int[] makeArray(int n) {
         return new int[n];
+    }
+
+    // ---- one-dimensional array initializers bind every element store ----
+
+    // constant initializer in a local declaration
+    //@ ensures \result == 6;
+    public int arrayInitializerConstant() {
+        int[] a = {1, 2, 3};
+        //@ assert a.length == 3 && a[0] == 1 && a[2] == 3;
+        return a[0] + a[1] + a[2];
+    }
+
+    // `new T[]{...}` in return position
+    //@ requires n >= 0;
+    //@ ensures \result.length == 3 && \result[0] == n && \result[2] == n + 2;
+    public int[] arrayInitializerNew(int n) {
+        return new int[]{n, n + 1, n + 2};
+    }
+
+    // symbolic element expressions
+    //@ ensures \result.length == 2 && \result[0] == x && \result[1] == x + 1;
+    public int[] arrayInitializerSymbolic(int x) {
+        int[] a = {x, x + 1};
+        return a;
+    }
+
+    // object array: the element non-null store obligation proves from `b != null`
+    //@ requires b != null;
+    //@ ensures \result.length == 1 && \result[0] == b;
+    public Box[] arrayInitializerObject(Box b) {
+        return new Box[]{b};
+    }
+
+    // object array with a null element: the non-null element store obligation
+    // is falsifiable
+    //@ ensures true;
+    public Box[] arrayInitializerNull() {
+        return new Box[]{null};
+    }
+
+    // declaration form (rewritten by the normalizer to `new Box[]{b}`): the element
+    // non-null store proves from `b != null`
+    //@ requires b != null;
+    //@ ensures \result.length == 1 && \result[0] == b;
+    public Box[] arrayInitializerObjectDecl(Box b) {
+        Box[] a = {b};
+        return a;
+    }
+
+    // declaration form with a null element: the element-store obligation must be
+    // falsifiable and keep a source location despite the synthesized creation
+    //@ ensures true;
+    public Box[] arrayInitializerNullDecl() {
+        Box[] a = {null};
+        return a;
+    }
+
+    // narrow primitive element sorts: the promoted int initializer values are
+    // narrowed to the array's element width on each store
+    //@ ensures \result.length == 2 && \result[0] == 1 && \result[1] == -1;
+    public byte[] arrayInitializerByte() {
+        byte[] a = {1, -1};
+        return a;
+    }
+
+    //@ ensures \result.length == 2 && \result[0] == 1 && \result[1] == -1;
+    public short[] arrayInitializerShort() {
+        short[] a = {1, -1};
+        return a;
+    }
+
+    // narrowing int literals into char elements exercises the same extract path
+    // as byte/short (`\result` elements are compared at promoted int width)
+    //@ ensures \result.length == 2 && \result[0] == 1 && \result[1] == 2;
+    public char[] arrayInitializerChar() {
+        char[] a = {1, 2};
+        return a;
+    }
+
+    // empty declaration-form initializer: a fresh array of length zero and no stores
+    //@ ensures \result != null && \result.length == 0;
+    public int[] arrayInitializerEmptyDecl() {
+        int[] a = {};
+        return a;
+    }
+
+    // a multi-dimensional *initializer* (no `new`) is rejected, like its
+    // multi-dimensional creation counterpart
+    public int multiDimInitializer() {
+        int[][] a = {{1}, {2}};
+        return a.length;
     }
 
     // a method whose return type cannot be resolved -> returnTypeOf fallback
@@ -2708,10 +2965,11 @@ class InvariantCtorBad {
 // P2.2: constant instance-field initializers meet constructors. The initializer
 // (`count = 0`) runs before the constructor body (JLS 12.5), so a constructor
 // that never writes `count` still establishes `count == 0` and the class
-// invariant purely through the folded initializer. A constructor that does write
-// the field overrides the entry binding through the normal SSA store. A `final`
-// instance constant (`cap`) can never be rewritten, so an instance method reads
-// its initializer value even though this class has a competing constructor.
+// invariant: the value now comes from executing the initializer (P2.3), not from
+// an entry pin. A constructor that does write the field overrides it through the
+// normal SSA store. A `final` instance constant (`cap`) can never be rewritten, so
+// an instance method reads its initializer value even though this class has a
+// competing constructor.
 class ConstantInitCtor {
     private int count = 0;
     private final int cap = 5;
@@ -2769,6 +3027,26 @@ class NonNullHolder {
     //@ ensures data[0] == 5;
     public void storeNonNullField() {
         this.data[0] = 5;
+    }
+
+    // A `null` store into a `non_null` array location maps the `null` literal to
+    // the per-sort null-array value: the obligation becomes a real (falsifiable)
+    // `store non-null into …` nullcheck and the SSA equality stays well-sorted.
+    //@ ensures true;
+    public NonNullHolder() {
+        data = null;
+    }
+
+    // the same store through a non-constructor body
+    //@ ensures true;
+    public void storeNullField() {
+        this.data = null;
+    }
+
+    // a provably non-null store into the same location still discharges
+    //@ ensures data != null;
+    public void storeFreshField() {
+        data = new int[0];
     }
 }
 

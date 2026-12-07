@@ -80,8 +80,13 @@ internal object PatternSupport {
     fun typeOf(pattern: PatternExpr): Type =
         when (pattern) {
             is TypePatternExpr -> pattern.type
+
             is RecordPatternExpr -> pattern.type
-            else -> throw UnsupportedFeatureException("unsupported: ${pattern.javaClass.simpleName}")
+
+            else -> throw UnsupportedFeatureException(
+                "unsupported: ${pattern.javaClass.simpleName}",
+                pattern.range.orElse(null)
+            )
         }
 
     private fun typeBinding(pattern: TypePatternExpr, scope: Expression): Binding {
@@ -95,6 +100,12 @@ internal object PatternSupport {
         scope: Expression,
     ): List<Binding> {
         val parameters = recordParameters(pattern.type)
+        // The selector's declared type is usually a supertype (Object); reading a
+        // component directly off it would make the field sort fall back to Int, so a
+        // reference component cast would apply `cast` to an Int term. Cast the scope
+        // to the record type first: the accessor's receiver then has the record's
+        // static type and the field selector gets the component sort.
+        val recordScope = CastExpr(pattern.type.clone(), scope.clone())
         val result = mutableListOf<Binding>()
         pattern.patternList.forEachIndexed { index, child ->
             val parameter = parameters?.getOrNull(index)
@@ -105,7 +116,7 @@ internal object PatternSupport {
                         "unsupported: cannot resolve record component $index of ${pattern.type}",
                         child.range.orElse(null)
                     )
-            val accessor = FieldAccessExpr(scope.clone(), accessorName)
+            val accessor = FieldAccessExpr(recordScope.clone(), accessorName)
             when (child) {
                 is TypePatternExpr -> {
                     val declared =

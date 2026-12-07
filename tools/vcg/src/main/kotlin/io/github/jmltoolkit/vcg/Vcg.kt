@@ -2804,6 +2804,30 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /**
+     * Guard for a store into an array-typed location: the flat model keeps array
+     * slots as SMT arrays, so the already-translated right-hand side must be an
+     * array value (or the literal `null`, mapped to the per-sort null-array
+     * constant). A `U`-sorted reference — e.g. `data = (int[]) o`, whose cast is a
+     * `cast` application over the object universe — cannot be related to the SMT
+     * array without an unsound model, and emitting the equality would be
+     * ill-sorted. Reject it with a source-anchored diagnostic instead.
+     */
+    private fun requireArraySortedArrayStore(
+        target: SmtType?,
+        v: SExpr,
+        origin: com.github.javaparser.ast.Node?,
+        rhs: com.github.javaparser.ast.expr.Expression,
+    ) {
+        if (target !is SmtType.Array) return
+        if ((v as? SAtom)?.value == "null") return
+        if (v.smtType is SmtType.Array) return
+        throw UnsupportedFeatureException(
+            "assigning a non-array-sorted reference to an array location is not modeled: '$rhs'",
+            origin?.range?.orElse(null)
+        )
+    }
+
     /** SMT-level print of an array sort: element/index sorts whose value universe
      *  is the reference hierarchy print as `U` (the declared `U` sort), everything
      *  else through the generic type printer — `term.type` alone would emit the
@@ -4636,7 +4660,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
                 // Java stores wrap the value to the element type: `((_ extract 7 0) v)`
                 // for a byte[] element that was computed at promoted int width.
-                val vv = convertTo(v, (arrType as? SmtType.Array)?.to)
+                // An array-of-arrays element (`int[][] a; a[0] = (int[]) o`) is
+                // itself an array location, so it needs the same sort guard.
+                val elementSmtType = (arrType as? SmtType.Array)?.to
+                requireArraySortedArrayStore(elementSmtType, v, s.origin, s.rhs)
+                val vv = convertTo(v, elementSmtType)
                 val idx = atom(t.index, g, mode)
                 recordHeapWrite(key, isArray = true, index = idx, s = s, guard = g, mode = mode)
                 // P4.2: arrays are ordinary (nullable) references — storing an
@@ -4675,7 +4703,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         s.origin
                     )
                 }
-                val next = freshVersion(key, arrType)
+                val next = freshVersion(key, arrType, arr.javaType)
                 emitElementStoreFrame(g, arr, next, idx, vv, mode)
                 // The store to `arr` must be visible through every other live array
                 // value that provably denotes the same array (reference identity
@@ -4699,7 +4727,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     val refK = arrayRef(kOld) ?: continue
                     val refA = arrayRef(arr) ?: continue
                     val refEq = equality(refK, refA)
-                    val kNext = freshVersion(k, kArr)
+                    val kNext = freshVersion(k, kArr, kOld.javaType)
                     emitPhi(
                         mode,
                         equality(kNext, phiIt(g, iteTerm(refEq, term.store(kOld, idx, vv), kOld), kOld))
@@ -4783,6 +4811,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val vv = if (type is SmtType.Array && (v as? SAtom)?.value == "null") {
             nullArrayValue(type)
         } else {
+            requireArraySortedArrayStore(type, v, s.origin, s.rhs)
             convertTo(v, type)
         }
         // P4.2: a `non_null`-declared array location never holds null — every
@@ -5503,7 +5532,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val elementType = (arrayS.smtType as? SmtType.Array)?.to ?: SmtType.INT
             // Carry the resolved element type so integer promotion can tell an
             // unsigned `char` (zero-extend) from a signed `byte`/`short`.
-            term.select(elementType, tryExprType(e), arrayS, indexS)
+            term.select(elementType, elementJavaType(e, arrayS), arrayS, indexS)
         }
 
         is FieldAccessExpr -> {
@@ -5667,6 +5696,24 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     } catch (ex: Exception) {
         null
     }
+
+    /**
+     * The Java type of an element read `e`. A compound array assignment
+     * (`a[i] /= 2`) normalizes to a binary expression over a *cloned*
+     * [`ArrayAccessExpr`] that is detached from its compilation unit, so the
+     * node's own resolution fails. Fall back to the array term's declared
+     * component type (SSA versions keep the declared Java type) and then to the
+     * syntactic array expression, so a `char[]` read still zero-extends instead
+     * of being promoted as a signed 16-bit value.
+     */
+    private fun elementJavaType(e: ArrayAccessExpr, array: SExpr): ResolvedType? =
+        tryExprType(e)
+            ?: (array.javaType as? ResolvedArrayType)?.componentType
+            ?: try {
+                (e.name.calculateResolvedType() as? ResolvedArrayType)?.componentType
+            } catch (ex: Exception) {
+                null
+            }
 
     /** The SMT array type of a `new T[..]` when the expression's resolved type is
      *  unavailable (the node is a detached copy, e.g. from a re-parented parsed

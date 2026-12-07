@@ -2599,6 +2599,49 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testCompoundArrayReadsKeepElementType() {
+        // `a[i] /= 2` normalizes to `a[i] = a[i] / 2` over a *cloned* array read
+        // that is detached from the compilation unit, so its own resolution fails
+        // and the select used to carry no Java type. The array term's declared
+        // component type must still drive integer promotion: a `char` element
+        // zero-extends (0xFFFF / 2 == 32767) while a `byte` element sign-extends
+        // (-1 / 2 == 0).
+        for (opts in listOf(u, b)) {
+            expectAllProven(vcgFor("charArrayCompoundDivide", opts))
+            expectAllProven(vcgFor("charArrayCompoundUnsignedShift", opts))
+            expectAllProven(vcgFor("byteArrayCompoundDivide", opts))
+            // the explicit cast form and the direct (non-compound) reads stay green
+            expectAllProven(vcgFor("charArrayExplicitCastDivide", opts))
+            expectAllProven(vcgFor("charArrayZeroExtend", opts))
+            expectAllProven(vcgFor("byteArraySignExtend", opts))
+        }
+    }
+
+    @Test
+    fun testNonArraySortedStoreIntoArrayLocationRejected() {
+        // Follow-up to #144: `(int[]) o` is a `U`-sorted reference, not an SMT
+        // array. Storing it into an array-typed location used to leave an
+        // ill-sorted equality (plus a vacuous non-null check); generation now
+        // rejects the store with a source-anchored diagnostic. Covered on a
+        // `non_null` field and on a plain `int[]` field.
+        val cases = listOf(
+            { vcgForIn("storeNonArrayToNonNullField", 8, u) },
+            { vcgForIn("storeNonArrayToNonNullField", 8, b) },
+            { vcgForIn("storeNonArrayToPlainField", 10, u) },
+            { vcgForIn("storeNonArrayToPlainField", 10, b) },
+        )
+        for (case in cases) {
+            val ex = assertThrows(UnsupportedFeatureException::class.java) { case() }
+            assertTrue(ex.message!!.contains("non-array-sorted"), ex.message)
+            assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+            assertTrue(ex.range!!.begin.line > 0, ex.message)
+        }
+        // the literal `null` mapping from #144 and a fresh array store stay unchanged
+        assertNullArrayStoreFalsifiable(vcgForIn("storeNullField", 8, u), "this.data")
+        expectAllProven(vcgForIn("storeFreshField", 8, u))
+    }
+
+    @Test
     fun testStringIndexProvenAndFalsifiable() {
         // charAt/substring on a String literal are modeled reads (strval/strsub)
         // under the string-index feature: the bounds obligations against the

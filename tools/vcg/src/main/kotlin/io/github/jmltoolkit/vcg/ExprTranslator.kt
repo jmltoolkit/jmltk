@@ -43,6 +43,7 @@ import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
+import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.utils.JMLUtils
@@ -931,13 +932,30 @@ class ExprTranslator(
         val elementType = (array.smtType as? SmtType.Array)?.to ?: SmtType.INT
         // Carry the resolved element type so integer promotion can tell an
         // unsigned `char` (zero-extend) from a signed `byte`/`short`.
-        val javaType = try {
-            n.calculateResolvedType()
-        } catch (e: Exception) {
-            null
-        }
+        val javaType = elementJavaType(n, array)
         return term.select(elementType, javaType, array, index)
     }
+
+    /**
+     * The Java type of an element read `n`. The node's own resolved type is the
+     * element type, but a compound assignment normalizes to a binary expression
+     * over a *cloned* [`ArrayAccessExpr`] that is detached from its compilation
+     * unit, so resolution fails there. Fall back to the array term's declared
+     * component type (the SSA variable keeps its declared Java type) and finally
+     * to the syntactic array expression's declared type, so a `char[]` read still
+     * zero-extends instead of being treated as a signed 16-bit value.
+     */
+    private fun elementJavaType(n: ArrayAccessExpr, array: SExpr): ResolvedType? =
+        try {
+            n.calculateResolvedType()
+        } catch (e: Exception) {
+            (array.javaType as? ResolvedArrayType)?.componentType
+                ?: try {
+                    (n.name.calculateResolvedType() as? ResolvedArrayType)?.componentType
+                } catch (e2: Exception) {
+                    null
+                }
+        }
 
     override fun visit(n: ArrayCreationExpr, arg: Any?): SExpr {
         val type = translator.getType(n.calculateResolvedType())

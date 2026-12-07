@@ -66,7 +66,13 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   `for (T x : arr)` is desugared to an index loop over `arr.length`/`arr[i]`.
   An `Iterable`/collection operand is rejected up front with a structured
   diagnostic — the engine does not execute `iterator()`/`hasNext()`/`next()`,
-  so an index-loop desugaring would be unsound.
+  so an index-loop desugaring would be unsound. Compound element assignments
+  (`a[i] /= 2`, `%=`, `>>=`, `>>>=`, …) keep the element type through the
+  cloned read, so the extension behavior is the same as for a direct read.
+  Array locations hold SMT arrays only: a non-array-sorted store such as
+  `data = (int[]) o` (`U`-sorted) is rejected with a structured diagnostic
+  instead of an ill-sorted equality; the literal `null` and array-valued stores
+  are modeled as before.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Abstract string model (`--check-string-index`, on by default): `equals`,

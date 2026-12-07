@@ -125,7 +125,10 @@ class VcgCommandE2eTest {
             "--vcg-exclude", "KeySITA3#rearrange()*",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("20 conditions, 0 failing", res.summary())
+        // 24 = 10 commonEntry conditions + 14 swap conditions (the two direct
+        // array stores are additionally covered by swap's assignable frame; the
+        // CLI's KeY JML-key parsing yields two spec cases, hence four obligations)
+        assertEquals("24 conditions, 0 failing", res.summary())
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -160,8 +163,9 @@ class VcgCommandE2eTest {
             "--unbounded", "--loop-invariant",
         )
         assertEquals(0, res.exitCode, res.output)
-        // 31 = all conditions of both contracts (generation-pinned by the goldens)
-        assertEquals(31, res.summary().substringBefore(" conditions").toInt(), res.output)
+        // 35 = all conditions of both contracts (generation-pinned by the goldens):
+        // reverse's two direct stores add four assignable obligations (two spec cases)
+        assertEquals(35, res.summary().substringBefore(" conditions").toInt(), res.output)
         // both VCG-adapted methods are targeted and reported
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse(") }, res.output)
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse2(") }, res.output)

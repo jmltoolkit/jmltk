@@ -834,6 +834,88 @@ public class VcgExamples {
     public void bumpNothingA(int[] a) {
     }
 
+    // ---- assignable self-check: the verified body's own direct heap writes ----
+
+    // a direct field write with an empty frame is a violation
+    //@ assignable \nothing;
+    //@ ensures true;
+    public void assignableNothingWritesField() {
+        this.fieldV = 1;
+    }
+
+    // only a local is written, so \nothing is satisfied
+    //@ assignable \nothing;
+    //@ ensures true;
+    public void assignableNothingLocalOnly() {
+        int x = 1;
+        x = x + 1;
+    }
+
+    // a field listed in the frame covers the write
+    //@ assignable this.fieldV;
+    //@ ensures true;
+    public void assignableThisFieldCovered() {
+        this.fieldV = 1;
+    }
+
+    // a bare field entry is normalized to this.fieldV
+    //@ assignable fieldV;
+    //@ ensures true;
+    public void assignableBareFieldCovered() {
+        fieldV = 1;
+    }
+
+    // a write to an unlisted field violates the frame
+    //@ assignable this.fieldV;
+    //@ ensures true;
+    public void assignableThisFieldUncovered() {
+        this.sumResult = 1;
+    }
+
+    // no assignable clause (JML default \everything): no self-check obligation
+    //@ ensures true;
+    public void assignableAbsentNoCheck() {
+        this.fieldV = 1;
+    }
+
+    // a wildcard element frame covers every index
+    //@ requires a != null && a.length >= 2 && i >= 0 && i < a.length;
+    //@ assignable a[*];
+    //@ ensures true;
+    public void assignableArrayWildcard(int[] a, int i) {
+        a[i] = 1;
+    }
+
+    // a concrete index frame covers the same index ...
+    //@ requires a != null && a.length >= 2;
+    //@ assignable a[0];
+    //@ ensures true;
+    public void assignableArrayIndexCovered(int[] a) {
+        a[0] = 1;
+    }
+
+    // ... but not a different one
+    //@ requires a != null && a.length >= 2;
+    //@ assignable a[0];
+    //@ ensures true;
+    public void assignableArrayIndexUncovered(int[] a) {
+        a[1] = 1;
+    }
+
+    // a static field frame keeps the bare key
+    //@ assignable staticCounter;
+    //@ ensures true;
+    public void assignableStaticFieldCovered() {
+        staticCounter = 1;
+    }
+
+    // an unsupported frame shape is rejected, never read as \everything
+    //@ assignable (fieldV > 0 ? this.fieldV : this.sumResult);
+    //@ ensures true;
+    public void assignableUnsupportedFrame(int fieldV) {
+        this.fieldV = 1;
+    }
+
     // Two spec cases with disjoint requires — the JML disjunctive semantics. The
     // correct body satisfies both; call sites may pick either case.
     //@ requires x >= 0;

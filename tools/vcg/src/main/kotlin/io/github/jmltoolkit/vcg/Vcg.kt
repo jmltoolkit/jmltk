@@ -518,8 +518,66 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 rejectBoxed(type, cast.type.range.orElse(cast.range.orElse(null)))
             }
         }
+        rejectUnsupportedContractClauses(root)
         checkSupported(root)
     }
+
+    /**
+     * Rejects `diverges`/`accessible` clause shapes the engine cannot honor. Both
+     * keywords parse into [JmlMultiExprClause]s that were previously never
+     * inspected, i.e. silently dropped. The harmless forms are accepted as no-ops:
+     * `diverges true` ("may diverge" — no termination obligation) and
+     * `accessible \everything` (no read restriction). Any other shape needs
+     * reasoning the VCG does not implement — termination for `diverges`, read
+     * frames for `accessible` — so it is rejected with the clause's source range.
+     */
+    private fun rejectUnsupportedContractClauses(root: Node) {
+        val contracts = LinkedHashSet<JmlContract>()
+        contracts += root.findAll(JmlContract::class.java)
+        // JML loop contracts are kept off the parent's child list (only the loop
+        // statement itself is a child), so every contract-bearing node is
+        // collected explicitly — the same walk as hasSumInScope.
+        contracts += root.findAll(Node::class.java)
+            .filterIsInstance<NodeWithContracts<*>>()
+            .flatMap { it.contracts }
+        for (contract in contracts) {
+            for (clause in contract.clauses) {
+                if (clause !is JmlMultiExprClause) continue
+                when (clause.kind.value) {
+                    JmlClauseKeyword.DIVERGES, JmlClauseKeyword.DIVERGES_REDUNDANTLY ->
+                        if (!isDivergesTrue(clause)) {
+                            throw UnsupportedFeatureException(
+                                "unsupported: diverges clause (termination is not modeled; " +
+                                    "only `diverges true` is accepted)",
+                                clause.range.orElse(null)
+                            )
+                        }
+
+                    JmlClauseKeyword.ACCESSIBLE ->
+                        if (!isAccessibleEverything(clause)) {
+                            throw UnsupportedFeatureException(
+                                "unsupported: accessible clause (read frames are not modeled; " +
+                                    "only `accessible \\everything` is accepted)",
+                                clause.range.orElse(null)
+                            )
+                        }
+
+                    else -> {}
+                }
+            }
+        }
+    }
+
+    /** `diverges true` only: exactly one literal `true` (and the same for
+     *  `diverges_redundantly true`). */
+    private fun isDivergesTrue(clause: JmlMultiExprClause): Boolean =
+        clause.expressions.size == 1 &&
+            (clause.expressions.single() as? BooleanLiteralExpr)?.value == true
+
+    /** `accessible \everything` only: exactly one `\everything` name. */
+    private fun isAccessibleEverything(clause: JmlMultiExprClause): Boolean =
+        clause.expressions.size == 1 &&
+            (clause.expressions.single() as? NameExpr)?.nameAsString == "\\everything"
 
     /** The instance initializer bodies and field-initializer expressions that
      *  `runInstanceInitializers` executes for a constructor. They are siblings of

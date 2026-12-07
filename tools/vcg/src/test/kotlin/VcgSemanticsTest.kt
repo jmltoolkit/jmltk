@@ -13,6 +13,8 @@ import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.expr.LambdaExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
+import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
+import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.TryStmt
@@ -1337,6 +1339,134 @@ class VcgSemanticsTest {
         assertTrue(ex.message!!.contains("not modeled"), ex.message)
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
         assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testDivergesAndAccessibleAcceptedForms() {
+        // `diverges true` ("may diverge") and `accessible \everything` (no read
+        // restriction) are the harmless shapes: they impose no verification
+        // obligation, so generation must proceed and the contract still proves.
+        for (clause in listOf(
+            "diverges true;",
+            "diverges_redundantly true;",
+            "accessible \\everything;",
+        )) {
+            val md = contractProbe(clause, "ensures \\result == x;")
+            val result = Vcg(VcgContext.of(md), u).verify()
+            assertTrue(result.conditions.isNotEmpty(), "no VCs for `$clause`")
+            expectAllProven(result)
+        }
+    }
+
+    @Test
+    fun testDivergesOtherFormsRejected() {
+        // Any other `diverges` expression needs termination reasoning the VCG does
+        // not have; silently ignoring it would drop the obligation, so reject it
+        // with a source-anchored diagnostic pointing at the clause.
+        for (clause in listOf(
+            "diverges false",
+            "diverges x > 0",
+            "diverges_redundantly false",
+        )) {
+            val ex = assertRejectedContractClause(clause, "diverges", "termination is not modeled")
+            assertTrue(ex.message!!.contains("diverges true"), ex.message)
+        }
+    }
+
+    @Test
+    fun testAccessibleOtherFormsRejected() {
+        // Any other `accessible` clause restricts reads (read frames); the VCG does
+        // not track frames, so it must reject instead of silently widening them.
+        for (clause in listOf(
+            "accessible \\nothing",
+            "accessible this.f",
+        )) {
+            val ex = assertRejectedContractClause(clause, "accessible", "read frames are not modeled")
+            assertTrue(ex.message!!.contains("accessible \\everything"), ex.message)
+        }
+    }
+
+    @Test
+    fun testDivergesInLoopContractRejected() {
+        // Loop contracts are kept off the parent's child list, so the gate must
+        // collect them explicitly; otherwise a `diverges` there would still be
+        // silently dropped.
+        val r = parser.parse(
+            """
+            class LoopClauseProbe {
+                public int m(int x) {
+                    int y = x;
+                    /*@ loop_invariant y >= 0;
+                      @ diverges false;
+                      @*/
+                    while (y > 0) {
+                        y = y - 1;
+                    }
+                    return y;
+                }
+            }
+            """.trimIndent()
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val clause = md.findAll(WhileStmt::class.java).single()
+            .contracts.flatMap { it.clauses }
+            .single { it.kind.value == JmlClauseKeyword.DIVERGES } as JmlMultiExprClause
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("diverges"), ex.message)
+        assertEquals(clause.range.orElse(null), ex.range, "diagnostic must point at the loop clause")
+    }
+
+    @Test
+    fun testContractWithoutTerminationOrFrameClausesStillVerifies() {
+        // Guard against over-rejection: a plain requires/ensures contract carries
+        // neither clause, so the new gate must leave it untouched.
+        val md = contractProbe("requires x >= 0;", "ensures \\result == x;")
+        val result = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(result.conditions.isNotEmpty(), "no VCs for a plain contract")
+        expectAllProven(result)
+    }
+
+    /** Parses a probe method carrying the given JML contract clauses. */
+    private fun contractProbe(vararg contractLines: String): MethodDeclaration {
+        // A `/*@ normal_behavior … @*/` block is unambiguously a *method* contract;
+        // a leading `//@ accessible …` would be parsed as a class-level accessible
+        // declaration instead (the two share the `accessible` keyword).
+        val clauses = contractLines.joinToString("\n") { "  @ $it" }
+        val r = parser.parse(
+            """
+            class ClauseProbe {
+                /*@ normal_behavior
+                $clauses
+                  @*/
+                public int m(int x) {
+                    return x;
+                }
+            }
+            """.trimIndent()
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        return r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+    }
+
+    /** Verifies [contractLines] and asserts the clause-level rejection anchored at the clause. */
+    private fun assertRejectedContractClause(
+        clauseText: String,
+        fragment: String,
+        detail: String,
+    ): UnsupportedFeatureException {
+        val md = contractProbe("$clauseText;")
+        val clause = md.contracts.flatMap { it.clauses }.single() as JmlMultiExprClause
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains(fragment), "unexpected message: ${ex.message}")
+        assertTrue(ex.message!!.contains(detail), "missing detail '$detail': ${ex.message}")
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertEquals(clause.range.orElse(null), ex.range, "diagnostic must point at the clause")
+        return ex
     }
 
     @ParameterizedTest(name = "[{index}] {0} -> {2}")

@@ -181,6 +181,18 @@ class VcgSemanticsTest {
             Arguments.of("lastCatchPositive", b),
             Arguments.of("lastCatchNormalPath", u),
             Arguments.of("lastCatchNormalPath", b),
+            // resumeGuard is conjoined with the statement guard, so a try in dead
+            // code after a matching throw is not resurrected
+            Arguments.of("deadTryAfterThrow", u),
+            Arguments.of("deadTryAfterThrow", b),
+            // a catch-body rethrow stays an exception: it does not resume normally
+            Arguments.of("catchRethrow", u),
+            Arguments.of("catchRethrow", b),
+            Arguments.of("catchRethrowFinally", u),
+            Arguments.of("catchRethrowFinally", b),
+            // finally runs on the caught path and its modification continues
+            Arguments.of("finallyOnCaughtPath", u),
+            Arguments.of("finallyOnCaughtPath", b),
             // JML statements in the body
             Arguments.of("bodyAssert", u),
             Arguments.of("bodyAssert", b),

@@ -3181,7 +3181,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (3) merge the normal (no exception) with the handled state, run finally,
         //     and reset the exception flag.
         val normalGuard = term.and(g, term.not(exc))
-        val resumeGuard = if (anyCatch) term.or(normalGuard, handled) else normalGuard
+        // the resume guard keeps the statement guard: `handled` is a disjunction of
+        // `match` terms that contain `$exc`, so after a throw the try's own `g` is
+        // false while a catch could still "match"; conjoining `g` prevents such a
+        // dead try from resurrecting the post-try path
+        val resumeGuard =
+            if (anyCatch) term.or(normalGuard, term.and(g, handled)) else normalGuard
         // phi-merge between the try-normal state (`afterTry`) and the handled state
         // (`continueEnv`), selected by the `handled` predicate, so the value on the
         // no-exception path is the try's own modification.
@@ -3214,10 +3219,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         if (s.finallyBody.isNotEmpty()) {
             exec(s.finallyBody, resumeGuard, mode)
         }
-        // reset the exception flag on all paths that continue past the try
+        // `$exc` is already cleared by the per-clause `bodyExc`/`resumeExc`
+        // bookkeeping on a handled path, so it stays set only when the catch body
+        // or the `finally` block raised a new exception. Forcing it false under the
+        // resume guard would discard such a rethrow and "resume" a path that
+        // actually propagates; keep the surviving exception instead.
         val prevExc = env[ExprTranslator.EXC] ?: term.makeFalse()
         val excFresh = freshVersion(ExprTranslator.EXC, SmtType.BOOL)
-        emitPhi(mode, equality(excFresh, iteTerm(resumeGuard, term.makeFalse(), prevExc)))
+        emitPhi(mode, equality(excFresh, prevExc))
         // an unhandled exception keeps the path unreachable for the caller level
         return resumeGuard
     }

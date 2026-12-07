@@ -4252,7 +4252,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  so this is the intended reading, not a derived fact. A multi-catch union
      *  `A | B` matches when the value matches *any* alternative, encoded as
      *  `(or (instanceof value sort_A) (instanceof value sort_B))`.
-     *  Unqualified standard-library names are resolved to `java.lang.*`. */
+     *  The sort constant is derived from the symbol solver's qualified name when the
+     *  type resolves, so the catch/cast match agrees with the allocation's
+     *  `typeof`/`instanceof` constant; the unqualified-name whitelist is only a
+     *  fallback for detached/unresolvable nodes. */
     private fun typeMatch(value: SExpr, type: Type): SExpr {
         // rendering the whole union as one sort constant would emit an invalid symbol
         if (type is UnionType) {
@@ -4261,13 +4264,31 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (type.elements.isEmpty()) return term.makeFalse()
             return term.or(type.elements.map { typeMatch(value, it) })
         }
-        val name = qualifyType(type.toString())
+        val name = qualifyType(type)
         ensureTypeSort(name)
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
             typeSortName(name)
         )
+    }
+
+    /**
+     * Returns the canonical qualified name of a reference [type]: the symbol
+     * solver's `ResolvedReferenceType.qualifiedName` when the type is resolvable,
+     * otherwise the whitelist-based [qualifyType] fallback for detached or
+     * unresolvable AST nodes. Using the resolved name keeps a catch/cast type test
+     * and the `typeof`/`instanceof` binding of the corresponding allocation on the
+     * same sort constant.
+     */
+    private fun qualifyType(type: Type): String {
+        val resolved = tryResolve(type) as? ResolvedReferenceType
+        val qualified = try {
+            resolved?.qualifiedName
+        } catch (e: Exception) {
+            null
+        }
+        return if (!qualified.isNullOrEmpty()) qualified else qualifyType(type.toString())
     }
 
     /** Resolves a possibly-unqualified type name to a canonical `java.lang.*` name. */
@@ -5253,7 +5274,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // Bind typeof/instanceof so that `(T) new T(...)` casts are provable.
                 val jt = try { e.calculateResolvedType() } catch (ex: Exception) { null }
                 val name = (jt as? ResolvedReferenceType)?.qualifiedName
-                    ?: if (e.type.isReferenceType) qualifyType(e.type.toString()) else null
+                    ?: if (e.type.isReferenceType) qualifyType(e.type) else null
                 if (name != null && name.isNotEmpty()) {
                     ensureTypeSort(name)
                     val sort = term.symbol(typeSortName(name))

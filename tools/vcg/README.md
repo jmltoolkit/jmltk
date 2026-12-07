@@ -45,7 +45,11 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   spec case, so `\nothing` forbids every escaping exception and `\everything`
   is vacuous). A *callee's* `signals`/`signals_only` clauses are **not** assumed
   at a call site: the contract-call encoding does not model callee exceptions
-  yet, so a call is treated as completing normally.
+  yet, so a call is treated as completing normally. Catch and `instanceof`
+  types are resolved to their qualified names before becoming sort constants
+  (with the `java.lang.*` whitelist as a fallback for unresolvable nodes), so
+  an unqualified custom or library exception matches the same sort constant as
+  its allocation.
 * JML termination and read-frame clauses: `diverges true` /
   `diverges_redundantly true` (“may diverge”, no termination obligation) and
   `accessible \everything` (no read restriction) are accepted as no-ops. Every
@@ -74,6 +78,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   `String.valueOf` conversion, which the model does not have, so they are
   rejected with a source-anchored diagnostic instead of an ill-sorted query.
   With the flag off, a string `+` is rejected the same way.
+* Type predicates: `subtype`, `instanceof` and `typeof` are independent
+  uninterpreted predicates: only the ground `typeof`/`instanceof` facts emitted
+  for an allocation (under `checkCast`) tie a value to its sort, and no
+  post-processing axiom derives `instanceof` along the subtype edges. Relating
+  those predicates globally is future work; the VCG rejects or over-approximates
+  such queries rather than assuming a stronger type theory.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
 * Java 14 switch expressions with constant arrow arms (including `case null`) and

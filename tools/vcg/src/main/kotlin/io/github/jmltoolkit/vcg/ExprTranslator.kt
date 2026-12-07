@@ -43,6 +43,7 @@ import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
+import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.utils.JMLUtils
 import io.github.jmltoolkit.smt.ArithmeticTranslator
@@ -326,7 +327,7 @@ class ExprTranslator(
             SList(
                 SmtType.JAVA_OBJECT,
                 javaType,
-                listOf(term.symbol("cast"), inner, term.symbol(sortName(t.toString())))
+                listOf(term.symbol("cast"), inner, term.symbol(sortName(t)))
             )
         }
     }
@@ -337,12 +338,30 @@ class ExprTranslator(
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
-            term.symbol(sortName(type.toString()))
+            term.symbol(sortName(type))
         )
     }
 
-    private fun sortName(t: String): String =
-        "sort_" + qualify(t).replace('.', '_').lowercase()
+    /**
+     * Sort constant of a reference [type]. The symbol solver's qualified name is
+     * preferred so a cast/pattern test agrees with the `typeof`/`instanceof`
+     * constant emitted for the corresponding allocation; [castJavaTypes] supplies
+     * the resolved type of a detached pattern node, and the whitelist-based
+     * [qualify] remains the fallback for unresolvable types.
+     */
+    private fun sortName(type: Type): String {
+        val resolved = try {
+            type.resolve()
+        } catch (e: Exception) {
+            castJavaTypes[type.toString()]
+        }
+        val qualified = try {
+            (resolved as? ResolvedReferenceType)?.qualifiedName
+        } catch (e: Exception) {
+            null
+        }
+        return "sort_" + qualify(qualified ?: type.toString()).replace('.', '_').lowercase()
+    }
 
     /** Resolves unqualified `java.lang.*` names to their qualified form. */
     private fun qualify(t: String): String =
@@ -475,7 +494,7 @@ class ExprTranslator(
      * positive `when` guards would never select their arm.
      */
     private fun assertPatternMatchFacts(selector: SExpr, type: Type) {
-        val sort = term.symbol(sortName(type.toString()))
+        val sort = term.symbol(sortName(type))
         val matched = term.list(null, SmtType.BOOL, term.symbol("instanceof"), selector, sort)
         val cast = term.list(null, SmtType.JAVA_OBJECT, term.symbol("cast"), selector, sort)
         smtLog.addAssert(term.impl(matched, term.and(term.nonNull(selector), term.nonNull(cast))))

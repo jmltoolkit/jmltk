@@ -564,6 +564,10 @@ class VcgSemanticsTest {
             // exercising the ExprTranslator/tr() rejection path — distinct from the
             // body-level `atom()` path covered by `shiftOps`
             Arguments.of("shiftDistanceMasking", "bit-shift"),
+            // String + int needs Java's String.valueOf conversion, which the
+            // abstract-string model does not have: reject rather than emit an
+            // ill-sorted numeric addition over a U-sorted operand
+            Arguments.of("stringPlusInt", "String concatenation"),
         )
 
         /** Floating-point constructs have no model: source snippet + message fragment. */
@@ -1730,6 +1734,57 @@ class VcgSemanticsTest {
         // satisfy them: the check churns), so the B-mode run is not part of
         // the suite (documented in doc/vcg-semantics-plan.md).
         expectSomeFalsifiable(vcgFor("stringIndexOfWrong", so))
+    }
+
+    //endregion
+
+    //region P4.3 extension: String + concatenation and read-only methods
+
+    @Test
+    fun testStringConcatAndReadOnlyMethods() {
+        // Java `String +` lowers to the abstract-string model: `strcat` in
+        // BOUNDED mode, native `(seq.++)` content in UNBOUNDED, a fresh
+        // one-character string for char operands and the literal "null" for a
+        // null operand. isEmpty/contains reuse the length and substring-search
+        // reads.
+        val so = u.copy(checkStringIndex = true)
+        val soB = b.copy(checkStringIndex = true)
+        // "a" + "b": length and per-position content in both modes
+        expectAllProven(vcgFor("stringPlusLiterals", so))
+        expectAllProven(vcgFor("stringPlusLiterals", soB))
+        // extensional equality against the expected literal (UNBOUNDED-native
+        // content equality; BOUNDED steq needs the quantified length/content axioms)
+        expectAllProven(vcgFor("stringPlusLiteralsEquals", so))
+        // a wrong length stays falsifiable
+        expectSomeFalsifiable(vcgFor("stringPlusWrongLen", so))
+        expectSomeFalsifiable(vcgFor("stringPlusWrongLen", soB))
+        // parameter operands: the concatenation's content/length compose
+        expectAllProven(vcgFor("stringPlusParamsEquals", so))
+        expectAllProven(vcgFor("stringPlusParamsLen", so))
+        expectAllProven(vcgFor("stringPlusParamsLen", soB))
+        // char operands append/prepend a one-character string
+        expectAllProven(vcgFor("stringPlusChar", so))
+        expectAllProven(vcgFor("stringPlusChar", soB))
+        expectAllProven(vcgFor("stringPlusCharLeft", so))
+        expectAllProven(vcgFor("stringPlusCharLeft", soB))
+        // a null literal renders as "null"
+        expectAllProven(vcgFor("stringPlusNull", so))
+        // isEmpty
+        expectAllProven(vcgFor("stringIsEmpty", so))
+        expectAllProven(vcgFor("stringIsEmpty", soB))
+        expectAllProven(vcgFor("stringNonEmpty", so))
+        expectAllProven(vcgFor("stringNonEmpty", soB))
+        // contains: found/absent
+        expectAllProven(vcgFor("stringContainsFound", so))
+        expectAllProven(vcgFor("stringContainsFound", soB))
+        expectAllProven(vcgFor("stringContainsAbsent", so))
+        expectAllProven(vcgFor("stringContainsAbsent", soB))
+        // without the string model the same node is rejected loudly instead of
+        // falling into the numeric translator's ill-sorted `+`
+        val off = u.copy(checkStringIndex = false, allowUnrefinedCalls = true)
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("stringPlusLiterals", off) }
+        assertTrue(ex.message!!.contains("concatenation"), ex.message)
+        assertNotNull(ex.range, ex.message)
     }
 
     //endregion

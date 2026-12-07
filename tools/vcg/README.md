@@ -39,6 +39,16 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   `byte[]`/`short[]` sign-extend.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
+* Abstract string model (`--check-string-index`, on by default): `equals`,
+  `charAt`/`codePointAt`, `concat`, `indexOf` (both overloads), `substring`,
+  `startsWith`, `replace(char, char)`, `length`, `isEmpty` and `contains`, plus
+  Java `String +` concatenation. `String + String`, `String + char` (the
+  character becomes a fresh one-character string) and a `null` literal operand
+  (rendered as `"null"`) are modeled; the result is always non-null. Other
+  operand types (`int`, `long`, `boolean`, objects, `char[]`, …) require Java's
+  `String.valueOf` conversion, which the model does not have, so they are
+  rejected with a source-anchored diagnostic instead of an ill-sorted query.
+  With the flag off, a string `+` is rejected the same way.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
 * Java 14 switch expressions with constant arrow arms (including `case null`) and

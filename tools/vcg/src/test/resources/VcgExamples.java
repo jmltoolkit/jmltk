@@ -2313,6 +2313,114 @@ public class VcgExamples {
         return s.indexOf("ab");
     }
 
+    // ---- P4.3 extension: String + concatenation and read-only methods ----
+
+    // `"a" + "b"`: both operands are string literals; the concatenation's length
+    // and per-position content come from the strcat model
+    //@ ensures true;
+    public boolean stringPlusLiterals() {
+        String s = "a" + "b";
+        //@ assert s.length() == 2;
+        //@ assert s.charAt(0) == 'a';
+        //@ assert s.charAt(1) == 'b';
+        return true;
+    }
+
+    // the concatenation also equals the equivalent literal (UNBOUNDED-native
+    // content equality; kept separate from the structural reads above)
+    //@ ensures true;
+    public boolean stringPlusLiteralsEquals() {
+        String s = "a" + "b";
+        //@ assert s.equals("ab");
+        return true;
+    }
+
+    // a wrong length on the same concatenation stays falsifiable
+    //@ ensures true;
+    public boolean stringPlusWrongLen() {
+        String s = "a" + "b";
+        //@ assert s.length() == 3;
+        return true;
+    }
+
+    // parameter operands: the assumed contents pin the concatenation's content
+    //@ requires a != null && b != null && a.equals("a") && b.equals("b");
+    //@ ensures \result.equals("ab");
+    public String stringPlusParamsEquals(String a, String b) {
+        return a + b;
+    }
+
+    // the concatenation's length is the sum of the parts (BOUNDED-friendly)
+    //@ requires a != null && b != null;
+    //@ ensures \result.length() == a.length() + b.length();
+    public String stringPlusParamsLen(String a, String b) {
+        return a + b;
+    }
+
+    // String + char: a fresh one-character string is appended
+    //@ requires s != null && s.length() == 1 && s.charAt(0) == 'a';
+    //@ ensures true;
+    public boolean stringPlusChar(String s) {
+        String r = s + 'b';
+        //@ assert r.length() == 2;
+        //@ assert r.charAt(0) == 'a';
+        //@ assert r.charAt(1) == 'b';
+        return true;
+    }
+
+    // char + String: the character is prepended
+    //@ requires s != null && s.equals("b");
+    //@ ensures true;
+    public boolean stringPlusCharLeft(String s) {
+        String r = 'a' + s;
+        //@ assert r.charAt(0) == 'a';
+        //@ assert r.charAt(1) == 'b';
+        return true;
+    }
+
+    // String + null renders the literal "null" (Java's String.valueOf(null))
+    //@ ensures true;
+    public boolean stringPlusNull() {
+        String r = "a" + null;
+        //@ assert r.equals("anull");
+        //@ assert r.length() == 5;
+        return true;
+    }
+
+    // isEmpty: length 0 is exactly empty, from either direction
+    //@ requires s != null && s.length() == 0;
+    //@ ensures \result;
+    public boolean stringIsEmpty(String s) {
+        return s.isEmpty();
+    }
+
+    //@ requires s != null && s.length() > 0;
+    //@ ensures !\result;
+    public boolean stringNonEmpty(String s) {
+        return s.isEmpty();
+    }
+
+    // contains is substring search: found implies a non-negative indexOf
+    //@ requires s != null && s.indexOf("ab") >= 0;
+    //@ ensures \result;
+    public boolean stringContainsFound(String s) {
+        return s.contains("ab");
+    }
+
+    // ... and an absent needle is exactly a -1 indexOf
+    //@ requires s != null && s.indexOf("ab") == -1;
+    //@ ensures !\result;
+    public boolean stringContainsAbsent(String s) {
+        return s.contains("ab");
+    }
+
+    // int operands need a decimal/String.valueOf conversion the model lacks: the
+    // node is rejected with a structured diagnostic rather than an ill-sorted query
+    //@ ensures true;
+    public String stringPlusInt(int x) {
+        return "x" + x;
+    }
+
     // ---- P2.1: constructor contracts at creation sites ----
     // note: named Counted (not Counter), because `Counter` is already a distinct
     // nested fixture type used by readCounter/writeReadCounter/... — a same-name

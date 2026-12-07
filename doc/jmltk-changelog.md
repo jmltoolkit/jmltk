@@ -116,6 +116,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 
 * Area `tools/vcg`
   * [Added] tools/vcg: refining blocks are verified — `requires` clauses are assumed on entry and `ensures` clauses asserted after the block; other clause kinds, nested contracts, non-NONE behaviours and `\old`/`\result` in the clauses are rejected with a dedicated diagnostic (feature branch `feat/refining-blocks`, commits `c951d119f`, `7d92616e3`, PR #138).
+  * [Added] tools/vcg: Java `String +` concatenation (String/String, String/char, char/String and a `null` literal) plus `isEmpty` and `contains` are modeled on the abstract-string model, while other operand types are rejected with a structured diagnostic (feature branch `weigl/vcg-string-concat-methods`, `ee1c7f6d6`, PR #161).
   * [Added] tools/vcg: switch-expression pattern arms and `when` guards are lowered through `PatternSupport` instead of failing with an NPE or silently dropping the guard; `yield`/`throw` arms are rejected with a structured diagnostic (feature branch `weigl/vcg-switch-expr-patterns`, `2051619f2`, PR #139).
   * [Added] tools/vcg: instance initializer blocks and non-constant instance field initializers are executed when verifying constructors, so constructor postconditions can rely on them (pre-merge `eefeac45f`, PR #140).
   * [Fixed] tools/vcg: try-with-resources is rejected with a source-anchored UnsupportedFeatureException instead of silently ignoring resource declarations (feature branch `weigl/vcg-try-with-resources`, `ce5d9ef6a`, PR #141).

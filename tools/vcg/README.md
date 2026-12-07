@@ -37,8 +37,11 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   call-site havoc handle them), and unsupported frame shapes are rejected instead
   of being treated as `\everything`.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
-  including multi-catch (`catch (A | B e)`); the last catch’s handled path
-  resumes after the try, and catch/`finally` rethrows are preserved. A
+  including multi-catch (`catch (A | B e)`). Every catch clause’s post-body
+  environment is merged into the post-try state as a first-match-guarded `ite`
+  over the clause guards, so the matching clause’s values resume and `finally`
+  sees them; the last catch’s handled path resumes after the try, and
+  catch/`finally` rethrows are preserved. A
   callable's *own* JML `signals`/`signals_only` clauses are checked as exit
   obligations (guarded by `$exc`, with the `signals` exception parameter bound
   to the thrown value; `signals_only` takes the union of all listed types in a

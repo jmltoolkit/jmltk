@@ -185,6 +185,18 @@ class VcgSemanticsTest {
             Arguments.of("multiCatchFinally", b),
             Arguments.of("multiCatchUnion", u),
             Arguments.of("multiCatchUnion", b),
+            // every catch clause's post-body environment is merged (first-match
+            // guarded): a first-clause match yields the first clause's value, a
+            // second-clause match the second's, and `finally` sees the merged one
+            Arguments.of("multiCatchFirstClause", u),
+            Arguments.of("multiCatchFirstClause", b),
+            Arguments.of("multiCatchSecondClause", u),
+            Arguments.of("multiCatchSecondClause", b),
+            Arguments.of("multiCatchFirstClauseFinally", u),
+            Arguments.of("multiCatchFirstClauseFinally", b),
+            // an exception matching no clause leaves the post-try path unreachable
+            Arguments.of("multiCatchUnhandled", u),
+            Arguments.of("multiCatchUnhandled", b),
             // the last catch clause's handled path reaches the post-try merge:
             // both the caught and the normal path establish the postcondition
             Arguments.of("lastCatchPositive", u),
@@ -493,6 +505,17 @@ class VcgSemanticsTest {
             // the post-try merge
             Arguments.of("lastCatchViolates", u),
             Arguments.of("lastCatchViolates", b),
+            // per-clause environment merge: a first-clause match stores 2, so
+            // claiming the (last) clause's 3 must be falsifiable, not proven
+            Arguments.of("multiCatchFirstClauseWrong", u),
+            Arguments.of("multiCatchFirstClauseWrong", b),
+            // a second-clause match stores 3, so claiming the first clause's 2 fails
+            Arguments.of("multiCatchSecondClauseWrong", u),
+            Arguments.of("multiCatchSecondClauseWrong", b),
+            // `finally` sees the merged first-clause value 2 and adds 1 -> 3, so
+            // claiming 4 (the last clause's value plus one) must be falsifiable
+            Arguments.of("multiCatchFirstClauseFinallyWrong", u),
+            Arguments.of("multiCatchFirstClauseFinallyWrong", b),
             // continue + return: for n < 4 the loop never returns and yields 0
             Arguments.of("continueThenReturn", u),
             Arguments.of("continueThenReturn", b),
@@ -1232,6 +1255,26 @@ class VcgSemanticsTest {
             expectAllProven(vcgFor("catchRuntimeExceptionMatch", options))
             expectAllProven(vcgFor("catchArithmeticExceptionMatch", options))
         }
+    }
+
+    @Test
+    fun testMultiCatchMergesEveryClauseEnvironment() {
+        // The post-try value merge is a nested `ite` over the clause guards, so the
+        // *matching* clause's post-body value wins. The first clause sets r = 2 while
+        // the last sets r = 3; the wrong fixtures claim the last clause's value and
+        // must therefore be falsifiable (pre-fix they were wrongly proven because the
+        // merge used only the last clause's `continueEnv` snapshot).
+        val proven = vcgFor("multiCatchFirstClause", u)
+        assertTrue(
+            proven.conditions.any { it.kind == "postcondition" },
+            "expected a postcondition obligation: " + proven.conditions.map { "${it.kind}:${it.description}" }
+        )
+        expectAllProven(proven)
+        expectAllProven(vcgFor("multiCatchSecondClause", u))
+        expectAllProven(vcgFor("multiCatchFirstClauseFinally", u))
+        expectSomeFalsifiable(vcgFor("multiCatchFirstClauseWrong", u))
+        expectSomeFalsifiable(vcgFor("multiCatchSecondClauseWrong", u))
+        expectSomeFalsifiable(vcgFor("multiCatchFirstClauseFinallyWrong", u))
     }
 
     @Test

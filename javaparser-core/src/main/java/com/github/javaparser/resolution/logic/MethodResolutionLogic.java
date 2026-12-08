@@ -864,6 +864,66 @@ public class MethodResolutionLogic {
     }
 
     /**
+     * Returns whether a method is accessible in a class (JLS 6.6.1, 6.6.2.1). A private method is accessible in the
+     * whole top-level type that contains its declaration. A method with package access is accessible in its package.
+     * A protected method is accessible in its package and in the body of a subclass of its class, which includes the
+     * classes nested in the subclass. A member of an interface without access modifier is public.
+     *
+     * @param declaration the declaration of the method
+     * @param containerType the type that declares the method
+     * @param invocationContext the class that contains the call
+     * @param typeSolver the type solver, used to find the types that enclose {@code invocationContext}
+     * @return true if the method is accessible
+     */
+    private static boolean isAccessible(
+            CallableDeclaration<?> declaration,
+            ResolvedReferenceTypeDeclaration containerType,
+            ResolvedReferenceTypeDeclaration invocationContext,
+            TypeSolver typeSolver) {
+        if (declaration.isPrivate()) {
+            return topLevelTypeName(containerType).equals(topLevelTypeName(invocationContext));
+        }
+        if (declaration.isPublic()
+                || declaration.getAccessSpecifier() == AccessSpecifier.NONE && containerType.isInterface()
+                || containerType.getPackageName().equals(invocationContext.getPackageName())) {
+            return true;
+        }
+        if (!declaration.isProtected()) {
+            return false;
+        }
+        final String topLevel = topLevelTypeName(invocationContext);
+        String name = invocationContext.getQualifiedName();
+        ResolvedReferenceTypeDeclaration type = invocationContext;
+        while (!containerType.isAssignableBy(type)) {
+            if (name.equals(topLevel)) {
+                return false;
+            }
+            name = name.substring(0, name.lastIndexOf('.'));
+            final SymbolReference<ResolvedReferenceTypeDeclaration> enclosing = typeSolver.tryToSolveType(name);
+            if (!enclosing.isSolved()) {
+                return false;
+            }
+            type = enclosing.getCorrespondingDeclaration();
+        }
+        return true;
+    }
+
+    /**
+     * Returns the qualified name of the top-level type that lexically encloses a type. The qualified name of a nested
+     * type consists of the package name, the name of the top-level type and the names of the nested types.
+     *
+     * @param type a type
+     * @return the qualified name of the outermost type that contains {@code type}
+     */
+    private static String topLevelTypeName(ResolvedReferenceTypeDeclaration type) {
+        final String qualifiedName = type.getQualifiedName();
+        final String packageName = type.getPackageName();
+        final int start = packageName.isEmpty() ? 0 : packageName.length() + 1;
+        final int end = qualifiedName.indexOf('.', start);
+        return end < 0 ? qualifiedName : qualifiedName.substring(0, end);
+    }
+
+    /**
      * @param methods we expect the methods to be ordered such that inherited methods are later in the list
      */
     public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
@@ -892,26 +952,8 @@ public class MethodResolutionLogic {
             for (ResolvedMethodDeclaration method : resolvedMethods) {
                 final CallableDeclaration<?> declaration =
                         (CallableDeclaration<?>) method.toAst().orElseThrow();
-                final ResolvedReferenceTypeDeclaration containerType = method.declaringType();
-                if (containerType.internalTypes().stream()
-                        .anyMatch(internalType ->
-                                internalType.getQualifiedName().equals(invocationContext.getQualifiedName()))) {
-                    // inner classes can see anything in their surrounding class
-                    continue;
-                } else if (declaration.isPrivate()
-                        && !(invocationContext.getQualifiedName().equals(containerType.getQualifiedName()))) {
+                if (!isAccessible(declaration, method.declaringType(), invocationContext, typeSolver)) {
                     methods.remove(method);
-                } else {
-                    final boolean samePackage =
-                            containerType.getPackageName().equals(invocationContext.getPackageName());
-                    if (declaration.isProtected()
-                            && !(containerType.isAssignableBy(invocationContext) || samePackage)) {
-                        methods.remove(method);
-                    } else if (declaration.getAccessSpecifier() == AccessSpecifier.NONE
-                            && !containerType.isInterface()
-                            && !samePackage) {
-                        methods.remove(method);
-                    }
                 }
             }
         }

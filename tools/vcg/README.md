@@ -37,15 +37,31 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   call-site havoc handle them), and unsupported frame shapes are rejected instead
   of being treated as `\everything`.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
-  including multi-catch (`catch (A | B e)`); the last catch’s handled path
-  resumes after the try, and catch/`finally` rethrows are preserved. A
+  including multi-catch (`catch (A | B e)`). Every catch clause’s post-body
+  environment is merged into the post-try state as a first-match-guarded `ite`
+  over the clause guards, so the matching clause’s values resume and `finally`
+  sees them; the last catch’s handled path resumes after the try, and
+  catch/`finally` rethrows are preserved. A
   callable's *own* JML `signals`/`signals_only` clauses are checked as exit
   obligations (guarded by `$exc`, with the `signals` exception parameter bound
   to the thrown value; `signals_only` takes the union of all listed types in a
   spec case, so `\nothing` forbids every escaping exception and `\everything`
-  is vacuous). A *callee's* `signals`/`signals_only` clauses are **not** assumed
-  at a call site: the contract-call encoding does not model callee exceptions
-  yet, so a call is treated as completing normally.
+  is vacuous). A *callee's* `signals`/`signals_only` clauses are assumed at
+  contract call sites (see below). Catch, cast and
+  `instanceof`/pattern types are resolved to their qualified names before
+  becoming sort constants (with the `java.lang.*` whitelist as a fallback for
+  unresolvable nodes); the type hierarchy declares every in-CU type under its
+  resolved qualified name as well, so an unqualified custom or library
+  exception matches the same sort constant as its allocation.
+* Callee exception contracts: at a `CONTRACT` call to a callee with explicit
+  `signals`/`signals_only` clauses, the call gets a fresh exceptional-outcome
+  flag/value. The callee’s `signals` clauses are assumed on the matching
+  exceptional path, `signals_only` restricts the thrown type (or forbids an
+  exceptional exit for `\nothing`), and the callee's `ensures` is assumed only
+  when the call did not throw (`!$exc`). Assumptions are per spec case, guarded
+  by that case’s `requires`. A callee without explicit signals clauses keeps the
+  residual normal-completion default: `ensures` is assumed unconditionally and
+  no exceptional call outcome is modelled.
 * JML termination and read-frame clauses: `diverges true` /
   `diverges_redundantly true` (“may diverge”, no termination obligation) and
   `accessible \everything` (no read restriction) are accepted as no-ops. Every
@@ -61,7 +77,13 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   `for (T x : arr)` is desugared to an index loop over `arr.length`/`arr[i]`.
   An `Iterable`/collection operand is rejected up front with a structured
   diagnostic — the engine does not execute `iterator()`/`hasNext()`/`next()`,
-  so an index-loop desugaring would be unsound.
+  so an index-loop desugaring would be unsound. Compound element assignments
+  (`a[i] /= 2`, `%=`, `>>=`, `>>>=`, …) keep the element type through the
+  cloned read, so the extension behavior is the same as for a direct read.
+  Array locations hold SMT arrays only: a non-array-sorted store such as
+  `data = (int[]) o` (`U`-sorted) is rejected with a structured diagnostic
+  instead of an ill-sorted equality; the literal `null` and array-valued stores
+  are modeled as before.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Abstract string model (`--check-string-index`, on by default): `equals`,
@@ -74,6 +96,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   `String.valueOf` conversion, which the model does not have, so they are
   rejected with a source-anchored diagnostic instead of an ill-sorted query.
   With the flag off, a string `+` is rejected the same way.
+* Type predicates: `subtype`, `instanceof` and `typeof` are independent
+  uninterpreted predicates: only the ground `typeof`/`instanceof` facts emitted
+  for an allocation (under `checkCast`) tie a value to its sort, and no
+  post-processing axiom derives `instanceof` along the subtype edges. Relating
+  those predicates globally is future work; the VCG rejects or over-approximates
+  such queries rather than assuming a stronger type theory.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
 * Java 14 switch expressions with constant arrow arms (including `case null`) and
@@ -82,7 +110,9 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   diagnostics.
 * Java pattern matching: `instanceof` type patterns, record patterns, and pattern
   switches (including `when` guards) are lowered to guards plus per-branch
-  pattern bindings. Java `assert` is checked as an assertion obligation.
+  pattern bindings. Record-pattern components are matched individually (reference
+  components get an `instanceof` test and a non-null binding fact), so a `null`
+  component does not select the arm. Java `assert` is checked as an assertion obligation.
 
 ## Unsupported constructs
 
@@ -100,12 +130,11 @@ expression the self-check cannot reason about (for example a conditional or a
 cast over a location) is rejected the same way when the body has a direct heap
 write, rather than being widened to `\everything`. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
-multi-dimensional arrays. A *callee's* JML `signals`/`signals_only` clauses are
-not assumed at a call site (the contract-call encoding does not model callee
-exceptions); the verified callable's own clauses are checked (see above).
-`diverges` clauses other than `diverges true` and `accessible` clauses other
-than `accessible \everything` are rejected: termination and read frames are not
-modeled. Instance initializer blocks and
+multi-dimensional arrays. A callee's JML `signals`/`signals_only` clauses are
+assumed at contract call sites (see above); the verified callable's own clauses
+are checked. `diverges` clauses other than `diverges true` and `accessible`
+clauses other than `accessible \everything` are rejected: termination and read
+frames are not modeled. Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
 verification only. Class initialization is not modeled: a non-empty
 `static { ... }` initializer block of the enclosing type is rejected with a
@@ -124,10 +153,14 @@ the constructor uncallable and its postconditions vacuously proved. Datatype- an
 record-sorted fields have no modelled default and stay unconstrained.
 Floating-point is not modeled either: `float`/`double`
 literals and types (parameters, returns, locals, casts and contract expressions)
-are rejected, as are `float`/`double` fields of the enclosing type — including
-`float[]`/`double[]` arrays — so a class with such a field is not verifiable.
-Known gaps (not rejected yet): `float`/`double` fields inherited from a
-supertype, and `\datatype` components of those types.
+are rejected, as are `float`/`double` fields of the enclosing type and of its
+resolved supertype hierarchy — including `float[]`/`double[]` arrays — so a class
+with such a field, or extending one, is not verifiable. JML `\datatype`
+constructor components and function signatures of those types (scalar or array)
+are rejected before the datatype sort is declared, instead of emitting a REAL/FP
+sort the arithmetic translators do not implement. Residual path: an ancestor that
+the symbol solver cannot resolve is skipped, so an inherited `float`/`double`
+field declared only in such an unresolvable supertype is not detected.
 
 Boxed primitive types are not modeled either: `Integer`, `Long`, `Boolean`,
 `Character`, `Short` and `Byte` (and the reference types `Float`/`Double`) are

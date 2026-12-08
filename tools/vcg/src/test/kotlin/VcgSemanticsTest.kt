@@ -153,6 +153,7 @@ class VcgSemanticsTest {
         val b = VcgOptions(mode = VerificationMode.BOUNDED)
         val uInline = u.copy(defaultCallStrategy = CallStrategy.INLINE)
         val uContract = u.copy(defaultCallStrategy = CallStrategy.CONTRACT)
+        val bContract = b.copy(defaultCallStrategy = CallStrategy.CONTRACT)
         // unrefined calls (library/native methods without contract or body) are rejected
         // by default since P1.3; the tests that rely on their over-approximation opt in
         val uUnrefined = u.copy(allowUnrefinedCalls = true)
@@ -185,6 +186,18 @@ class VcgSemanticsTest {
             Arguments.of("multiCatchFinally", b),
             Arguments.of("multiCatchUnion", u),
             Arguments.of("multiCatchUnion", b),
+            // every catch clause's post-body environment is merged (first-match
+            // guarded): a first-clause match yields the first clause's value, a
+            // second-clause match the second's, and `finally` sees the merged one
+            Arguments.of("multiCatchFirstClause", u),
+            Arguments.of("multiCatchFirstClause", b),
+            Arguments.of("multiCatchSecondClause", u),
+            Arguments.of("multiCatchSecondClause", b),
+            Arguments.of("multiCatchFirstClauseFinally", u),
+            Arguments.of("multiCatchFirstClauseFinally", b),
+            // an exception matching no clause leaves the post-try path unreachable
+            Arguments.of("multiCatchUnhandled", u),
+            Arguments.of("multiCatchUnhandled", b),
             // the last catch clause's handled path reaches the post-try merge:
             // both the caught and the normal path establish the postcondition
             Arguments.of("lastCatchPositive", u),
@@ -493,6 +506,17 @@ class VcgSemanticsTest {
             // the post-try merge
             Arguments.of("lastCatchViolates", u),
             Arguments.of("lastCatchViolates", b),
+            // per-clause environment merge: a first-clause match stores 2, so
+            // claiming the (last) clause's 3 must be falsifiable, not proven
+            Arguments.of("multiCatchFirstClauseWrong", u),
+            Arguments.of("multiCatchFirstClauseWrong", b),
+            // a second-clause match stores 3, so claiming the first clause's 2 fails
+            Arguments.of("multiCatchSecondClauseWrong", u),
+            Arguments.of("multiCatchSecondClauseWrong", b),
+            // `finally` sees the merged first-clause value 2 and adds 1 -> 3, so
+            // claiming 4 (the last clause's value plus one) must be falsifiable
+            Arguments.of("multiCatchFirstClauseFinallyWrong", u),
+            Arguments.of("multiCatchFirstClauseFinallyWrong", b),
             // continue + return: for n < 4 the loop never returns and yields 0
             Arguments.of("continueThenReturn", u),
             Arguments.of("continueThenReturn", b),
@@ -1166,6 +1190,95 @@ class VcgSemanticsTest {
     //endregion
 
     @Test
+    fun testUnqualifiedNonWhitelistedCatchTypeResolves() {
+        // `catch (IllegalStateException)` is outside the old java.lang whitelist.
+        // The type match must use the resolved `java.lang.IllegalStateException`
+        // sort so it agrees with the constant bound by `new IllegalStateException()`.
+        // The outer `RuntimeException` catch is only reachable when the inner catch
+        // does not match, so proving the postcondition (result == 1) is a
+        // non-vacuous check that the inner catch actually fired.
+        val qualifiedMatch =
+            Regex("""\(instanceof \S+ sort_java_lang_illegalstateexception\)""")
+        val syntheticMatch = Regex("""\(instanceof \S+ sort_illegalstateexception\)""")
+        for (options in listOf(u, b)) {
+            val res = vcgFor("catchNonWhitelistedException", options)
+            val q = res.query.toString()
+            assertTrue(
+                qualifiedMatch.containsMatchIn(q),
+                "the catch/allocation type match must use the resolved java.lang sort\n$q"
+            )
+            assertFalse(
+                syntheticMatch.containsMatchIn(q),
+                "the synthetic unqualified sort must not appear in a type match\n$q"
+            )
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testCustomExceptionCatchResolvesToQualifiedSort() {
+        // A custom in-CU exception caught unqualified must use the same resolved
+        // sort constant as its allocation, not the bare simple name.
+        val syntheticMatch = Regex("""\(instanceof \S+ sort_myerr\)""")
+        for (options in listOf(u, b)) {
+            val res = vcgFor("catchCustomExceptionAllocation", options)
+            val q = res.query.toString()
+            val catchType = method("catchCustomExceptionAllocation").body.get()
+                .findAll(TryStmt::class.java)
+                .flatMap { it.catchClauses }
+                .first { it.parameter.type.toString() == "MyErr" }
+                .parameter.type
+            val expected = "sort_" + catchType.resolve().asReferenceType().qualifiedName
+                .replace('.', '_').lowercase()
+            assertTrue(
+                Regex("""\(instanceof \S+ ${Regex.escape(expected)}\)""").containsMatchIn(q),
+                "the custom exception sort must be resolved to $expected\n$q"
+            )
+            assertFalse(
+                syntheticMatch.containsMatchIn(q),
+                "the unqualified custom class name must not appear in a type match\n$q"
+            )
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testQualifiedAndWhitelistedCatchTypesKeepMatching() {
+        // guards: a fully qualified catch type and the familiar java.lang exception
+        // subtypes keep matching their allocations after the resolution change
+        for (options in listOf(u, b)) {
+            val fq = vcgFor("catchFullyQualifiedMatch", options)
+            assertTrue(
+                fq.query.toString().contains("sort_java_lang_illegalstateexception"),
+                "fully qualified catch types must keep the qualified sort\n${fq.query}"
+            )
+            expectAllProven(fq)
+            expectAllProven(vcgFor("catchRuntimeExceptionMatch", options))
+            expectAllProven(vcgFor("catchArithmeticExceptionMatch", options))
+        }
+    }
+
+    @Test
+    fun testMultiCatchMergesEveryClauseEnvironment() {
+        // The post-try value merge is a nested `ite` over the clause guards, so the
+        // *matching* clause's post-body value wins. The first clause sets r = 2 while
+        // the last sets r = 3; the wrong fixtures claim the last clause's value and
+        // must therefore be falsifiable (pre-fix they were wrongly proven because the
+        // merge used only the last clause's `continueEnv` snapshot).
+        val proven = vcgFor("multiCatchFirstClause", u)
+        assertTrue(
+            proven.conditions.any { it.kind == "postcondition" },
+            "expected a postcondition obligation: " + proven.conditions.map { "${it.kind}:${it.description}" }
+        )
+        expectAllProven(proven)
+        expectAllProven(vcgFor("multiCatchSecondClause", u))
+        expectAllProven(vcgFor("multiCatchFirstClauseFinally", u))
+        expectSomeFalsifiable(vcgFor("multiCatchFirstClauseWrong", u))
+        expectSomeFalsifiable(vcgFor("multiCatchSecondClauseWrong", u))
+        expectSomeFalsifiable(vcgFor("multiCatchFirstClauseFinallyWrong", u))
+    }
+
+    @Test
     fun testSwitchInsideInlinedCallee() {
         // inlining a callee whose body contains a switch now works end to end
         expectAllProven(vcgFor("callInlineSwitch", uInline))
@@ -1571,6 +1684,107 @@ class VcgSemanticsTest {
         assertTrue(ex.range!!.begin.line > 0, ex.message)
         if (fieldLine > 0) {
             assertEquals(fieldLine, ex.range!!.begin.line, "diagnostic must point at the field: ${ex.message}")
+        }
+    }
+
+    @Test
+    fun testInheritedFloatDoubleFieldsRejected() {
+        // The dedicated field check originally walked only the enclosing type's
+        // own `fields`. An inherited `double`/`double[]` field is not declared in
+        // the query at all, so a subclass reading it silently verified an
+        // unconstrained value; it must be rejected with the ancestor field's range.
+        val cases =
+            listOf(
+                listOf(
+                    "inherited double field",
+                    """
+                    class InheritedDoubleBase {
+                        double d;
+                    }
+                    class InheritedDoubleSub extends InheritedDoubleBase {
+                        //@ ensures true;
+                        public int m() {
+                            return 0;
+                        }
+                    }
+                    """.trimIndent(),
+                    "InheritedDoubleSub",
+                    "inherited field d"
+                ),
+                listOf(
+                    "inherited double array field",
+                    """
+                    class InheritedDoubleArrayBase {
+                        double[] ds;
+                    }
+                    class InheritedDoubleArraySub extends InheritedDoubleArrayBase {
+                        //@ ensures true;
+                        public int m() {
+                            return 0;
+                        }
+                    }
+                    """.trimIndent(),
+                    "InheritedDoubleArraySub",
+                    "inherited field ds"
+                ),
+                listOf(
+                    "inherited float field via intermediate supertype",
+                    """
+                    class InheritedFloatRoot {
+                        float f;
+                    }
+                    class InheritedFloatMiddle extends InheritedFloatRoot {
+                    }
+                    class InheritedFloatLeaf extends InheritedFloatMiddle {
+                        //@ ensures true;
+                        public int m() {
+                            return 0;
+                        }
+                    }
+                    """.trimIndent(),
+                    "InheritedFloatLeaf",
+                    "inherited field f"
+                ),
+            )
+        for ((name, src, typeName, detail) in cases) {
+            for (options in listOf(u, b)) {
+                val md = methodFromSource(src, typeName, "m")
+                val ex =
+                    assertThrows(
+                        UnsupportedFeatureException::class.java,
+                        { Vcg(VcgContext.of(md), options).verify() },
+                        name
+                    )
+                assertTrue(ex.message!!.contains("float/double types"), "$name: ${ex.message}")
+                assertTrue(ex.message!!.contains(detail), "$name: missing detail '$detail': ${ex.message}")
+                assertNotNull(ex.range, "$name: diagnostic must carry the source range: ${ex.message}")
+                assertEquals(2, ex.range?.begin?.line, "$name: diagnostic must point at the ancestor field: ${ex.message}")
+            }
+        }
+    }
+
+    @Test
+    fun testInheritedIntegralAndStringFieldsStillVerify() {
+        // Guard against over-rejection: only float/double ancestors are rejected.
+        // An inherited `int`/`String` field must keep verifying.
+        val src =
+            """
+            class IntegralSuper {
+                int count;
+                String label;
+            }
+            class IntegralSub extends IntegralSuper {
+                //@ ensures \result == 1;
+                public int m() {
+                    return 1;
+                }
+            }
+            """.trimIndent()
+        for (options in listOf(u, b)) {
+            val md = methodFromSource(src, "IntegralSub", "m")
+            val result = Vcg(VcgContext.of(md), options).verify()
+            assertTrue(result.conditions.isNotEmpty(), "no VCs generated")
+            expectAllProven(result)
         }
     }
 
@@ -2426,6 +2640,53 @@ class VcgSemanticsTest {
         // `store non-null into this.data` obligation
         expectAllProven(vcgForIn("storeFreshField", 8, u))
         expectAllProven(vcgForIn("storeFreshField", 8, b))
+    }
+
+    @Test
+    fun testCompoundArrayReadsKeepElementType() {
+        // `a[i] /= 2` normalizes to `a[i] = a[i] / 2` over a *cloned* array read
+        // that is detached from the compilation unit, so its own resolution fails
+        // and the select used to carry no Java type. The array term's declared
+        // component type must still drive integer promotion: a `char` element
+        // zero-extends (0xFFFF / 2 == 32767) while a `byte` element sign-extends
+        // (-1 / 2 == 0).
+        for (opts in listOf(u, b)) {
+            expectAllProven(vcgFor("charArrayCompoundDivide", opts))
+            expectAllProven(vcgFor("byteArrayCompoundDivideNegative", opts))
+            // the explicit cast form and the direct (non-compound) reads stay green
+            expectAllProven(vcgFor("charArrayExplicitCastDivide", opts))
+            expectAllProven(vcgFor("charArrayZeroExtend", opts))
+            expectAllProven(vcgFor("byteArraySignExtend", opts))
+        }
+        // shifts have no UNBOUNDED model (mathematical integers have no width) and
+        // SMT's `div` is Euclidean (Java truncates), so the compound `>>= 1` and the
+        // negative `-1 / 2` forms are checked in BOUNDED mode only
+        expectAllProven(vcgFor("charArrayCompoundShift", b))
+        expectAllProven(vcgFor("byteArrayCompoundDivide", b))
+    }
+
+    @Test
+    fun testNonArraySortedStoreIntoArrayLocationRejected() {
+        // Follow-up to #144: `(int[]) o` is a `U`-sorted reference, not an SMT
+        // array. Storing it into an array-typed location used to leave an
+        // ill-sorted equality (plus a vacuous non-null check); generation now
+        // rejects the store with a source-anchored diagnostic. Covered on a
+        // `non_null` field and on a plain `int[]` field.
+        val cases = listOf(
+            { vcgForIn("storeNonArrayToNonNullField", 8, u) },
+            { vcgForIn("storeNonArrayToNonNullField", 8, b) },
+            { vcgForIn("storeNonArrayToPlainField", 10, u) },
+            { vcgForIn("storeNonArrayToPlainField", 10, b) },
+        )
+        for (case in cases) {
+            val ex = assertThrows(UnsupportedFeatureException::class.java) { case() }
+            assertTrue(ex.message!!.contains("non-array-sorted"), ex.message)
+            assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+            assertTrue(ex.range!!.begin.line > 0, ex.message)
+        }
+        // the literal `null` mapping from #144 and a fresh array store stay unchanged
+        assertNullArrayStoreFalsifiable(vcgForIn("storeNullField", 8, u), "this.data")
+        expectAllProven(vcgForIn("storeFreshField", 8, u))
     }
 
     @Test
@@ -3355,6 +3616,75 @@ class VcgSemanticsTest {
         )
         expectAllProven(vcgFor("useInc", opts))
     }
+
+    //region callee signals / signals_only at contract call sites
+
+    @Test
+    fun testCallSignalsOnlyNothingTreatsCallAsNonThrowing() {
+        // `signals_only \nothing` restricts the callee to normal completion: the
+        // post-call assertion sees the callee's `ensures` (and no `$exc` path).
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsOnlyNothing", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsOnlyCatchPathProven() {
+        // `signals_only ArithmeticException` keeps an exceptional call outcome
+        // possible, so the caller's catch clause is live and both paths prove.
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsOnlyCatch", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsAssumedOnCatchPath() {
+        // the catch path assumes `signals (ArithmeticException e) e != null`; the
+        // caller's postcondition needs `e != null` to return 0.
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsCatchAssumes", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsPerSpecCaseProven() {
+        // only the second spec case's signals clause guards the exceptional path;
+        // the first case's `signals_only \nothing` applies to its own requires.
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsTwoCaseCatch", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsDoesNotAssumeEnsuresOnExceptionalPath() {
+        // The callee's `ensures` is a normal-exit postcondition. `setOrThrowSignals`
+        // may throw without establishing `fieldV == 123`, so the caller's
+        // postcondition must remain falsifiable on the exceptional path; the old
+        // unconditional-ensures behavior would wrongly prove it.
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(uContract, bContract)) {
+            val failed = vcgFor("callSignalsEnsuresNotOnThrow", opts).failedConditions()
+            assertEquals(
+                listOf("postcondition"),
+                failed.map { it.kind },
+                "the exceptional call path must not assume the callee's ensures: " +
+                    failed.map { "${it.kind}: ${it.description}" }
+            )
+        }
+    }
+
+    @Test
+    fun testCallWithoutSignalsKeepsNormalCompletion() {
+        // residual default: a callee without signals clauses keeps the old
+        // normal-completion encoding and introduces no exceptional call-outcome
+        // state at the call site.
+        val res = vcgFor("callBumpEverything", uContract)
+        expectAllProven(res)
+        assertEquals(1, res.conditions.size, "only the postcondition obligation")
+        assertFalse(res.query.toString().contains("\$exc"), res.query.toString())
+    }
+
+    //endregion
 
     @Test
     fun testOptionsLookupBranches() {

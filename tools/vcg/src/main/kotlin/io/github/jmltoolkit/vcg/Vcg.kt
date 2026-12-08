@@ -48,6 +48,7 @@ import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.NodeWithContracts
+import com.github.javaparser.ast.jml.body.JmlDatatypeDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
@@ -71,6 +72,7 @@ import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration
 import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -281,7 +283,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
      *    to be silently encoded as a universal quantifier),
      *  - floating-point constructs (`float`/`double` literals and types, including
-     *    fields of the enclosing type — no floating-point model exists),
+     *    fields of the enclosing type and inherited from its supertypes, and
+     *    `\datatype` components — no floating-point model exists),
      *  - boxed primitive types (`Integer`, `Boolean`, … in parameters, returns,
      *    locals, casts and enclosing fields — auto- (un-)boxing is not modeled),
      *  - `var` local variable declarations (type inference is not modeled) and
@@ -294,6 +297,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private fun validateSupported() {
         rejectFloatDoubleFields()
+        rejectFloatDoubleDatatypeComponents()
         rejectBoxedTypes()
         rejectGenericTypeVariables()
         rejectEnumMember(ctx.callable)
@@ -330,31 +334,154 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
-     * Rejects `float`/`double` fields of the enclosing type. Fields are siblings
-     * of the callable, so the generic [checkSupported] walk never reaches them; a
-     * `float`/`double` field (scalar or array) would be mapped to a REAL/FP sort
-     * while the arithmetic translators only implement integer/boolean operations.
-     * Verifying any member of such a class fails loudly with the field's range.
+     * Rejects `float`/`double` fields of the enclosing type and of its resolved
+     * supertype hierarchy. Fields are siblings of the callable, so the generic
+     * [checkSupported] walk never reaches them; and a subclass reading an inherited
+     * `float`/`double` field (scalar or array) would otherwise leave the field
+     * undeclared in the query, silently modeling an unconstrained value. Such a
+     * field would also map to a REAL/FP sort while the arithmetic translators only
+     * implement integer/boolean operations. Verifying any member of such a class
+     * fails loudly with the field's range.
+     *
+     * Ancestors that cannot be resolved are skipped (the JavaParser hierarchy is
+     * only partially available for external or missing types); the verification
+     * then keeps its previous behaviour for those fields rather than failing on an
+     * unrelated resolver error. See `tools/vcg/README.md`.
      */
     private fun rejectFloatDoubleFields() {
         for (field in ctx.enclosingType.fields) {
             for (variable in field.variables) {
-                // Unwrap `float[]`/`double[]` (and nested arrays) to their element
-                // type: an array of FP elements still forces the FP element sort.
-                var element = variable.type
-                while (element is ArrayType) element = element.componentType
-                val primitive = element as? PrimitiveType ?: continue
-                if (primitive.type == PrimitiveType.Primitive.FLOAT ||
-                    primitive.type == PrimitiveType.Primitive.DOUBLE
-                ) {
-                    throw UnsupportedFeatureException(
-                        "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
-                            " (floating-point values are not modeled)",
-                        field.range.orElse(variable.range.orElse(null))
+                if (!isFloatDoubleType(variable.type)) continue
+                throw UnsupportedFeatureException(
+                    "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
+                        " (floating-point values are not modeled)",
+                    field.range.orElse(variable.range.orElse(null))
+                )
+            }
+        }
+        for (declaration in enclosingTypeAncestors()) {
+            val fields = try {
+                declaration.declaredFields
+            } catch (e: Exception) {
+                emptyList()
+            }
+            for (field in fields) {
+                if (!isFloatDoubleType(field.type)) continue
+                val range = field.toAst(FieldDeclaration::class.java)
+                    .orElse(null)
+                    ?.range?.orElse(null)
+                    ?: ctx.enclosingType.range.orElse(null)
+                throw UnsupportedFeatureException(
+                    "unsupported: float/double types in inherited field ${field.name}" +
+                        " (floating-point values are not modeled)",
+                    range
+                )
+            }
+        }
+    }
+
+    /**
+     * The resolved supertype declarations of the enclosing type, nearest first.
+     * Resolution is best-effort: a missing/unresolved ancestor is skipped rather
+     * than aborting generation with an unrelated resolver error.
+     */
+    private fun enclosingTypeAncestors(): List<ResolvedReferenceTypeDeclaration> {
+        val root = try {
+            ctx.enclosingType.resolve()
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        val seen = LinkedHashSet<String>()
+        seen.add(root.qualifiedName)
+        val result = ArrayList<ResolvedReferenceTypeDeclaration>()
+        val queue = ArrayDeque<ResolvedReferenceTypeDeclaration>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            val ancestors = try {
+                current.getAncestors(true)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            for (ancestor in ancestors) {
+                val declaration = try {
+                    ancestor.typeDeclaration.orElse(null)
+                } catch (e: Exception) {
+                    null
+                } ?: continue
+                if (seen.add(declaration.qualifiedName)) {
+                    result.add(declaration)
+                    queue.add(declaration)
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Rejects JML `\datatype` constructor components and function signatures of
+     * `float`/`double` (scalar or array). [DatatypeEncoder] maps those to a
+     * REAL/FP sort that the arithmetic translators do not implement, so a datatype
+     * must not be emitted at all. The check runs before the encoder is set up and
+     * points at the offending component.
+     */
+    private fun rejectFloatDoubleDatatypeComponents() {
+        val cu = ctx.callable.findAncestor(CompilationUnit::class.java).orElse(null) ?: return
+        for (datatype in cu.findAll(JmlDatatypeDeclaration::class.java)) {
+            for (constructor in datatype.constructors) {
+                for (parameter in constructor.parameters) {
+                    rejectFloatDoubleDatatypeComponent(
+                        datatype,
+                        parameter.type,
+                        "constructor ${constructor.nameAsString} component ${parameter.nameAsString}"
+                    )
+                }
+            }
+            for (function in datatype.functions) {
+                rejectFloatDoubleDatatypeComponent(
+                    datatype,
+                    function.type,
+                    "function ${function.nameAsString} result"
+                )
+                for (parameter in function.parameters) {
+                    rejectFloatDoubleDatatypeComponent(
+                        datatype,
+                        parameter.type,
+                        "function ${function.nameAsString} parameter ${parameter.nameAsString}"
                     )
                 }
             }
         }
+    }
+
+    private fun rejectFloatDoubleDatatypeComponent(
+        datatype: JmlDatatypeDeclaration,
+        type: Type,
+        component: String,
+    ) {
+        if (!isFloatDoubleType(type)) return
+        throw UnsupportedFeatureException(
+            "unsupported: float/double types in \\datatype ${datatype.nameAsString}" +
+                " ($component; floating-point values are not modeled)",
+            type.range.orElse(datatype.range.orElse(null))
+        )
+    }
+
+    /** True for `float`/`double`, unwrapping arrays (and nested arrays). */
+    private fun isFloatDoubleType(type: Type): Boolean {
+        var element = type
+        while (element is ArrayType) element = element.componentType
+        val primitive = element as? PrimitiveType ?: return false
+        return primitive.type == PrimitiveType.Primitive.FLOAT ||
+            primitive.type == PrimitiveType.Primitive.DOUBLE
+    }
+
+    /** True for a resolved `float`/`double` type, unwrapping arrays. */
+    private fun isFloatDoubleType(type: ResolvedType): Boolean {
+        var element = type
+        while (element.isArray) element = element.asArrayType().componentType
+        val primitive = if (element.isPrimitive) element.asPrimitive() else return false
+        return primitive == ResolvedPrimitiveType.FLOAT || primitive == ResolvedPrimitiveType.DOUBLE
     }
 
     /**
@@ -911,8 +1038,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val cu = ctx.callable.findAncestor(com.github.javaparser.ast.CompilationUnit::class.java)
             .orElse(null)
         if (cu != null) {
+            // declare the user types under the symbol solver's qualified name so a
+            // resolved catch/cast/pattern sort constant always has a declaration
+            // (nested types would otherwise be declared under their simple name only)
             cu.findAll(com.github.javaparser.ast.body.TypeDeclaration::class.java)
-                .forEach { allTypes.add(it.nameAsString) }
+                .forEach { declaration ->
+                    val name = try {
+                        declaration.resolve().qualifiedName
+                    } catch (e: Exception) {
+                        declaration.fullyQualifiedName.orElse(declaration.nameAsString)
+                    }
+                    allTypes.add(name)
+                }
         }
         allTypes.addAll(
             setOf(
@@ -2667,6 +2804,30 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /**
+     * Guard for a store into an array-typed location: the flat model keeps array
+     * slots as SMT arrays, so the already-translated right-hand side must be an
+     * array value (or the literal `null`, mapped to the per-sort null-array
+     * constant). A `U`-sorted reference — e.g. `data = (int[]) o`, whose cast is a
+     * `cast` application over the object universe — cannot be related to the SMT
+     * array without an unsound model, and emitting the equality would be
+     * ill-sorted. Reject it with a source-anchored diagnostic instead.
+     */
+    private fun requireArraySortedArrayStore(
+        target: SmtType?,
+        v: SExpr,
+        origin: com.github.javaparser.ast.Node?,
+        rhs: com.github.javaparser.ast.expr.Expression,
+    ) {
+        if (target !is SmtType.Array) return
+        if ((v as? SAtom)?.value == "null") return
+        if (v.smtType is SmtType.Array) return
+        throw UnsupportedFeatureException(
+            "assigning a non-array-sorted reference to an array location is not modeled: '$rhs'",
+            origin?.range?.orElse(null)
+        )
+    }
+
     /** SMT-level print of an array sort: element/index sorts whose value universe
      *  is the reference hierarchy print as `U` (the declared `U` sort), everything
      *  else through the generic type printer — `term.type` alone would emit the
@@ -2987,16 +3148,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
         }
     }
-
-    /** `\nothing`/`\everything` in an exception clause parse as a class type whose
-     *  name is the keyword itself (the grammar accepts a `JML_IDENTIFIER` type name);
-     *  returns whether [type] is exactly that keyword. */
-    private fun isJmlKeywordType(type: Type, keyword: String): Boolean =
-        type is ClassOrInterfaceType &&
-            !type.scope.isPresent &&
-            !type.typeArguments.isPresent &&
-            type.annotations.isEmpty() &&
-            type.nameAsString == keyword
 
     /** A parsed `assignable` frame entry of one spec case. */
     private sealed interface FrameEntry {
@@ -3389,6 +3540,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val RETURNS = setOf(JmlClauseKeyword.RETURNS, JmlClauseKeyword.RETURNS_REDUNDANTLY)
         val SIGNALS_KINDS = setOf(JmlClauseKeyword.SIGNALS, JmlClauseKeyword.SIGNALS_REDUNDANTLY)
         val SIGNALS_ONLY_KINDS = setOf(JmlClauseKeyword.SIGNALS_ONLY)
+        // Aliases used by the callee-contract call-site encoding.
+        val SIGNALS = SIGNALS_KINDS
+        val SIGNALS_ONLY = SIGNALS_ONLY_KINDS
     }
 
     private fun clauseExprs(contract: JmlContract, kinds: Set<JmlClauseKeyword>): List<Expression> {
@@ -4134,8 +4288,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val afterTry = LinkedHashMap(env)
         val exc = flag(ExprTranslator.EXC)
         val excval = flag(ExprTranslator.EXCVAL)
-        // the try body is kept as the continuing state unless a catch overrides it
-        var continueEnv = LinkedHashMap(afterTry)
+        // Each clause records its post-body environment together with its clause
+        // guard; the post-try merge then selects the *matching* clause's value.
+        val clauseEnvs = ArrayList<Pair<SExpr, Map<String, SExpr>>>()
 
         // (2) run the first matching catch clause.
         //     Each catch `C_i` matches when an exception was thrown and (if C_i has a
@@ -4148,7 +4303,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // exception state that survives the try/catch: the pending exception when
         // no clause handles it, or the state after the selected clause ran
         var resumeExc = exc
-        for ((i, c) in s.catches.withIndex()) {
+        for (c in s.catches) {
             val match =
                 if (c.type != null) {
                     term.and(exc, typeMatch(excval, c.type))
@@ -4186,12 +4341,37 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             emitPhi(mode, equality(bodyExc, iteTerm(cg, term.makeFalse(), exc)))
             env[ExprTranslator.EXC] = bodyExc
             exec(c.body, cg, mode)
-            // a handled exception's modifications continue past the try
-            if (i == s.catches.size - 1) continueEnv = LinkedHashMap(env)
+            // a handled exception's modifications continue past the try; keep every
+            // clause's post-body state, selected later by its clause guard
+            clauseEnvs += cg to LinkedHashMap(env)
             // the exception state after this clause only applies when it matched;
             // a clause that did not run leaves the pending state untouched
             resumeExc = iteTerm(cg, env[ExprTranslator.EXC] ?: exc, resumeExc)
             anyCatch = true
+        }
+
+        // Build the handled value per key as a nested `ite` over the clause guards:
+        //     ite(cg_1, env_1[key], ite(cg_2, env_2[key], ..., afterTry[key]))
+        // The first-match `!handled` conjunct already makes the guards mutually
+        // exclusive, so a first-clause match yields the first clause's value rather
+        // than the last clause's (the previous single `continueEnv` snapshot). Keys
+        // absent from a clause fall through to the try's own value; keys introduced
+        // by a clause alone are carried and filtered by the phi merge below.
+        val continueEnv = LinkedHashMap(afterTry)
+        if (anyCatch) {
+            val keys = LinkedHashSet<String>()
+            keys += afterTry.keys
+            for ((_, clauseEnv) in clauseEnvs) keys += clauseEnv.keys
+            for (key in keys) {
+                // `$exc` is not a value: [resumeExc] carries the exception state
+                if (key == ExprTranslator.EXC) continue
+                var merged: SExpr? = afterTry[key]
+                for ((cg, clauseEnv) in clauseEnvs.asReversed()) {
+                    val v = clauseEnv[key] ?: continue
+                    merged = if (merged == null) v else iteTerm(cg, v, merged)
+                }
+                if (merged != null) continueEnv[key] = merged
+            }
         }
 
         // (3) merge the normal (no exception) with the handled state, run finally,
@@ -4252,7 +4432,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  so this is the intended reading, not a derived fact. A multi-catch union
      *  `A | B` matches when the value matches *any* alternative, encoded as
      *  `(or (instanceof value sort_A) (instanceof value sort_B))`.
-     *  Unqualified standard-library names are resolved to `java.lang.*`. */
+     *  The sort constant is derived from the symbol solver's qualified name when the
+     *  type resolves, so the catch/cast match agrees with the allocation's
+     *  `typeof`/`instanceof` constant; the unqualified-name whitelist is only a
+     *  fallback for detached/unresolvable nodes. */
     private fun typeMatch(value: SExpr, type: Type): SExpr {
         // rendering the whole union as one sort constant would emit an invalid symbol
         if (type is UnionType) {
@@ -4261,7 +4444,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (type.elements.isEmpty()) return term.makeFalse()
             return term.or(type.elements.map { typeMatch(value, it) })
         }
-        val name = qualifyType(type.toString())
+        val name = qualifyType(type)
         ensureTypeSort(name)
         return term.list(
             null, SmtType.BOOL,
@@ -4269,6 +4452,34 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             typeSortName(name)
         )
     }
+
+    /**
+     * Returns the canonical qualified name of a reference [type]: the symbol
+     * solver's `ResolvedReferenceType.qualifiedName` when the type is resolvable,
+     * otherwise the whitelist-based [qualifyType] fallback for detached or
+     * unresolvable AST nodes. Using the resolved name keeps a catch/cast type test
+     * and the `typeof`/`instanceof` binding of the corresponding allocation on the
+     * same sort constant.
+     */
+    private fun qualifyType(type: Type): String {
+        val resolved = tryResolve(type) as? ResolvedReferenceType
+        val qualified = try {
+            resolved?.qualifiedName
+        } catch (e: Exception) {
+            null
+        }
+        return if (!qualified.isNullOrEmpty()) qualified else qualifyType(type.toString())
+    }
+
+    /** `\nothing`/`\everything` in an exception clause parse as a class type whose
+     *  name is the keyword itself (the grammar accepts a `JML_IDENTIFIER` type name);
+     *  returns whether [type] is exactly that keyword. */
+    private fun isJmlKeywordType(type: Type, keyword: String): Boolean =
+        type is ClassOrInterfaceType &&
+            !type.scope.isPresent &&
+            !type.typeArguments.isPresent &&
+            type.annotations.isEmpty() &&
+            type.nameAsString == keyword
 
     /** Resolves a possibly-unqualified type name to a canonical `java.lang.*` name. */
     private fun qualifyType(name: String): String {
@@ -4478,7 +4689,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
                 // Java stores wrap the value to the element type: `((_ extract 7 0) v)`
                 // for a byte[] element that was computed at promoted int width.
-                val vv = convertTo(v, (arrType as? SmtType.Array)?.to)
+                // An array-of-arrays element (`int[][] a; a[0] = (int[]) o`) is
+                // itself an array location, so it needs the same sort guard.
+                val elementSmtType = (arrType as? SmtType.Array)?.to
+                requireArraySortedArrayStore(elementSmtType, v, s.origin, s.rhs)
+                val vv = convertTo(v, elementSmtType)
                 val idx = atom(t.index, g, mode)
                 recordHeapWrite(key, isArray = true, index = idx, s = s, guard = g, mode = mode)
                 // P4.2: arrays are ordinary (nullable) references — storing an
@@ -4517,7 +4732,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         s.origin
                     )
                 }
-                val next = freshVersion(key, arrType)
+                val next = freshVersion(key, arrType, arr.javaType)
                 emitElementStoreFrame(g, arr, next, idx, vv, mode)
                 // The store to `arr` must be visible through every other live array
                 // value that provably denotes the same array (reference identity
@@ -4541,7 +4756,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     val refK = arrayRef(kOld) ?: continue
                     val refA = arrayRef(arr) ?: continue
                     val refEq = equality(refK, refA)
-                    val kNext = freshVersion(k, kArr)
+                    val kNext = freshVersion(k, kArr, kOld.javaType)
                     emitPhi(
                         mode,
                         equality(kNext, phiIt(g, iteTerm(refEq, term.store(kOld, idx, vv), kOld), kOld))
@@ -4625,6 +4840,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val vv = if (type is SmtType.Array && (v as? SAtom)?.value == "null") {
             nullArrayValue(type)
         } else {
+            requireArraySortedArrayStore(type, v, s.origin, s.rhs)
             convertTo(v, type)
         }
         // P4.2: a `non_null`-declared array location never holds null — every
@@ -5212,6 +5428,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         is CastExpr -> {
             val v = atom(e.expression, guard, mode)
             if (options.checkCast &&
+                !PatternSupport.isSyntheticPatternCast(e) &&
                 e.expression !is com.github.javaparser.ast.expr.NullLiteralExpr &&
                 e.type.isReferenceType && v.smtType === SmtType.JAVA_OBJECT
             ) {
@@ -5233,6 +5450,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val converted = convertTo(v, jType?.let { translator.getType(it) })
                 if (jType != null) converted.javaType = jType
                 converted
+            } else if (PatternSupport.isSyntheticPatternCast(e)) {
+                // Keep the record-scope cast as a `cast` term (instead of eliding it
+                // like user-written reference casts) so the match condition, the
+                // accessor field reads and the contract's uncast field reads are
+                // connected by the pattern's `(T) scope == scope` identity.
+                val qualified = qualifyType(e.type.toString())
+                ensureTypeSort(qualified)
+                SList(
+                    SmtType.JAVA_OBJECT,
+                    PatternSupport.resolvedCastType(e.type),
+                    listOf(term.symbol("cast"), v, term.symbol(typeSortName(qualified)))
+                )
             } else {
                 v
             }
@@ -5253,7 +5482,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // Bind typeof/instanceof so that `(T) new T(...)` casts are provable.
                 val jt = try { e.calculateResolvedType() } catch (ex: Exception) { null }
                 val name = (jt as? ResolvedReferenceType)?.qualifiedName
-                    ?: if (e.type.isReferenceType) qualifyType(e.type.toString()) else null
+                    ?: if (e.type.isReferenceType) qualifyType(e.type) else null
                 if (name != null && name.isNotEmpty()) {
                     ensureTypeSort(name)
                     val sort = term.symbol(typeSortName(name))
@@ -5345,7 +5574,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val elementType = (arrayS.smtType as? SmtType.Array)?.to ?: SmtType.INT
             // Carry the resolved element type so integer promotion can tell an
             // unsigned `char` (zero-extend) from a signed `byte`/`short`.
-            term.select(elementType, tryExprType(e), arrayS, indexS)
+            term.select(elementType, elementJavaType(e, arrayS), arrayS, indexS)
         }
 
         is FieldAccessExpr -> {
@@ -5354,6 +5583,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // arrays are nullable references, so `a.length` on a possibly null
             // array carries a nullcheck obligation.
             val scopeExpr = e.scope
+            val syntheticAccessor = (scopeExpr as? CastExpr)?.let { PatternSupport.isSyntheticPatternCast(it) } == true
             if (e.nameAsString == "length" && scopeExpr != null) {
                 val scopeTerm = atom(scopeExpr, guard, mode)
                 if (scopeTerm.smtType is SmtType.Array) {
@@ -5366,12 +5596,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     return arrayLengthOf(scopeTerm)
                 }
             }
+            // A synthesized record-component accessor reads a receiver that the
+            // match condition already proves an instance of the record type, so it
+            // carries no user-facing dereference obligation.
             if (options.checkNull && scopeExpr != null) {
                 if (scopeExpr is ThisExpr) {
                     translatorOf().tr(e)
                 } else {
                     val scopeTerm = atom(scopeExpr, guard, mode)
-                    if (scopeTerm.smtType === SmtType.JAVA_OBJECT) {
+                    if (!syntheticAccessor && scopeTerm.smtType === SmtType.JAVA_OBJECT) {
                         addObligation(
                             "nullcheck", "dereference ${describe(e)}",
                             term.impl(guard, term.nonNull(scopeTerm)), mode, e
@@ -5509,6 +5742,24 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     } catch (ex: Exception) {
         null
     }
+
+    /**
+     * The Java type of an element read `e`. A compound array assignment
+     * (`a[i] /= 2`) normalizes to a binary expression over a *cloned*
+     * [`ArrayAccessExpr`] that is detached from its compilation unit, so the
+     * node's own resolution fails. Fall back to the array term's declared
+     * component type (SSA versions keep the declared Java type) and then to the
+     * syntactic array expression, so a `char[]` read still zero-extends instead
+     * of being promoted as a signed 16-bit value.
+     */
+    private fun elementJavaType(e: ArrayAccessExpr, array: SExpr): ResolvedType? =
+        tryExprType(e)
+            ?: (array.javaType as? ResolvedArrayType)?.componentType
+            ?: try {
+                (e.name.calculateResolvedType() as? ResolvedArrayType)?.componentType
+            } catch (ex: Exception) {
+                null
+            }
 
     /** The SMT array type of a `new T[..]` when the expression's resolved type is
      *  unavailable (the node is a detached copy, e.g. from a re-parented parsed
@@ -5964,6 +6215,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // requires. Merging clauses conjunctively would demand all requires and
         // assume all ensures — unsound for cases with distinct preconditions.
         val cases = contracts.toList()
+        // A callee with explicit `signals`/`signals_only` clauses models an
+        // exceptional outcome at the call site: a fresh call-outcome flag/value,
+        // the per-case signals/signals_only assumptions, and a normal `ensures`
+        // that only applies when the call did not throw. Without such clauses the
+        // residual default stays the old normal-completion behavior (see the
+        // module README) — we do not silently change every call.
+        val calleeHasSignals = cases.any { c ->
+            c.clauses.any { clause ->
+                when (clause) {
+                    is JmlSignalsClause -> clause.kind.value in SIGNALS
+                    is JmlSignalsOnlyClause -> clause.kind.value in SIGNALS_ONLY
+                    else -> false
+                }
+            }
+        }
 
         /** Rebinds the callee's `this` (and tracked `this.*` entries) to the receiver. */
         fun bindReceiver(map: HashMap<String, SExpr>) {
@@ -6138,22 +6404,96 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 havocKey(key)
             }
         }
+        // Call-outcome state. A callee with explicit signals clauses may throw, so
+        // the caller gets a fresh exceptional-completion flag and thrown value: the
+        // following statements are then reachable only when `!$exc` (effectiveGuard
+        // filters on it) and a surrounding try/catch sees the call's exception. On a
+        // live call the flag is nondeterministic; `signals_only` narrows it below.
+        // A dead call (guard false) keeps the previous flag/value via the phi.
+        var callExc: SExpr? = null
+        var callExcVal: SExpr? = null
+        if (calleeHasSignals) {
+            val prevExc = env[ExprTranslator.EXC] ?: term.makeFalse()
+            val throws = freshTemp(SmtType.BOOL)
+            val exc = freshVersion(ExprTranslator.EXC, SmtType.BOOL)
+            emitPhi(mode, equality(exc, phiIt(guard, throws, prevExc)))
+            val prevVal = env[ExprTranslator.EXCVAL] ?: term.makeNull()
+            val thrownVal = freshTemp(SmtType.JAVA_OBJECT)
+            val excVal = freshVersion(ExprTranslator.EXCVAL, SmtType.JAVA_OBJECT)
+            emitPhi(mode, equality(excVal, phiIt(guard, thrownVal, prevVal)))
+            callExc = exc
+            callExcVal = excVal
+        }
+        val normalCompletion = callExc?.let { term.not(it) }
         // (c) assume the postcondition against the post-havoc state: for each spec
         // case i, assume `requires_i (pre-state) -> ensures_i (post-state)`. The
         // guard anchors on the *pre-call* values of the requires, so a case whose
-        // precondition failed before the call commits the callee to nothing.
+        // precondition failed before the call commits the callee to nothing. The
+        // `ensures` is a *normal-exit* postcondition: a callee with signals clauses
+        // may throw, so it is only assumed together with `!$exc`.
         val trPost = translatorOf(envOverride = calleeView())
         for ((i, c) in cases.withIndex()) {
             val posts = clauseExprs(c, ENSURES)
             if (posts.isEmpty()) continue
             val post = posts.map { trPost.tr(it) }.reduce { a, b -> term.and(a, b) }
-            val req = caseRequires[i]
-            val assume = if (req.isEmpty()) {
-                post
-            } else {
-                term.impl(req.reduce { a, b -> term.and(a, b) }, post)
+            var ante = caseRequires[i].reduceOrNull { a, b -> term.and(a, b) }
+            if (normalCompletion != null) {
+                ante = if (ante == null) normalCompletion else term.and(ante, normalCompletion)
             }
-            emit(mode, guard, assume)
+            emit(mode, guard, if (ante == null) post else term.impl(ante, post))
+        }
+        // (d) per spec case, assume the callee's signals/signals_only clauses on the
+        // exceptional path. The case's pre-state `requires` guards the assumption
+        // exactly as it guards `ensures`: a case whose precondition failed before the
+        // call commits the callee to nothing.
+        if (calleeHasSignals && callExc != null && callExcVal != null) {
+            val exc = callExc
+            val excVal = callExcVal
+            for ((i, c) in cases.withIndex()) {
+                val req = caseRequires[i].reduceOrNull { a, b -> term.and(a, b) }
+                /** `req /\ extra` for this case (or just `extra` without requires). */
+                fun premise(extra: SExpr): SExpr =
+                    if (req == null) extra else term.and(req, extra)
+                for (clause in c.clauses) {
+                    if (clause !is JmlSignalsClause || clause.kind.value !in SIGNALS) continue
+                    val type = clause.parameter.type
+                    // `signals (\nothing e) P` matches no escaping exception: vacuous.
+                    if (isJmlKeywordType(type, "\\nothing")) continue
+                    val typeGuard =
+                        if (isJmlKeywordType(type, "\\everything")) {
+                            term.makeTrue()
+                        } else {
+                            typeMatch(excVal, type)
+                        }
+                    // the clause's exception parameter denotes the thrown value
+                    val bound = HashMap(calleeView())
+                    bound[clause.parameter.nameAsString] = excVal
+                    val post = translatorOf(envOverride = bound).tr(clause.expression)
+                    emit(mode, guard, term.impl(premise(term.and(exc, typeGuard)), post))
+                }
+                val onlyClauses = c.clauses.filterIsInstance<JmlSignalsOnlyClause>()
+                    .filter { it.kind.value in SIGNALS_ONLY }
+                if (onlyClauses.isEmpty()) continue
+                // the union of every listed type is the permitted exception set
+                var allowed: SExpr? = null // null = the empty set
+                var unbounded = false
+                for (clause in onlyClauses) {
+                    for (type in clause.types) {
+                        if (isJmlKeywordType(type, "\\everything")) {
+                            unbounded = true
+                        } else if (!isJmlKeywordType(type, "\\nothing")) {
+                            val match = typeMatch(excVal, type)
+                            allowed = if (allowed == null) match else term.or(allowed, match)
+                        }
+                    }
+                }
+                if (unbounded) continue
+                // `signals_only \nothing` forbids an exceptional exit; a type list
+                // restricts the thrown value to one of the listed types.
+                val restriction =
+                    if (allowed == null) term.not(exc) else term.impl(exc, allowed)
+                emit(mode, guard, premise(restriction))
+            }
         }
         // (P4.1) post-call assume: the callee re-established the class invariants at
         // its exit (its own `checkPostcondition` obligation), so the caller may

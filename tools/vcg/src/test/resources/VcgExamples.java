@@ -622,6 +622,117 @@ public class VcgExamples {
         }
     }
 
+    // The post-try merge must use the *matching* catch clause's post-body values,
+    // not only the last clause's. Here the thrown ArithmeticException matches the
+    // first clause (r = 2) even though a later RuntimeException clause would also
+    // match; r is 2, not the second clause's 3.
+    //@ ensures \result == 2;
+    public int multiCatchFirstClause() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // wrong version of the first-clause case: the handler stores 2, so claiming 3
+    // (the last clause's value) must be falsifiable, not vacuously proven
+    //@ ensures \result == 3;
+    public int multiCatchFirstClauseWrong() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // the second clause matches (NullPointerException is a RuntimeException) and
+    // stores 3. The first clause rethrows: the `instanceof` hierarchy edges are not
+    // axiomatized, so a spurious first-clause match must stay an exceptional path
+    // (rethrown) rather than yield a bogus value past the try.
+    //@ ensures \result == 3;
+    public int multiCatchSecondClause() {
+        int r = 0;
+        try {
+            throw new NullPointerException();
+        } catch (ArithmeticException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // wrong version of the second-clause case: claiming the first clause's 2 fails
+    //@ ensures \result == 2;
+    public int multiCatchSecondClauseWrong() {
+        int r = 0;
+        try {
+            throw new NullPointerException();
+        } catch (ArithmeticException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            r = 3;
+        }
+        return r;
+    }
+
+    // a finally block must see the merged first-clause value (2) and add 1 -> 3
+    //@ ensures \result == 3;
+    public int multiCatchFirstClauseFinally() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        } finally {
+            r = r + 1;
+        }
+        return r;
+    }
+
+    // wrong finally case: taking the last clause's value (3) would yield 4
+    //@ ensures \result == 4;
+    public int multiCatchFirstClauseFinallyWrong() {
+        int r = 0;
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            r = 2;
+        } catch (RuntimeException e) {
+            r = 3;
+        } finally {
+            r = r + 1;
+        }
+        return r;
+    }
+
+    // an exception matching no clause leaves the post-try path dead (`resumeGuard`
+    // is false). The catch `instanceof` predicates are uninterpreted over the
+    // exception hierarchy, so the handlers are kept empty: every (possibly
+    // over-approximated matching) branch leaves `r` untouched, and the postcondition
+    // holds vacuously on the genuinely unhandled path.
+    //@ ensures \result == 0;
+    public int multiCatchUnhandled() {
+        int r = 0;
+        try {
+            throw new Error();
+        } catch (ArithmeticException e) {
+        } catch (RuntimeException e) {
+        }
+        return r;
+    }
+
     //@ requires x >= -100 && x <= 100 && y >= -100 && y <= 100;
     //@ ensures \result == x * y;
     public int boundedMul(int x, int y) {
@@ -1034,6 +1145,63 @@ public class VcgExamples {
     public int byteArraySignExtend() {
         byte[] a = new byte[1];
         a[0] = -1;
+        return a[0];
+    }
+
+    // A compound assignment normalizes to `a[0] = a[0] / 2` over a *cloned*
+    // array read that is detached from the compilation unit. The element type
+    // must survive that clone: the char read still zero-extends, so
+    // 0xFFFF / 2 == 32767 (a sign-extending read would compute 0xFFFF >> 1
+    // arithmetically as -1 and store 65535 back into the char cell).
+    //@ requires true;
+    //@ ensures \result == 32767;
+    public int charArrayCompoundDivide() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        a[0] /= 2;
+        return a[0];
+    }
+
+    // the same through the right shift: the promoted char is positive, so signed
+    // and unsigned shifts agree and 0xFFFF >> 1 == 32767
+    //@ requires true;
+    //@ ensures \result == 32767;
+    public int charArrayCompoundShift() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        a[0] >>= 1;
+        return a[0];
+    }
+
+    // byte elements stay signed under a compound read too: promoting -1 gives
+    // -1, and Java's truncating -1 / 2 == 0 (an unsigned 255 / 2 would be 127).
+    // Asserted in BOUNDED mode only: SMT `div` is Euclidean, so UNBOUNDED mode has
+    // no exact model for a negative division.
+    //@ requires true;
+    //@ ensures \result == 0;
+    public int byteArrayCompoundDivide() {
+        byte[] a = {-1};
+        a[0] /= 2;
+        return a[0];
+    }
+
+    // the same sign-extension check with a negative division that agrees in both
+    // models: -2 / 2 == -1 (an unsigned 254 / 2 would be 127).
+    //@ requires true;
+    //@ ensures \result == -1;
+    public int byteArrayCompoundDivideNegative() {
+        byte[] a = {-2};
+        a[0] /= 2;
+        return a[0];
+    }
+
+    // the explicit cast form keeps its (already correct) behavior
+    //@ requires true;
+    //@ ensures \result == 32767;
+    public int charArrayExplicitCastDivide() {
+        char[] a = new char[1];
+        a[0] = '\uFFFF';
+        a[0] = (char) (a[0] / 2);
         return a[0];
     }
 
@@ -1581,6 +1749,74 @@ public class VcgExamples {
             return 2;
         } catch (java.lang.ArithmeticException e) {
             return 1;
+        }
+    }
+
+    // an unqualified catch type outside the old java.lang whitelist: the catch must
+    // resolve to `java.lang.IllegalStateException`, the same sort constant the
+    // `new IllegalStateException()` allocation binds. The outer catch of a
+    // whitelisted supertype is only reachable when the inner catch does *not*
+    // match, so the postcondition (result == 1) forces the inner match.
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchNonWhitelistedException() {
+        try {
+            try {
+                throw new IllegalStateException();
+            } catch (IllegalStateException e) {
+                return 1;
+            }
+        } catch (RuntimeException e) {
+            return 2;
+        }
+    }
+
+    // custom in-CU exception caught unqualified: the catch and the allocation must
+    // share the resolved `VcgExamples.MyErr` sort constant for the same reason
+    //@ requires true;
+    //@ ensures \result == 1;
+    public int catchCustomExceptionAllocation() {
+        try {
+            try {
+                throw new MyErr();
+            } catch (MyErr e) {
+                return 1;
+            }
+        } catch (RuntimeException e) {
+            return 2;
+        }
+    }
+
+    // regression guard: a fully qualified catch type keeps matching its allocation
+    //@ requires true;
+    //@ ensures \result == 3;
+    public int catchFullyQualifiedMatch() {
+        try {
+            throw new java.lang.IllegalStateException();
+        } catch (java.lang.IllegalStateException e) {
+            return 3;
+        }
+    }
+
+    // regression guard: a java.lang.Exception subtype caught by its (whitelisted)
+    // unqualified name keeps matching its allocation
+    //@ requires true;
+    //@ ensures \result == 4;
+    public int catchRuntimeExceptionMatch() {
+        try {
+            throw new RuntimeException();
+        } catch (RuntimeException e) {
+            return 4;
+        }
+    }
+
+    //@ requires true;
+    //@ ensures \result == 5;
+    public int catchArithmeticExceptionMatch() {
+        try {
+            throw new ArithmeticException();
+        } catch (ArithmeticException e) {
+            return 5;
         }
     }
 
@@ -3118,6 +3354,122 @@ public class VcgExamples {
         }
         return x;
     }
+
+    // ---- callee `signals` / `signals_only` assumptions at contract call sites ----
+
+    // `signals_only \nothing` lets the caller treat the call as non-throwing, so
+    // the callee's normal `ensures` is usable without an exception guard.
+    //@ ensures fieldV == 42;
+    //@ signals_only \nothing;
+    public void setFieldVSignalsNothing() {
+        fieldV = 42;
+    }
+
+    //@ requires true;
+    //@ ensures true;
+    public void callSignalsOnlyNothing() {
+        setFieldVSignalsNothing();
+        //@ assert fieldV == 42;
+    }
+
+    // `signals_only ArithmeticException` makes an exceptional call outcome
+    // possible: the caller's catch clause is live and both paths establish the
+    // postcondition.
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals_only ArithmeticException;
+    public int signalsOnlyCallee(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    //@ requires x >= 0;
+    //@ ensures \result == 0;
+    public int callSignalsOnlyCatch(int x) {
+        try {
+            int y = signalsOnlyCallee(x);
+            return y - y;
+        } catch (ArithmeticException e) {
+            return 0;
+        }
+    }
+
+    // `signals (ArithmeticException e) e != null` is assumed on the catch path:
+    // without the assumption `e` is an unconstrained value and the postcondition
+    // `\result == 0` would be falsifiable. The `signals_only` keeps the exceptional
+    // path on the caught type, so the catch is the only way an exception escapes.
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals (ArithmeticException e) e != null;
+    //@ signals_only ArithmeticException;
+    public int signalsCallee(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    //@ requires x >= 0;
+    //@ ensures \result == 0;
+    public int callSignalsCatchAssumes(int x) {
+        try {
+            int y = signalsCallee(x);
+            return y - y;
+        } catch (ArithmeticException e) {
+            return e != null ? 0 : 1;
+        }
+    }
+
+    // The callee's `ensures` holds only on normal exit: `setOrThrowSignals(false)`
+    // throws. Assuming the ensures on the exceptional path would wrongly prove the
+    // caller's postcondition; a discriminating caller must stay falsifiable.
+    //@ assignable this.fieldV;
+    //@ ensures fieldV == 123;
+    //@ signals_only ArithmeticException;
+    //@ signals (ArithmeticException e) true;
+    public void setOrThrowSignals(boolean b) {
+        if (b) {
+            fieldV = 123;
+        } else {
+            throw new ArithmeticException();
+        }
+    }
+
+    //@ requires true;
+    //@ ensures fieldV == 123;
+    public void callSignalsEnsuresNotOnThrow() {
+        setOrThrowSignals(false);
+    }
+
+    // Per spec case: case 1 permits normal completion only, case 2 the exceptional
+    // one. The caller's catch can rely on the second case's signals clause.
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals_only \nothing;
+    //@ also
+    //@ requires x < 0;
+    //@ ensures \result == x;
+    //@ signals (ArithmeticException e) e != null;
+    //@ signals_only ArithmeticException;
+    public int signalsTwoCaseCallee(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    //@ requires x < 0;
+    //@ ensures \result == 0;
+    public int callSignalsTwoCaseCatch(int x) {
+        try {
+            int y = signalsTwoCaseCallee(x);
+            return y - y;
+        } catch (ArithmeticException e) {
+            return e != null ? 0 : 2;
+        }
+    }
 }
 
 // ---- \invariant_for fixtures: separate top-level types so the class-level
@@ -3392,6 +3744,16 @@ class NonNullHolder {
     public void storeFreshField() {
         data = new int[0];
     }
+
+    // A non-array-sorted RHS stored into an array location is unsupported: the
+    // cast `(int[]) o` is a `U`-sorted reference, which the flat model cannot
+    // relate to its SMT array slot without an unsound bridge. Generation rejects
+    // the store with a source-anchored diagnostic instead of emitting an
+    // ill-sorted equality plus a vacuous non-null check.
+    //@ ensures true;
+    public void storeNonArrayToNonNullField(Object o) {
+        data = (int[]) o;
+    }
 }
 
 // P4.1: the visible-state invariant check extends to an explicit receiver: the
@@ -3433,6 +3795,14 @@ class KeyReverseArray {
     public int[] a;
 
     public KeyReverseArray() {
+    }
+
+    // A plain (nullable) `int[]` field rejects the same unsupported non-array
+    // store: `(int[]) o` is `U`-sorted, not an SMT array.
+    //@ requires true;
+    //@ ensures true;
+    public void storeNonArrayToPlainField(Object o) {
+        a = (int[]) o;
     }
 
     /*@ public normal_behavior

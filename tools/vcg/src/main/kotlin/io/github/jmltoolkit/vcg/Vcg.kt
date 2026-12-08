@@ -3523,11 +3523,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** Declares an unknown field of `this` on first use (flat constant model). */
     private fun declareUnknownField(field: String): SExpr {
         val key = "this.$field"
-        val sType = envTypes[key] ?: if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
+        // An inherited field is not in envTypes; the hierarchy supplies its sort.
+        val sType = envTypes[key]
+            ?: enclosingFieldSmtType(field)
+            ?: if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
         query.declareConst(key, sType)
-        val v = term.variable(sType, envJavaTypes[key], key)
+        val v = term.variable(sType, envJavaTypes[key] ?: enclosingFieldType(field), key)
         env[key] = v
         envTypes[key] = sType
+        if (v.javaType != null) envJavaTypes[key] = v.javaType
         return v
     }
 
@@ -3890,8 +3894,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         else -> name
     }
 
+    /**
+     * Whether [name] denotes a field of the enclosing instance — its own field or
+     * one inherited from a resolvable supertype. Bare writes/reads of such a name
+     * denote `this.<name>`.
+     */
     private fun isFieldOfEnclosing(name: String): Boolean =
-        ctx.enclosingType.fields.any { f -> f.variables.any { it.nameAsString == name } }
+        ctx.enclosingType.fields.any { f -> f.variables.any { it.nameAsString == name } } ||
+            enclosingFieldType(name) != null
 
     private fun isStaticFieldOfEnclosing(name: String): Boolean =
         ctx.enclosingType.fields.any { f -> f.isStatic && f.variables.any { it.nameAsString == name } }
@@ -4685,8 +4695,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val key = locationKey(t)
         val declaredJType = (t as? NfLocal)?.declaredType?.let { dt -> tryResolve(dt) }
         val type = when (t) {
-            is NfLocal -> t.declaredType?.let { dt -> safeType(tryResolve(dt)) } ?: locType(t)
+            // A bare write of an inherited field normalizes to an `NfLocal` without a
+            // declared type; the hierarchy supplies the sort (it is not in envTypes,
+            // which only holds the enclosing type's own fields).
+            is NfLocal ->
+                t.declaredType?.let { dt -> safeType(tryResolve(dt)) }
+                    ?: (if (key.startsWith("this.")) enclosingFieldSmtType(key.removePrefix("this.")) else null)
+                    ?: locType(t)
+
             is NfField -> fieldWriteType(t, key)
+
             else -> locType(t)
         }
         // a local of a narrow primitive type (`byte b = 127 + 1`) truncates the

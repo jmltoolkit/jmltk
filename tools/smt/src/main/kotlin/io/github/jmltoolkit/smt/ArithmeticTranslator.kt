@@ -50,5 +50,30 @@ interface ArithmeticTranslator {
 
     fun makeInt(i: Long): SExpr
 
+    /** A `long` literal/value in the mode's encoding (`BV64` in BOUNDED, `Int` in UNBOUNDED). */
+    fun makeLong(i: BigInteger): SExpr
+
+    /**
+     * Java numeric conversion of [value] to [target] (JLS 5.1.2 widening / 5.1.3
+     * narrowing), including the IEEE-754 `float`/`double` conversions:
+     *
+     *  * `int`/`long` → `float`/`double` (rounds, JLS 5.1.2);
+     *  * `float` → `double` (exact); `double` → `float` (rounds);
+     *  * `float`/`double` → `int`/`long` (truncates toward zero, saturates and maps
+     *    `NaN` to `0`, JLS 5.1.3) and then the narrower integer wrap-around.
+     *
+     * [explicit] marks an explicit Java cast, which is the only legal way to
+     * narrow. Non-numeric targets/values pass through unchanged.
+     */
+    fun convert(value: SExpr, target: SmtType, explicit: Boolean = false): SExpr
+
+    /**
+     * Explicit Java cast to a primitive type (JLS 5.1.2/5.1.3). Unlike [convert]
+     * it knows the *declared* target type, so an FP → `int` and FP → `long` cast
+     * saturate at their own widths (relevant in UNBOUNDED mode, where both share
+     * the `Int` sort).
+     */
+    fun cast(value: SExpr, target: com.github.javaparser.resolution.types.ResolvedPrimitiveType): SExpr
+
     fun makeVar(rtype: ResolvedType): SExpr
 }

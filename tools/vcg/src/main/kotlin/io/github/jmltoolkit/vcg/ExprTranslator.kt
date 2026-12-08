@@ -13,6 +13,7 @@ import com.github.javaparser.ast.expr.CastExpr
 import com.github.javaparser.ast.expr.CharLiteralExpr
 import com.github.javaparser.ast.expr.ClassExpr
 import com.github.javaparser.ast.expr.ConditionalExpr
+import com.github.javaparser.ast.expr.DoubleLiteralExpr
 import com.github.javaparser.ast.expr.EnclosedExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
@@ -44,6 +45,7 @@ import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.resolution.types.ResolvedArrayType
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.utils.JMLUtils
@@ -310,7 +312,21 @@ class ExprTranslator(
         val inner = n.expression.accept(this, arg)!!
         val t = n.type
         return if (t.isPrimitiveType || t is com.github.javaparser.ast.type.PrimitiveType) {
-            inner // numeric casts are elided (see v1, mode-dependent width handling)
+            val jType = try {
+                t.resolve() as? ResolvedPrimitiveType
+            } catch (e: Exception) {
+                null
+            }
+            // Integer/character casts stay elided (the assignment/`convertTo` path
+            // narrows where the language requires it). A cast that involves
+            // `float`/`double` on either side is a real conversion: `(int) 1e30`
+            // saturates to `Integer.MAX_VALUE`, `(double) 1` rounds exactly, and
+            // `(float) d` rounds binary64 to binary32.
+            if (jType != null && (term.isFp(inner.smtType) || term.isFp(translator.getType(jType)))) {
+                translator.cast(inner, jType)
+            } else {
+                inner
+            }
         } else {
             // reference cast: `(cast value sort_C)`; the resolved type is needed by
             // field reads and contract lookups on the cast value (e.g. a pattern
@@ -396,6 +412,28 @@ class ExprTranslator(
     override fun visit(n: IntegerLiteralExpr, arg: Any?): SExpr = translator.makeInt(n)
 
     override fun visit(n: LongLiteralExpr, arg: Any?): SExpr = translator.makeLong(n)
+
+    /**
+     * A `float`/`double` literal, built from the *exact* Java value (never from a
+     * decimal re-parse that could round differently): the `f`/`F` suffix spells a
+     * binary32 literal, everything else binary64 (JLS 3.10.2). Hex float literals
+     * and digit separators are handled by the JDK parser.
+     */
+    override fun visit(n: DoubleLiteralExpr, arg: Any?): SExpr {
+        val text = n.value.replace("_", "")
+        val suffix = text.lastOrNull()
+        val isFloat = suffix == 'f' || suffix == 'F' || resolvedAsFloat(n)
+        val body = if (suffix == 'f' || suffix == 'F' || suffix == 'd' || suffix == 'D') text.dropLast(1) else text
+        return if (isFloat) term.fpFloatLiteral(body.toFloat()) else term.fpDoubleLiteral(body.toDouble())
+    }
+
+    private fun resolvedAsFloat(n: DoubleLiteralExpr): Boolean =
+        try {
+            val type = n.calculateResolvedType()
+            type.isPrimitive && type.asPrimitive() === ResolvedPrimitiveType.FLOAT
+        } catch (e: Exception) {
+            false
+        }
 
     override fun visit(n: CharLiteralExpr, arg: Any?): SExpr = translator.makeChar(n)
 
@@ -658,6 +696,16 @@ class ExprTranslator(
                 "unsupported: \\sum term must index an array (saw ${arr.smtType})",
                 n.range.orElse(null)
             )
+        // The recursive summation is an integer recurrence (`0`/`+` on the element
+        // sort); a floating-point element would need an FP zero and FP addition,
+        // which the model does not have, so reject instead of emitting an
+        // ill-sorted query.
+        if (term.isFp(arrSort.to)) {
+            throw UnsupportedFeatureException(
+                "unsupported: \\sum over a floating-point array (the summation model is integer-only)",
+                n.range.orElse(null)
+            )
+        }
         val fnName = sumFunctionName(arrSort)
         ensureSumFunction(fnName, arrSort)
         return term.list(null, arrSort.to, term.symbol(fnName), arr, lo, hi)
@@ -901,6 +949,10 @@ class ExprTranslator(
     }
 
     override fun visit(n: FieldAccessExpr, arg: Any?): SExpr {
+        // `Float.NaN`, `Double.POSITIVE_INFINITY`, `Integer.MAX_VALUE`, … are
+        // compile-time constants of the language: emit their value instead of an
+        // ill-sorted field read of a (non-existent) wrapper-class object.
+        JavaConstants.resolve(n, translator)?.let { return it }
         val scope = n.scope.accept(this, arg)!!
         if (n.nameAsString == "length") {
             return arrayLengthHandler(scope)

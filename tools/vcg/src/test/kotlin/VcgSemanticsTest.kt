@@ -485,6 +485,72 @@ class VcgSemanticsTest {
             // default): the index-check obligation discharges under the requires
             Arguments.of("stringCodePointAt", u),
             Arguments.of("stringCodePointAt", b),
+            // IEEE-754 float/double: RNE arithmetic, fp.eq (NaN, signed zeros),
+            // int/long conversions with Java saturation, FP fields/arrays
+            Arguments.of("fpRoundingDiscriminant", u),
+            Arguments.of("fpRoundingDiscriminant", b),
+            Arguments.of("fpRepeatedRounding", u),
+            Arguments.of("fpRepeatedRounding", b),
+            Arguments.of("fpSignedZeroEqual", u),
+            Arguments.of("fpSignedZeroEqual", b),
+            Arguments.of("fpNaNNotEqual", u),
+            Arguments.of("fpNaNNotEqual", b),
+            Arguments.of("fpFloatToDouble", u),
+            Arguments.of("fpFloatToDouble", b),
+            Arguments.of("fpDoubleToFloatRounds", u),
+            Arguments.of("fpDoubleToFloatRounds", b),
+            Arguments.of("fpLongToDoubleRounds", u),
+            Arguments.of("fpLongToDoubleRounds", b),
+            Arguments.of("fpIntToFloatRounds", u),
+            Arguments.of("fpIntToFloatRounds", b),
+            Arguments.of("fpCastTruncates", u),
+            Arguments.of("fpCastTruncates", b),
+            Arguments.of("fpCastTruncatesNegative", u),
+            Arguments.of("fpCastTruncatesNegative", b),
+            Arguments.of("fpCastSaturatesIntPositive", u),
+            Arguments.of("fpCastSaturatesIntPositive", b),
+            Arguments.of("fpCastSaturatesIntNegative", u),
+            Arguments.of("fpCastSaturatesIntNegative", b),
+            Arguments.of("fpCastSaturatesLongPositive", u),
+            Arguments.of("fpCastSaturatesLongPositive", b),
+            Arguments.of("fpCastNaN", u),
+            Arguments.of("fpCastNaN", b),
+            Arguments.of("fpCastPositiveInfinity", u),
+            Arguments.of("fpCastPositiveInfinity", b),
+            Arguments.of("fpCastNegativeInfinity", u),
+            Arguments.of("fpCastNegativeInfinity", b),
+            Arguments.of("fpCastNarrowByte", u),
+            Arguments.of("fpCastNarrowByte", b),
+            Arguments.of("fpCastIntMinInRange", u),
+            Arguments.of("fpCastIntMinInRange", b),
+            Arguments.of("fpCastIntMaxInRange", u),
+            Arguments.of("fpCastIntMaxInRange", b),
+            Arguments.of("fpRemainder", u),
+            Arguments.of("fpRemainder", b),
+            Arguments.of("fpRemainderNegative", u),
+            Arguments.of("fpRemainderNegative", b),
+            Arguments.of("fpContractWithLoop", u),
+            Arguments.of("fpContractWithLoop", b),
+            Arguments.of("fpParamsAndReturn", u),
+            Arguments.of("fpParamsAndReturn", b),
+            Arguments.of("fpDoubleMaxValue", u),
+            Arguments.of("fpDoubleMaxValue", b),
+            Arguments.of("fpDoubleSubnormals", u),
+            Arguments.of("fpDoubleSubnormals", b),
+            Arguments.of("fpFloatMaxValue", u),
+            Arguments.of("fpFloatMaxValue", b),
+            Arguments.of("fpFloatSubnormals", u),
+            Arguments.of("fpFloatSubnormals", b),
+            Arguments.of("fpInfinities", u),
+            Arguments.of("fpInfinities", b),
+            Arguments.of("fpInstanceField", u),
+            Arguments.of("fpInstanceField", b),
+            Arguments.of("fpArrayStore", u),
+            Arguments.of("fpArrayStore", b),
+            Arguments.of("fpFloatArrayStore", u),
+            Arguments.of("fpFloatArrayStore", b),
+            Arguments.of("fpArrayFromInts", u),
+            Arguments.of("fpArrayFromInts", b),
         )
 
         @JvmStatic
@@ -557,6 +623,12 @@ class VcgSemanticsTest {
             // `return` fails the returns-clause obligation
             Arguments.of("loopContractReturnsWrong", u),
             Arguments.of("loopContractReturnsWrong", b),
+            // IEEE-754 discriminants: Java `NaN == NaN` is false and `+0.0 == -0.0`
+            // is true, so these postconditions are not provable
+            Arguments.of("fpNaNEqualFalsifiable", u),
+            Arguments.of("fpNaNEqualFalsifiable", b),
+            Arguments.of("fpSignedZeroNotEqualFalsifiable", u),
+            Arguments.of("fpSignedZeroNotEqualFalsifiable", b),
         )
 
         /** P3.2: fixture method + the message fragment its diagnostic must carry. */
@@ -597,6 +669,9 @@ class VcgSemanticsTest {
             // abstract-string model does not have: reject rather than emit an
             // ill-sorted numeric addition over a U-sorted operand
             Arguments.of("stringPlusInt", "String concatenation"),
+            // ... and the same holds for floating-point operands: there is no
+            // float/double rendering in the abstract-string model
+            Arguments.of("fpStringConcat", "String concatenation"),
         )
 
         /**
@@ -666,197 +741,6 @@ class VcgSemanticsTest {
                     }
                 }
                 """.trimIndent()
-            ),
-        )
-
-        /** Floating-point constructs have no model: source snippet + message fragment. */
-        @JvmStatic
-        fun floatDoubleRejections(): Stream<Arguments> = Stream.of(
-            // `1.0` in a method body; the cast keeps the local/return type integral
-            // so the failing node is unambiguously the literal itself
-            Arguments.of(
-                "literal in body",
-                """
-                class FloatLiteralBody {
-                    //@ ensures true;
-                    public int m(int x) {
-                        return x + (int) 1.5;
-                    }
-                }
-                """.trimIndent(),
-                "float/double literals",
-                "",
-                0
-            ),
-            // ... and in a contract clause (the callable walk and the explicit
-            // contract walk must both reach it)
-            Arguments.of(
-                "literal in ensures",
-                """
-                class FloatLiteralEnsures {
-                    //@ ensures \result == (int) 1.5;
-                    public int m() {
-                        return 1;
-                    }
-                }
-                """.trimIndent(),
-                "float/double literals",
-                "",
-                0
-            ),
-            Arguments.of(
-                "double parameter",
-                """
-                class DoubleParam {
-                    //@ ensures true;
-                    public int m(double d) {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "",
-                0
-            ),
-            Arguments.of(
-                "double return type",
-                """
-                class DoubleReturn {
-                    //@ ensures true;
-                    public double m() {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "",
-                0
-            ),
-            Arguments.of(
-                "double local",
-                """
-                class DoubleLocal {
-                    //@ ensures true;
-                    public int m() {
-                        double d = 0;
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "",
-                0
-            ),
-            // enclosing-type fields are siblings of the callable, so they need
-            // the dedicated check in validateSupported(); pin that path and its
-            // field range (line 2 of each snippet) rather than only the fragment
-            Arguments.of(
-                "double field of enclosing class",
-                """
-                class DoubleField {
-                    double d;
-                    //@ ensures true;
-                    public int m() {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "enclosing field d",
-                2
-            ),
-            Arguments.of(
-                "float parameter",
-                """
-                class FloatParam {
-                    //@ ensures true;
-                    public int m(float f) {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "",
-                0
-            ),
-            Arguments.of(
-                "float field of enclosing class",
-                """
-                class FloatField {
-                    float f;
-                    //@ ensures true;
-                    public int m() {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "enclosing field f",
-                2
-            ),
-            // array fields must be unwrapped to their component type by the
-            // dedicated validateSupported() check, else the FP element sort
-            // slips through and produces a raw Type mismatch
-            Arguments.of(
-                "double array field of enclosing class",
-                """
-                class DoubleArrayField {
-                    double[] a;
-                    //@ ensures true;
-                    public int m() {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "enclosing field a",
-                2
-            ),
-            Arguments.of(
-                "float array field of enclosing class",
-                """
-                class FloatArrayField {
-                    float[] a;
-                    //@ ensures true;
-                    public int m() {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "enclosing field a",
-                2
-            ),
-            // parameters and locals are reached by the shared checkSupported()
-            // walk through their ArrayType's component type
-            Arguments.of(
-                "double array parameter",
-                """
-                class DoubleArrayParam {
-                    //@ ensures true;
-                    public int m(double[] a) {
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "",
-                0
-            ),
-            Arguments.of(
-                "double array local",
-                """
-                class DoubleArrayLocal {
-                    //@ ensures true;
-                    public int m() {
-                        double[] a = null;
-                        return 0;
-                    }
-                }
-                """.trimIndent(),
-                "float/double types",
-                "",
-                0
             ),
         )
 
@@ -964,6 +848,46 @@ class VcgSemanticsTest {
                 }
                 """.trimIndent(),
                 "java.lang.Integer"
+            ),
+            // boxing of float/double stays unmodeled even though the primitive
+            // value now has an IEEE-754 model (auto-boxing is a reference conversion)
+            Arguments.of(
+                "Float parameter",
+                """
+                class BoxedFloatParam {
+                    //@ ensures true;
+                    public int m(Float f) {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Float"
+            ),
+            Arguments.of(
+                "Double local",
+                """
+                class BoxedDoubleLocal {
+                    //@ ensures true;
+                    public int m() {
+                        Double d = 1.0;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Double"
+            ),
+            Arguments.of(
+                "Double field of enclosing class",
+                """
+                class BoxedDoubleField {
+                    Double d;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Double"
             ),
         )
     }
@@ -1657,108 +1581,71 @@ class VcgSemanticsTest {
         return ex
     }
 
-    @ParameterizedTest(name = "[{index}] {0} -> {2}")
-    @MethodSource("floatDoubleRejections")
-    fun testFloatDoubleRejected(
-        name: String,
-        src: String,
-        fragment: String,
-        detail: String,
-        fieldLine: Int,
-    ) {
-        // The VCG has no floating-point model: `DoubleLiteralExpr` (which covers
-        // both `1.0` and `1.0f`) and `float`/`double` types must abort generation
-        // with a structured, source-anchored diagnostic instead of falling into an
-        // unhandled node or mapping to a REAL/FP sort the arithmetic leaves.
-        val r = parser.parse(src)
-        assertTrue(r.isSuccessful, r.problems.toString())
-        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
-        val ex = assertThrows(UnsupportedFeatureException::class.java) {
-            Vcg(VcgContext.of(md), u).verify()
-        }
-        assertTrue(ex.message!!.contains(fragment), "unexpected message: ${ex.message}")
-        if (detail.isNotEmpty()) {
-            assertTrue(ex.message!!.contains(detail), "missing detail '$detail': ${ex.message}")
-        }
-        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
-        assertTrue(ex.range!!.begin.line > 0, ex.message)
-        if (fieldLine > 0) {
-            assertEquals(fieldLine, ex.range!!.begin.line, "diagnostic must point at the field: ${ex.message}")
-        }
-    }
-
     @Test
-    fun testInheritedFloatDoubleFieldsRejected() {
-        // The dedicated field check originally walked only the enclosing type's
-        // own `fields`. An inherited `double`/`double[]` field is not declared in
-        // the query at all, so a subclass reading it silently verified an
-        // unconstrained value; it must be rejected with the ancestor field's range.
+    fun testInheritedFloatingPointFieldsVerify() {
+        // An inherited float/double field (scalar or array) is not declared by
+        // setupContext(), which iterates the enclosing type's *own* fields. The read
+        // and the write resolve the declared type from the supertype hierarchy, so
+        // the slot gets the IEEE-754 sort instead of the mode's default integer
+        // (which used to make the query ill-sorted). The entry value stays
+        // unconstrained — a sound over-approximation.
         val cases =
             listOf(
-                listOf(
+                Triple(
                     "inherited double field",
                     """
-                    class InheritedDoubleBase {
+                    class InheritedFpDoubleBase {
                         double d;
                     }
-                    class InheritedDoubleSub extends InheritedDoubleBase {
-                        //@ ensures true;
-                        public int m() {
-                            return 0;
+                    class InheritedFpDoubleSub extends InheritedFpDoubleBase {
+                        //@ ensures d == 2.5;
+                        public void m() {
+                            d = 2.5;
                         }
                     }
                     """.trimIndent(),
-                    "InheritedDoubleSub",
-                    "inherited field d"
+                    "InheritedFpDoubleSub"
                 ),
-                listOf(
+                Triple(
                     "inherited double array field",
                     """
-                    class InheritedDoubleArrayBase {
+                    class InheritedFpArrayBase {
                         double[] ds;
                     }
-                    class InheritedDoubleArraySub extends InheritedDoubleArrayBase {
-                        //@ ensures true;
-                        public int m() {
-                            return 0;
+                    class InheritedFpArraySub extends InheritedFpArrayBase {
+                        //@ requires ds != null && ds.length >= 1;
+                        //@ ensures ds[0] == 1.5;
+                        public void m() {
+                            ds[0] = 1.5;
                         }
                     }
                     """.trimIndent(),
-                    "InheritedDoubleArraySub",
-                    "inherited field ds"
+                    "InheritedFpArraySub"
                 ),
-                listOf(
+                Triple(
                     "inherited float field via intermediate supertype",
                     """
-                    class InheritedFloatRoot {
+                    class InheritedFpRoot {
                         float f;
                     }
-                    class InheritedFloatMiddle extends InheritedFloatRoot {
+                    class InheritedFpMiddle extends InheritedFpRoot {
                     }
-                    class InheritedFloatLeaf extends InheritedFloatMiddle {
-                        //@ ensures true;
-                        public int m() {
-                            return 0;
+                    class InheritedFpLeaf extends InheritedFpMiddle {
+                        //@ ensures f == 0.5f;
+                        public void m() {
+                            f = 0.5f;
                         }
                     }
                     """.trimIndent(),
-                    "InheritedFloatLeaf",
-                    "inherited field f"
+                    "InheritedFpLeaf"
                 ),
             )
-        for ((name, src, typeName, detail) in cases) {
+        for ((name, src, typeName) in cases) {
             for (options in listOf(u, b)) {
                 val md = methodFromSource(src, typeName, "m")
-                val ex =
-                    assertThrows(
-                        UnsupportedFeatureException::class.java,
-                        { Vcg(VcgContext.of(md), options).verify() },
-                        name
-                    )
-                assertTrue(ex.message!!.contains("float/double types"), "$name: ${ex.message}")
-                assertTrue(ex.message!!.contains(detail), "$name: missing detail '$detail': ${ex.message}")
-                assertNotNull(ex.range, "$name: diagnostic must carry the source range: ${ex.message}")
-                assertEquals(2, ex.range?.begin?.line, "$name: diagnostic must point at the ancestor field: ${ex.message}")
+                val result = Vcg(VcgContext.of(md), options).verify()
+                assertTrue(result.conditions.isNotEmpty(), "$name: no VCs generated")
+                expectAllProven(result)
             }
         }
     }

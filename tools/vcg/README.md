@@ -151,16 +151,35 @@ unmodelled method call in an initializer fails loudly unless
 instance field sees the field's default value; a non-default requirement makes
 the constructor uncallable and its postconditions vacuously proved. Datatype- and
 record-sorted fields have no modelled default and stay unconstrained.
-Floating-point is not modeled either: `float`/`double`
-literals and types (parameters, returns, locals, casts and contract expressions)
-are rejected, as are `float`/`double` fields of the enclosing type and of its
-resolved supertype hierarchy — including `float[]`/`double[]` arrays — so a class
-with such a field, or extending one, is not verifiable. JML `\datatype`
-constructor components and function signatures of those types (scalar or array)
-are rejected before the datatype sort is declared, instead of emitting a REAL/FP
-sort the arithmetic translators do not implement. Residual path: an ancestor that
-the symbol solver cannot resolve is skipped, so an inherited `float`/`double`
-field declared only in such an unresolvable supertype is not detected.
+Floating-point is modelled as IEEE-754 in **both** verification modes:
+`float` is SMT-LIB binary32 (`(_ FloatingPoint 8 24)`) and `double` is binary64
+(`(_ FloatingPoint 11 53)`), with round-to-nearest-even (the Java/JEP 306 strict
+semantics). This covers literals (built from the exact Java bit pattern, never a
+decimal re-parse), parameters, returns, locals, instance and inherited fields,
+`float[]`/`double[]` elements, and JML `\datatype` components and function
+signatures; the `Float`/`Double` constants `NaN`, `POSITIVE_INFINITY`,
+`NEGATIVE_INFINITY`, `MAX_VALUE`, `MIN_VALUE` and `MIN_NORMAL` resolve to their
+exact values, as do `Integer`/`Long` `MAX_VALUE`/`MIN_VALUE`.
+
+Arithmetic uses `fp.add`/`fp.sub`/`fp.mul`/`fp.div` with rounding mode `RNE`, and
+Java's `%` is `fp.rem` (the truncated remainder, sign of the dividend), never
+`fp.mod`. Comparisons are `fp.lt`/`fp.leq`/`fp.gt`/`fp.geq`, and Java `==`/`!=`
+is `fp.eq`, so `NaN` is unequal to itself and `+0.0 == -0.0`. Conversions follow
+JLS 5.1.2/5.1.3: `int`/`long` → `float`/`double` rounds (`long` → `float` goes
+through the exact mathematical integer to avoid double rounding), `float` →
+`double` is exact, `double` → `float` rounds, and an explicit `(int)`/`(long)`
+cast truncates toward zero and saturates (`NaN` → `0`, out-of-range → `MIN_VALUE`/
+`MAX_VALUE`, exactly as the JVM) before a narrower `(byte)`/`(short)`/`(char)`
+cast keeps the low bits. An `int`/`long` operand of an FP operation is promoted
+(`double` wins over `float`, `float` wins over the integers).
+
+Residual limits: floating-point stays outside the abstract-string model (`"" + f`
+and `String.valueOf(f)` are rejected), auto-boxed `Float`/`Double` references are
+rejected (no boxing model), `\sum` over an FP array is rejected (the summation
+recurrence is integer-only), and `\datatype` components are compared with SMT-LIB
+`=` — bitwise on FP — so a datatype term with a `NaN` component is equal to
+itself and `+0.0`/`-0.0` components are distinct. Bitwise/shift operators on FP do
+not exist in Java and stay unsupported.
 
 Boxed primitive types are not modeled either: `Integer`, `Long`, `Boolean`,
 `Character`, `Short` and `Byte` (and the reference types `Float`/`Double`) are

@@ -20,8 +20,11 @@ open class SmtType private constructor(private val name: String) {
     class Datatype(val name: String, val args: List<SmtType> = emptyList()) : SmtType(if (args.isEmpty()) name else "($name ${args.joinToString(" ") { it.toString() }})")
 
     companion object {
-        val FP32: SmtType = SmtType("(_ FloatingPoint 32)")
-        val FP64: SmtType = SmtType("(_ FloatingPoint 64)")
+        /** IEEE-754 binary32 (Java `float`): `(_ FloatingPoint <exponent bits> <significand bits>)`. */
+        val FP32: SmtType = SmtType("(_ FloatingPoint 8 24)")
+
+        /** IEEE-754 binary64 (Java `double`). */
+        val FP64: SmtType = SmtType("(_ FloatingPoint 11 53)")
         val STRING: SmtType = SmtType("String")
 
         private val bvCache: MutableMap<Int, BitVec> = HashMap(8)

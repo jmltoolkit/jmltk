@@ -3550,6 +3550,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val RETURNS = setOf(JmlClauseKeyword.RETURNS, JmlClauseKeyword.RETURNS_REDUNDANTLY)
         val SIGNALS_KINDS = setOf(JmlClauseKeyword.SIGNALS, JmlClauseKeyword.SIGNALS_REDUNDANTLY)
         val SIGNALS_ONLY_KINDS = setOf(JmlClauseKeyword.SIGNALS_ONLY)
+        // Aliases used by the callee-contract call-site encoding.
+        val SIGNALS = SIGNALS_KINDS
+        val SIGNALS_ONLY = SIGNALS_ONLY_KINDS
     }
 
     private fun clauseExprs(contract: JmlContract, kinds: Set<JmlClauseKeyword>): List<Expression> {
@@ -4477,6 +4480,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         return if (!qualified.isNullOrEmpty()) qualified else qualifyType(type.toString())
     }
+
+    /** `\nothing`/`\everything` in an exception clause parse as a class type whose
+     *  name is the keyword itself (the grammar accepts a `JML_IDENTIFIER` type name);
+     *  returns whether [type] is exactly that keyword. */
+    private fun isJmlKeywordType(type: Type, keyword: String): Boolean =
+        type is ClassOrInterfaceType &&
+            !type.scope.isPresent &&
+            !type.typeArguments.isPresent &&
+            type.annotations.isEmpty() &&
+            type.nameAsString == keyword
 
     /** Resolves a possibly-unqualified type name to a canonical `java.lang.*` name. */
     private fun qualifyType(name: String): String {
@@ -6212,6 +6225,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // requires. Merging clauses conjunctively would demand all requires and
         // assume all ensures — unsound for cases with distinct preconditions.
         val cases = contracts.toList()
+        // A callee with explicit `signals`/`signals_only` clauses models an
+        // exceptional outcome at the call site: a fresh call-outcome flag/value,
+        // the per-case signals/signals_only assumptions, and a normal `ensures`
+        // that only applies when the call did not throw. Without such clauses the
+        // residual default stays the old normal-completion behavior (see the
+        // module README) — we do not silently change every call.
+        val calleeHasSignals = cases.any { c ->
+            c.clauses.any { clause ->
+                when (clause) {
+                    is JmlSignalsClause -> clause.kind.value in SIGNALS
+                    is JmlSignalsOnlyClause -> clause.kind.value in SIGNALS_ONLY
+                    else -> false
+                }
+            }
+        }
 
         /** Rebinds the callee's `this` (and tracked `this.*` entries) to the receiver. */
         fun bindReceiver(map: HashMap<String, SExpr>) {
@@ -6386,22 +6414,96 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 havocKey(key)
             }
         }
+        // Call-outcome state. A callee with explicit signals clauses may throw, so
+        // the caller gets a fresh exceptional-completion flag and thrown value: the
+        // following statements are then reachable only when `!$exc` (effectiveGuard
+        // filters on it) and a surrounding try/catch sees the call's exception. On a
+        // live call the flag is nondeterministic; `signals_only` narrows it below.
+        // A dead call (guard false) keeps the previous flag/value via the phi.
+        var callExc: SExpr? = null
+        var callExcVal: SExpr? = null
+        if (calleeHasSignals) {
+            val prevExc = env[ExprTranslator.EXC] ?: term.makeFalse()
+            val throws = freshTemp(SmtType.BOOL)
+            val exc = freshVersion(ExprTranslator.EXC, SmtType.BOOL)
+            emitPhi(mode, equality(exc, phiIt(guard, throws, prevExc)))
+            val prevVal = env[ExprTranslator.EXCVAL] ?: term.makeNull()
+            val thrownVal = freshTemp(SmtType.JAVA_OBJECT)
+            val excVal = freshVersion(ExprTranslator.EXCVAL, SmtType.JAVA_OBJECT)
+            emitPhi(mode, equality(excVal, phiIt(guard, thrownVal, prevVal)))
+            callExc = exc
+            callExcVal = excVal
+        }
+        val normalCompletion = callExc?.let { term.not(it) }
         // (c) assume the postcondition against the post-havoc state: for each spec
         // case i, assume `requires_i (pre-state) -> ensures_i (post-state)`. The
         // guard anchors on the *pre-call* values of the requires, so a case whose
-        // precondition failed before the call commits the callee to nothing.
+        // precondition failed before the call commits the callee to nothing. The
+        // `ensures` is a *normal-exit* postcondition: a callee with signals clauses
+        // may throw, so it is only assumed together with `!$exc`.
         val trPost = translatorOf(envOverride = calleeView())
         for ((i, c) in cases.withIndex()) {
             val posts = clauseExprs(c, ENSURES)
             if (posts.isEmpty()) continue
             val post = posts.map { trPost.tr(it) }.reduce { a, b -> term.and(a, b) }
-            val req = caseRequires[i]
-            val assume = if (req.isEmpty()) {
-                post
-            } else {
-                term.impl(req.reduce { a, b -> term.and(a, b) }, post)
+            var ante = caseRequires[i].reduceOrNull { a, b -> term.and(a, b) }
+            if (normalCompletion != null) {
+                ante = if (ante == null) normalCompletion else term.and(ante, normalCompletion)
             }
-            emit(mode, guard, assume)
+            emit(mode, guard, if (ante == null) post else term.impl(ante, post))
+        }
+        // (d) per spec case, assume the callee's signals/signals_only clauses on the
+        // exceptional path. The case's pre-state `requires` guards the assumption
+        // exactly as it guards `ensures`: a case whose precondition failed before the
+        // call commits the callee to nothing.
+        if (calleeHasSignals && callExc != null && callExcVal != null) {
+            val exc = callExc
+            val excVal = callExcVal
+            for ((i, c) in cases.withIndex()) {
+                val req = caseRequires[i].reduceOrNull { a, b -> term.and(a, b) }
+                /** `req /\ extra` for this case (or just `extra` without requires). */
+                fun premise(extra: SExpr): SExpr =
+                    if (req == null) extra else term.and(req, extra)
+                for (clause in c.clauses) {
+                    if (clause !is JmlSignalsClause || clause.kind.value !in SIGNALS) continue
+                    val type = clause.parameter.type
+                    // `signals (\nothing e) P` matches no escaping exception: vacuous.
+                    if (isJmlKeywordType(type, "\\nothing")) continue
+                    val typeGuard =
+                        if (isJmlKeywordType(type, "\\everything")) {
+                            term.makeTrue()
+                        } else {
+                            typeMatch(excVal, type)
+                        }
+                    // the clause's exception parameter denotes the thrown value
+                    val bound = HashMap(calleeView())
+                    bound[clause.parameter.nameAsString] = excVal
+                    val post = translatorOf(envOverride = bound).tr(clause.expression)
+                    emit(mode, guard, term.impl(premise(term.and(exc, typeGuard)), post))
+                }
+                val onlyClauses = c.clauses.filterIsInstance<JmlSignalsOnlyClause>()
+                    .filter { it.kind.value in SIGNALS_ONLY }
+                if (onlyClauses.isEmpty()) continue
+                // the union of every listed type is the permitted exception set
+                var allowed: SExpr? = null // null = the empty set
+                var unbounded = false
+                for (clause in onlyClauses) {
+                    for (type in clause.types) {
+                        if (isJmlKeywordType(type, "\\everything")) {
+                            unbounded = true
+                        } else if (!isJmlKeywordType(type, "\\nothing")) {
+                            val match = typeMatch(excVal, type)
+                            allowed = if (allowed == null) match else term.or(allowed, match)
+                        }
+                    }
+                }
+                if (unbounded) continue
+                // `signals_only \nothing` forbids an exceptional exit; a type list
+                // restricts the thrown value to one of the listed types.
+                val restriction =
+                    if (allowed == null) term.not(exc) else term.impl(exc, allowed)
+                emit(mode, guard, premise(restriction))
+            }
         }
         // (P4.1) post-call assume: the callee re-established the class invariants at
         // its exit (its own `checkPostcondition` obligation), so the caller may

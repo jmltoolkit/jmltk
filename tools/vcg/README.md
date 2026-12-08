@@ -46,14 +46,22 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   obligations (guarded by `$exc`, with the `signals` exception parameter bound
   to the thrown value; `signals_only` takes the union of all listed types in a
   spec case, so `\nothing` forbids every escaping exception and `\everything`
-  is vacuous). A *callee's* `signals`/`signals_only` clauses are **not** assumed
-  at a call site: the contract-call encoding does not model callee exceptions
-  yet, so a call is treated as completing normally. Catch, cast and
+  is vacuous). A *callee's* `signals`/`signals_only` clauses are assumed at
+  contract call sites (see below). Catch, cast and
   `instanceof`/pattern types are resolved to their qualified names before
   becoming sort constants (with the `java.lang.*` whitelist as a fallback for
   unresolvable nodes); the type hierarchy declares every in-CU type under its
   resolved qualified name as well, so an unqualified custom or library
   exception matches the same sort constant as its allocation.
+* Callee exception contracts: at a `CONTRACT` call to a callee with explicit
+  `signals`/`signals_only` clauses, the call gets a fresh exceptional-outcome
+  flag/value. The callee’s `signals` clauses are assumed on the matching
+  exceptional path, `signals_only` restricts the thrown type (or forbids an
+  exceptional exit for `\nothing`), and the callee's `ensures` is assumed only
+  when the call did not throw (`!$exc`). Assumptions are per spec case, guarded
+  by that case’s `requires`. A callee without explicit signals clauses keeps the
+  residual normal-completion default: `ensures` is assumed unconditionally and
+  no exceptional call outcome is modelled.
 * JML termination and read-frame clauses: `diverges true` /
   `diverges_redundantly true` (“may diverge”, no termination obligation) and
   `accessible \everything` (no read restriction) are accepted as no-ops. Every
@@ -122,12 +130,11 @@ expression the self-check cannot reason about (for example a conditional or a
 cast over a location) is rejected the same way when the body has a direct heap
 write, rather than being widened to `\everything`. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
-multi-dimensional arrays. A *callee's* JML `signals`/`signals_only` clauses are
-not assumed at a call site (the contract-call encoding does not model callee
-exceptions); the verified callable's own clauses are checked (see above).
-`diverges` clauses other than `diverges true` and `accessible` clauses other
-than `accessible \everything` are rejected: termination and read frames are not
-modeled. Instance initializer blocks and
+multi-dimensional arrays. A callee's JML `signals`/`signals_only` clauses are
+assumed at contract call sites (see above); the verified callable's own clauses
+are checked. `diverges` clauses other than `diverges true` and `accessible`
+clauses other than `accessible \everything` are rejected: termination and read
+frames are not modeled. Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
 verification only. Class initialization is not modeled: a non-empty
 `static { ... }` initializer block of the enclosing type is rejected with a

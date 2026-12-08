@@ -3149,16 +3149,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
-    /** `\nothing`/`\everything` in an exception clause parse as a class type whose
-     *  name is the keyword itself (the grammar accepts a `JML_IDENTIFIER` type name);
-     *  returns whether [type] is exactly that keyword. */
-    private fun isJmlKeywordType(type: Type, keyword: String): Boolean =
-        type is ClassOrInterfaceType &&
-            !type.scope.isPresent &&
-            !type.typeArguments.isPresent &&
-            type.annotations.isEmpty() &&
-            type.nameAsString == keyword
-
     /** A parsed `assignable` frame entry of one spec case. */
     private sealed interface FrameEntry {
         /** `\everything` (or no frame clause at all): every write is covered. */

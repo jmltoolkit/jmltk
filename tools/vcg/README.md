@@ -28,8 +28,17 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   callees.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
   including multi-catch (`catch (A | B e)`); the last catch’s handled path
-  resumes after the try, and catch/`finally` rethrows are preserved. JML
-  `signals` clauses are parsed but not yet checked.
+  resumes after the try, and catch/`finally` rethrows are preserved.
+* Callee exception contracts: at a `CONTRACT` call to a callee with explicit
+  `signals`/`signals_only` clauses, the call gets a fresh exceptional-outcome
+  flag/value. The callee’s `signals` clauses are assumed on the matching
+  exceptional path, `signals_only` restricts the thrown type (or forbids an
+  exceptional exit for `\nothing`), and the callee's `ensures` is assumed only
+  when the call did not throw (`!$exc`). Assumptions are per spec case, guarded
+  by that case’s `requires`. A callee without explicit signals clauses keeps the
+  residual normal-completion default: `ensures` is assumed unconditionally and
+  no exceptional call outcome is modelled. The verified callable’s own
+  `signals`/`signals_only` clauses are not yet self-checked.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
   entry state (`0` / `false` / `null`); static initializer blocks are not
@@ -56,8 +65,9 @@ Constructs without a sound model are rejected up front with a structured
 references, anonymous classes, enums, block contracts, try-with-resources, and
 JML keywords/binders outside the supported set. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
-multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
-not checked. Instance initializer blocks and
+multi-dimensional arrays. JML `signals`/`signals_only` clauses are assumed at
+contract call sites, but a callable’s own clauses are not yet self-verified.
+Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
 verification only; static initializer blocks are not modeled. Constructs inside
 those initializers go through the same supported-construct gate, and an

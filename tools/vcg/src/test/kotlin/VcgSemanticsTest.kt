@@ -148,6 +148,7 @@ class VcgSemanticsTest {
         val b = VcgOptions(mode = VerificationMode.BOUNDED)
         val uInline = u.copy(defaultCallStrategy = CallStrategy.INLINE)
         val uContract = u.copy(defaultCallStrategy = CallStrategy.CONTRACT)
+        val bContract = b.copy(defaultCallStrategy = CallStrategy.CONTRACT)
         // unrefined calls (library/native methods without contract or body) are rejected
         // by default since P1.3; the tests that rely on their over-approximation opt in
         val uUnrefined = u.copy(allowUnrefinedCalls = true)
@@ -2382,6 +2383,75 @@ class VcgSemanticsTest {
         )
         expectAllProven(vcgFor("useInc", opts))
     }
+
+    //region callee signals / signals_only at contract call sites
+
+    @Test
+    fun testCallSignalsOnlyNothingTreatsCallAsNonThrowing() {
+        // `signals_only \nothing` restricts the callee to normal completion: the
+        // post-call assertion sees the callee's `ensures` (and no `$exc` path).
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsOnlyNothing", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsOnlyCatchPathProven() {
+        // `signals_only ArithmeticException` keeps an exceptional call outcome
+        // possible, so the caller's catch clause is live and both paths prove.
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsOnlyCatch", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsAssumedOnCatchPath() {
+        // the catch path assumes `signals (ArithmeticException e) e != null`; the
+        // caller's postcondition needs `e != null` to return 0.
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsCatchAssumes", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsPerSpecCaseProven() {
+        // only the second spec case's signals clause guards the exceptional path;
+        // the first case's `signals_only \nothing` applies to its own requires.
+        for (opts in listOf(uContract, bContract)) {
+            expectAllProven(vcgFor("callSignalsTwoCaseCatch", opts))
+        }
+    }
+
+    @Test
+    fun testCallSignalsDoesNotAssumeEnsuresOnExceptionalPath() {
+        // The callee's `ensures` is a normal-exit postcondition. `setOrThrowSignals`
+        // may throw without establishing `fieldV == 123`, so the caller's
+        // postcondition must remain falsifiable on the exceptional path; the old
+        // unconditional-ensures behavior would wrongly prove it.
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(uContract, bContract)) {
+            val failed = vcgFor("callSignalsEnsuresNotOnThrow", opts).failedConditions()
+            assertEquals(
+                listOf("postcondition"),
+                failed.map { it.kind },
+                "the exceptional call path must not assume the callee's ensures: " +
+                    failed.map { "${it.kind}: ${it.description}" }
+            )
+        }
+    }
+
+    @Test
+    fun testCallWithoutSignalsKeepsNormalCompletion() {
+        // residual default: a callee without signals clauses keeps the old
+        // normal-completion encoding and introduces no exceptional call-outcome
+        // state at the call site.
+        val res = vcgFor("callBumpEverything", uContract)
+        expectAllProven(res)
+        assertEquals(1, res.conditions.size, "only the postcondition obligation")
+        assertFalse(res.query.toString().contains("\$exc"), res.query.toString())
+    }
+
+    //endregion
 
     @Test
     fun testOptionsLookupBranches() {

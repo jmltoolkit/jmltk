@@ -2798,6 +2798,122 @@ public class VcgExamples {
         //@ end
         return y;
     }
+
+    // ---- callee `signals` / `signals_only` assumptions at contract call sites ----
+
+    // `signals_only \nothing` lets the caller treat the call as non-throwing, so
+    // the callee's normal `ensures` is usable without an exception guard.
+    //@ ensures fieldV == 42;
+    //@ signals_only \nothing;
+    public void setFieldVSignalsNothing() {
+        fieldV = 42;
+    }
+
+    //@ requires true;
+    //@ ensures true;
+    public void callSignalsOnlyNothing() {
+        setFieldVSignalsNothing();
+        //@ assert fieldV == 42;
+    }
+
+    // `signals_only ArithmeticException` makes an exceptional call outcome
+    // possible: the caller's catch clause is live and both paths establish the
+    // postcondition.
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals_only ArithmeticException;
+    public int signalsOnlyCallee(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    //@ requires x >= 0;
+    //@ ensures \result == 0;
+    public int callSignalsOnlyCatch(int x) {
+        try {
+            int y = signalsOnlyCallee(x);
+            return y - y;
+        } catch (ArithmeticException e) {
+            return 0;
+        }
+    }
+
+    // `signals (ArithmeticException e) e != null` is assumed on the catch path:
+    // without the assumption `e` is an unconstrained value and the postcondition
+    // `\result == 0` would be falsifiable. The `signals_only` keeps the exceptional
+    // path on the caught type, so the catch is the only way an exception escapes.
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals (ArithmeticException e) e != null;
+    //@ signals_only ArithmeticException;
+    public int signalsCallee(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    //@ requires x >= 0;
+    //@ ensures \result == 0;
+    public int callSignalsCatchAssumes(int x) {
+        try {
+            int y = signalsCallee(x);
+            return y - y;
+        } catch (ArithmeticException e) {
+            return e != null ? 0 : 1;
+        }
+    }
+
+    // The callee's `ensures` holds only on normal exit: `setOrThrowSignals(false)`
+    // throws. Assuming the ensures on the exceptional path would wrongly prove the
+    // caller's postcondition; a discriminating caller must stay falsifiable.
+    //@ assignable this.fieldV;
+    //@ ensures fieldV == 123;
+    //@ signals_only ArithmeticException;
+    //@ signals (ArithmeticException e) true;
+    public void setOrThrowSignals(boolean b) {
+        if (b) {
+            fieldV = 123;
+        } else {
+            throw new ArithmeticException();
+        }
+    }
+
+    //@ requires true;
+    //@ ensures fieldV == 123;
+    public void callSignalsEnsuresNotOnThrow() {
+        setOrThrowSignals(false);
+    }
+
+    // Per spec case: case 1 permits normal completion only, case 2 the exceptional
+    // one. The caller's catch can rely on the second case's signals clause.
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals_only \nothing;
+    //@ also
+    //@ requires x < 0;
+    //@ ensures \result == x;
+    //@ signals (ArithmeticException e) e != null;
+    //@ signals_only ArithmeticException;
+    public int signalsTwoCaseCallee(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    //@ requires x < 0;
+    //@ ensures \result == 0;
+    public int callSignalsTwoCaseCatch(int x) {
+        try {
+            int y = signalsTwoCaseCallee(x);
+            return y - y;
+        } catch (ArithmeticException e) {
+            return e != null ? 0 : 2;
+        }
+    }
 }
 
 // ---- \invariant_for fixtures: separate top-level types so the class-level

@@ -7,12 +7,17 @@ package io.github.jmltoolkit.vcg
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.Node
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
+import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.expr.LambdaExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
+import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
+import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.ForEachStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.stmt.WhileStmt
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
@@ -564,6 +569,80 @@ class VcgSemanticsTest {
             // exercising the ExprTranslator/tr() rejection path — distinct from the
             // body-level `atom()` path covered by `shiftOps`
             Arguments.of("shiftDistanceMasking", "bit-shift"),
+            // String + int needs Java's String.valueOf conversion, which the
+            // abstract-string model does not have: reject rather than emit an
+            // ill-sorted numeric addition over a U-sorted operand
+            Arguments.of("stringPlusInt", "String concatenation"),
+        )
+
+        /**
+         * For-each operands the normal form cannot model: `Normalizer` lowers only
+         * array for-each to an index loop, so an `Iterable`/collection operand must
+         * be rejected with a structured diagnostic instead of a mis-desugared
+         * `length`/`[]` access (source snippet per operand kind).
+         */
+        @JvmStatic
+        fun nonArrayForEachRejections(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                "List",
+                """
+                import java.util.List;
+
+                class ForEachListProbe {
+                    //@ ensures true;
+                    public void m(List<String> list) {
+                        for (String s : list) {
+                        }
+                    }
+                }
+                """.trimIndent()
+            ),
+            Arguments.of(
+                "ArrayList",
+                """
+                import java.util.ArrayList;
+
+                class ForEachArrayListProbe {
+                    //@ ensures true;
+                    public void m(ArrayList<String> list) {
+                        for (String s : list) {
+                        }
+                    }
+                }
+                """.trimIndent()
+            ),
+            Arguments.of(
+                "Set",
+                """
+                import java.util.Set;
+
+                class ForEachSetProbe {
+                    //@ ensures true;
+                    public void m(Set<Integer> values) {
+                        for (Integer v : values) {
+                        }
+                    }
+                }
+                """.trimIndent()
+            ),
+            Arguments.of(
+                "custom Iterable",
+                """
+                class ForEachCustomIterableProbe {
+                    //@ ensures true;
+                    public void m(MyIterable values) {
+                        for (String s : values) {
+                        }
+                    }
+                }
+
+                class MyIterable implements java.lang.Iterable<String> {
+                    public java.util.Iterator<String> iterator() {
+                        throw new UnsupportedOperationException();
+                    }
+                }
+                """.trimIndent()
+            ),
         )
 
         /** Floating-point constructs have no model: source snippet + message fragment. */
@@ -756,6 +835,113 @@ class VcgSemanticsTest {
                 0
             ),
         )
+
+        /** Boxed primitive types have no (un-)boxing model: source snippet + type. */
+        @JvmStatic
+        fun boxedTypeRejections(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                "Integer parameter",
+                """
+                class BoxedParam {
+                    //@ ensures true;
+                    public int m(Integer x) {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Integer return type",
+                """
+                class BoxedReturn {
+                    //@ ensures true;
+                    public Integer m() {
+                        return 1;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Integer local",
+                """
+                class BoxedLocal {
+                    //@ ensures true;
+                    public int m() {
+                        Integer x = 1;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Boolean parameter",
+                """
+                class BoxedBooleanParam {
+                    //@ ensures true;
+                    public boolean m(Boolean b) {
+                        return true;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Boolean"
+            ),
+            Arguments.of(
+                "Long local",
+                """
+                class BoxedLongLocal {
+                    //@ ensures true;
+                    public long m() {
+                        Long x = 1L;
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Long"
+            ),
+            // field ranges pin the dedicated enclosing-type walk; fields are
+            // siblings of the callable, so no callable-scoped walk reaches them
+            Arguments.of(
+                "Integer field of enclosing class",
+                """
+                class BoxedField {
+                    Integer n;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "Integer array field of enclosing class",
+                """
+                class BoxedArrayField {
+                    Integer[] ns;
+                    //@ ensures true;
+                    public int m() {
+                        return 0;
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+            Arguments.of(
+                "cast to Integer",
+                """
+                class BoxedCast {
+                    //@ ensures true;
+                    public int m(Object o) {
+                        return ((Integer) o).intValue();
+                    }
+                }
+                """.trimIndent(),
+                "java.lang.Integer"
+            ),
+        )
     }
 
     @ParameterizedTest(name = "[{index}] {0} {1}")
@@ -829,6 +1015,156 @@ class VcgSemanticsTest {
         }
     }
 
+    //region signals / signals_only self-verification
+
+    private fun vcsOfKind(result: VcgResult, kind: String): List<VerificationCondition> =
+        result.conditions.filter { it.kind == kind }
+
+    private fun describeKinds(result: VcgResult): String =
+        result.conditions.joinToString(", ") { "${it.kind}: ${it.description}" }
+
+    @Test
+    fun testSignalsExactTypeProven() {
+        // `signals (ArithmeticException e) P` is an exit obligation guarded by the
+        // thrown flag; `e` is bound to the thrown value. The VC must exist, carry
+        // the clause's kind/range, and be provable in both arithmetic modes.
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsExactType", opts)
+            val signals = vcsOfKind(res, "signals")
+            assertEquals(1, signals.size, "expected one signals obligation: ${describeKinds(res)}")
+            val vc = signals.single()
+            assertTrue(vc.description.contains("signals"), vc.description)
+            val range = vc.range
+            assertNotNull(range, "the signals obligation must carry its clause's range: ${vc.id}")
+            assertTrue(range!!.begin.line > 0, vc.id)
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsUnionParameterProven() {
+        // `signals (A | B e)` lowers to a disjunction of type matches over one value
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsUnion", opts)
+            assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+            val q = res.query.toString()
+            assertTrue(q.contains("sort_java_lang_arithmeticexception"), q)
+            assertTrue(q.contains("sort_java_lang_nullpointerexception"), q)
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsEverythingHasNoTypeGuard() {
+        // `signals (\everything e) P`: the clause applies to any escaping exception
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsEverything", opts)
+            assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsVacuousWithoutThrow() {
+        // a `signals` clause whose body value never throws is vacuously satisfied —
+        // but still emitted (generation never depends on the body's throw behavior)
+        val res = vcgFor("signalsVacuous", u)
+        assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+        expectAllProven(res)
+    }
+
+    @Test
+    fun testSignalsWrongConditionFalsifiable() {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u, b)) {
+            val failed = vcgFor("signalsWrongCondition", opts).failedConditions()
+            assertEquals(
+                listOf("signals"),
+                failed.map { it.kind },
+                "the wrong exceptional postcondition must fail exactly the signals clause: " +
+                    failed.map { "${it.kind}: ${it.description}" }
+            )
+        }
+    }
+
+    @Test
+    fun testSignalsCheckedPerSpecCase() {
+        // case 1 guards the exceptional exit by its own requires, case 2 the normal one
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsTwoCases", opts)
+            assertEquals(1, vcsOfKind(res, "signals").size, describeKinds(res))
+            assertEquals(1, vcsOfKind(res, "postcondition").size, describeKinds(res))
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyMatchProven() {
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsOnlyMatch", opts)
+            val only = vcsOfKind(res, "signals-only")
+            assertEquals(1, only.size, "expected one signals_only obligation: ${describeKinds(res)}")
+            assertTrue(only.single().description.contains("signals_only"), only.single().description)
+            assertNotNull(only.single().range, "the signals_only obligation must carry its range: ${only.single().id}")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyMismatchFalsifiable() {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u, b)) {
+            val failed = vcgFor("signalsOnlyMismatch", opts).failedConditions()
+            assertEquals(
+                listOf("signals-only"),
+                failed.map { it.kind },
+                "permitting only NullPointerException must fail for a thrown ArithmeticException: " +
+                    failed.map { "${it.kind}: ${it.description}" }
+            )
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyNothingProvenForNonThrowingMethod() {
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("signalsNothingNonThrowing", opts)
+            assertEquals(1, vcsOfKind(res, "signals-only").size, describeKinds(res))
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyNothingFalsifiableForThrowingMethod() {
+        // `signals_only \nothing` with a throwing body: `ante /\ $exc ==> false`
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        for (opts in listOf(u, b)) {
+            val failed = vcgFor("signalsNothingThrowing", opts).failedConditions()
+            assertEquals(
+                listOf("signals-only"),
+                failed.map { it.kind },
+                failed.map { "${it.kind}: ${it.description}" }.toString()
+            )
+        }
+    }
+
+    @Test
+    fun testSignalsOnlyEverythingEmitsNoObligation() {
+        // `signals_only \everything` permits every exception type: no condition
+        val res = vcgFor("signalsOnlyEverything", u)
+        assertTrue(vcsOfKind(res, "signals-only").isEmpty(), describeKinds(res))
+        expectAllProven(res)
+    }
+
+    @Test
+    fun testNoSignalsClauseGeneratesNoObligation() {
+        // regression: a contract without signals clauses is unchanged
+        val res = vcgFor("abs", u)
+        assertTrue(vcsOfKind(res, "signals").isEmpty(), describeKinds(res))
+        assertTrue(vcsOfKind(res, "signals-only").isEmpty(), describeKinds(res))
+    }
+
+    //endregion
+
     @Test
     fun testSwitchInsideInlinedCallee() {
         // inlining a callee whose body contains a switch now works end to end
@@ -838,18 +1174,88 @@ class VcgSemanticsTest {
     @Test
     fun testAutoboxingRejectedByGeneration() {
         // auto- (un-)boxing of a boxed parameter is not modeled; the engine must
-        // fail with an explicit "Could not handle types" error instead of producing
-        // a silently wrong condition
-        val ex = assertThrows(RuntimeException::class.java) { vcgFor("unboxedIncrement", u) }
-        assertTrue(ex.message!!.contains("Could not handle types"), ex.message)
+        // reject the signature up front with the structured boxed-type diagnostic
+        // instead of producing a silently wrong condition (or failing later with a
+        // generic "Could not handle types" error)
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("unboxedIncrement", u) }
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertTrue(ex.message!!.contains("java.lang.Integer"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
 
     @Test
     fun testBoxedReturnTypeRejectedByGeneration() {
         // a boxed (reference) return type such as Integer is not modeled soundly;
-        // generation must reject it up front instead of emitting an ill-sorted query
-        val ex = assertThrows(RuntimeException::class.java) { vcgFor("boxedIdentity", u) }
-        assertTrue(ex.message!!.contains("boxed return type"), ex.message)
+        // generation must reject it up front with the same structured diagnostic
+        // used for boxed parameters/locals/fields
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("boxedIdentity", u) }
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertTrue(ex.message!!.contains("java.lang.Integer"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("boxedTypeRejections")
+    fun testBoxedTypesRejected(name: String, src: String, expectedType: String) {
+        // The engine has no auto-boxing/unboxing model: a boxed parameter, return,
+        // local, cast or enclosing field must be rejected up front with one
+        // structured, source-anchored diagnostic instead of failing later with an
+        // unrelated "Could not handle types" or being silently treated as a plain
+        // reference.
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("unsupported"), ex.message)
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertTrue(ex.message!!.contains(expectedType), "expected type '$expectedType': ${ex.message}")
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testOrdinaryReferenceTypesStillVerify() {
+        // the boxed-type gate must not catch ordinary reference types: both a
+        // library reference (String, List<String>) and a user class still generate
+        // conditions
+        val r = parser.parse(
+            """class OrdinaryReferenceProbe {
+                   String label;
+                   //@ ensures true;
+                   public int intIdentity(int x) {
+                       return x;
+                   }
+                   //@ ensures true;
+                   public long longIdentity(long x) {
+                       return x;
+                   }
+                   //@ ensures true;
+                   public String stringIdentity(String s) {
+                       return s;
+                   }
+                   //@ ensures true;
+                   public java.util.List<String> listIdentity(java.util.List<String> xs) {
+                       return xs;
+                   }
+                   //@ ensures true;
+                   public Widget widgetIdentity(Widget w) {
+                       return w;
+                   }
+                   static class Widget {
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        for (name in listOf("intIdentity", "longIdentity", "stringIdentity", "listIdentity", "widgetIdentity")) {
+            val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == name }
+            val res = Vcg(VcgContext.of(md), u).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated for $name")
+        }
     }
 
     @Test
@@ -1010,6 +1416,134 @@ class VcgSemanticsTest {
         assertTrue(ex.range!!.begin.line > 0, ex.message)
     }
 
+    @Test
+    fun testDivergesAndAccessibleAcceptedForms() {
+        // `diverges true` ("may diverge") and `accessible \everything` (no read
+        // restriction) are the harmless shapes: they impose no verification
+        // obligation, so generation must proceed and the contract still proves.
+        for (clause in listOf(
+            "diverges true;",
+            "diverges_redundantly true;",
+            "accessible \\everything;",
+        )) {
+            val md = contractProbe(clause, "ensures \\result == x;")
+            val result = Vcg(VcgContext.of(md), u).verify()
+            assertTrue(result.conditions.isNotEmpty(), "no VCs for `$clause`")
+            expectAllProven(result)
+        }
+    }
+
+    @Test
+    fun testDivergesOtherFormsRejected() {
+        // Any other `diverges` expression needs termination reasoning the VCG does
+        // not have; silently ignoring it would drop the obligation, so reject it
+        // with a source-anchored diagnostic pointing at the clause.
+        for (clause in listOf(
+            "diverges false",
+            "diverges x > 0",
+            "diverges_redundantly false",
+        )) {
+            val ex = assertRejectedContractClause(clause, "diverges", "termination is not modeled")
+            assertTrue(ex.message!!.contains("diverges true"), ex.message)
+        }
+    }
+
+    @Test
+    fun testAccessibleOtherFormsRejected() {
+        // Any other `accessible` clause restricts reads (read frames); the VCG does
+        // not track frames, so it must reject instead of silently widening them.
+        for (clause in listOf(
+            "accessible \\nothing",
+            "accessible this.f",
+        )) {
+            val ex = assertRejectedContractClause(clause, "accessible", "read frames are not modeled")
+            assertTrue(ex.message!!.contains("accessible \\everything"), ex.message)
+        }
+    }
+
+    @Test
+    fun testDivergesInLoopContractRejected() {
+        // Loop contracts are kept off the parent's child list, so the gate must
+        // collect them explicitly; otherwise a `diverges` there would still be
+        // silently dropped.
+        val r = parser.parse(
+            """
+            class LoopClauseProbe {
+                public int m(int x) {
+                    int y = x;
+                    /*@ loop_invariant y >= 0;
+                      @ diverges false;
+                      @*/
+                    while (y > 0) {
+                        y = y - 1;
+                    }
+                    return y;
+                }
+            }
+            """.trimIndent()
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val clause = md.findAll(WhileStmt::class.java).single()
+            .contracts.flatMap { it.clauses }
+            .single { it.kind.value == JmlClauseKeyword.DIVERGES } as JmlMultiExprClause
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("diverges"), ex.message)
+        assertEquals(clause.range.orElse(null), ex.range, "diagnostic must point at the loop clause")
+    }
+
+    @Test
+    fun testContractWithoutTerminationOrFrameClausesStillVerifies() {
+        // Guard against over-rejection: a plain requires/ensures contract carries
+        // neither clause, so the new gate must leave it untouched.
+        val md = contractProbe("requires x >= 0;", "ensures \\result == x;")
+        val result = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(result.conditions.isNotEmpty(), "no VCs for a plain contract")
+        expectAllProven(result)
+    }
+
+    /** Parses a probe method carrying the given JML contract clauses. */
+    private fun contractProbe(vararg contractLines: String): MethodDeclaration {
+        // A `/*@ normal_behavior … @*/` block is unambiguously a *method* contract;
+        // a leading `//@ accessible …` would be parsed as a class-level accessible
+        // declaration instead (the two share the `accessible` keyword).
+        val clauses = contractLines.joinToString("\n") { "  @ $it" }
+        val r = parser.parse(
+            """
+            class ClauseProbe {
+                /*@ normal_behavior
+                $clauses
+                  @*/
+                public int m(int x) {
+                    return x;
+                }
+            }
+            """.trimIndent()
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        return r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+    }
+
+    /** Verifies [contractLines] and asserts the clause-level rejection anchored at the clause. */
+    private fun assertRejectedContractClause(
+        clauseText: String,
+        fragment: String,
+        detail: String,
+    ): UnsupportedFeatureException {
+        val md = contractProbe("$clauseText;")
+        val clause = md.contracts.flatMap { it.clauses }.single() as JmlMultiExprClause
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains(fragment), "unexpected message: ${ex.message}")
+        assertTrue(ex.message!!.contains(detail), "missing detail '$detail': ${ex.message}")
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertEquals(clause.range.orElse(null), ex.range, "diagnostic must point at the clause")
+        return ex
+    }
+
     @ParameterizedTest(name = "[{index}] {0} -> {2}")
     @MethodSource("floatDoubleRejections")
     fun testFloatDoubleRejected(
@@ -1059,6 +1593,157 @@ class VcgSemanticsTest {
         val result = Vcg(VcgContext.of(md), u).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs generated for an integral method")
         expectAllProven(result)
+    }
+
+    @Test
+    fun testVarLocalRejected() {
+        // `var x = 1;` has no modeled type inference: without an up-front
+        // rejection the unresolvable `VarType` fell back to the mode's int sort.
+        val r =
+            parser.parse(
+                """class VarLocalProbe {
+                       //@ ensures true;
+                       public int m() {
+                           var x = 1;
+                           return x;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("var"), ex.message)
+        assertTrue(ex.message!!.contains("type inference"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testGenericMethodRejected() {
+        // `<T> T id(T x)` resolves `T` to a type variable; erasing it to the
+        // reference sort would produce an ill-sorted call contract.
+        val r =
+            parser.parse(
+                """class GenericMethodProbe {
+                       //@ ensures true;
+                       public <T> T id(T x) {
+                           return x;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("generic type variable"), ex.message)
+        assertTrue(ex.message!!.contains("'T'"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testGenericClassFieldRejected() {
+        // A type-variable field of the enclosing type is a sibling of the
+        // callable, so it needs the dedicated enclosing-type check.
+        val r =
+            parser.parse(
+                """class GenericFieldProbe<T> {
+                       T value;
+                       //@ ensures true;
+                       public int m() {
+                           return 0;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("generic type variable"), ex.message)
+        assertTrue(ex.message!!.contains("'T'"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    @Test
+    fun testGenericClassMethodUsingFieldRejected() {
+        // `<T> class Box { T value; T get() { return value; } }`: both the
+        // return type and the field are type variables, so verification fails.
+        val r =
+            parser.parse(
+                """class GenericBoxProbe<T> {
+                       T value;
+                       //@ ensures true;
+                       public T get() {
+                           return value;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val ex =
+            assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), u).verify()
+            }
+        assertTrue(ex.message!!.contains("generic type variable"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
+    fun testConcreteParameterizedAndPrimitiveTypesStillVerify() {
+        // Guard against over-rejection: `List<String>` is a parameterized
+        // *reference* type (erased to the reference sort), and `String`/`int`
+        // remain supported — only type *variables* are rejected.
+        val r =
+            parser.parse(
+                """import java.util.List;
+                   class ErasedTypesProbe {
+                       //@ ensures \result == 1;
+                       public int m(List<String> xs, String s) {
+                           List<String> ys = xs;
+                           int n = 1;
+                           return n;
+                       }
+                   }"""
+            )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val result = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for concrete parameterized types")
+        expectAllProven(result)
+    }
+
+    @Test
+    fun testVarInJmlQuantifierBinderIsNotRejectedAsLocal() {
+        // The `var` rejection is scoped to Java locals; a `var` binding in a JML
+        // quantifier (normalized to VarType by the core) must not trip it even if
+        // the binder is later rejected for an unrelated, binder-specific reason.
+        val r =
+            parser.parse(
+                """class VarQuantifierProbe {
+                       //@ ensures (\forall var i; 0 <= i && i < 3; true);
+                       public void m() {
+                       }
+                   }"""
+            )
+        if (!r.isSuccessful) {
+            // `var` binders are a core extension; if this fixture does not parse,
+            // the scope note in the test name is the only coverage possible.
+            return
+        }
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val thrown = runCatching { Vcg(VcgContext.of(md), u).verify() }.exceptionOrNull()
+        assertFalse(
+            thrown?.message?.contains("var local variable") == true,
+            "JML binder `var` must not be rejected as a Java local: ${thrown?.message}"
+        )
     }
 
     @Test
@@ -1292,13 +1977,15 @@ class VcgSemanticsTest {
         assertTrue(r.isSuccessful, r.problems.toString())
         val md = r.result.get().findAll(MethodDeclaration::class.java).first { it.nameAsString == "caller" }
         val call = md.findAll(MethodCallExpr::class.java).first { it.nameAsString == "boxed" }
-        val ex = assertThrows(RuntimeException::class.java) {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
             Vcg(
                 VcgContext.of(md),
                 u.copy(callStrategies = mapOf(call to CallStrategy.INLINE))
             ).verify()
         }
-        assertTrue(ex.message!!.contains("boxed return type"), ex.message)
+        assertTrue(ex.message!!.contains("boxed"), ex.message)
+        assertTrue(ex.message!!.contains("auto-boxing"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
 
     @Test
@@ -1328,6 +2015,126 @@ class VcgSemanticsTest {
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
         assertTrue(ex.range!!.begin.line > 0, ex.message)
     }
+
+    //region for-each over Iterable/collection operands (P3.2)
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("nonArrayForEachRejections")
+    fun testNonArrayForEachRejected(name: String, src: String) {
+        // `Normalizer.normalizeForEach` desugars only arrays
+        // (`for (T x : arr)` → `arr.length`/`arr[i]`). An `Iterable`/collection
+        // operand used to be lowered into that shape, i.e. mis-modeled or failed
+        // with an unrelated resolver error on `length`/`[]`. Generation must
+        // reject it up front instead, naming the construct and carrying the range
+        // of the offending for-each.
+        val r = parser.parse(src)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cu = r.result.get()
+        val md = cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == "m" }
+        val loop = cu.findFirst(ForEachStmt::class.java).orElseThrow()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("for-each"), "unexpected message: ${ex.message}")
+        assertTrue(ex.message!!.contains("Iterable"), "unexpected message: ${ex.message}")
+        assertTrue(
+            ex.message!!.contains("only array for-each is modeled"),
+            "message must explain the array-only model: ${ex.message}"
+        )
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertEquals(loop.range.orElse(null), ex.range, "diagnostic must point at the for-each: ${ex.message}")
+    }
+
+    @Test
+    fun testNonArrayForEachRejectedBeforeQueryWork() {
+        // The rejection is a supported-construct gate at verify entry, not a
+        // query-time accident: a loop contract (invariant/decreasing) does not
+        // rescue the mis-desugaring. Before the gate, this failed with an
+        // unrelated error from the `length`/`size()` translation or a
+        // missing-invariant diagnostic, neither of which names the for-each.
+        val r = parser.parse(
+            """import java.util.List;
+
+               class ForEachContractProbe {
+                   //@ ensures true;
+                   public void m(List<String> list) {
+                       int n = 0;
+                       /*@ maintaining n >= 0;
+                         @ decreasing list.size() - n;
+                         @ assignable \strictly_nothing;
+                         @*/
+                       for (String s : list) {
+                           n = n + 1;
+                       }
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val cu = r.result.get()
+        val md = cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == "m" }
+        val loop = cu.findFirst(ForEachStmt::class.java).orElseThrow()
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u.copy(defaultLoopStrategy = LoopStrategy.INVARIANT)).verify()
+        }
+        assertTrue(ex.message!!.contains("for-each"), "unexpected message: ${ex.message}")
+        assertTrue(ex.message!!.contains("Iterable"), "unexpected message: ${ex.message}")
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertEquals(loop.range.orElse(null), ex.range, "diagnostic must point at the for-each: ${ex.message}")
+    }
+
+    @Test
+    fun testArrayForEachStillVerifies() {
+        // Guard against over-rejection: array for-each keeps its index-loop
+        // desugaring and must still verify in both arithmetic modes.
+        val r = parser.parse(
+            """class ForEachArrayProbe {
+                   //@ requires a != null && a.length == 3;
+                   //@ ensures \result == a[0] + a[1] + a[2];
+                   public int sum(int[] a) {
+                       int s = 0;
+                       for (int x : a) {
+                           s += x;
+                       }
+                       return s;
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        for (options in listOf(u, b)) {
+            val res = Vcg(VcgContext.of(md), options).verify()
+            assertTrue(res.conditions.isNotEmpty(), "no VCs generated for array for-each")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testNestedArrayForEachStillVerifies() {
+        // Two nested array for-each loops are desugared independently; both index
+        // variables (`$idxN`) must stay distinct and bound correctly.
+        val r = parser.parse(
+            """class NestedForEachArrayProbe {
+                   //@ requires a != null && a.length == 2 && b != null && b.length == 2;
+                   //@ ensures \result == 2 * (a[0] + a[1]) + 2 * (b[0] + b[1]);
+                   public int sum(int[] a, int[] b) {
+                       int s = 0;
+                       for (int x : a) {
+                           for (int y : b) {
+                               s += x + y;
+                           }
+                       }
+                       return s;
+                   }
+               }"""
+        )
+        assertTrue(r.isSuccessful, r.problems.toString())
+        val md = r.result.get().findFirst(MethodDeclaration::class.java).orElseThrow()
+        val res = Vcg(VcgContext.of(md), u).verify()
+        assertTrue(res.conditions.isNotEmpty(), "no VCs generated for nested array for-each")
+        expectAllProven(res)
+    }
+
+    //endregion
 
     @ParameterizedTest(name = "[{index}] {0} -> unsupported: {1}")
     @MethodSource("unsupportedConstructs")
@@ -1730,6 +2537,59 @@ class VcgSemanticsTest {
         // satisfy them: the check churns), so the B-mode run is not part of
         // the suite (documented in doc/vcg-semantics-plan.md).
         expectSomeFalsifiable(vcgFor("stringIndexOfWrong", so))
+    }
+
+    //endregion
+
+    //region P4.3 extension: String + concatenation and read-only methods
+
+    @Test
+    fun testStringConcatAndReadOnlyMethods() {
+        // Java `String +` lowers to the abstract-string model: `strcat` in
+        // BOUNDED mode, native `(seq.++)` content in UNBOUNDED, a fresh
+        // one-character string for char operands and the literal "null" for a
+        // null operand. isEmpty/contains reuse the length and substring-search
+        // reads.
+        val so = u.copy(checkStringIndex = true)
+        val soB = b.copy(checkStringIndex = true)
+        // "a" + "b": length and per-position content in both modes
+        expectAllProven(vcgFor("stringPlusLiterals", so))
+        expectAllProven(vcgFor("stringPlusLiterals", soB))
+        // extensional equality against the expected literal (UNBOUNDED-native
+        // content equality; BOUNDED steq needs the quantified length/content axioms)
+        expectAllProven(vcgFor("stringPlusLiteralsEquals", so))
+        // a wrong length stays falsifiable. The BOUNDED run is not part of the
+        // suite: its negated length claim must *satisfy* the quantified `strcat`
+        // length/content axioms, which MBQI cannot decide (the check churns);
+        // UNBOUNDED mode reads the native `(seq.len (seq.++ …))` instead.
+        expectSomeFalsifiable(vcgFor("stringPlusWrongLen", so))
+        // parameter operands: the concatenation's content/length compose
+        expectAllProven(vcgFor("stringPlusParamsEquals", so))
+        expectAllProven(vcgFor("stringPlusParamsLen", so))
+        expectAllProven(vcgFor("stringPlusParamsLen", soB))
+        // char operands append/prepend a one-character string
+        expectAllProven(vcgFor("stringPlusChar", so))
+        expectAllProven(vcgFor("stringPlusChar", soB))
+        expectAllProven(vcgFor("stringPlusCharLeft", so))
+        expectAllProven(vcgFor("stringPlusCharLeft", soB))
+        // a null literal renders as "null"
+        expectAllProven(vcgFor("stringPlusNull", so))
+        // isEmpty
+        expectAllProven(vcgFor("stringIsEmpty", so))
+        expectAllProven(vcgFor("stringIsEmpty", soB))
+        expectAllProven(vcgFor("stringNonEmpty", so))
+        expectAllProven(vcgFor("stringNonEmpty", soB))
+        // contains: found/absent
+        expectAllProven(vcgFor("stringContainsFound", so))
+        expectAllProven(vcgFor("stringContainsFound", soB))
+        expectAllProven(vcgFor("stringContainsAbsent", so))
+        expectAllProven(vcgFor("stringContainsAbsent", soB))
+        // without the string model the same node is rejected loudly instead of
+        // falling into the numeric translator's ill-sorted `+`
+        val off = u.copy(checkStringIndex = false, allowUnrefinedCalls = true)
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFor("stringPlusLiterals", off) }
+        assertTrue(ex.message!!.contains("concatenation"), ex.message)
+        assertNotNull(ex.range, ex.message)
     }
 
     //endregion
@@ -2301,26 +3161,139 @@ class VcgSemanticsTest {
     }
 
     @Test
-    fun testStaticInitializerBlockIsNotRun() {
-        // boundary: static initializer blocks are not modeled, so a constructor
-        // postcondition that depends on one stays falsifiable
-        val ctor = ctorFromSource(
+    fun testNonEmptyStaticInitializerBlockRejected() {
+        // class initialization is not modeled: a non-empty `static { ... }` block
+        // may write mutable static state or call methods, so its effects cannot be
+        // executed at callable entry (the field may already differ from the
+        // initializer's value). Reject it with a source-anchored diagnostic instead
+        // of silently ignoring the block and leaving the field unconstrained.
+        val md = methodFromSource(
             """
-            class StaticInitBoundary {
-                static int count;
+            class StaticInitMutable {
+                static int MUTABLE;
 
-                static { count = 9; }
+                static { MUTABLE = 5; }
 
-                //@ ensures count == 9;
-                public StaticInitBoundary() {
+                //@ ensures \result == 5;
+                public int probe() {
+                    return MUTABLE;
                 }
             }
             """.trimIndent(),
-            "StaticInitBoundary"
+            "StaticInitMutable",
+            "probe"
+        )
+        val block = md.findAncestor(ClassOrInterfaceDeclaration::class.java).orElseThrow()
+            .members.filterIsInstance<InitializerDeclaration>().first()
+        for (options in listOf(u, b)) {
+            val ex = assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), options).verify()
+            }
+            assertTrue(ex.message!!.contains("static initializer"), ex.message)
+            assertEquals(block.range.orElse(null), ex.range, "diagnostic must anchor at the block")
+        }
+    }
+
+    @Test
+    fun testEmptyStaticInitializerBlockAllowed() {
+        // an empty `static { }` has no effect, so it stays verifiable
+        val md = methodFromSource(
+            """
+            class EmptyStaticInit {
+                static { }
+
+                //@ ensures \result == 1;
+                public int one() {
+                    return 1;
+                }
+            }
+            """.trimIndent(),
+            "EmptyStaticInit",
+            "one"
         )
         for (options in listOf(u, b)) {
-            expectSomeFalsifiable(Vcg(VcgContext.of(ctor), options).verify())
+            expectAllProven(Vcg(VcgContext.of(md), options).verify())
         }
+    }
+
+    @Test
+    fun testConstantFinalFieldWithoutBlockStillFolded() {
+        // existing behavior: a `static final` field initializer is folded at entry,
+        // independent of the static-initializer boundary
+        val md = methodFromSource(
+            """
+            class ConstantFinalNoBlock {
+                static final int C = 5;
+
+                //@ ensures \result == 5;
+                public int get() {
+                    return C;
+                }
+            }
+            """.trimIndent(),
+            "ConstantFinalNoBlock",
+            "get"
+        )
+        for (options in listOf(u, b)) {
+            expectAllProven(Vcg(VcgContext.of(md), options).verify())
+        }
+    }
+
+    @Test
+    fun testConstantFinalAssignmentStaticBlockRejected() {
+        // narrower support (documented): assigning a constant to a `static final`
+        // field from a static block is still a non-empty block and is rejected
+        // rather than executed or folded
+        val md = methodFromSource(
+            """
+            class ConstantFinalInBlock {
+                static final int C;
+
+                static { C = 5; }
+
+                //@ ensures \result == 5;
+                public int get() {
+                    return C;
+                }
+            }
+            """.trimIndent(),
+            "ConstantFinalInBlock",
+            "get"
+        )
+        for (options in listOf(u, b)) {
+            val ex = assertThrows(UnsupportedFeatureException::class.java) {
+                Vcg(VcgContext.of(md), options).verify()
+            }
+            assertTrue(ex.message!!.contains("static initializer"), ex.message)
+        }
+    }
+
+    @Test
+    fun testStaticInitializerBlockWithMethodCallRejected() {
+        // a static block that calls a method may mutate arbitrary state; it must be
+        // rejected, not approximated by the field's default or its constant value
+        val md = methodFromSource(
+            """
+            class StaticInitCall {
+                static int count;
+
+                private static int assign() { return 9; }
+
+                static { count = assign(); }
+
+                //@ ensures \result == 9;
+                public int probe() {
+                    return count;
+                }
+            }
+            """.trimIndent(),
+            "StaticInitCall",
+            "probe"
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            Vcg(VcgContext.of(md), u).verify()
+        }
+        assertTrue(ex.message!!.contains("static initializer"), ex.message)
     }
 
     //endregion
@@ -2504,6 +3477,90 @@ class VcgSemanticsTest {
         // the constructor stores -1 — it can never establish `counter >= 0`
         expectSomeFalsifiable(vcgForCtorIn(5, u))
         expectSomeFalsifiable(vcgForCtorIn(5, b))
+    }
+
+    @Test
+    fun testAssignableNothingRejectsDirectFieldWrite() {
+        // an empty frame with a direct heap write is a falsifiable obligation
+        val res = vcgFor("assignableNothingWritesField", u)
+        val vc = res.conditions.single { it.kind == "assignable" }
+        assertTrue(vc.description.contains("this.fieldV"), vc.description)
+        assertNotNull(vc.range, "assignable VC must carry the write's source range: ${vc.id}")
+        expectSomeFalsifiable(res)
+        val resB = vcgFor("assignableNothingWritesField", b)
+        assertTrue(resB.conditions.any { it.kind == "assignable" })
+        expectSomeFalsifiable(resB)
+    }
+
+    @Test
+    fun testAssignableNothingIgnoresLocalWrites() {
+        // local-variable stores are not heap writes: \nothing stays satisfiable
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("assignableNothingLocalOnly", opts)
+            assertTrue(res.conditions.none { it.kind == "assignable" }, "local writes are not heap writes")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testAssignableFieldFrames() {
+        // this.f / bare f / static field entries cover the matching write
+        for (name in listOf("assignableThisFieldCovered", "assignableBareFieldCovered", "assignableStaticFieldCovered")) {
+            for (opts in listOf(u, b)) {
+                val res = vcgFor(name, opts)
+                assertTrue(res.conditions.any { it.kind == "assignable" }, "$name: missing assignable VC")
+                expectAllProven(res)
+            }
+        }
+        // a write to a field outside the frame is falsifiable
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("assignableThisFieldUncovered", opts)
+            val vc = res.conditions.single { it.kind == "assignable" }
+            assertTrue(vc.description.contains("this.sumResult"), vc.description)
+            expectSomeFalsifiable(res)
+        }
+    }
+
+    @Test
+    fun testAssignableArrayFrames() {
+        for (opts in listOf(u, b)) {
+            // a[*] covers every index
+            val wildcard = vcgFor("assignableArrayWildcard", opts)
+            assertTrue(wildcard.conditions.any { it.kind == "assignable" })
+            expectAllProven(wildcard)
+            // a[0] covers index 0 ...
+            val covered = vcgFor("assignableArrayIndexCovered", opts)
+            assertTrue(covered.conditions.any { it.kind == "assignable" })
+            expectAllProven(covered)
+            // ... but not index 1
+            val uncovered = vcgFor("assignableArrayIndexUncovered", opts)
+            val vc = uncovered.conditions.single { it.kind == "assignable" }
+            assertTrue(vc.description.contains("a[...]"), vc.description)
+            expectSomeFalsifiable(uncovered)
+        }
+    }
+
+    @Test
+    fun testNoAssignableClauseAddsNoSelfCheck() {
+        // JML's default is \everything, so a method without a frame clause gets no
+        // new obligation from the self-check
+        for (opts in listOf(u, b)) {
+            val res = vcgFor("assignableAbsentNoCheck", opts)
+            assertTrue(res.conditions.none { it.kind == "assignable" }, "default \\everything must not add a check")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testUnsupportedAssignableFrameRejected() {
+        // a conditional frame expression has no model: reject loudly instead of
+        // silently treating it as \everything
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            vcgFor("assignableUnsupportedFrame", u)
+        }
+        assertTrue(ex.message!!.contains("assignable frame expression"), ex.message)
+        assertTrue(ex.message!!.contains("conditional expression"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
 
     @Test

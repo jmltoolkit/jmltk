@@ -1,5 +1,5 @@
 ---
-# 05-ReverseArray is generation-only: most verdicts are UNKNOWN (????) and reverse2's store-index checks FAIL honestly (31 conditions, 2 failing).
+# 05-ReverseArray is generation-only: most verdicts are UNKNOWN (????) and reverse2's store-index checks FAIL honestly (35 conditions, 2 failing).
 run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/src/test/resources/key/firstTouch/05-ReverseArray/ReverseArray.java --unbounded --loop-invariant
 ignoreStderr: true
 sortOutput: true
@@ -20,6 +20,10 @@ ok   KeyReverseArray#reverse()#nullcheck-1@22:29  dereference at line 22
   ???? KeyReverseArray#reverse()#loop-invariant-preserved-14@-:-  loop invariant preserved at line 30
   ???? KeyReverseArray#reverse()#variant-15@-:-  loop variant decreases at line 30
   ???? KeyReverseArray#reverse()#variant-16@-:-  loop variant decreases at line 30
+  ???? KeyReverseArray#reverse()#assignable-19@32:28  assignable frame covers write to this.a[...] at line 32
+  ???? KeyReverseArray#reverse()#assignable-20@32:28  assignable frame covers write to this.a[...] at line 32
+  ???? KeyReverseArray#reverse()#assignable-21@32:28  assignable frame covers write to this.a[...] at line 32
+  ???? KeyReverseArray#reverse()#assignable-22@32:28  assignable frame covers write to this.a[...] at line 32
   ???? KeyReverseArray#reverse()#postcondition-17@14:16  postcondition
   ???? KeyReverseArray#reverse()#postcondition-18@14:16  postcondition
   ok   KeyReverseArray#reverse2(int[])#nullcheck-1@47:27  dereference at line 47
@@ -35,4 +39,4 @@ ok   KeyReverseArray#reverse()#nullcheck-1@22:29  dereference at line 22
   ???? KeyReverseArray#reverse2(int[])#nullcheck-11@53:20  dereference at line 53
   ???? KeyReverseArray#reverse2(int[])#postcondition-12@40:16  postcondition
   ???? KeyReverseArray#reverse2(int[])#postcondition-13@40:16  postcondition
-31 conditions, 2 failing
+35 conditions, 2 failing

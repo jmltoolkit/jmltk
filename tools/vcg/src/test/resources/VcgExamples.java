@@ -834,6 +834,88 @@ public class VcgExamples {
     public void bumpNothingA(int[] a) {
     }
 
+    // ---- assignable self-check: the verified body's own direct heap writes ----
+
+    // a direct field write with an empty frame is a violation
+    //@ assignable \nothing;
+    //@ ensures true;
+    public void assignableNothingWritesField() {
+        this.fieldV = 1;
+    }
+
+    // only a local is written, so \nothing is satisfied
+    //@ assignable \nothing;
+    //@ ensures true;
+    public void assignableNothingLocalOnly() {
+        int x = 1;
+        x = x + 1;
+    }
+
+    // a field listed in the frame covers the write
+    //@ assignable this.fieldV;
+    //@ ensures true;
+    public void assignableThisFieldCovered() {
+        this.fieldV = 1;
+    }
+
+    // a bare field entry is normalized to this.fieldV
+    //@ assignable fieldV;
+    //@ ensures true;
+    public void assignableBareFieldCovered() {
+        fieldV = 1;
+    }
+
+    // a write to an unlisted field violates the frame
+    //@ assignable this.fieldV;
+    //@ ensures true;
+    public void assignableThisFieldUncovered() {
+        this.sumResult = 1;
+    }
+
+    // no assignable clause (JML default \everything): no self-check obligation
+    //@ ensures true;
+    public void assignableAbsentNoCheck() {
+        this.fieldV = 1;
+    }
+
+    // a wildcard element frame covers every index
+    //@ requires a != null && a.length >= 2 && i >= 0 && i < a.length;
+    //@ assignable a[*];
+    //@ ensures true;
+    public void assignableArrayWildcard(int[] a, int i) {
+        a[i] = 1;
+    }
+
+    // a concrete index frame covers the same index ...
+    //@ requires a != null && a.length >= 2;
+    //@ assignable a[0];
+    //@ ensures true;
+    public void assignableArrayIndexCovered(int[] a) {
+        a[0] = 1;
+    }
+
+    // ... but not a different one
+    //@ requires a != null && a.length >= 2;
+    //@ assignable a[0];
+    //@ ensures true;
+    public void assignableArrayIndexUncovered(int[] a) {
+        a[1] = 1;
+    }
+
+    // a static field frame keeps the bare key
+    //@ assignable staticCounter;
+    //@ ensures true;
+    public void assignableStaticFieldCovered() {
+        staticCounter = 1;
+    }
+
+    // an unsupported frame shape is rejected, never read as \everything
+    //@ assignable (fieldV > 0 ? this.fieldV : this.sumResult);
+    //@ ensures true;
+    public void assignableUnsupportedFrame(int fieldV) {
+        this.fieldV = 1;
+    }
+
     // Two spec cases with disjoint requires — the JML disjunctive semantics. The
     // correct body satisfies both; call sites may pick either case.
     //@ requires x >= 0;
@@ -2313,6 +2395,118 @@ public class VcgExamples {
         return s.indexOf("ab");
     }
 
+    // ---- P4.3 extension: String + concatenation and read-only methods ----
+
+    // `"a" + "b"`: both operands are string literals; the concatenation's length
+    // and per-position content come from the strcat model
+    //@ ensures true;
+    public boolean stringPlusLiterals() {
+        String s = "a" + "b";
+        //@ assert s.length() == 2;
+        //@ assert s.charAt(0) == 'a';
+        //@ assert s.charAt(1) == 'b';
+        return true;
+    }
+
+    // the concatenation also equals the equivalent literal (UNBOUNDED-native
+    // content equality; kept separate from the structural reads above)
+    //@ ensures true;
+    public boolean stringPlusLiteralsEquals() {
+        String s = "a" + "b";
+        //@ assert s.equals("ab");
+        return true;
+    }
+
+    // a wrong length on the same concatenation stays falsifiable
+    //@ ensures true;
+    public boolean stringPlusWrongLen() {
+        String s = "a" + "b";
+        //@ assert s.length() == 3;
+        return true;
+    }
+
+    // parameter operands: the assumed contents pin the concatenation's content
+    //@ requires a != null && b != null && a.equals("a") && b.equals("b");
+    //@ ensures true;
+    public String stringPlusParamsEquals(String a, String b) {
+        String r = a + b;
+        //@ assert r.equals("ab");
+        return r;
+    }
+
+    // the concatenation's length is the sum of the parts (BOUNDED-friendly)
+    //@ requires a != null && b != null;
+    //@ ensures true;
+    public String stringPlusParamsLen(String a, String b) {
+        String r = a + b;
+        //@ assert r.length() == a.length() + b.length();
+        return r;
+    }
+
+    // String + char: a fresh one-character string is appended
+    //@ requires s != null && s.length() == 1 && s.charAt(0) == 'a';
+    //@ ensures true;
+    public boolean stringPlusChar(String s) {
+        String r = s + 'b';
+        //@ assert r.length() == 2;
+        //@ assert r.charAt(0) == 'a';
+        //@ assert r.charAt(1) == 'b';
+        return true;
+    }
+
+    // char + String: the character is prepended
+    //@ requires s != null && s.equals("b");
+    //@ ensures true;
+    public boolean stringPlusCharLeft(String s) {
+        String r = 'a' + s;
+        //@ assert r.charAt(0) == 'a';
+        //@ assert r.charAt(1) == 'b';
+        return true;
+    }
+
+    // String + null renders the literal "null" (Java's String.valueOf(null))
+    //@ ensures true;
+    public boolean stringPlusNull() {
+        String r = "a" + null;
+        //@ assert r.equals("anull");
+        //@ assert r.length() == 5;
+        return true;
+    }
+
+    // isEmpty: length 0 is exactly empty, from either direction
+    //@ requires s != null && s.length() == 0;
+    //@ ensures \result;
+    public boolean stringIsEmpty(String s) {
+        return s.isEmpty();
+    }
+
+    //@ requires s != null && s.length() > 0;
+    //@ ensures !\result;
+    public boolean stringNonEmpty(String s) {
+        return s.isEmpty();
+    }
+
+    // contains is substring search: found implies a non-negative indexOf
+    //@ requires s != null && s.indexOf("ab") >= 0;
+    //@ ensures \result;
+    public boolean stringContainsFound(String s) {
+        return s.contains("ab");
+    }
+
+    // ... and an absent needle is exactly a -1 indexOf
+    //@ requires s != null && s.indexOf("ab") == -1;
+    //@ ensures !\result;
+    public boolean stringContainsAbsent(String s) {
+        return s.contains("ab");
+    }
+
+    // int operands need a decimal/String.valueOf conversion the model lacks: the
+    // node is rejected with a structured diagnostic rather than an ill-sorted query
+    //@ ensures true;
+    public String stringPlusInt(int x) {
+        return "x" + x;
+    }
+
     // ---- P2.1: constructor contracts at creation sites ----
     // note: named Counted (not Counter), because `Counter` is already a distinct
     // nested fixture type used by readCounter/writeReadCounter/... — a same-name
@@ -2797,6 +2991,132 @@ public class VcgExamples {
         y = 42;
         //@ end
         return y;
+    }
+
+    // ---- JML `signals` / `signals_only` self-verification ----
+    //
+    // The verified method's *own* exceptional postconditions are checked at exit,
+    // guarded by the abrupt-completion flag `$exc` (never by `$ret`). Assuming a
+    // *callee's* signals clauses at a call site is not implemented: the contract-call
+    // encoding does not model callee exceptions yet.
+
+    // exact-type signals; the exception parameter is bound to the thrown value
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (ArithmeticException e) x < 0 && e != null;
+    public int signalsExactType(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // the exceptional postcondition is wrong: the `signals` obligation is falsifiable
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (ArithmeticException e) x > 0;
+    public int signalsWrongCondition(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // a union parameter matches either thrown alternative
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (ArithmeticException | NullPointerException e) e != null;
+    public int signalsUnion(int x) {
+        if (x == -1) {
+            throw new ArithmeticException();
+        }
+        if (x == -2) {
+            throw new NullPointerException();
+        }
+        return x;
+    }
+
+    // `signals (\everything e)` places no restriction on the exception's type
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals (\everything e) e != null;
+    public int signalsEverything(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // no exception is thrown: the signals clause is vacuous but still emitted
+    //@ ensures \result == x + 1;
+    //@ signals (ArithmeticException e) false;
+    public int signalsVacuous(int x) {
+        return x + 1;
+    }
+
+    // per spec case: case 1 constrains the exceptional exit, case 2 the normal one
+    //@ requires x < 0;
+    //@ signals (ArithmeticException e) e != null;
+    //@ also
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    public int signalsTwoCases(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // `signals_only` permits exactly the listed exception type
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only ArithmeticException;
+    public int signalsOnlyMatch(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // a `signals_only` naming a different exception type is falsifiable
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only NullPointerException;
+    public int signalsOnlyMismatch(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // `signals_only \nothing`: a non-throwing method proves ...
+    //@ requires x >= 0;
+    //@ ensures \result == x;
+    //@ signals_only \nothing;
+    public int signalsNothingNonThrowing(int x) {
+        return x;
+    }
+
+    // ... while a throwing method violates it
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only \nothing;
+    public int signalsNothingThrowing(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
+    }
+
+    // `signals_only \everything` restricts nothing: no obligation is emitted
+    //@ requires x < 0;
+    //@ ensures true;
+    //@ signals_only \everything;
+    public int signalsOnlyEverything(int x) {
+        if (x < 0) {
+            throw new ArithmeticException();
+        }
+        return x;
     }
 }
 

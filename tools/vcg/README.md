@@ -26,19 +26,54 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   precondition, havoc assignable locations, assume postcondition). The
   supported-construct gate is applied to inlined callee bodies and enum-member
   callees.
+* Frame self-check: the verified method's own *direct* heap writes — field stores
+  (`this.f`, `o.f`, static fields) and array element stores (`a[i] = v`) — are
+  checked at exit against its `assignable` clauses. A case without a clause is the
+  JML default `\everything` and imposes no check; `\everything` likewise; `\nothing`
+  rejects any direct write; field entries cover the matching normalized key (bare
+  `f` normalizes to `this.f`, a static field keeps its bare key); `a[*]` covers
+  every index and `a[i]` covers a write to the same, provably equal index. Writes
+  performed by called methods are out of scope (the callee's own frame and the
+  call-site havoc handle them), and unsupported frame shapes are rejected instead
+  of being treated as `\everything`.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
   including multi-catch (`catch (A | B e)`); the last catch’s handled path
-  resumes after the try, and catch/`finally` rethrows are preserved. JML
-  `signals` clauses are parsed but not yet checked.
+  resumes after the try, and catch/`finally` rethrows are preserved. A
+  callable's *own* JML `signals`/`signals_only` clauses are checked as exit
+  obligations (guarded by `$exc`, with the `signals` exception parameter bound
+  to the thrown value; `signals_only` takes the union of all listed types in a
+  spec case, so `\nothing` forbids every escaping exception and `\everything`
+  is vacuous). A *callee's* `signals`/`signals_only` clauses are **not** assumed
+  at a call site: the contract-call encoding does not model callee exceptions
+  yet, so a call is treated as completing normally.
+* JML termination and read-frame clauses: `diverges true` /
+  `diverges_redundantly true` (“may diverge”, no termination obligation) and
+  `accessible \everything` (no read restriction) are accepted as no-ops. Every
+  other `diverges`/`accessible` shape is rejected with a source-anchored
+  diagnostic, because termination reasoning and read frames are not modeled.
 * Constructors: instance field initializers and instance initializer blocks run
   in JLS 12.5 textual order before the constructor body, over the JLS default
-  entry state (`0` / `false` / `null`); static initializer blocks are not
-  modeled.
+  entry state (`0` / `false` / `null`); static initializer blocks are rejected
+  unless empty (class initialization is not modeled).
 * Arrays: one-dimensional initializers (`new T[]{...}`, `T[] a = {...}`) bind
   the length and every element store; `char[]` element reads zero-extend while
-  `byte[]`/`short[]` sign-extend.
+  `byte[]`/`short[]` sign-extend. For-each is modeled for array operands only:
+  `for (T x : arr)` is desugared to an index loop over `arr.length`/`arr[i]`.
+  An `Iterable`/collection operand is rejected up front with a structured
+  diagnostic — the engine does not execute `iterator()`/`hasNext()`/`next()`,
+  so an index-loop desugaring would be unsound.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
+* Abstract string model (`--check-string-index`, on by default): `equals`,
+  `charAt`/`codePointAt`, `concat`, `indexOf` (both overloads), `substring`,
+  `startsWith`, `replace(char, char)`, `length`, `isEmpty` and `contains`, plus
+  Java `String +` concatenation. `String + String`, `String + char` (the
+  character becomes a fresh one-character string) and a `null` literal operand
+  (rendered as `"null"`) are modeled; the result is always non-null. Other
+  operand types (`int`, `long`, `boolean`, objects, `char[]`, …) require Java's
+  `String.valueOf` conversion, which the model does not have, so they are
+  rejected with a source-anchored diagnostic instead of an ill-sorted query.
+  With the flag off, a string `+` is rejected the same way.
 * Optional runtime checks (`VcgOptions`): division-by-zero, array bounds, and signed
   arithmetic overflow.
 * Java 14 switch expressions with constant arrow arms (including `case null`) and
@@ -53,13 +88,34 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 
 Constructs without a sound model are rejected up front with a structured
 `UnsupportedFeatureException` carrying a source range: lambdas, method
-references, anonymous classes, enums, block contracts, try-with-resources, and
-JML keywords/binders outside the supported set. Other unsupported Java
+references, anonymous classes, enums, block contracts, try-with-resources,
+for-each over a non-array `Iterable`/collection operand (only array for-each is
+modeled), and JML keywords/binders outside the supported set. `var` local variable
+declarations (type inference is not modeled) and generic type variables in the
+verified callable or its enclosing type (parameters, return types, locals and
+fields whose resolved type is a type variable) are rejected as well; ordinary
+parameterized reference types such as `List<String>` remain supported because
+their type arguments are erased to the reference sort. An `assignable` frame
+expression the self-check cannot reason about (for example a conditional or a
+cast over a location) is rejected the same way when the body has a direct heap
+write, rather than being widened to `\everything`. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
-multi-dimensional arrays. JML `signals`/`signals_only` clauses are parsed but
-not checked. Instance initializer blocks and
+multi-dimensional arrays. A *callee's* JML `signals`/`signals_only` clauses are
+not assumed at a call site (the contract-call encoding does not model callee
+exceptions); the verified callable's own clauses are checked (see above).
+`diverges` clauses other than `diverges true` and `accessible` clauses other
+than `accessible \everything` are rejected: termination and read frames are not
+modeled. Instance initializer blocks and
 non-constant instance field initializers are executed for constructor
-verification only; static initializer blocks are not modeled. Constructs inside
+verification only. Class initialization is not modeled: a non-empty
+`static { ... }` initializer block of the enclosing type is rejected with a
+source-anchored `UnsupportedFeatureException` (an empty block is allowed, and a
+`static final` field initializer keeps folding to its constant value), because
+its effects are neither executed at callable entry nor soundly assumable — a
+mutable static field may have been modified by earlier code. Constant-final
+assignments inside a static block are not folded either: such a block is
+non-empty and therefore rejected. Non-constant static field initializers remain
+unmodeled (left unconstrained). Constructs inside
 those initializers go through the same supported-construct gate, and an
 unmodelled method call in an initializer fails loudly unless
 `--allow-unrefined-calls` is set. A constructor `requires` that mentions an
@@ -72,6 +128,15 @@ are rejected, as are `float`/`double` fields of the enclosing type — including
 `float[]`/`double[]` arrays — so a class with such a field is not verifiable.
 Known gaps (not rejected yet): `float`/`double` fields inherited from a
 supertype, and `\datatype` components of those types.
+
+Boxed primitive types are not modeled either: `Integer`, `Long`, `Boolean`,
+`Character`, `Short` and `Byte` (and the reference types `Float`/`Double`) are
+rejected in parameters, return types, locals, casts and enclosing-type fields —
+including arrays of boxed elements — with
+`unsupported: boxed type 'java.lang.Integer' (auto-boxing/unboxing is not modeled)`,
+so a class with such a field is not verifiable. A boxed type that only appears as
+a method-call result (for example `Integer.valueOf(1)`) is a residual limitation:
+it is currently not rejected up front and may still fail later.
 
 ## CLI
 

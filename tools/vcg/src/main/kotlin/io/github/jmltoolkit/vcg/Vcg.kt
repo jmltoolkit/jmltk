@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.vcg
 
+import com.github.javaparser.Range
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.Node
@@ -15,7 +16,9 @@ import com.github.javaparser.ast.body.EnumDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.ArrayAccessExpr
 import com.github.javaparser.ast.expr.ArrayCreationExpr
 import com.github.javaparser.ast.expr.ArrayInitializerExpr
@@ -37,8 +40,10 @@ import com.github.javaparser.ast.expr.LongLiteralExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.MethodReferenceExpr
 import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.expr.NullLiteralExpr
 import com.github.javaparser.ast.expr.ObjectCreationExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
+import com.github.javaparser.ast.expr.TextBlockLiteralExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
@@ -48,6 +53,8 @@ import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.clauses.JmlLabeledClause
 import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
+import com.github.javaparser.ast.jml.clauses.JmlSignalsClause
+import com.github.javaparser.ast.jml.clauses.JmlSignalsOnlyClause
 import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
 import com.github.javaparser.ast.jml.expr.JmlExpression
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
@@ -55,12 +62,16 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.ForEachStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
+import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
+import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
 import com.github.javaparser.resolution.types.ResolvedType
@@ -117,6 +128,32 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } else {
             BitVectorArithmeticTranslator(query)
         }
+
+    /** A direct heap write observed while executing the verified method's body.
+     *
+     *  Only *direct* writes are recorded: field stores (`this.f`, `o.f`, static
+     *  fields) and array element stores (`a[i] = v`). Local-variable writes are
+     *  not heap writes and are ignored, and writes performed by a called method
+     *  are out of scope (the callee's own frame or the call-site havoc models
+     *  them). [guard] is the execution guard of the store (plus the recording
+     *  premise when the write is observed while proving a loop invariant), so a
+     *  write on a dead path is vacuous. [index] is the translated index of an
+     *  array element store, `null` for field stores. */
+    private data class HeapWrite(
+        val key: String,
+        val isArray: Boolean,
+        val index: SExpr?,
+        val guard: SExpr,
+        val node: Node?,
+    )
+
+    /** Direct heap writes collected by [execAssign] while [trackHeapWrites] is
+     *  on (i.e. while the verified method's *body* runs, not its instance
+     *  initializers or inlined callee bodies). */
+    private val heapWrites = mutableListOf<HeapWrite>()
+
+    /** Whether [execAssign] should append to [heapWrites]. */
+    private var trackHeapWrites = false
 
     /** SSA environment: location key -> current symbol. */
     private var env = LinkedHashMap<String, SExpr>()
@@ -245,13 +282,28 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *    to be silently encoded as a universal quantifier),
      *  - floating-point constructs (`float`/`double` literals and types, including
      *    fields of the enclosing type — no floating-point model exists),
+     *  - boxed primitive types (`Integer`, `Boolean`, … in parameters, returns,
+     *    locals, casts and enclosing fields — auto- (un-)boxing is not modeled),
+     *  - `var` local variable declarations (type inference is not modeled) and
+     *    generic type variables in the verified callable or its enclosing type
+     *    (VCG type arguments are erased to the reference sort),
      *  - enumerations (verification would need an ordinal/constant model),
-     *  - try-with-resources (`Normalizer` models only try/catch/finally).
+     *  - try-with-resources (`Normalizer` models only try/catch/finally),
+     *  - for-each over a non-array `Iterable`/collection operand (only array
+     *    for-each has a normal-form desugaring).
      */
     private fun validateSupported() {
         rejectFloatDoubleFields()
+        rejectBoxedTypes()
+        rejectGenericTypeVariables()
         rejectEnumMember(ctx.callable)
         validateRefiningBlocks()
+        // Class initialization is not modeled: a non-empty static initializer
+        // block may write mutable static state or call methods. Its effects are
+        // neither executed at callable entry (the state may already differ) nor
+        // assumed, so reject the enclosing type's callables loudly instead of
+        // silently dropping the block.
+        rejectUnsupportedStaticInitializers()
         rejectUnsupported(ctx.callable)
         // Constructor initializers are executed by `runInstanceInitializers`, so
         // their bodies and field-initializer expressions must go through the same
@@ -306,6 +358,147 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
+     * Rejects non-empty `static { ... }` initializer blocks of the enclosing
+     * type. Class initialization is not modeled: such a block may write mutable
+     * static fields or call methods, and its effects are neither executed at
+     * callable entry (the field may already hold a later value) nor assumed as a
+     * postcondition. The block is not executed — assuming its values would be
+     * unsound — and verification of every callable of the class aborts with the
+     * block's source range. Empty blocks have no effect and are allowed;
+     * non-constant static field initializers stay unmodeled (a sound
+     * over-approximation, see `tools/vcg/README.md`).
+     */
+    private fun rejectUnsupportedStaticInitializers() {
+        val block = ctx.enclosingType.members
+            .filterIsInstance<InitializerDeclaration>()
+            .firstOrNull { it.isStatic && it.body.statements.isNotEmpty() }
+            ?: return
+        throw UnsupportedFeatureException(
+            "unsupported: static initializer block; class initialization is not " +
+                "modeled, so the block's effects are neither executed at entry nor " +
+                "assumed (a mutable static field may have been modified earlier)",
+            block.range.orElse(null)
+        )
+    }
+
+    /**
+     * Rejects boxed primitive types (`Integer`, `Boolean`, `Long`, …) in the
+     * verified callable's signature and in the enclosing type. The VCG has no
+     * auto-boxing/unboxing model: a boxed value is a reference whose conversion
+     * to/from its primitive would be silently ignored, so later arithmetic or
+     * comparison fails with an unrelated `Could not handle types` or — worse — is
+     * mis-modeled. Parameters and the return type belong to the callable subtree;
+     * locals and casts are checked by [rejectUnsupported] (which also covers an
+     * inlined callee body); fields are siblings of the callable and need this
+     * dedicated walk, mirroring [rejectFloatDoubleFields]. Ordinary reference
+     * types (`String`, user classes, `List<String>`, …) are untouched.
+     */
+    private fun rejectBoxedTypes() {
+        rejectBoxedSignature(ctx.callable)
+        for (field in ctx.enclosingType.fields) {
+            for (variable in field.variables) {
+                val declared = resolveType(variable.type) ?: continue
+                rejectBoxed(declared, variable.range.orElse(field.range.orElse(null)))
+            }
+        }
+    }
+
+    /** Rejects a boxed parameter or return type of [callable] (shared with an
+     *  inlined callee, whose signature is spliced into the caller's query). */
+    private fun rejectBoxedSignature(callable: CallableDeclaration<*>) {
+        if (callable is MethodDeclaration) {
+            val returnType = resolveType(callable.type)
+            if (returnType != null) {
+                rejectBoxed(returnType, callable.type.range.orElse(callable.range.orElse(null)))
+            }
+        }
+        for (parameter in callable.parameters) {
+            val type = resolveType(parameter.type) ?: continue
+            rejectBoxed(type, parameter.type.range.orElse(parameter.range.orElse(null)))
+        }
+    }
+
+    /**
+     * Throws the uniform structured diagnostic when [type] — or the element type
+     * of an array of it, since `Integer[]` still stores boxed elements — is a
+     * boxed primitive type (see [isBoxedType]). [range] should be the offending
+     * declaration's source range.
+     */
+    private fun rejectBoxed(type: ResolvedType, range: Range?) {
+        var element = type
+        while (element.isArray) element = element.asArrayType().componentType
+        if (!isBoxedType(element)) return
+        throw UnsupportedFeatureException(
+            "unsupported: boxed type '${describeType(element)}' (auto-boxing/unboxing is not modeled)",
+            range
+        )
+    }
+
+    /**
+     * Rejects generic type variables in positions the generator would otherwise
+     * erase to the reference sort (or fall back to `int`): parameters, return
+     * type and locals of the verified callable, plus fields of the enclosing
+     * type. A *use* of a type variable (`T x`, `T value`, `T m()`) resolves to a
+     * `ResolvedTypeVariable`; ordinary parameterized reference types such as
+     * `List<String>` resolve to a `ResolvedReferenceType` and stay supported.
+     * Class- and method-level type-parameter *declarations* without a use in
+     * those positions are not rejected.
+     */
+    private fun rejectGenericTypeVariables() {
+        for (parameter in ctx.callable.parameters) {
+            rejectGenericTypeVariable(parameter.type, parameter.range.orElse(null))
+        }
+        (ctx.callable as? MethodDeclaration)?.let { method ->
+            rejectGenericTypeVariable(method.type, method.type.range.orElse(method.range.orElse(null)))
+        }
+        for (declaration in ctx.callable.findAll(VariableDeclarationExpr::class.java)) {
+            for (variable in declaration.variables) {
+                rejectGenericTypeVariable(variable.type, variable.range.orElse(declaration.range.orElse(null)))
+            }
+        }
+        for (field in ctx.enclosingType.fields) {
+            for (variable in field.variables) {
+                rejectGenericTypeVariable(variable.type, field.range.orElse(variable.range.orElse(null)))
+            }
+        }
+    }
+
+    /**
+     * Rejects [type] when it resolves to a type variable. Unresolvable types are
+     * left to the existing `safeType` fallback: only a *resolved* type variable
+     * proves that the declared type is generic, so a resolution failure must not
+     * turn into a rejection here.
+     */
+    private fun rejectGenericTypeVariable(type: Type, range: com.github.javaparser.Range?) {
+        val resolved = tryResolve(type) ?: return
+        if (!resolved.isTypeVariable) return
+        val name = type.asString()
+        throw UnsupportedFeatureException(
+            "unsupported: generic type variable '$name' (type arguments are erased in the VCG)",
+            range
+        )
+    }
+
+    /**
+     * Rejects `var` local variable declarations: type inference is not modeled,
+     * so the declared type would otherwise fail to resolve and fall back to the
+     * mode's `int` sort. Scoped to Java locals (`VariableDeclarationExpr`), so
+     * `var` in JML quantifier binders and record patterns is unaffected.
+     */
+    private fun rejectVarLocals(root: Node) {
+        for (declaration in root.findAll(VariableDeclarationExpr::class.java)) {
+            for (variable in declaration.variables) {
+                if (variable.type is VarType) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: var local variable (type inference is not modeled)",
+                        variable.range.orElse(declaration.range.orElse(null))
+                    )
+                }
+            }
+        }
+    }
+
+    /**
      * Runs the pre-query P3.2 checks on [root] and everything below it: block
      * contracts are rejected explicitly, then [checkSupported] rejects the
      * remaining unsupported constructs. Used for the verified callable, its
@@ -313,6 +506,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * callee body into the caller — the inlined callee body.
      */
     private fun rejectUnsupported(root: Node) {
+        rejectVarLocals(root)
         // Any root-scoped rejection added by another change (e.g. the
         // try-with-resources/TryStmt gate in #141) must live here rather than only
         // in validateSupported, otherwise inlined callee bodies bypass it.
@@ -342,8 +536,85 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 tryStmt.range.orElse(null)
             )
         }
+        // Run the generic gate before the boxed-local/cast walk: a non-array
+        // for-each over an `Iterable<Integer>` has an `Integer` loop variable,
+        // but the *construct* (for-each) is the actionable diagnostic, not the
+        // boxed element type.
         checkSupported(root)
+        // Boxed primitive types have no auto- (un-)boxing model (see
+        // rejectBoxedTypes). Locals/casts are root-scoped so an inlined callee
+        // body gets the same diagnostic; a boxed type that only appears as a
+        // method-call result (e.g. `Integer.valueOf(1)`) is a residual limitation
+        // and may still fail later.
+        root.findAll(VariableDeclarator::class.java).forEach { variable ->
+            resolveType(variable.type)?.let { type ->
+                rejectBoxed(type, variable.range.orElse(variable.type.range.orElse(null)))
+            }
+        }
+        root.findAll(CastExpr::class.java).forEach { cast ->
+            resolveType(cast.type)?.let { type ->
+                rejectBoxed(type, cast.type.range.orElse(cast.range.orElse(null)))
+            }
+        }
+        rejectUnsupportedContractClauses(root)
     }
+
+    /**
+     * Rejects `diverges`/`accessible` clause shapes the engine cannot honor. Both
+     * keywords parse into [JmlMultiExprClause]s that were previously never
+     * inspected, i.e. silently dropped. The harmless forms are accepted as no-ops:
+     * `diverges true` ("may diverge" — no termination obligation) and
+     * `accessible \everything` (no read restriction). Any other shape needs
+     * reasoning the VCG does not implement — termination for `diverges`, read
+     * frames for `accessible` — so it is rejected with the clause's source range.
+     */
+    private fun rejectUnsupportedContractClauses(root: Node) {
+        val contracts = LinkedHashSet<JmlContract>()
+        contracts += root.findAll(JmlContract::class.java)
+        // JML loop contracts are kept off the parent's child list (only the loop
+        // statement itself is a child), so every contract-bearing node is
+        // collected explicitly — the same walk as hasSumInScope.
+        contracts += root.findAll(Node::class.java)
+            .filterIsInstance<NodeWithContracts<*>>()
+            .flatMap { it.contracts }
+        for (contract in contracts) {
+            for (clause in contract.clauses) {
+                if (clause !is JmlMultiExprClause) continue
+                when (clause.kind.value) {
+                    JmlClauseKeyword.DIVERGES, JmlClauseKeyword.DIVERGES_REDUNDANTLY ->
+                        if (!isDivergesTrue(clause)) {
+                            throw UnsupportedFeatureException(
+                                "unsupported: diverges clause (termination is not modeled; " +
+                                    "only `diverges true` is accepted)",
+                                clause.range.orElse(null)
+                            )
+                        }
+
+                    JmlClauseKeyword.ACCESSIBLE ->
+                        if (!isAccessibleEverything(clause)) {
+                            throw UnsupportedFeatureException(
+                                "unsupported: accessible clause (read frames are not modeled; " +
+                                    "only `accessible \\everything` is accepted)",
+                                clause.range.orElse(null)
+                            )
+                        }
+
+                    else -> {}
+                }
+            }
+        }
+    }
+
+    /** `diverges true` only: exactly one literal `true` (and the same for
+     *  `diverges_redundantly true`). */
+    private fun isDivergesTrue(clause: JmlMultiExprClause): Boolean =
+        clause.expressions.size == 1 &&
+            (clause.expressions.single() as? BooleanLiteralExpr)?.value == true
+
+    /** `accessible \everything` only: exactly one `\everything` name. */
+    private fun isAccessibleEverything(clause: JmlMultiExprClause): Boolean =
+        clause.expressions.size == 1 &&
+            (clause.expressions.single() as? NameExpr)?.nameAsString == "\\everything"
 
     /** The instance initializer bodies and field-initializer expressions that
      *  `runInstanceInitializers` executes for a constructor. They are siblings of
@@ -425,6 +696,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     private fun checkSupported(node: Node) {
         val what: String? = when (node) {
+            is ForEachStmt ->
+                if (isArrayForEach(node.iterable)) {
+                    null
+                } else {
+                    // The normal form desugars only array for-each
+                    // (`for (T x : arr)` → an index loop over `arr.length`/`arr[i]`).
+                    // An `Iterable`/collection operand would be mis-desugared into
+                    // non-existent `length`/`[]` members, and iteration through
+                    // `iterator()`/`hasNext()`/`next()` is not modeled (library
+                    // calls with mutable cursor state).
+                    "for-each over a non-array iterable (`Iterable`/`Collection`/`List`/`Set`):" +
+                        " only array for-each is modeled" +
+                        " (iteration through iterator()/hasNext()/next() is not executed)"
+                }
+
             is LambdaExpr -> "lambda expressions"
 
             is MethodReferenceExpr -> "method references"
@@ -479,6 +765,43 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (child in node.childNodes) checkSupported(child)
     }
 
+    /**
+     * Whether [iterable] is an array — the only for-each operand the normal form
+     * can lower (`for (T x : arr)` becomes an index loop over
+     * `arr.length`/`arr[i]`). The resolved static type decides when the symbol
+     * solver is available. Otherwise the syntactic declaration type of a plain
+     * name or field access is used, so an array parameter/local/field on a
+     * detached AST is still recognized; an operand that cannot be shown to be an
+     * array is rejected rather than mis-desugared.
+     */
+    private fun isArrayForEach(iterable: Expression): Boolean {
+        val resolved = try {
+            iterable.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved != null) return resolved is ResolvedArrayType
+        var target: Expression = iterable
+        while (target is EnclosedExpr) target = target.inner
+        if (target is ArrayCreationExpr || target is ArrayInitializerExpr) return true
+        val declaration = try {
+            when (target) {
+                is NameExpr -> target.resolve()
+                is FieldAccessExpr -> target.resolve()
+                else -> return false
+            }
+        } catch (e: Exception) {
+            return false
+        }
+        val declaredType: Type? = declaration.toAst(VariableDeclarator::class.java)
+            .map { it.type }.orElse(null)
+            ?: declaration.toAst(Parameter::class.java).map { it.type }.orElse(null)
+            ?: declaration.toAst(FieldDeclaration::class.java)
+                .map { field -> field.variables.firstOrNull { it.nameAsString == declaration.name }?.type }
+                .orElse(null)
+        return declaredType is ArrayType
+    }
+
     private fun unsupportedJmlKeyword(name: String): String? =
         if (name.startsWith("\\") && name !in SUPPORTED_JML_KEYWORDS) "JML keyword $name" else null
 
@@ -521,8 +844,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             else -> throw IllegalArgumentException("Unsupported callable: ${ctx.callable}")
         }
         val nf = normalizer.normalize(body)
+        // Track only the body's direct heap writes: instance initializers
+        // (constructor verification) and inlined callee bodies are not the
+        // verified method's own frame obligations.
+        trackHeapWrites = true
         exec(nf, term.makeTrue(), Mode.Real)
+        trackHeapWrites = false
         checkPostcondition(term.makeTrue())
+        checkSignals()
+        checkAssignable()
         emitVcs()
         return VcgResult(query, obligations.toList())
     }
@@ -706,10 +1036,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  replacement for the quantified `strcat`/`strsub`/`strsub2` wrapper axioms
      *  (see [anonStringCounter]). */
     private fun freshStringConst(content: SExpr): SExpr {
-        val name = "str\$c${anonStringCounter.incrementAndGet()}"
-        query.addCommand(term.command("declare-const", term.symbol(name), term.symbol("U")))
-        val v = term.variable(SmtType.JAVA_OBJECT, null, name)
-        query.addAssert(term.nonNull(v))
+        val v = freshStringRef()
         query.addAssert(
             term.equality(
                 term.list(null, stringSeqType, term.symbol("strContent"), v),
@@ -719,14 +1046,54 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         return v
     }
 
+    /** A fresh non-null `String`-like reference constant. Like [freshStringConst],
+     *  but with no content binding, for result terms that bind their own content
+     *  (`String + char` in BOUNDED mode binds length and `strval` instead). */
+    private fun freshStringRef(): SExpr {
+        val name = "str\$c${anonStringCounter.incrementAndGet()}"
+        query.addCommand(term.command("declare-const", term.symbol(name), term.symbol("U")))
+        val v = term.variable(SmtType.JAVA_OBJECT, null, name)
+        query.addAssert(term.nonNull(v))
+        return v
+    }
+
+    /** The one-character string for a `char` operand of `String +` (P4.3):
+     *  the native `(seq.unit c)` in UNBOUNDED mode; in BOUNDED mode a fresh
+     *  reference whose length is 1 and whose only content position is `c`, so the
+     *  `strcat` length/content axioms see a proper string. */
+    private fun charStringOf(c: SExpr): SExpr {
+        val code = if (c.smtType === SmtType.BV16) convertTo(c, intSort) else c
+        if (options.mode == VerificationMode.UNBOUNDED) {
+            return freshStringConst(
+                term.list(null, stringSeqType, term.symbol("seq.unit"), code)
+            )
+        }
+        ensureStringModel("charAt")
+        val v = freshStringRef()
+        query.addAssert(term.equality(stringLengthOf(v), translator.makeInt(1L)))
+        query.addAssert(
+            term.equality(
+                term.list(
+                    null, intSort, term.symbol("strval"), v,
+                    translator.makeInt(java.math.BigInteger.ZERO)
+                ),
+                code
+            )
+        )
+        return v
+    }
+
     /** The `String` methods modeled as abstract-string reads under the
      *  string-index feature (P4.3): char-level reads and concatenation, plus
-     *  substring/startsWith/replace and both `indexOf` overloads (the
+     *  substring/startsWith/replace, both `indexOf` overloads (the
      *  single-character search `strindex` and the `String` substring search
-     *  `strfind`). All other `String` methods stay on the unrefined/contract
-     *  paths. */
+     *  `strfind`), `isEmpty` (length zero) and `contains` (substring search).
+     *  All other `String` methods stay on the unrefined/contract paths. */
     private val stringModeledOps =
-        setOf("equals", "charAt", "codePointAt", "concat", "indexOf", "substring", "startsWith", "replace")
+        setOf(
+            "equals", "charAt", "codePointAt", "concat", "indexOf", "substring",
+            "startsWith", "replace", "isEmpty", "contains"
+        )
 
     /**
      * P4.3 abstract-string model: a per-position character-code view `strval`,
@@ -1549,6 +1916,99 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         return term.list(null, intSort, term.symbol("strindex"), s, c)
     }
 
+    /** The resolved Java type name of [e], with structural fallbacks for the JML
+     *  clause path, where a detached/enclosed node may not resolve through the
+     *  symbol solver. `null` when the type is unknown. */
+    private fun operandTypeName(e: Expression): String? = when (e) {
+        is StringLiteralExpr, is TextBlockLiteralExpr -> "java.lang.String"
+
+        is CharLiteralExpr -> "char"
+
+        is NullLiteralExpr -> "null"
+
+        is EnclosedExpr -> operandTypeName(e.inner)
+
+        is BinaryExpr ->
+            if (e.operator == BinaryExpr.Operator.PLUS) {
+                val l = operandTypeName(e.left)
+                val r = operandTypeName(e.right)
+                if (l == "java.lang.String" || r == "java.lang.String") {
+                    "java.lang.String"
+                } else {
+                    resolvedTypeName(e) ?: l ?: r
+                }
+            } else {
+                resolvedTypeName(e)
+            }
+
+        else -> resolvedTypeName(e)
+    }
+
+    private fun resolvedTypeName(e: Expression): String? = try {
+        e.calculateResolvedType().describe()
+    } catch (ex: Exception) {
+        null
+    }
+
+    /** True if [e] is a Java string concatenation: a `+` whose resolved type is
+     *  `java.lang.String` or with at least one `String` operand. */
+    private fun isStringConcat(e: BinaryExpr): Boolean =
+        e.operator == BinaryExpr.Operator.PLUS &&
+            (
+                resolvedTypeName(e) == "java.lang.String" ||
+                    operandTypeName(e.left) == "java.lang.String" ||
+                    operandTypeName(e.right) == "java.lang.String"
+                )
+
+    /** The operand types `String +` can model without a `String.valueOf`
+     *  decimal/`toString` theory. */
+    private val stringConcatOperandTypes = setOf("java.lang.String", "char", "null")
+
+    /** Lowers a Java `String + …` concatenation to the abstract-string model.
+     *  Returns `null` when [e] is not a string concatenation. Supported are
+     *  `String`, `char` and the `null` literal operands; any other operand type
+     *  (int, long, boolean, objects, `char[]`, …) needs Java's `String.valueOf`
+     *  conversion, which the model does not have, so it is rejected with a
+     *  source-anchored diagnostic instead of reaching the numeric translator's
+     *  ill-sorted `+`. Without `--check-string-index` the same node is rejected
+     *  loudly rather than silently mis-modeled. The result is always a non-null
+     *  fresh/model reference (Java `+` never returns `null`). */
+    private fun stringConcatTerm(e: BinaryExpr, translate: (Expression) -> SExpr): SExpr? {
+        if (!isStringConcat(e)) return null
+        val leftType = operandTypeName(e.left) ?: "unknown"
+        val rightType = operandTypeName(e.right) ?: "unknown"
+        if (!options.checkStringIndex) {
+            throw UnsupportedFeatureException(
+                "unsupported: String concatenation `+` requires the string model (--check-string-index); " +
+                    "operands are $leftType + $rightType; at: $e",
+                e.range.orElse(null)
+            )
+        }
+        for ((operand, type) in listOf(e.left to leftType, e.right to rightType)) {
+            if (type !in stringConcatOperandTypes) {
+                throw UnsupportedFeatureException(
+                    "unsupported: String concatenation `+` with a $type operand " +
+                        "(only String, char and null operands are modeled; " +
+                        "other types need String.valueOf conversion); at: $e",
+                    operand.range.orElse(e.range.orElse(null))
+                )
+            }
+        }
+        val left = stringConcatOperandOf(translate(e.left), leftType)
+        val right = stringConcatOperandOf(translate(e.right), rightType)
+        return strcatOf(left, right, tryExprType(e))
+    }
+
+    /** Maps a validated `String +` operand to its string-model term: references
+     *  as-is, `char` through [charStringOf], and a `null` literal through the
+     *  literal `"null"` reference (Java renders `null` as `"null"`). */
+    private fun stringConcatOperandOf(value: SExpr, type: String): SExpr =
+        when (type) {
+            "char" -> charStringOf(value)
+            "null" -> literalConst("null")
+            else -> value
+        }
+
     /** `(strfind s t)`: the first position where `t` occurs in `s`, or `-1` if
      *  it never does — `indexOf(String)` (P4.3 indexOfString). In UNBOUNDED mode
      *  this is the native `(seq.indexof (strContent s) (strContent t) 0)` term.
@@ -2138,16 +2598,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /**
      * Returns the callable's resolved result type, rejecting boxed types with the
-     * same structured diagnostic for a directly verified callable and — with
-     * [CallStrategy.INLINE] — a spliced callee. Constructors have no result.
+     * same structured diagnostic used for boxed parameters/locals/fields — for a
+     * directly verified callable and, with [CallStrategy.INLINE], a spliced
+     * callee. Constructors have no result.
      */
     private fun checkedReturnType(callable: CallableDeclaration<*>): ResolvedType? {
         val returnType = returnTypeOf(callable) ?: return null
-        if (isBoxedType(returnType)) {
-            throw RuntimeException(
-                "Cannot model boxed return type '${describeType(returnType)}' (auto-boxing is not supported)"
-            )
+        val range = if (callable is MethodDeclaration) {
+            callable.type.range.orElse(callable.range.orElse(null))
+        } else {
+            callable.range.orElse(null)
         }
+        rejectBoxed(returnType, range)
         return returnType
     }
 
@@ -2444,6 +2906,262 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /**
+     * Self-verifies the verified callable's own JML exceptional postconditions.
+     * The normal form has executed the body, so the abrupt-completion flags
+     * `$exc`/`$excval` and the final environment are live; these obligations are
+     * therefore *guarded by `$exc` instead of `$ret`* (cf. [checkPostcondition]).
+     *
+     * For every spec case with entry requires `ante`:
+     *  * `signals (E e) P;` becomes `ante /\ $exc /\ typeMatch($excval, E) ==> P[e := $excval]`
+     *    (one obligation per clause; a union parameter is a disjunction of matches).
+     *  * `signals_only T1, T2, ...;` becomes `ante /\ $exc ==> \/ typeMatch($excval, Ti)`.
+     *    Several `signals_only` clauses are combined by taking the union of their
+     *    listed types (JML also permits them per clause; the union is the weaker,
+     *    still sound reading used here).
+     *
+     * `\nothing` in either clause makes the type test unsatisfiable (skip for
+     * `signals`, `false` for `signals_only`); `\everything` removes the restriction.
+     *
+     * A *callee's* `signals`/`signals_only` clauses are **not** assumed at a call
+     * site: the contract-call encoding does not model callee exceptions yet (see
+     * `tools/vcg/README.md`). Only the callable under verification is checked.
+     */
+    private fun checkSignals() {
+        val exc = flag(ExprTranslator.EXC)
+        val excval = flag(ExprTranslator.EXCVAL)
+        for ((i, case) in ctx.contracts.withIndex()) {
+            var ante = term.makeTrue()
+            for (r in entryCaseRequires.getOrElse(i) { emptyList() }) {
+                ante = term.and(ante, r)
+            }
+            for (clause in case.clauses.filterIsInstance<JmlSignalsClause>()) {
+                if (clause.kind.value !in SIGNALS_KINDS) continue
+                val type = clause.parameter.type
+                // `signals (\nothing e) P` can never match an escaping exception: the
+                // obligation would be vacuous, so no condition is emitted.
+                if (isJmlKeywordType(type, "\\nothing")) continue
+                val typeGuard =
+                    if (isJmlKeywordType(type, "\\everything")) {
+                        term.makeTrue()
+                    } else {
+                        typeMatch(excval, type)
+                    }
+                // bind the clause's exception parameter to the thrown value; `\old`
+                // still resolves through the separate pre-state environment
+                val bound = env + (clause.parameter.nameAsString to excval)
+                val post = translatorOf(envOverride = bound).tr(clause.expression)
+                addObligation(
+                    "signals",
+                    "signals clause ${describe(clause)}",
+                    term.impl(term.and(ante, exc, typeGuard), post),
+                    Mode.Real,
+                    clause,
+                )
+            }
+            val onlyClauses = case.clauses.filterIsInstance<JmlSignalsOnlyClause>()
+                .filter { it.kind.value in SIGNALS_ONLY_KINDS }
+            if (onlyClauses.isEmpty()) continue
+            // the union of every listed type is the permitted exception set
+            var allowed: SExpr? = null // null = the empty set
+            var unbounded = false
+            for (clause in onlyClauses) {
+                for (type in clause.types) {
+                    if (isJmlKeywordType(type, "\\everything")) {
+                        unbounded = true
+                    } else if (!isJmlKeywordType(type, "\\nothing")) {
+                        val m = typeMatch(excval, type)
+                        allowed = if (allowed == null) m else term.or(allowed, m)
+                    }
+                }
+            }
+            if (unbounded) continue
+            // one obligation per spec case, anchored at the case's first clause
+            val node = onlyClauses.first()
+            addObligation(
+                "signals-only",
+                "signals_only clause ${describe(node)}",
+                term.impl(term.and(ante, exc), allowed ?: term.makeFalse()),
+                Mode.Real,
+                node,
+            )
+        }
+    }
+
+    /** `\nothing`/`\everything` in an exception clause parse as a class type whose
+     *  name is the keyword itself (the grammar accepts a `JML_IDENTIFIER` type name);
+     *  returns whether [type] is exactly that keyword. */
+    private fun isJmlKeywordType(type: Type, keyword: String): Boolean =
+        type is ClassOrInterfaceType &&
+            !type.scope.isPresent &&
+            !type.typeArguments.isPresent &&
+            type.annotations.isEmpty() &&
+            type.nameAsString == keyword
+
+    /** A parsed `assignable` frame entry of one spec case. */
+    private sealed interface FrameEntry {
+        /** `\everything` (or no frame clause at all): every write is covered. */
+        data object Everything : FrameEntry
+
+        /** `\nothing` / `\strictly_nothing`: no write is covered. */
+        data object Nothing : FrameEntry
+
+        /** A field location; [keys] holds the normalized key(s) the entry covers
+         *  (a bare static field name stays bare, a bare instance field name is
+         *  normalized to `this.f`). */
+        data class Field(val keys: Set<String>) : FrameEntry
+
+        /** An array element frame: [baseKey] is the normalized array location,
+         *  [wildcard] a `a[*]` entry, otherwise [index] is the assignable index. */
+        data class ArrayEntry(val baseKey: String, val wildcard: Boolean, val index: SExpr?) : FrameEntry
+    }
+
+    /**
+     * Checks the verified method's direct heap writes against its own
+     * `assignable` frame, the heap-write counterpart of [checkPostcondition].
+     *
+     * For every recorded [HeapWrite] and every applicable spec case the
+     * obligation is
+     * `caseRequires /\ writeGuard ==> supported-by-some-frame-entry`, where:
+     *  - a case without an `assignable` clause (JML default `\everything`) and a
+     *    case with `\everything` impose no check,
+     *  - `\nothing` / `\strictly_nothing` cover no write, so a direct write is a
+     *    falsifiable obligation,
+     *  - field entries (`this.f`, bare `f`, `o.f`, `C.f`) cover a write whose
+     *    normalized key matches,
+     *  - an array entry `a[*]` covers every element write to `a`, while `a[i]`
+     *    covers only a write to the same index (`written == assignable` is part
+     *    of the coverage condition, so a different index stays falsifiable).
+     *
+     * Writes performed by called methods are deliberately out of scope: the
+     * callee's own frame (verified when the callee is checked) and the call-site
+     * havoc already model them. Unsupported frame shapes abort generation with a
+     * structured [UnsupportedFeatureException] instead of being read as
+     * `\everything`.
+     */
+    private fun checkAssignable() {
+        if (heapWrites.isEmpty()) return
+        for ((i, case) in ctx.contracts.withIndex()) {
+            val clauses = clauseExprs(case, ASSIGNABLE)
+            // no assignable clause: JML's default \everything, no check
+            if (clauses.isEmpty()) continue
+            val entries = clauses.map { frameEntry(it) }
+            if (entries.any { it is FrameEntry.Everything }) continue
+            val requires = entryCaseRequires.getOrElse(i) { emptyList() }
+            for (write in heapWrites) {
+                var covered: SExpr = term.makeFalse()
+                for (entry in entries) covered = term.or(covered, covers(entry, write))
+                var ante = write.guard
+                for (r in requires) ante = term.and(ante, r)
+                addObligation(
+                    "assignable",
+                    "assignable frame covers ${describeWrite(write)} ${describe(write.node ?: ctx.callable)}",
+                    term.impl(ante, covered),
+                    Mode.Real,
+                    write.node
+                )
+            }
+        }
+    }
+
+    /** Parses one frame expression into a [FrameEntry], rejecting shapes the
+     *  self-check cannot reason about. */
+    private fun frameEntry(e: Expression): FrameEntry =
+        when (e) {
+            is NameExpr ->
+                when (e.nameAsString) {
+                    "\\everything" -> FrameEntry.Everything
+
+                    "\\nothing", "\\strictly_nothing" -> FrameEntry.Nothing
+
+                    else -> {
+                        val name = e.nameAsString
+                        when {
+                            // static fields keep their bare key (no `this.` prefix)
+                            isStaticFieldOfEnclosing(name) -> FrameEntry.Field(setOf(name))
+
+                            isFieldOfEnclosing(name) || env.containsKey("this.$name") ->
+                                FrameEntry.Field(setOf("this.$name"))
+
+                            else -> throw unsupportedFrame(e, "bare name `$name` is not a field of the enclosing type")
+                        }
+                    }
+                }
+
+            is FieldAccessExpr -> FrameEntry.Field(setOf(Normalizer().key(e)))
+
+            is ArrayAccessExpr -> {
+                val baseKey = localKey(Normalizer().key(e.name))
+                val index = e.index
+                if (index is NameExpr && index.nameAsString == "*") {
+                    FrameEntry.ArrayEntry(baseKey, true, null)
+                } else {
+                    FrameEntry.ArrayEntry(baseKey, false, translatorOf().tr(index))
+                }
+            }
+
+            // JML frame expressions are commonly parenthesized; look through the
+            // parentheses so a wrapped unsupported shape is named precisely
+            is EnclosedExpr -> frameEntry(e.inner)
+
+            else -> throw unsupportedFrame(e, frameShape(e))
+        }
+
+    /** Coverage of [write] by one [entry] as a boolean term (may mention the
+     *  written and the assignable index). */
+    private fun covers(entry: FrameEntry, write: HeapWrite): SExpr =
+        when (entry) {
+            FrameEntry.Everything -> term.makeTrue()
+
+            FrameEntry.Nothing -> term.makeFalse()
+
+            is FrameEntry.Field ->
+                if (write.isArray) {
+                    term.makeFalse()
+                } else {
+                    term.makeBoolean(write.key in entry.keys)
+                }
+
+            is FrameEntry.ArrayEntry ->
+                if (!write.isArray || write.key != entry.baseKey) {
+                    term.makeFalse()
+                } else if (entry.wildcard) {
+                    term.makeTrue()
+                } else {
+                    val written = write.index
+                    val assignable = entry.index
+                    if (written != null && assignable != null) {
+                        term.equality(written, assignable)
+                    } else {
+                        term.makeFalse()
+                    }
+                }
+        }
+
+    private fun describeWrite(write: HeapWrite): String =
+        if (write.isArray) "write to ${write.key}[...]" else "write to ${write.key}"
+
+    /** A human-readable shape name for an unsupported frame expression. */
+    private fun frameShape(e: Expression): String =
+        when (e) {
+            is ConditionalExpr -> "conditional expression"
+            is CastExpr -> "cast expression"
+            is MethodCallExpr -> "method call `${e.nameAsString}(...)`"
+            is EnclosedExpr -> "parenthesized expression"
+            is BinaryExpr -> "binary expression"
+            is UnaryExpr -> "unary expression"
+            is JmlExpression -> "JML expression"
+            else -> e.javaClass.simpleName
+        }
+
+    private fun unsupportedFrame(e: Expression, shape: String): UnsupportedFeatureException =
+        UnsupportedFeatureException(
+            "unsupported: assignable frame expression `$e` ($shape) is not modeled; " +
+                "supported frame entries are \\everything, \\nothing, field names " +
+                "(this.f, f, o.f, C.f) and array element ranges (a[*], a[i])",
+            e.range.orElse(null)
+        )
+
     /** `helper` methods neither assume nor preserve the class invariants. */
     private val isHelper: Boolean by lazy {
         try {
@@ -2669,6 +3387,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val BREAKS = setOf(JmlClauseKeyword.BREAKS, JmlClauseKeyword.BREAKS_REDUNDANTLY)
         val CONTINUES = setOf(JmlClauseKeyword.CONTINUES, JmlClauseKeyword.CONTINUES_REDUNDANTLY)
         val RETURNS = setOf(JmlClauseKeyword.RETURNS, JmlClauseKeyword.RETURNS_REDUNDANTLY)
+        val SIGNALS_KINDS = setOf(JmlClauseKeyword.SIGNALS, JmlClauseKeyword.SIGNALS_REDUNDANTLY)
+        val SIGNALS_ONLY_KINDS = setOf(JmlClauseKeyword.SIGNALS_ONLY)
     }
 
     private fun clauseExprs(contract: JmlContract, kinds: Set<JmlClauseKeyword>): List<Expression> {
@@ -2722,6 +3442,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
             },
             matchHandler = { match, tr -> encoder?.matchTerm(match, tr) },
+            stringPlusHandler = { n, tr -> stringConcatTerm(n, tr) },
             overlayKeys = patternOverlayKeys
         )
     }
@@ -3159,6 +3880,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     private fun isFieldOfEnclosing(name: String): Boolean =
         ctx.enclosingType.fields.any { f -> f.variables.any { it.nameAsString == name } }
+
+    private fun isStaticFieldOfEnclosing(name: String): Boolean =
+        ctx.enclosingType.fields.any { f -> f.isStatic && f.variables.any { it.nameAsString == name } }
 
     private fun emit(mode: Mode, guard: SExpr, formula: SExpr) {
         val f = if (guard == term.makeTrue() && guard.toString() == "true") formula else term.impl(guard, formula)
@@ -3695,6 +4419,30 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /** Records a direct heap write for the `assignable` self-check (see
+     *  [checkAssignable]). Skipped outside the verified body and inside an
+     *  inlined callee: writes of called methods are out of scope. In recording
+     *  mode (loop-invariant proof) the recording premise is part of the write's
+     *  guard, so the write is only required on the represented iteration. */
+    private fun recordHeapWrite(
+        key: String,
+        isArray: Boolean,
+        index: SExpr?,
+        s: NfAssign,
+        guard: SExpr,
+        mode: Mode,
+    ) {
+        if (!trackHeapWrites || inlineDepth > 0) return
+        val g = if (mode is Mode.Record) term.and(mode.rec.premise, guard) else guard
+        heapWrites.add(HeapWrite(key, isArray, index, g, s.origin))
+    }
+
+    /** The heap-location key of a bare `NfLocal` write, or `null` when the local
+     *  is an ordinary stack variable. Bare writes to an instance field of the
+     *  enclosing type normalize to `this.f`; a bare static field keeps its name. */
+    private fun heapLocalKey(key: String): String? =
+        if (key.startsWith("this.") || isStaticFieldOfEnclosing(key)) key else null
+
     private fun execAssign(s: NfAssign, guard: SExpr, mode: Mode) {
         val g = effectiveGuard(guard, s)
         // the stored value is shared by every target kind below (a scalar/object
@@ -3732,6 +4480,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // for a byte[] element that was computed at promoted int width.
                 val vv = convertTo(v, (arrType as? SmtType.Array)?.to)
                 val idx = atom(t.index, g, mode)
+                recordHeapWrite(key, isArray = true, index = idx, s = s, guard = g, mode = mode)
                 // P4.2: arrays are ordinary (nullable) references — storing an
                 // element dereferences the array, so the base must be non-null.
                 // `non_null`-declared locations skip the check (their deref safety
@@ -3809,6 +4558,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is NfField -> {
                 val fieldName = t.key.substringAfterLast('.')
+                recordHeapWrite(t.key, isArray = false, index = null, s = s, guard = g, mode = mode)
                 val recvTerm = if (t.receiver != "this") {
                     env[t.receiver] ?: env["this.${t.receiver}"]
                 } else {
@@ -3848,6 +4598,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         val sType = fieldSelectorType(recv, "this", fieldName).second
                         if (sType !is SmtType.Array) fieldMapStore(fieldName, sType, recv, convertTo(v, sType), g, mode)
                     }
+                }
+                if (t is NfLocal) {
+                    heapLocalKey(key)?.let { recordHeapWrite(it, isArray = false, index = null, s = s, guard = g, mode = mode) }
                 }
                 flatWrite(s, t, g, mode, v)
             }
@@ -4329,6 +5082,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private fun atom(e: Expression, guard: SExpr, mode: Mode): SExpr = when (e) {
         is BinaryExpr -> {
+            // `String + …` is a Java string concatenation: lower it through the
+            // abstract-string model before the numeric path emits an ill-sorted
+            // `+` on `U`-sorted operands (and before overflow/division checks).
+            stringConcatTerm(e) { sub -> atom(sub, guard, mode) }?.let { res ->
+                return if (res.smtType == SmtType.BOOL) res else tempAssign(res, guard, mode, e)
+            }
             val l = atom(e.left, guard, mode)
             val r = atom(e.right, guard, mode)
             // Java binary numeric promotion (JLS 5.6): byte/short/char operands are
@@ -4996,6 +5755,35 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                             return strrepOf(recv, a, b)
                         }
                     }
+
+                    "isEmpty" -> if (call.arguments.isEmpty()) {
+                        // an empty string is exactly one whose model length is 0
+                        return term.equality(
+                            stringLengthOf(recv),
+                            translator.makeInt(java.math.BigInteger.ZERO)
+                        )
+                    }
+
+                    "contains" -> if (call.arguments.size == 1) {
+                        val p0 = paramTypes().firstOrNull()
+                        if (p0 == "java.lang.CharSequence" || p0 == "java.lang.String") {
+                            // `s.contains(t)` is substring search (`strfind`): the
+                            // argument occurs iff the first occurrence is >= 0. As
+                            // in Java, a null argument throws (NPE), so it carries
+                            // the same nullcheck obligation as indexOf(String).
+                            if (options.checkNull && args[0].smtType === SmtType.JAVA_OBJECT) {
+                                addObligation(
+                                    "nullcheck", "null argument to ${describe(call)}",
+                                    term.impl(guard, term.nonNull(args[0])), mode, call
+                                )
+                            }
+                            return term.lessOrEquals(
+                                translator.makeInt(java.math.BigInteger.ZERO),
+                                strfindOf(recv, args[0]),
+                                true
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -5627,6 +6415,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // the caller's own validation does not descend into the callee, so gate
         // the enum enclosing type, the spliced body and its result signature here.
         rejectEnumMember(decl)
+        rejectBoxedSignature(decl)
         rejectUnsupported(decl.body.get())
         val jRet = checkedReturnType(decl)
         val args = call.arguments.map { atom(it, guard, mode) }

@@ -125,6 +125,12 @@ class ExprTranslator(
     /** Recognises a JML `\match`; the callback receives the expression and a
      *  translator that installs the arm's binder map. */
     val matchHandler: ((JmlMatchExpr, (Expression, Map<String, SExpr>) -> SExpr) -> SExpr?)? = null,
+    /** Recognises a Java string concatenation `String + …` and returns the
+     *  abstract-string model term; `null` leaves the ordinary binary translation
+     *  in charge. The callback receives a translator for the operands (so nested
+     *  concatenations lower recursively) and rejects unsupported operand types
+     *  loudly. */
+    val stringPlusHandler: ((BinaryExpr, (Expression) -> SExpr) -> SExpr?)? = null,
     /** Transient environment-overlay keys currently installed by [withEnvBindings].
      *  Shared by all translators of one verification; the engine strips these names
      *  from callee views so a callee field cannot capture a caller pattern binding. */
@@ -214,6 +220,11 @@ class ExprTranslator(
             val right = PatternSupport.replaceNames(n.right, bindings).accept(this, arg)!!
             return if (n.operator == BinaryExpr.Operator.AND) term.and(left, right) else term.or(left, right)
         }
+        // `String + …` is a Java string concatenation, not integer addition: the
+        // numeric translator would emit an ill-sorted `(bvadd U U)` / `(+ U U)`.
+        // Lower it through the abstract-string model instead (behind
+        // `--check-string-index`; unsupported operand types are rejected loudly).
+        stringPlusHandler?.invoke(n) { e -> e.accept(this, arg)!! }?.let { return it }
         // UNBOUNDED mode models int/long as mathematical integers, which have no
         // bit width: shifts and bitwise operators cannot be encoded. This is the
         // *expression* path (contract clauses, JML assert/assume statements); the

@@ -317,16 +317,12 @@ class ExprTranslator(
             } catch (e: Exception) {
                 null
             }
-            // Integer/character casts stay elided (the assignment/`convertTo` path
-            // narrows where the language requires it). A cast that involves
-            // `float`/`double` on either side is a real conversion: `(int) 1e30`
-            // saturates to `Integer.MAX_VALUE`, `(double) 1` rounds exactly, and
-            // `(float) d` rounds binary64 to binary32.
-            if (jType != null && (term.isFp(inner.smtType) || term.isFp(translator.getType(jType)))) {
-                translator.cast(inner, jType)
-            } else {
-                inner
-            }
+            // Primitive casts are real conversions: narrowing keeps the low bits
+            // (`(byte) 300 == 44`), and a cast that involves `float`/`double` on
+            // either side uses the IEEE conversions — `(int) 1e30` saturates to
+            // `Integer.MAX_VALUE`, `(double) 1` is exact, `(float) d` rounds
+            // binary64 to binary32.
+            if (jType != null) translator.cast(inner, jType) else inner
         } else {
             // reference cast: `(cast value sort_C)`; the resolved type is needed by
             // field reads and contract lookups on the cast value (e.g. a pattern

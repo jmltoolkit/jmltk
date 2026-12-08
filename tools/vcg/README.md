@@ -161,9 +161,13 @@ signatures; the `Float`/`Double` constants `NaN`, `POSITIVE_INFINITY`,
 `NEGATIVE_INFINITY`, `MAX_VALUE`, `MIN_VALUE` and `MIN_NORMAL` resolve to their
 exact values, as do `Integer`/`Long` `MAX_VALUE`/`MIN_VALUE`.
 
-Arithmetic uses `fp.add`/`fp.sub`/`fp.mul`/`fp.div` with rounding mode `RNE`, and
-Java's `%` is `fp.rem` (the truncated remainder, sign of the dividend), never
-`fp.mod`. Comparisons are `fp.lt`/`fp.leq`/`fp.gt`/`fp.geq`, and Java `==`/`!=`
+Arithmetic uses `fp.add`/`fp.sub`/`fp.mul`/`fp.div` with rounding mode `RNE`. Java's
+`%` is C's `fmod` (truncated remainder, sign of the dividend) — **not** the IEEE-754
+`remainder`, which is what SMT-LIB's `fp.rem` computes (nearest quotient). The model
+therefore derives the fmod result from `fp.rem` on the operand magnitudes and
+corrects by one divisor where the two differ (an exact operation), and Java's `%`
+semantics are pinned by tests with positive/negative dividends *and* divisors.
+Comparisons are `fp.lt`/`fp.leq`/`fp.gt`/`fp.geq`, and Java `==`/`!=`
 is `fp.eq`, so `NaN` is unequal to itself and `+0.0 == -0.0`. Conversions follow
 JLS 5.1.2/5.1.3: `int`/`long` → `float`/`double` rounds (`long` → `float` goes
 through the exact mathematical integer to avoid double rounding), `float` →

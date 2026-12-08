@@ -485,72 +485,6 @@ class VcgSemanticsTest {
             // default): the index-check obligation discharges under the requires
             Arguments.of("stringCodePointAt", u),
             Arguments.of("stringCodePointAt", b),
-            // IEEE-754 float/double: RNE arithmetic, fp.eq (NaN, signed zeros),
-            // int/long conversions with Java saturation, FP fields/arrays
-            Arguments.of("fpRoundingDiscriminant", u),
-            Arguments.of("fpRoundingDiscriminant", b),
-            Arguments.of("fpRepeatedRounding", u),
-            Arguments.of("fpRepeatedRounding", b),
-            Arguments.of("fpSignedZeroEqual", u),
-            Arguments.of("fpSignedZeroEqual", b),
-            Arguments.of("fpNaNNotEqual", u),
-            Arguments.of("fpNaNNotEqual", b),
-            Arguments.of("fpFloatToDouble", u),
-            Arguments.of("fpFloatToDouble", b),
-            Arguments.of("fpDoubleToFloatRounds", u),
-            Arguments.of("fpDoubleToFloatRounds", b),
-            Arguments.of("fpLongToDoubleRounds", u),
-            Arguments.of("fpLongToDoubleRounds", b),
-            Arguments.of("fpIntToFloatRounds", u),
-            Arguments.of("fpIntToFloatRounds", b),
-            Arguments.of("fpCastTruncates", u),
-            Arguments.of("fpCastTruncates", b),
-            Arguments.of("fpCastTruncatesNegative", u),
-            Arguments.of("fpCastTruncatesNegative", b),
-            Arguments.of("fpCastSaturatesIntPositive", u),
-            Arguments.of("fpCastSaturatesIntPositive", b),
-            Arguments.of("fpCastSaturatesIntNegative", u),
-            Arguments.of("fpCastSaturatesIntNegative", b),
-            Arguments.of("fpCastSaturatesLongPositive", u),
-            Arguments.of("fpCastSaturatesLongPositive", b),
-            Arguments.of("fpCastNaN", u),
-            Arguments.of("fpCastNaN", b),
-            Arguments.of("fpCastPositiveInfinity", u),
-            Arguments.of("fpCastPositiveInfinity", b),
-            Arguments.of("fpCastNegativeInfinity", u),
-            Arguments.of("fpCastNegativeInfinity", b),
-            Arguments.of("fpCastNarrowByte", u),
-            Arguments.of("fpCastNarrowByte", b),
-            Arguments.of("fpCastIntMinInRange", u),
-            Arguments.of("fpCastIntMinInRange", b),
-            Arguments.of("fpCastIntMaxInRange", u),
-            Arguments.of("fpCastIntMaxInRange", b),
-            Arguments.of("fpRemainder", u),
-            Arguments.of("fpRemainder", b),
-            Arguments.of("fpRemainderNegative", u),
-            Arguments.of("fpRemainderNegative", b),
-            Arguments.of("fpContractWithLoop", u),
-            Arguments.of("fpContractWithLoop", b),
-            Arguments.of("fpParamsAndReturn", u),
-            Arguments.of("fpParamsAndReturn", b),
-            Arguments.of("fpDoubleMaxValue", u),
-            Arguments.of("fpDoubleMaxValue", b),
-            Arguments.of("fpDoubleSubnormals", u),
-            Arguments.of("fpDoubleSubnormals", b),
-            Arguments.of("fpFloatMaxValue", u),
-            Arguments.of("fpFloatMaxValue", b),
-            Arguments.of("fpFloatSubnormals", u),
-            Arguments.of("fpFloatSubnormals", b),
-            Arguments.of("fpInfinities", u),
-            Arguments.of("fpInfinities", b),
-            Arguments.of("fpInstanceField", u),
-            Arguments.of("fpInstanceField", b),
-            Arguments.of("fpArrayStore", u),
-            Arguments.of("fpArrayStore", b),
-            Arguments.of("fpFloatArrayStore", u),
-            Arguments.of("fpFloatArrayStore", b),
-            Arguments.of("fpArrayFromInts", u),
-            Arguments.of("fpArrayFromInts", b),
         )
 
         @JvmStatic
@@ -623,13 +557,95 @@ class VcgSemanticsTest {
             // `return` fails the returns-clause obligation
             Arguments.of("loopContractReturnsWrong", u),
             Arguments.of("loopContractReturnsWrong", b),
-            // IEEE-754 discriminants: Java `NaN == NaN` is false and `+0.0 == -0.0`
-            // is true, so these postconditions are not provable
-            Arguments.of("fpNaNEqualFalsifiable", u),
-            Arguments.of("fpNaNEqualFalsifiable", b),
-            Arguments.of("fpSignedZeroNotEqualFalsifiable", u),
-            Arguments.of("fpSignedZeroNotEqualFalsifiable", b),
         )
+
+        /**
+         * IEEE-754 float/double fixtures live in a separate resource file so the
+         * golden queries of `VcgExamples.java` (which declare a sort constant per
+         * top-level fixture type) stay byte-stable.
+         */
+        @JvmStatic
+        fun fpProven(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of("fpRoundingDiscriminant", u),
+                Arguments.of("fpRoundingDiscriminant", b),
+                Arguments.of("fpRepeatedRounding", u),
+                Arguments.of("fpRepeatedRounding", b),
+                Arguments.of("fpSignedZeroEqual", u),
+                Arguments.of("fpSignedZeroEqual", b),
+                Arguments.of("fpNaNNotEqual", u),
+                Arguments.of("fpNaNNotEqual", b),
+                Arguments.of("fpFloatToDouble", u),
+                Arguments.of("fpFloatToDouble", b),
+                Arguments.of("fpDoubleToFloatRounds", u),
+                Arguments.of("fpDoubleToFloatRounds", b),
+                Arguments.of("fpLongToDoubleRounds", u),
+                Arguments.of("fpLongToDoubleRounds", b),
+                Arguments.of("fpIntToFloatRounds", u),
+                Arguments.of("fpIntToFloatRounds", b),
+                Arguments.of("fpCastTruncates", u),
+                Arguments.of("fpCastTruncates", b),
+                Arguments.of("fpCastTruncatesNegative", u),
+                Arguments.of("fpCastTruncatesNegative", b),
+                Arguments.of("fpCastSaturatesIntPositive", u),
+                Arguments.of("fpCastSaturatesIntPositive", b),
+                Arguments.of("fpCastSaturatesIntNegative", u),
+                Arguments.of("fpCastSaturatesIntNegative", b),
+                Arguments.of("fpCastSaturatesLongPositive", u),
+                Arguments.of("fpCastSaturatesLongPositive", b),
+                Arguments.of("fpCastNaN", u),
+                Arguments.of("fpCastNaN", b),
+                Arguments.of("fpCastPositiveInfinity", u),
+                Arguments.of("fpCastPositiveInfinity", b),
+                Arguments.of("fpCastNegativeInfinity", u),
+                Arguments.of("fpCastNegativeInfinity", b),
+                Arguments.of("fpCastNarrowByte", u),
+                Arguments.of("fpCastNarrowByte", b),
+                Arguments.of("fpCastIntMinInRange", u),
+                Arguments.of("fpCastIntMinInRange", b),
+                Arguments.of("fpCastIntMaxInRange", u),
+                Arguments.of("fpCastIntMaxInRange", b),
+                Arguments.of("fpRemainder", u),
+                Arguments.of("fpRemainder", b),
+                Arguments.of("fpRemainderNegative", u),
+                Arguments.of("fpRemainderNegative", b),
+                Arguments.of("fpRemainderNegativeDivisor", u),
+                Arguments.of("fpRemainderNegativeDivisor", b),
+                Arguments.of("fpRemainderBothNegative", u),
+                Arguments.of("fpRemainderBothNegative", b),
+                Arguments.of("fpContractWithLoop", u),
+                Arguments.of("fpContractWithLoop", b),
+                Arguments.of("fpParamsAndReturn", u),
+                Arguments.of("fpParamsAndReturn", b),
+                Arguments.of("fpDoubleMaxValue", u),
+                Arguments.of("fpDoubleMaxValue", b),
+                Arguments.of("fpDoubleSubnormals", u),
+                Arguments.of("fpDoubleSubnormals", b),
+                Arguments.of("fpFloatMaxValue", u),
+                Arguments.of("fpFloatMaxValue", b),
+                Arguments.of("fpFloatSubnormals", u),
+                Arguments.of("fpFloatSubnormals", b),
+                Arguments.of("fpInfinities", u),
+                Arguments.of("fpInfinities", b),
+                Arguments.of("fpInstanceField", u),
+                Arguments.of("fpInstanceField", b),
+                Arguments.of("fpArrayStore", u),
+                Arguments.of("fpArrayStore", b),
+                Arguments.of("fpFloatArrayStore", u),
+                Arguments.of("fpFloatArrayStore", b),
+                Arguments.of("fpArrayFromInts", u),
+                Arguments.of("fpArrayFromInts", b),
+            )
+
+        /** IEEE-754 discriminants: `NaN == NaN` is false, `+0.0 == -0.0` is true. */
+        @JvmStatic
+        fun fpFalsifiable(): Stream<Arguments> =
+            Stream.of(
+                Arguments.of("fpNaNEqualFalsifiable", u),
+                Arguments.of("fpNaNEqualFalsifiable", b),
+                Arguments.of("fpSignedZeroNotEqualFalsifiable", u),
+                Arguments.of("fpSignedZeroNotEqualFalsifiable", b),
+            )
 
         /** P3.2: fixture method + the message fragment its diagnostic must carry. */
         @JvmStatic
@@ -669,9 +685,6 @@ class VcgSemanticsTest {
             // abstract-string model does not have: reject rather than emit an
             // ill-sorted numeric addition over a U-sorted operand
             Arguments.of("stringPlusInt", "String concatenation"),
-            // ... and the same holds for floating-point operands: there is no
-            // float/double rendering in the abstract-string model
-            Arguments.of("fpStringConcat", "String concatenation"),
         )
 
         /**
@@ -3923,5 +3936,39 @@ class VcgSemanticsTest {
         expectAllProven(vcgForIn("swap", 14, b))
     }
 
+    //endregion
+
+    //region IEEE-754 float/double (separate fixture resource)
+    private val fpCu by lazy {
+        val r = parser.parse(javaClass.getResourceAsStream("/FpExamples.java")!!)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        r.result.get()
+    }
+
+    private fun fpMethod(name: String): MethodDeclaration =
+        fpCu.findAll(MethodDeclaration::class.java).first { it.nameAsString == name }
+
+    private fun fpVcgFor(name: String, options: VcgOptions = VcgOptions()): VcgResult {
+        val res = Vcg(VcgContext.of(fpMethod(name)), options).verify()
+        assertTrue(res.conditions.isNotEmpty(), "no VCs generated for $name")
+        return res
+    }
+
+    @ParameterizedTest(name = "[{index}] {0} {1}")
+    @MethodSource("fpProven")
+    fun testFpModelProven(name: String, options: VcgOptions) = expectAllProven(fpVcgFor(name, options))
+
+    @ParameterizedTest(name = "[{index}] {0} {1}")
+    @MethodSource("fpFalsifiable")
+    fun testFpModelFalsifiable(name: String, options: VcgOptions) =
+        expectSomeFalsifiable(fpVcgFor(name, options))
+
+    @Test
+    fun testFpStringConcatenationRejected() {
+        // there is no float/double rendering in the abstract-string model
+        val ex = assertThrows(UnsupportedFeatureException::class.java) { fpVcgFor("fpStringConcat", u) }
+        assertTrue(ex.message!!.contains("String concatenation"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
     //endregion
 }

@@ -767,9 +767,19 @@ class ExprTranslatorTest {
 
     //region unsupported expression kinds
     @Test
-    fun testDoubleLiteralIsUnsupported() {
-        // float/double literals have no representation in the integer SMT sort
-        assertThrows(RuntimeException::class.java) { tr("3.14") }
+    fun testFloatingPointLiteralsAreExactIeee754Terms() {
+        // `3.14` is the binary64 bit pattern (exponent 1024, mantissa 0x91EB…),
+        // `3.14f` the binary32 one — never a decimal re-parse in the target sort.
+        val d = tr("3.14")
+        assertEquals(SmtType.FP64, d.smtType)
+        assertEquals(ResolvedPrimitiveType.DOUBLE, d.javaType)
+        assertTrue(d.toString().startsWith("(fp #b0 #b10000000000 #b1001000111101011100001010001111010111000010100011111"), d.toString())
+        val f = tr("3.14f")
+        assertEquals(SmtType.FP32, f.smtType)
+        assertEquals(ResolvedPrimitiveType.FLOAT, f.javaType)
+        assertTrue(f.toString().startsWith("(fp #b0 #b10000000 #b10010001111010111000011"), f.toString())
+        // arithmetic stays on the FP sort (no REAL/int fallback)
+        assertEquals(SmtType.FP64, tr("0.1 + 0.2").smtType)
     }
 
     @Test

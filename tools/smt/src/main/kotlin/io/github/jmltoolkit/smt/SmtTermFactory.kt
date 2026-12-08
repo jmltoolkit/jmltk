@@ -394,6 +394,9 @@ object SmtTermFactory {
     /** `+0.0` of [type] — the JLS default value of an uninitialized `float`/`double`. */
     fun fpZero(type: SmtType): SExpr = fpLiteral(type, false, 0, 0)
 
+    /** `-0.0` of [type] (the Java result of e.g. `-4.0 % 2.0`). */
+    fun fpNegativeZero(type: SmtType): SExpr = fpLiteral(type, true, 0, 0)
+
     /** `1.0` of [type] (sign 0, biased exponent, zero mantissa). */
     fun fpOne(type: SmtType): SExpr {
         val (eb, _) = fpFormat(type)
@@ -416,9 +419,33 @@ object SmtTermFactory {
 
     fun fpDivide(left: SExpr, right: SExpr): SExpr = fpArithmetic("fp.div", left, right)
 
-    /** IEEE-754 `remainder` with the sign of the dividend — exactly Java's `%` on `float`/`double`. */
-    fun fpRemainder(left: SExpr, right: SExpr): SExpr =
-        fnApply(null, left.smtType!!, "fp.rem", left, right)
+    /**
+     * Java's `%` on `float`/`double` (JLS 15.17.3): the truncated remainder
+     * `x - trunc(x/y) * y`, which keeps the sign of the dividend — C's `fmod`,
+     * **not** IEEE-754 `remainder`. SMT-LIB's `fp.rem` is the IEEE remainder
+     * (nearest quotient), so the magnitude remainder is recovered from it and the
+     * dividend's sign is applied: on `|x|, |y|` the IEEE remainder is either the
+     * non-negative fmod result or that result minus `|y|`, so a negative remainder
+     * is corrected by `+ |y|` (exact — the fmod result is representable). The
+     * invalid cases (`NaN` operand, infinite dividend, zero divisor) fall out of
+     * `fp.rem` as `NaN`; `x == ±0` returns `x` (preserving `-0.0`) and a negative
+     * exact multiple yields `-0.0` (Java: `-4.0 % 2.0` is `-0.0`).
+     */
+    fun fpRemainder(left: SExpr, right: SExpr): SExpr {
+        val type = left.smtType!!
+        val zero = fpZero(type)
+        val absDividend = fnApply(null, type, "fp.abs", left)
+        val absDivisor = fnApply(null, type, "fp.abs", right)
+        val remainder = fnApply(null, type, "fp.rem", absDividend, absDivisor)
+        fun ite(condition: SExpr, then: SExpr, otherwise: SExpr): SExpr =
+            SList(type, null, listOf(symbol("ite"), condition, then, otherwise))
+        val magnitude = ite(fpLessThan(remainder, zero), fpAdd(remainder, absDivisor), remainder)
+        val negative = ite(fpEquals(magnitude, zero), fpNegativeZero(type), fpNegate(magnitude))
+        return ite(
+            fpIsNaN(remainder), remainder,
+            ite(fpEquals(left, zero), left, ite(fpLessThan(left, zero), negative, magnitude))
+        )
+    }
 
     fun fpNegate(expr: SExpr): SExpr = fnApply(null, expr.smtType!!, "fp.neg", expr)
 
@@ -476,11 +503,17 @@ object SmtTermFactory {
     fun fpToReal(value: SExpr): SExpr = fnApply(null, SmtType.REAL, "fp.to_real", value)
 
     /**
-     * `(to_int (fp.to_real f))`: the exact value truncated toward zero (SMT-LIB
-     * `to_int` truncates, matching the Java FP → integer conversion). Only
-     * meaningful in range; callers guard with the Java saturation `ite`.
+     * The truncation-toward-zero of the exact FP value to an `Int`, matching the
+     * first step of the Java FP → integer conversion. SMT-LIB's `to_int` is the
+     * *floor*, so a negative value is truncated as `-floor(-x)`.
      */
-    fun fpToInt(value: SExpr): SExpr = fnApply(INT, SmtType.INT, "to_int", fpToReal(value))
+    fun fpToInt(value: SExpr): SExpr {
+        val type = value.smtType!!
+        val floorMagnitude = fnApply(INT, SmtType.INT, "to_int", fpToReal(fpNegate(value)))
+        val negative = SList(SmtType.INT, INT, listOf(symbol("-"), intValue(0L), floorMagnitude))
+        val positive = fnApply(INT, SmtType.INT, "to_int", fpToReal(value))
+        return SList(SmtType.INT, INT, listOf(symbol("ite"), fpLessThan(value, fpZero(type)), negative, positive))
+    }
 
     /** `(to_real i)`: the mathematical integer [value] as a `Real`. */
     fun intToReal(value: SExpr): SExpr = fnApply(null, SmtType.REAL, "to_real", value)

@@ -83,7 +83,16 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   Array locations hold SMT arrays only: a non-array-sorted store such as
   `data = (int[]) o` (`U`-sorted) is rejected with a structured diagnostic
   instead of an ill-sorted equality; the literal `null` and array-valued stores
-  are modeled as before.
+  are modeled as before. Array covariance and
+  `ArrayStoreException` are modeled for arrays allocated directly in the body:
+  `Object[] a = new String[1]` records `String` as the runtime component type,
+  so `a[0] = new Object()` emits a falsifiable `array-store` runtime type-match
+  obligation (discharged by the `typeof`/`instanceof` fact of a `new String()`,
+  and statically discharged for values whose Java type is assignable to the
+  component type, for `null`, for primitive elements, and for every `Object[]`
+  store). The residual limitation is an array whose runtime component type is
+  not statically known — a parameter, field, callee result, alias, or
+  loop-merged allocation: those keep the older model and emit no obligation.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Abstract string model (`--check-string-index`, on by default): `equals`,

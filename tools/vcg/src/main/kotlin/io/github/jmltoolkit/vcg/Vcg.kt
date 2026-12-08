@@ -3773,6 +3773,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     private val nullArrayConsts = HashMap<String, String>()
 
+    /**
+     * Statically known runtime component types of arrays allocated directly in the
+     * verified body, keyed by the normalized location key (`a`, `this.data`).
+     *
+     * Java arrays are covariant: `Object[] a = new String[1]` has runtime component
+     * type `String`, so `a[0] = new Object()` compiles but throws an
+     * `ArrayStoreException`. Entries are recorded only for a direct
+     * `new T[...]`/`new T[]{...}` allocation into the same key and dropped on every
+     * other write, under a non-trivial guard, on loop havoc, and across inlining.
+     * Dropping knowledge is always sound: it merely suppresses the `array-store`
+     * type-match obligation. A location without an entry (parameter, field, callee
+     * result, alias, merged allocation) keeps the previous behavior.
+     */
+    private val arrayComponentTypes = LinkedHashMap<String, Type>()
+
     /** The per-sort `$null_array_<tag>` constant: the /null/ array reference value
      *  of an array sort, declared lazily on first use (queries without array null
      *  semantics — legacy callers of the translator — stay untouched). */
@@ -4151,6 +4166,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // *declared* type (e.g. BV32 in BOUNDED mode), not the Int fallback —
                 // otherwise later assignments mix Int and bit-vector sorts.
                 val key = locationKey(s.location)
+                // a fresh unconstrained value has an unknown runtime component type
+                arrayComponentTypes.remove(key)
                 val declared = (s.location as? NfLocal)?.declaredType?.let { tryResolve(it) }
                 val type = envTypes[key] ?: declared?.let { safeType(it) } ?: locType(s.location)
                 freshVersion(key, type)
@@ -4444,12 +4461,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (type.elements.isEmpty()) return term.makeFalse()
             return term.or(type.elements.map { typeMatch(value, it) })
         }
-        val name = qualifyType(type)
-        ensureTypeSort(name)
+        return typeMatchQualified(value, qualifyType(type))
+    }
+
+    /** `instanceof`-style runtime type match against an already-qualified type name;
+     *  shares the sort declaration/axiom with [typeMatch] and the catch-clause code. */
+    private fun typeMatchQualified(value: SExpr, qualified: String): SExpr {
+        ensureTypeSort(qualified)
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
-            typeSortName(name)
+            term.symbol(typeSortName(qualified))
         )
     }
 
@@ -4654,12 +4676,144 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun heapLocalKey(key: String): String? =
         if (key.startsWith("this.") || isStaticFieldOfEnclosing(key)) key else null
 
+    /**
+     * Updates [arrayComponentTypes] for an assignment to an array-typed location.
+     * Only a direct `new T[...]`/`new T[]{...}` allocation under a trivial guard
+     * records a component type; every other write (unknown source, a different
+     * allocation type, or a conditional write whose other path keeps the old array)
+     * drops the entry. Element stores ([NfArray]) do not change the array's runtime
+     * class and leave the entry untouched.
+     */
+    private fun updateArrayComponentKnowledge(l: NfLocation, rhs: Expression, guard: SExpr) {
+        if (l is NfArray) return
+        val key = locationKey(l)
+        // A write through an arbitrary receiver (`o.f`) may alias another object or
+        // be invalidated by a later `o = ...`: do not track those, and invalidate
+        // every field entry rooted at the written reference.
+        arrayComponentTypes.keys.removeAll { it.startsWith("$key.") }
+        if (l is NfField && l.receiver != "this") {
+            arrayComponentTypes.remove(key)
+            return
+        }
+        if (guard !== term.makeTrue()) {
+            arrayComponentTypes.remove(key)
+            return
+        }
+        val component = arrayCreationComponent(rhs)
+        if (component == null) {
+            arrayComponentTypes.remove(key)
+            return
+        }
+        val previous = arrayComponentTypes[key]
+        if (previous == null || sameArrayComponentType(previous, component)) {
+            arrayComponentTypes[key] = component
+        } else {
+            arrayComponentTypes.remove(key)
+        }
+    }
+
+    /** The reference component type of a direct one-dimensional array allocation,
+     *  or `null` for primitives, multi-dimensional creations and every other
+     *  expression shape (including `new T[]{...}`'s initializer form). */
+    private fun arrayCreationComponent(e: Expression): Type? = when (e) {
+        is EnclosedExpr -> arrayCreationComponent(e.inner)
+
+        is ArrayCreationExpr -> {
+            val component = e.elementType
+            if (e.levels.size > 1 || component.isPrimitiveType) {
+                null
+            } else if (tryResolve(component) is ResolvedReferenceType) {
+                component
+            } else {
+                null
+            }
+        }
+
+        else -> null
+    }
+
+    private fun sameArrayComponentType(a: Type, b: Type): Boolean {
+        val ra = tryResolve(a)
+        val rb = tryResolve(b)
+        return if (ra is ResolvedReferenceType && rb is ResolvedReferenceType) {
+            ra.qualifiedName == rb.qualifiedName
+        } else {
+            a.toString() == b.toString()
+        }
+    }
+
+    /**
+     * Emits the covariance check of an element store `a[i] = v`: when the array's
+     * runtime component type is statically known (recorded by
+     * [updateArrayComponentKnowledge]) and the value is not provably storable, the
+     * runtime type test `instanceof(v, component)` becomes a falsifiable
+     * `array-store` obligation. `null`, primitive elements, values whose static
+     * type is assignable to the component type, and every store into an
+     * `Object[]` are discharged statically and emit nothing. The residual gap is
+     * an array whose runtime component type is unknown (parameter, field, callee
+     * result, alias, loop-merged allocation): there we keep the old behavior and
+     * emit no obligation.
+     */
+    private fun checkArrayStoreComponentType(
+        arrayKey: String,
+        value: SExpr,
+        rhs: Expression,
+        guard: SExpr,
+        mode: Mode,
+        s: NfAssign,
+    ) {
+        val component = arrayComponentTypes[arrayKey] ?: return
+        if (isNullLiteral(rhs)) return
+        val resolvedComponent = tryResolve(component) as? ResolvedReferenceType ?: return
+        val componentName = try {
+            resolvedComponent.qualifiedName
+        } catch (e: Exception) {
+            return
+        }
+        // Every reference value is storable into an Object[]; ordinary Object[] code
+        // must not gain array-store obligations.
+        if (componentName == "java.lang.Object") return
+        val rhsType = try {
+            rhs.calculateResolvedType()
+        } catch (e: Exception) {
+            value.javaType
+        }
+        val staticallyStorable = rhsType != null && try {
+            resolvedComponent.isAssignableBy(rhsType)
+        } catch (e: Exception) {
+            false
+        }
+        if (staticallyStorable) return
+        val matched = when {
+            value.smtType === SmtType.JAVA_OBJECT -> value
+            value.smtType is SmtType.Array -> arrayRef(value) ?: return
+            else -> return
+        }
+        addObligation(
+            "array-store",
+            "store into array element ${describe(s.origin!!)}",
+            term.impl(guard, typeMatchQualified(matched, componentName)),
+            mode,
+            s.origin,
+        )
+    }
+
+    /** `null` under any number of parentheses/casts is storable into every
+     *  reference-component array. */
+    private fun isNullLiteral(e: Expression): Boolean = when (e) {
+        is NullLiteralExpr -> true
+        is EnclosedExpr -> isNullLiteral(e.inner)
+        is CastExpr -> isNullLiteral(e.expression)
+        else -> false
+    }
+
     private fun execAssign(s: NfAssign, guard: SExpr, mode: Mode) {
         val g = effectiveGuard(guard, s)
         // the stored value is shared by every target kind below (a scalar/object
         // field store and the flat per-path write must observe one translation of
         // the right-hand side — no duplicated side effects/obligations)
         val v = atom(s.rhs, g, mode)
+        updateArrayComponentKnowledge(s.target, s.rhs, g)
         when (val t = s.target) {
             is NfArray -> {
                 val key = localKey(t.key)
@@ -4717,6 +4871,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         term.impl(g, term.nonNull(v)), mode, s.origin
                     )
                 }
+                // Java covariant array store: when the runtime component type of the
+                // array is statically known from a direct allocation, a value that is
+                // not provably storable makes the store throw `ArrayStoreException`.
+                checkArrayStoreComponentType(key, v, s.rhs, g, mode, s)
                 if (options.checkIndex) {
                     addObligation(
                         "array-store",
@@ -5111,6 +5269,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val havocEnv = LinkedHashMap(env)
         val modified = modifiedLocations(s.body) + ExprTranslator.RET +
             (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId)
+        // the arbitrary iteration starts from havoced array locations: any component
+        // type known before the loop no longer applies to them
+        for (key in modified) arrayComponentTypes.remove(key)
         for (key in modified) {
             if (envTypes.containsKey(key)) {
                 val type = envTypes[key]!!
@@ -5176,6 +5337,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
         }
         env = savedEnv
+        for (key in modified) arrayComponentTypes.remove(key)
 
         // (3) continue on the main path with a havoced, invariant-constrained state
         for (key in modified) {
@@ -6280,6 +6442,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
         fun havocKey(locKey: String) {
             val target = callerKey(locKey)
+            // a havoced array location may hold an allocation of any component type
+            arrayComponentTypes.remove(target)
             // `assignable this.f` on a field with a live identity map refreshes the
             // map entry as well: for a receiver-bound call the callee's assignable
             // clause acts on the receiver object, and for a plain `assignable this.f`
@@ -6826,6 +6990,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
 
         val saved = env
+        // The callee tracks its own allocations under callee-local keys; restoring
+        // the caller's map afterwards keeps a callee write to `this.f` from leaking
+        // a component type onto the caller's (possibly different) receiver field.
+        val savedComponents = LinkedHashMap(arrayComponentTypes)
         env = calleeEnv
         inlineDepth++
         val nf = Normalizer().normalize(decl.body.get())
@@ -6837,6 +7005,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val result = env[ExprTranslator.RESULT] ?: term.variable(sRet, jRet, name)
         val retFlag = env[ExprTranslator.RET] ?: term.makeFalse()
         env = saved
+        arrayComponentTypes.clear()
+        arrayComponentTypes.putAll(savedComponents)
         env[ExprTranslator.RESULT] = result
         envTypes[ExprTranslator.RESULT] = sRet
         env["\$callee_ret_${++uid}"] = retFlag

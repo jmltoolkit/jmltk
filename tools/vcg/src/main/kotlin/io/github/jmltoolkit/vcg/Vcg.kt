@@ -61,14 +61,19 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt
 import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.DoStmt
 import com.github.javaparser.ast.stmt.ForEachStmt
+import com.github.javaparser.ast.stmt.ForStmt
 import com.github.javaparser.ast.stmt.TryStmt
+import com.github.javaparser.ast.stmt.WhileStmt
 import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
+import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration
 import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -254,7 +259,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  `\num_of` are rejected by [checkSupported]). `\index` is the KeY loop-index
      *  keyword — bound to the desugared `$idxN` variable of a `foreach` loop by
      *  [invariantLoop]; `\strictly_nothing` is accepted in `assignable` clauses
-     *  (frame conditions are ignored by the engine).
+     *  (see the assignable-frame handling in [checkAssignable] and
+     *  [havocCalleeAssignable]).
      */
     private val SUPPORTED_JML_KEYWORDS =
         setOf(
@@ -544,9 +550,22 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         contracts += root.findAll(JmlContract::class.java)
         // JML loop contracts are kept off the parent's child list (only the loop
         // statement itself is a child), so every contract-bearing node is
-        // collected explicitly — the same walk as hasSumInScope.
+        // collected explicitly — the same walk as hasSumInScope. Loop contracts
+        // are tracked separately: they may only carry the clause kinds the loop
+        // encoding actually models, while method contracts keep their
+        // requires/ensures/signals clauses.
+        val loopContracts = LinkedHashSet<JmlContract>()
+        for (node in root.findAll(Node::class.java)) {
+            if (isLoopNode(node)) {
+                val clauses = (node as NodeWithContracts<*>).contracts
+                JMLUtils.unroll(clauses)
+                loopContracts += clauses
+                contracts += clauses
+            }
+        }
         contracts += root.findAll(Node::class.java)
             .filterIsInstance<NodeWithContracts<*>>()
+            .filter { !isLoopNode(it) }
             .flatMap { it.contracts }
         for (contract in contracts) {
             for (clause in contract.clauses) {
@@ -574,7 +593,34 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
             }
         }
+        for (contract in loopContracts) {
+            for (clause in contract.clauses) {
+                if (!isModeledLoopClause(clause.kind.value)) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: loop contract clause `${clause.kind.value.jmlSymbol}` is " +
+                            "not modeled; a loop contract supports assignable/modifies, " +
+                            "loop_invariant/maintaining, decreases/decreasing, breaks, " +
+                            "continues and returns (diverges true / accessible " +
+                            "\\\\everything are accepted as no-ops)",
+                        clause.range.orElse(null)
+                    )
+                }
+            }
+        }
     }
+
+    /** Whether [node] carries a JML loop contract (the loop statement kinds). */
+    private fun isLoopNode(node: Any?): Boolean =
+        node is WhileStmt || node is ForStmt || node is DoStmt || node is ForEachStmt
+
+    /** The loop-contract clause kinds the [invariantLoop] encoding models.
+     *  `returns` is modeled at an in-loop `return` (see [LoopFrame.returns]);
+     *  `diverges true`/`accessible \everything` are accepted as no-ops. */
+    private fun isModeledLoopClause(kind: JmlClauseKeyword): Boolean =
+        kind in ASSIGNABLE || kind in LOOP_INVARIANTS || kind in LOOP_VARIANTS ||
+            kind in BREAKS || kind in CONTINUES || kind in RETURNS ||
+            kind == JmlClauseKeyword.DIVERGES || kind == JmlClauseKeyword.DIVERGES_REDUNDANTLY ||
+            kind == JmlClauseKeyword.ACCESSIBLE
 
     /** `diverges true` only: exactly one literal `true` (and the same for
      *  `diverges_redundantly true`). */
@@ -3361,7 +3407,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             JmlClauseKeyword.DECREASES_REDUNDANTLY, JmlClauseKeyword.MEASURED_BY
         )
         val ASSIGNABLE = setOf(
-            JmlClauseKeyword.ASSIGNABLE, JmlClauseKeyword.ASSIGNABLE_REDUNDANTLY,
+            JmlClauseKeyword.ASSIGNABLE, JmlClauseKeyword.ASSIGNABLE_FREE,
+            JmlClauseKeyword.ASSIGNABLE_REDUNDANTLY,
             JmlClauseKeyword.MODIFIABLE, JmlClauseKeyword.MODIFIABLE_REDUNDANTLY,
             JmlClauseKeyword.MODIFIES
         )
@@ -5182,9 +5229,42 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         val condHavoc = atom(s.cond, term.makeTrue(), mode)
         val rec = Recording(term.and(invHavoc, condHavoc))
+        // Loop frame (LOOP_CONTRACT only): every heap write in the abstract
+        // iteration must be covered by the loop's assignable/modifies clause.
+        // Parse the entries in the pre-iteration abstract state so an indexed
+        // entry (`a[i]`) reads the loop-entry index, and reuse the method
+        // self-check's FrameEntry/covers machinery. `\everything` or no clause
+        // imposes no obligation; unsupported entries reject loudly via frameEntry.
+        val loopFrameEntries: List<FrameEntry>? =
+            if (strategy == LoopStrategy.LOOP_CONTRACT) {
+                val clauses = loopClauses(s.loopNode, ASSIGNABLE)
+                if (clauses.isEmpty()) {
+                    null
+                } else {
+                    clauses.map { frameEntry(it) }
+                        .takeUnless { entries -> entries.any { it is FrameEntry.Everything } }
+                }
+            } else {
+                null
+            }
+        val writesBeforeLoopFrame = heapWrites.size
         loopContext.addLast(loopId to false)
         exec(s.body, term.makeTrue(), Mode.Record(rec))
         loopContext.removeLast()
+        if (loopFrameEntries != null) {
+            val from = writesBeforeLoopFrame.coerceAtMost(heapWrites.size)
+            for (write in heapWrites.subList(from, heapWrites.size)) {
+                var covered: SExpr = term.makeFalse()
+                for (entry in loopFrameEntries) covered = term.or(covered, covers(entry, write))
+                addObligation(
+                    "loop-assignable",
+                    "loop assignable frame covers ${describeWrite(write)} ${describe(s.loopNode)}",
+                    term.impl(write.guard, covered),
+                    Mode.Real,
+                    write.node
+                )
+            }
+        }
         val envAfter = env
         val invAfter = translatorOf(envOverride = loopClauseEnv(envAfter, s)).let { tr ->
             var a = term.makeTrue()
@@ -6452,9 +6532,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
         }
         // (b) havoc the assignable locations (union over all cases, in the caller's
-        // environment).
+        // environment). Each callee location is rebound to the caller state: callee
+        // parameters by their already-evaluated argument SExprs, `this` by the
+        // receiver. Unsupported shapes reject loudly; no entry is silently dropped.
         val assignable = cases.flatMap { clauseExprs(it, ASSIGNABLE) }
-        if (assignable.isEmpty() || assignable.any { it.toString().contains("everything") }) {
+        if (assignable.isEmpty() || assignable.any { isEverythingFrame(it) }) {
             // \everything in any case, or no assignable clause at all: havoc all
             // fields and arrays.
             for (key in env.keys.toList()) {
@@ -6464,14 +6546,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         } else {
             for (loc in assignable) {
-                if (loc.toString().contains("nothing")) continue
-                val key = when (loc) {
-                    is NameExpr -> contractLocationKey(decl, loc.nameAsString)
-                    is FieldAccessExpr -> Normalizer().key(loc)
-                    is ArrayAccessExpr -> localKey(Normalizer().key(loc.name))
-                    else -> loc.toString()
-                }
-                havocKey(key)
+                if (isNothingFrame(loc)) continue
+                havocCalleeAssignable(loc, call, args, decl, receiver, receiverPrefix, mode)
             }
         }
         // Call-outcome state. A callee with explicit signals clauses may throw, so
@@ -6808,6 +6884,450 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         declareHavocConst(locKey, type)
     }
 
+    //region call-site assignable frame resolution
+
+    /** Looks through parentheses (frame expressions are commonly parenthesized). */
+    private fun unwrapFrameExpr(e: Expression): Expression =
+        if (e is EnclosedExpr) unwrapFrameExpr(e.inner) else e
+
+    private fun isEverythingFrame(e: Expression): Boolean {
+        val u = unwrapFrameExpr(e)
+        return u is NameExpr && u.nameAsString == "\\everything"
+    }
+
+    private fun isNothingFrame(e: Expression): Boolean {
+        val u = unwrapFrameExpr(e)
+        return u is NameExpr && (u.nameAsString == "\\nothing" || u.nameAsString == "\\strictly_nothing")
+    }
+
+    /**
+     * Resolves one callee `assignable` location into the caller's state and havocs
+     * the caller-visible storage it denotes. Callee parameters are rebound to their
+     * already-evaluated argument [args] (never re-evaluated) and `this` to
+     * [receiver]. Shapes that cannot be mapped soundly throw a source-anchored
+     * [UnsupportedFeatureException] — a frame entry is never silently dropped.
+     */
+    private fun havocCalleeAssignable(
+        loc: Expression,
+        call: MethodCallExpr,
+        args: List<SExpr>,
+        decl: MethodDeclaration,
+        receiver: SExpr?,
+        receiverPrefix: String?,
+        mode: Mode,
+    ) {
+        when (loc) {
+            is EnclosedExpr ->
+                havocCalleeAssignable(loc.inner, call, args, decl, receiver, receiverPrefix, mode)
+
+            // A cast does not change the denoted storage (`assignable (int[]) a`
+            // names the same array as `a`), so look through it.
+            is CastExpr ->
+                havocCalleeAssignable(loc.expression, call, args, decl, receiver, receiverPrefix, mode)
+
+            is ThisExpr -> havocCalleeThisFrame(loc, decl, receiver, receiverPrefix, mode)
+
+            is NameExpr -> havocCalleeName(loc, args, decl, receiver, receiverPrefix, mode)
+
+            is FieldAccessExpr -> havocCalleeField(loc, args, decl, receiver, receiverPrefix, mode)
+
+            is ArrayAccessExpr -> {
+                val key = arrayBaseCallerKey(loc, call, args, decl, receiverPrefix) ?: return
+                havocCallerKey(key, mode = mode)
+            }
+
+            else -> throw unsupportedFrame(loc, frameShape(loc))
+        }
+    }
+
+    /** A bare name in a callee frame: a parameter, a field of the callee, or a
+     *  callee-local/ghost name with no caller-visible storage. */
+    private fun havocCalleeName(
+        e: NameExpr,
+        args: List<SExpr>,
+        decl: MethodDeclaration,
+        receiver: SExpr?,
+        receiverPrefix: String?,
+        mode: Mode,
+    ) {
+        val name = e.nameAsString
+        val paramIndex = decl.parameters.indexOfFirst { it.nameAsString == name }
+        if (paramIndex >= 0) {
+            havocParameterLocation(e, paramIndex, decl, mode)
+            return
+        }
+        val field = declaringClassOf(decl)?.fields?.firstOrNull { f ->
+            f.variables.any { it.nameAsString == name }
+        }
+        if (field != null) {
+            if (field.isStatic) {
+                // statics are global; only the verified callable's enclosing type is
+                // tracked. A static of another class stays invisible to this query.
+                if (isCallerEnclosingType(decl)) havocCallerKey(name, mode = mode)
+                return
+            }
+            if (decl.isStatic) throw unsupportedFrame(e, "`this.$name` in a static callee")
+            havocCallerFieldKey("this.$name", receiver, receiverPrefix, mode)
+            return
+        }
+        // Neither a parameter nor a field: a callee-local or ghost name. Keep the
+        // historical caller-key havoc when such a location happens to be tracked
+        // (sound widening; normally a no-op).
+        havocCallerKey(localKey(name), mode = mode)
+    }
+
+    /** A field selector in a callee frame: `this.f`, `C.f` or `p.f`. */
+    private fun havocCalleeField(
+        e: FieldAccessExpr,
+        args: List<SExpr>,
+        decl: MethodDeclaration,
+        receiver: SExpr?,
+        receiverPrefix: String?,
+        mode: Mode,
+    ) {
+        val fieldName = e.nameAsString
+        val scope = e.scope
+        if (scope is ThisExpr || scope.toString() == "this") {
+            if (decl.isStatic) throw unsupportedFrame(e, "`this.$fieldName` in a static callee")
+            havocCallerFieldKey("this.$fieldName", receiver, receiverPrefix, mode)
+            return
+        }
+        val scopeText = Normalizer().key(scope)
+        val paramIndex = decl.parameters.indexOfFirst { it.nameAsString == scopeText }
+        if (paramIndex >= 0) {
+            havocParameterField(e, paramIndex, fieldName, args, decl, mode)
+            return
+        }
+        val owner = staticOwnerType(scope, decl)
+        if (owner != null) {
+            val fd = owner.fields.firstOrNull { it.isStatic && it.variables.any { v -> v.nameAsString == fieldName } }
+            if (fd != null) {
+                if (sameType(owner, ctx.enclosingType)) havocCallerKey(fieldName, mode = mode)
+                return
+            }
+        }
+        throw unsupportedFrame(
+            e,
+            "field selector `${Normalizer().key(e)}` does not denote a rebindable caller location"
+        )
+    }
+
+    /** `assignable this` on the callee: havoc every field of the receiver. A field
+     *  the caller never read or wrote has no live slot and needs nothing. */
+    private fun havocCalleeThisFrame(
+        loc: Expression,
+        decl: MethodDeclaration,
+        receiver: SExpr?,
+        receiverPrefix: String?,
+        mode: Mode,
+    ) {
+        if (decl.isStatic) throw unsupportedFrame(loc, "`assignable this` in a static callee")
+        val recv = receiver ?: env["this"]
+            ?: throw unsupportedFrame(loc, "`assignable this` without a caller receiver")
+        val names = LinkedHashSet<String>()
+        for (f in declaringClassOf(decl)?.fields.orEmpty()) {
+            if (!f.isStatic) f.variables.forEach { names.add(it.nameAsString) }
+        }
+        val rt = recv.javaType as? ResolvedReferenceType
+        if (rt != null) {
+            try {
+                rt.getAllFieldsVisibleToInheritors().forEach { if (!it.isStatic) names.add(it.name) }
+            } catch (e: Exception) {
+                // an unresolved hierarchy just falls back to the fields above
+            }
+            try {
+                rt.getDeclaredFields().forEach { if (!it.isStatic) names.add(it.name) }
+            } catch (e: Exception) {
+                // ignore
+            }
+        }
+        if (receiverPrefix != null) {
+            for (k in env.keys.toList()) {
+                if (k.startsWith(receiverPrefix) && !isFieldMapKey(k)) {
+                    names.add(k.removePrefix(receiverPrefix).substringBefore('.'))
+                }
+            }
+        } else {
+            for (k in env.keys.toList()) {
+                if (k.startsWith("this.") && !isFieldMapKey(k)) {
+                    names.add(k.removePrefix("this.").substringBefore('.'))
+                }
+            }
+        }
+        for (name in names) havocCallerFieldKey("this.$name", receiver, receiverPrefix, mode)
+    }
+
+    /** `assignable p` where `p` is a callee parameter. The variable itself is
+     *  callee-local: a primitive or array parameter has no caller-visible effect;
+     *  an object parameter entry is ambiguous and rejected loudly. */
+    private fun havocParameterLocation(
+        e: NameExpr,
+        paramIndex: Int,
+        decl: MethodDeclaration,
+        mode: Mode,
+    ) {
+        val pname = decl.parameters[paramIndex].nameAsString
+        val pj = resolvedParameterType(decl, paramIndex)
+        if (pj == null) {
+            if (decl.parameters[paramIndex].type.isPrimitiveType) return
+            throw unsupportedFrame(
+                e,
+                "cannot resolve the type of parameter `$pname`; refusing to guess the frame entry"
+            )
+        }
+        if (pj.isPrimitive || pj.isArray) return
+        throw unsupportedFrame(
+            e,
+            "`assignable $pname`: an object parameter does not denote a caller location " +
+                "(the frame cannot distinguish the variable from the object state); " +
+                "name its fields (`$pname.f`) or use \\everything"
+        )
+    }
+
+    /** `assignable p.f` where `p` is a callee parameter: refresh the caller's
+     *  identity-keyed field-map entry for `f` on the argument term. */
+    private fun havocParameterField(
+        e: FieldAccessExpr,
+        paramIndex: Int,
+        fieldName: String,
+        args: List<SExpr>,
+        decl: MethodDeclaration,
+        mode: Mode,
+    ) {
+        val pname = decl.parameters[paramIndex].nameAsString
+        val recv = args.getOrNull(paramIndex)
+            ?: throw unsupportedFrame(e, "no argument is bound to parameter `$pname`")
+        val recvType = recv.javaType ?: resolvedParameterType(decl, paramIndex)
+        val fd = fieldDeclarationOf(recvType, fieldName)
+            ?: throw unsupportedFrame(
+                e,
+                "cannot resolve field `$fieldName` of parameter `$pname`"
+            )
+        if (fd.isStatic) {
+            if (isCallerEnclosing(fd.declaringType())) havocCallerKey(fieldName, mode = mode)
+            return
+        }
+        val jType = fd.type
+        val sType = safeType(jType)
+        if (sType is SmtType.Array) {
+            // An array-typed field's element selector of an arbitrary receiver
+            // cannot be rebound soundly. The caller's own `this` is the exception:
+            // its flat array slot is a known caller location.
+            if (recv === env["this"]) {
+                havocCallerFieldKey("this.$fieldName", env["this"], null, mode)
+            } else {
+                throw unsupportedFrame(
+                    e,
+                    "array-typed field `$fieldName` of non-`this` receiver `$pname` " +
+                        "cannot be rebound soundly"
+                )
+            }
+            return
+        }
+        val mapKey = fieldMapKey(fieldName, sType)
+        if (env.containsKey(mapKey)) {
+            val fresh = freshTemp(sType, jType)
+            fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
+        } else if (recv === env["this"]) {
+            havocCallerFieldKey("this.$fieldName", env["this"], null, mode)
+        }
+        // otherwise the caller never tracks this object's field: no slot to havoc,
+        // and a later read of it is unconstrained (sound).
+    }
+
+    /** The caller array key an element frame `a[i]`/`a[*]` denotes. `null` means
+     *  the base is a static field of another class (not tracked by this query). */
+    private fun arrayBaseCallerKey(
+        e: ArrayAccessExpr,
+        call: MethodCallExpr,
+        args: List<SExpr>,
+        decl: MethodDeclaration,
+        receiverPrefix: String?,
+    ): String? = callerArrayBaseKey(e.name, e, call, args, decl, receiverPrefix)
+
+    private fun callerArrayBaseKey(
+        base: Expression,
+        e: Expression,
+        call: MethodCallExpr,
+        args: List<SExpr>,
+        decl: MethodDeclaration,
+        receiverPrefix: String?,
+    ): String? =
+        when (base) {
+            is EnclosedExpr -> callerArrayBaseKey(base.inner, e, call, args, decl, receiverPrefix)
+
+            is CastExpr -> callerArrayBaseKey(base.expression, e, call, args, decl, receiverPrefix)
+
+            is NameExpr -> {
+                val name = base.nameAsString
+                val paramIndex = decl.parameters.indexOfFirst { it.nameAsString == name }
+                if (paramIndex >= 0) {
+                    val pj = resolvedParameterType(decl, paramIndex)
+                    if (pj != null && !pj.isArray) {
+                        throw unsupportedFrame(e, "array-element frame on non-array parameter `$name`")
+                    }
+                    val argExpr = call.arguments.getOrNull(paramIndex)
+                        ?: throw unsupportedFrame(e, "no argument is bound to parameter `$name`")
+                    callerArgumentArrayKey(argExpr, e)
+                } else {
+                    val field = declaringClassOf(decl)?.fields?.firstOrNull { f ->
+                        f.variables.any { it.nameAsString == name }
+                    }
+                    when {
+                        field == null -> throw unsupportedFrame(
+                            e,
+                            "array-element frame base `$name` is not a parameter or field of the callee"
+                        )
+
+                        field.isStatic ->
+                            if (isCallerEnclosingType(decl)) name else null
+
+                        else ->
+                            if (receiverPrefix != null) receiverPrefix + name else "this.$name"
+                    }
+                }
+            }
+
+            is FieldAccessExpr -> {
+                val scope = base.scope
+                if (scope is ThisExpr || scope.toString() == "this") {
+                    if (receiverPrefix != null) {
+                        receiverPrefix + base.nameAsString
+                    } else {
+                        "this.${base.nameAsString}"
+                    }
+                } else {
+                    val scopeText = Normalizer().key(scope)
+                    if (decl.parameters.any { it.nameAsString == scopeText }) {
+                        throw unsupportedFrame(
+                            e,
+                            "array field `${Normalizer().key(base)}` of a non-`this` receiver " +
+                                "cannot be rebound soundly"
+                        )
+                    }
+                    val owner = staticOwnerType(scope, decl)
+                    if (owner != null) {
+                        val fd = owner.fields.firstOrNull { f ->
+                            f.isStatic && f.variables.any { v -> v.nameAsString == base.nameAsString }
+                        }
+                        if (fd != null) {
+                            if (sameType(owner, ctx.enclosingType)) base.nameAsString else null
+                        } else {
+                            throw unsupportedFrame(e, "array-element frame base `${Normalizer().key(base)}` is not a static field")
+                        }
+                    } else {
+                        throw unsupportedFrame(
+                            e,
+                            "array-element frame base `$base` cannot be rebound to caller state"
+                        )
+                    }
+                }
+            }
+
+            else -> throw unsupportedFrame(e, "array-element frame base `$base` is not modeled")
+        }
+
+    /** The caller key of an array argument expression, rejecting untracked ones. */
+    private fun callerArgumentArrayKey(argExpr: Expression, frame: Expression): String {
+        val key = callerKeyOf(argExpr)
+            ?: throw unsupportedFrame(
+                frame,
+                "array argument `$argExpr` is not a tracked caller array location"
+            )
+        if (!env.containsKey(key) && !envTypes.containsKey(key)) {
+            throw unsupportedFrame(
+                frame,
+                "array argument `$argExpr` does not denote a tracked caller array (key `$key`)"
+            )
+        }
+        return key
+    }
+
+    /** Havoc a `this.f` callee key, remapped to [receiverPrefix] and refreshing the
+     *  receiver's identity-keyed field map (arrays keep their flat caller slot). */
+    private fun havocCallerFieldKey(
+        calleeKey: String,
+        receiver: SExpr?,
+        receiverPrefix: String?,
+        mode: Mode,
+    ) {
+        val target =
+            if (receiverPrefix != null && calleeKey.startsWith("this.")) {
+                receiverPrefix + calleeKey.removePrefix("this.")
+            } else {
+                calleeKey
+            }
+        if (calleeKey.startsWith("this.") && !isFieldMapKey(calleeKey)) {
+            val fieldName = calleeKey.removePrefix("this.").substringAfterLast('.')
+            val recv = receiver ?: env["this"]
+            val scopeText =
+                if (receiver != null) (receiverPrefix ?: "this.").removeSuffix(".") else "this"
+            if (recv != null && recv.smtType === SmtType.JAVA_OBJECT) {
+                val (jType, sType) = fieldSelectorType(recv, scopeText, fieldName)
+                if (sType !is SmtType.Array) {
+                    val mapKey = fieldMapKey(fieldName, sType)
+                    if (env.containsKey(mapKey)) {
+                        val fresh = freshTemp(sType, jType)
+                        fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
+                    }
+                }
+            }
+        }
+        val type = envTypes[target] ?: return
+        declareHavocConst(target, type)
+    }
+
+    private fun declaringClassOf(decl: MethodDeclaration): ClassOrInterfaceDeclaration? =
+        decl.findAncestor(ClassOrInterfaceDeclaration::class.java).orElse(null)
+
+    private fun qualifiedNameOf(t: TypeDeclaration<*>): String? =
+        try {
+            t.resolve().qualifiedName
+        } catch (e: Exception) {
+            t.fullyQualifiedName.orElse(t.nameAsString)
+        }
+
+    private fun sameType(a: TypeDeclaration<*>, b: TypeDeclaration<*>): Boolean =
+        qualifiedNameOf(a) == qualifiedNameOf(b)
+
+    /** Whether the callee's declaring class is the verified callable's enclosing type. */
+    private fun isCallerEnclosingType(decl: MethodDeclaration): Boolean {
+        val cls = declaringClassOf(decl) ?: return false
+        return sameType(cls, ctx.enclosingType)
+    }
+
+    private fun isCallerEnclosing(declaringType: ResolvedTypeDeclaration): Boolean =
+        declaringType.qualifiedName == qualifiedNameOf(ctx.enclosingType)
+
+    /** The type a `C.f` scope expression denotes, when `C` is the callee's or the
+     *  caller's class name (simple or qualified). */
+    private fun staticOwnerType(scope: Expression, decl: MethodDeclaration): TypeDeclaration<*>? {
+        val text = Normalizer().key(scope)
+        val candidates = mutableListOf<TypeDeclaration<*>>()
+        declaringClassOf(decl)?.let { candidates.add(it) }
+        candidates.add(ctx.enclosingType)
+        for (t in candidates) {
+            if (text == t.nameAsString || text == qualifiedNameOf(t)) return t
+        }
+        return null
+    }
+
+    private fun resolvedParameterType(decl: MethodDeclaration, index: Int): ResolvedType? =
+        try {
+            decl.parameters[index].type.resolve()
+        } catch (e: Exception) {
+            null
+        }
+
+    private fun fieldDeclarationOf(type: ResolvedType?, name: String): ResolvedFieldDeclaration? =
+        try {
+            (type as? ResolvedReferenceType)?.typeDeclaration?.orElse(null)?.getField(name)
+        } catch (e: Exception) {
+            null
+        }
+
+    //endregion
+
     /** Inline the callee body; the result is the callee's return value. After the body
      * has run in a private copy of the environment, the callee's effects on *aliased*
      * mutable state are propagated back to the caller: field writes (`this.f`, `o.f`,
@@ -6955,24 +7475,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         is FieldAccessExpr -> Normalizer().key(e)
         is ArrayAccessExpr -> localKey(Normalizer().key(e.name))
         else -> null
-    }
-
-    /**
-     * Resolves a bare name in a callee's contract to a location key. A name that is a
-     * field of the callee's declaring class denotes `this.<name>` (and is remapped to
-     * the receiver's keys for `o.m(...)` calls); parameters stay plain names.
-     */
-    private fun contractLocationKey(
-        decl: com.github.javaparser.ast.body.MethodDeclaration,
-        name: String,
-    ): String {
-        val cls = decl.findAncestor(com.github.javaparser.ast.body.ClassOrInterfaceDeclaration::class.java).orElse(null)
-        val calleeField = cls?.fields?.any { f -> f.variables.any { it.nameAsString == name } } == true
-        return when {
-            calleeField -> "this.$name"
-            decl.parameters.any { it.nameAsString == name } -> name
-            else -> localKey(name)
-        }
     }
 
     /** Collects the keys of local variables declared inside [stmts] (callee scope). */

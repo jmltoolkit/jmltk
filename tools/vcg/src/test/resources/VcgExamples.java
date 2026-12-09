@@ -2204,6 +2204,66 @@ public class VcgExamples {
         arr[0] = null;
     }
 
+    // Java array covariance: the allocated `Object[] a = new String[1]` has runtime
+    // component type String, so storing an Object throws ArrayStoreException — the
+    // array-store type-match obligation is falsifiable (previously the store was
+    // assumed to succeed).
+    //@ ensures true;
+    public void arrayStoreCovariantObject() {
+        Object[] a = new String[1];
+        a[0] = new Object();
+    }
+
+    // a direct String[] allocation with a statically String value: provably storable,
+    // so no array-store type-match obligation is emitted
+    //@ ensures true;
+    public void arrayStoreKnownComponentProvable() {
+        String[] a = new String[1];
+        a[0] = new String();
+    }
+
+    // the declared array type is Object[] but the runtime component type is String;
+    // a String value is statically assignable to it and proves without an obligation
+    //@ ensures true;
+    public void arrayStoreCovariantStringValue() {
+        Object[] a = new String[1];
+        a[0] = "s";
+    }
+
+    // null is storable into every reference-component array: no array-store
+    // type-match obligation (the separate element non-null check is disabled in the
+    // test, because object-array elements are non-null by default in this engine)
+    //@ ensures true;
+    public void arrayStoreCovariantNull() {
+        Object[] a = new String[1];
+        a[0] = null;
+    }
+
+    // primitive component types never get an array-store type-match obligation
+    //@ ensures true;
+    public void arrayStorePrimitiveNoObligation() {
+        int[] a = new int[1];
+        a[0] = 1;
+    }
+
+    // an array parameter has an unknown runtime component type: the residual model
+    // keeps today's behavior (no array-store type-match obligation)
+    //@ requires a != null && a.length >= 1;
+    //@ ensures true;
+    public void arrayStoreUnknownComponent(Object[] a) {
+        a[0] = new Object();
+    }
+
+    // known String component with an Object-typed value: the obligation emitted for
+    // the store is discharged by the typeof/instanceof fact of the `new String()`
+    // allocation bound to `o`
+    //@ ensures true;
+    public void arrayStoreKnownComponentObjectStaticType() {
+        String[] a = new String[1];
+        Object o = new String();
+        a[0] = o;
+    }
+
     // object aliasing: `b2 = b` then a write through `b2` mutates `b.value`
     //@ requires b != null;
     //@ ensures b.value == 5;

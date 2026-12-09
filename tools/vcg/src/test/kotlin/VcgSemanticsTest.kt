@@ -2489,6 +2489,90 @@ class VcgSemanticsTest {
         assertTrue(res.conditions.any { it.description.contains("postcondition") })
     }
 
+    /** The covariance type-match obligations (distinct from the bounds `array-store`
+     *  obligations, which describe themselves as `array store bound …`). */
+    private fun arrayStoreTypeMatches(result: VcgResult) =
+        result.conditions.filter { it.description.startsWith("store into array element") }
+
+    /** Asserts the emitted array-store type-match obligation is a real failure. */
+    private fun assertArrayStoreTypeFalsifiable(result: VcgResult) {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val stores = arrayStoreTypeMatches(result)
+        assertTrue(
+            stores.isNotEmpty(),
+            "expected an array-store type-match obligation: " +
+                result.conditions.map { "${it.kind}: ${it.description}" }
+        )
+        val status = result.check()
+        assertTrue(
+            stores.any { status[it.id] == VcgResult.Status.FAILED },
+            "the covariant store must be a falsifiable ArrayStoreException: $status"
+        )
+        assertTrue(
+            status.values.none { it == VcgResult.Status.UNKNOWN },
+            "the query must be well-sorted (no solver error/unknown): $status"
+        )
+    }
+
+    @Test
+    fun testArrayStoreCovariantObjectStoreIsFalsifiable() {
+        // `Object[] a = new String[1]; a[0] = new Object();` compiles but throws
+        // ArrayStoreException; the known runtime component type makes it checkable
+        assertArrayStoreTypeFalsifiable(vcgFor("arrayStoreCovariantObject", u))
+        assertArrayStoreTypeFalsifiable(vcgFor("arrayStoreCovariantObject", b))
+    }
+
+    @Test
+    fun testArrayStoreProvablyStorableValuesEmitNoTypeMatch() {
+        // a statically assignable value, an Object[] component (everything
+        // reference-typed is storable), a primitive element, and an unknown runtime
+        // component type (parameter) must not grow new obligations
+        for (name in listOf(
+            "arrayStoreKnownComponentProvable",
+            "arrayStoreCovariantStringValue",
+            "arrayStorePrimitiveNoObligation",
+            "arrayStoreUnknownComponent",
+        )) {
+            for (options in listOf(u, b)) {
+                val res = vcgFor(name, options)
+                assertTrue(
+                    arrayStoreTypeMatches(res).isEmpty(),
+                    "$name must not emit an array-store type-match obligation: " +
+                        res.conditions.map { "${it.kind}: ${it.description}" }
+                )
+                expectAllProven(res)
+            }
+        }
+    }
+
+    @Test
+    fun testArrayStoreNullIsStorable() {
+        // null is storable into any reference-component array; disable only the
+        // engine's separate element non-null-by-default check to isolate the model
+        for (options in listOf(u.copy(checkNull = false), b.copy(checkNull = false))) {
+            val res = vcgFor("arrayStoreCovariantNull", options)
+            assertTrue(
+                arrayStoreTypeMatches(res).isEmpty(),
+                "a null store must not emit an array-store type-match obligation: " +
+                    res.conditions.map { "${it.kind}: ${it.description}" }
+            )
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testArrayStoreTypeMatchDischargedByAllocationFact() {
+        // the emitted `instanceof(o, java.lang.String)` discharges through the
+        // typeof/instanceof fact of the `new String()` allocation bound to `o`
+        val resU = vcgFor("arrayStoreKnownComponentObjectStaticType", u)
+        assertTrue(
+            arrayStoreTypeMatches(resU).isNotEmpty(),
+            "expected the type-match obligation for an Object-typed value"
+        )
+        expectAllProven(resU)
+        expectAllProven(vcgFor("arrayStoreKnownComponentObjectStaticType", b))
+    }
+
     @Test
     fun testDivisionCheckObligationIsEmitted() {
         val res = vcgFor("boundedDiv", b.copy(checkDivision = true))

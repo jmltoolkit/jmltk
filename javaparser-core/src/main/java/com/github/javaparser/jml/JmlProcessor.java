@@ -184,21 +184,26 @@ public class JmlProcessor extends Processor {
                 assert pos >= 0;
                 BodyDeclaration<?> next = pos + 1 < members.size() ? members.get(pos + 1) : null;
                 int insertPos = pos;
-                // Insert the declarations produced by this doc first, so that their
-                // modifiers/contracts attach to them rather than to the following member.
-                BodyDeclaration<?> produced = null;
+                // A JmlDocDeclaration may group several comments (e.g. an invariant followed by
+                // a modifier-only doc). Track the declaration produced by each JmlDoc separately
+                // so a later doc's modifiers/contracts are not attached to the declaration of an
+                // earlier doc (issue #167).
+                List<Range> docRanges = new ArrayList<>();
+                for (JmlDoc doc : n.getJmlComments()) {
+                    docRanges.add(doc.getRange().orElse(null));
+                }
+                Map<Integer, BodyDeclaration<?>> producedByDoc = new HashMap<>();
                 for (Node child : t.getChildren()) {
                     if (child instanceof BodyDeclaration<?> declaration) {
                         members.add(insertPos++, declaration);
-                        if (produced == null) {
-                            produced = declaration;
-                        }
+                        producedByDoc.putIfAbsent(docIndexFor(child, docRanges), declaration);
                     }
                 }
                 for (Node child : t.getChildren()) {
                     if (child instanceof BodyDeclaration<?>) {
                         continue;
                     }
+                    BodyDeclaration<?> produced = producedByDoc.get(docIndexFor(child, docRanges));
                     if (child instanceof Modifier modifier) {
                         BodyDeclaration<?> target = produced instanceof NodeWithModifiers<?> ? produced : next;
                         if (target instanceof NodeWithModifiers<?> nodeWithModifiers) {
@@ -222,6 +227,27 @@ public class JmlProcessor extends Processor {
                 }
             }
             return n;
+        }
+
+        /**
+         * Maps a parsed child back to the {@link JmlDoc} comment it came from. The sanitizer
+         * keeps the original source positions, so a child's begin position lies inside its
+         * comment's range. Returns {@code -1} when no range is available; all such children
+         * then share one bucket, preserving the previous behaviour.
+         */
+        private static int docIndexFor(Node node, List<Range> docRanges) {
+            Optional<Range> nodeRange = node.getRange();
+            if (nodeRange.isEmpty()) {
+                return -1;
+            }
+            Position begin = nodeRange.get().begin;
+            for (int i = 0; i < docRanges.size(); i++) {
+                Range docRange = docRanges.get(i);
+                if (docRange != null && docRange.contains(begin)) {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         @Override

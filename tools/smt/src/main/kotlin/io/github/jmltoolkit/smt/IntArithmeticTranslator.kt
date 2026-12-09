@@ -22,7 +22,9 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
     private val term: SmtTermFactory = SmtTermFactory
 
     override fun unary(operator: UnaryExpr.Operator, accept: SExpr): SExpr =
-        if (operator == UnaryExpr.Operator.MINUS) {
+        // `-x` in UNBOUNDED mode is `0 - x` for the mathematical integers; a
+        // float/double operand keeps the FP negation (`fp.neg`).
+        if (operator == UnaryExpr.Operator.MINUS && !term.isFp(accept)) {
             term.subtract(term.makeInt("0"), accept)
         } else {
             super.unary(operator, accept)
@@ -39,6 +41,8 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
 
     override fun makeInt(i: BigInteger): SExpr = term.makeInt(i.toString())
 
+    override fun makeLong(i: BigInteger): SExpr = term.makeInt(i.toString())
+
     override fun makeIntVar(): SExpr {
         val name = "__RAND_" + (++cnt)
         smtLog.declareConst(name, SmtType.BV32)
@@ -47,8 +51,42 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
 
     override fun getPrimitiveType(rType: ResolvedPrimitiveType) = when (rType) {
         ResolvedPrimitiveType.BOOLEAN -> SmtType.BOOL
-        ResolvedPrimitiveType.FLOAT, ResolvedPrimitiveType.DOUBLE -> SmtType.REAL
+
+        // IEEE-754 stays FP in the mathematical-integer mode: modelling float/double
+        // as REAL (the old mapping) silently proved false identities such as
+        // `0.1 + 0.2 == 0.3`.
+        ResolvedPrimitiveType.FLOAT -> SmtType.FP32
+
+        ResolvedPrimitiveType.DOUBLE -> SmtType.FP64
+
         else -> SmtType.INT
+    }
+
+    /** Integer → FP: the mathematical integer converts exactly (`to_fp` from `Real`). */
+    override fun intToFp(value: SExpr, target: SmtType): SExpr =
+        if (value.smtType === SmtType.INT) {
+            term.fpFromReal(target, term.intToReal(value))
+        } else {
+            super.intToFp(value, target)
+        }
+
+    /**
+     * FP → integer with Java saturation (JLS 5.1.3) in the `Int` encoding: `NaN`
+     * maps to `0`, out-of-range values saturate, everything else truncates toward
+     * zero (`to_int` truncates).
+     */
+    override fun fpToInteger(value: SExpr, width: Int): SExpr {
+        require(width == 32 || width == 64) { "unsupported FP -> integer width $width" }
+        val zero = term.intValue(BigInteger.ZERO)
+        val max = term.intValue(BigInteger.ONE.shiftLeft(width - 1).subtract(BigInteger.ONE))
+        val min = term.intValue(BigInteger.ONE.shiftLeft(width - 1).negate())
+        return term.ite(
+            term.fpIsNaN(value), zero,
+            term.ite(
+                term.fpGreaterOrEquals(value, fpPowerOfTwo(value, width - 1, false)), max,
+                term.ite(term.fpLessThan(value, fpPowerOfTwo(value, width - 1, true)), min, term.fpToInt(value))
+            )
+        )
     }
 
     override fun arrayLength(obj: SExpr): SExpr = term.list(ResolvedPrimitiveType.INT, SmtType.INT, term.symbol("int\$length"), obj)

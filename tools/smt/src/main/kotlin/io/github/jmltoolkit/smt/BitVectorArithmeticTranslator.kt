@@ -27,8 +27,10 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
         // Java binary numeric promotion (JLS 5.6.2) / unary promotion for shifts
         // (JLS 5.6.1): byte/short/char operands are widened to int (long wins)
         // *before* the operation, so `bv8 + bv32` and `bvadd` on BV8 — which would
-        // wrap where Java cannot — are impossible. Equality/boolean/array operands
-        // are not bit-vectors and pass through unchanged.
+        // wrap where Java cannot — are impossible. float/double operands promote to
+        // the FP sort (double wins over float, float wins over the integers).
+        // Equality/boolean/array operands are not bit-vectors and pass through
+        // unchanged.
         var (l, r) = promote(operator, left, right)
         // Shifts (JLS 15.19) mask the distance to the low log2(width) bits of the
         // (promoted) left operand — `x << 33` is `x << 1`. SMT-LIB's bvshl/bvshr/
@@ -40,6 +42,9 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
                 r = term.band(r, term.makeBitvector(w, (w - 1).toLong()))
             }
         }
+        // Java `==`/`!=` on float/double is IEEE equality (`fp.eq`), not SMT-LIB's
+        // bitwise `=`: NaN compares unequal to itself and +0.0 equals -0.0.
+        val fp = term.isFp(l.smtType) && term.isFp(r.smtType)
         return when (operator) {
             IMPLICATION -> term.impl(l, r)
             SUBTYPE -> error("")
@@ -54,8 +59,8 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
             BINARY_OR -> term.bor(l, r)
             BINARY_AND -> term.band(l, r)
             XOR -> term.xor(l, r)
-            EQUALS -> term.equality(l, r)
-            NOT_EQUALS -> term.not(term.equality(l, r))
+            EQUALS -> if (fp) term.fpEquals(l, r) else term.equality(l, r)
+            NOT_EQUALS -> if (fp) term.not(term.fpEquals(l, r)) else term.not(term.equality(l, r))
             LESS -> term.lessThan(l, r)
             GREATER -> term.greaterThan(l, r)
             LESS_EQUALS -> term.lessOrEquals(l, r, true)
@@ -72,6 +77,14 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
     }
 
     override fun promote(operator: BinaryExpr.Operator, left: SExpr, right: SExpr): Pair<SExpr, SExpr> {
+        // JLS 5.6.2: if either operand is floating point, both promote to the FP sort
+        // (`double` wins over `float`); the integer operand converts with the IEEE
+        // rounding of JLS 5.1.2.
+        if (term.isFp(left.smtType) || term.isFp(right.smtType)) {
+            val target =
+                if (left.smtType === SmtType.FP64 || right.smtType === SmtType.FP64) SmtType.FP64 else SmtType.FP32
+            return promoteToFp(left, target) to promoteToFp(right, target)
+        }
         val lw = (left.smtType as? SmtType.BitVec)?.width ?: return left to right
         val rw = (right.smtType as? SmtType.BitVec)?.width ?: return left to right
         // Shifts (JLS 15.19): only the *left* operand is unary-promoted (int or
@@ -88,6 +101,15 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
         return widenTo(left, w) to widenTo(right, w)
     }
 
+    /** Converts one promoted operand of a floating-point operation to [target]. */
+    private fun promoteToFp(x: SExpr, target: SmtType): SExpr =
+        when {
+            x.smtType === target -> x
+            term.isFp(x.smtType) -> term.fpFromFp(target, x)
+            x.smtType == null -> x
+            else -> intToFp(x, target)
+        }
+
     override fun makeChar(n: CharLiteralExpr): SExpr {
         // `asChar()` evaluates escapes properly — `n.value[0]` would yield the
         // backslash of a '\uFFFF' literal.
@@ -99,19 +121,37 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
     }
 
     override fun unary(operator: UnaryExpr.Operator, accept: SExpr): SExpr {
+        val fp = term.isFp(accept.smtType)
         val operand = when (operator) {
             // JLS 15.15.1/15.15.2/15.15.4: unary plus/minus and the pre-increment/
-            // decrement in expression position promote byte/short/char to int.
-            UnaryExpr.Operator.MINUS, PREFIX_INCREMENT, PREFIX_DECREMENT -> widenTo(accept, 32)
+            // decrement in expression position promote byte/short/char to int. A
+            // float/double operand keeps its FP sort.
+            UnaryExpr.Operator.MINUS, PREFIX_INCREMENT, PREFIX_DECREMENT ->
+                if (fp) accept else widenTo(accept, 32)
 
             else -> accept
         }
         return when (operator) {
             UnaryExpr.Operator.PLUS, POSTFIX_INCREMENT, POSTFIX_DECREMENT -> operand
-            UnaryExpr.Operator.MINUS -> term.negate(operand)
-            PREFIX_INCREMENT -> term.add(operand, term.makeBitvector(widthOf(operand, 32), 1))
-            PREFIX_DECREMENT -> term.subtract(operand, term.makeBitvector(widthOf(operand, 32), 1))
+
+            UnaryExpr.Operator.MINUS -> if (fp) term.fpNegate(operand) else term.negate(operand)
+
+            PREFIX_INCREMENT ->
+                if (fp) {
+                    term.fpAdd(operand, term.fpOne(operand.smtType!!))
+                } else {
+                    term.add(operand, term.makeBitvector(widthOf(operand, 32), 1))
+                }
+
+            PREFIX_DECREMENT ->
+                if (fp) {
+                    term.fpSubtract(operand, term.fpOne(operand.smtType!!))
+                } else {
+                    term.subtract(operand, term.makeBitvector(widthOf(operand, 32), 1))
+                }
+
             LOGICAL_COMPLEMENT -> term.not(operand)
+
             BITWISE_COMPLEMENT -> term.not(operand)
         }
     }
@@ -189,6 +229,107 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
     override fun arrayLength(obj: SExpr): SExpr = term.list(INT, SmtType.BV32, term.symbol("bv\$length"), obj)
 
     override fun makeInt(i: Long): SExpr = makeInt(BigInteger.valueOf(i))
+
+    override fun makeLong(i: BigInteger): SExpr = term.makeBitvector(64, i)
+
+    override fun convert(value: SExpr, target: SmtType, explicit: Boolean): SExpr {
+        val src = value.smtType ?: return value
+        if (src === target) return value
+        if (target is SmtType.BitVec) {
+            if (term.isFp(src)) {
+                // Java FP -> integer: saturate/NaN at the int (32) or long (64) width,
+                // then keep the low bits for a narrower target.
+                val sat = fpToInteger(value, if (target.width >= 32) target.width else 32)
+                return if (target.width < 32) term.extractLow(sat, target.width) else sat
+            }
+            val sw = (src as? SmtType.BitVec)?.width ?: return value
+            return if (sw > target.width) term.extractLow(value, target.width) else widenTo(value, target.width)
+        }
+        if (term.isFp(target)) {
+            return when {
+                term.isFp(src) -> term.fpFromFp(target, value)
+                src === SmtType.INT || src is SmtType.BitVec -> intToFp(value, target)
+                else -> value
+            }
+        }
+        if (target === SmtType.INT && term.isFp(src)) return fpToInteger(value, 32)
+        return value
+    }
+
+    /**
+     * Explicit Java cast (JLS 5.1.2/5.1.3) to the primitive [target]. The cast is
+     * the only legal narrowing; for FP → integer it saturates to the *declared*
+     * integer width (so `(int)` and `(long)` differ even in UNBOUNDED mode, where
+     * both share the `Int` sort).
+     */
+    override fun cast(value: SExpr, target: ResolvedPrimitiveType): SExpr {
+        val targetSort = getType(target)
+        if (term.isFp(value.smtType)) {
+            if (target == FLOAT || target == DOUBLE) return convert(value, targetSort, explicit = true)
+            val width = if (target == LONG) 64 else 32
+            val saturating = fpToInteger(value, width)
+            return when {
+                target == BYTE && saturating.smtType is SmtType.BitVec -> term.extractLow(saturating, 8)
+
+                (target == SHORT || target == CHAR) && saturating.smtType is SmtType.BitVec ->
+                    term.extractLow(saturating, 16)
+
+                else -> saturating
+            }
+        }
+        return if (term.isFp(targetSort)) intToFp(value, targetSort) else convert(value, targetSort, explicit = true)
+    }
+
+    /**
+     * Integer → IEEE-754 conversion of JLS 5.1.2 (round toward nearest even). A
+     * bit-vector operand is sign-extended (`char` zero-extends) to the FP format's
+     * total width, which is exactly what SMT-LIB's bit-vector `to_fp` requires; a
+     * source wider than the target format (a `long` into `float`) goes through the
+     * exact mathematical integer.
+     */
+    protected open fun intToFp(value: SExpr, target: SmtType): SExpr {
+        val src = value.smtType
+        if (src is SmtType.BitVec) {
+            val width = if (target === SmtType.FP32) 32 else 64
+            return when {
+                src.width < width -> term.fpFromBitVector(target, widenTo(value, width))
+                src.width == width -> term.fpFromBitVector(target, value)
+                else -> term.fpFromReal(target, term.intToReal(term.signedBitVectorToInt(value)))
+            }
+        }
+        throw RuntimeException("cannot convert ${value.smtType} to $target")
+    }
+
+    /**
+     * FP → integer with Java saturation (JLS 5.1.3): `NaN` maps to `0`, values
+     * `>= 2^(width-1)` saturate to `MAX_VALUE`, values `< -2^(width-1)` to
+     * `MIN_VALUE`, everything else truncates toward zero. The truncating
+     * `fp.to_sbv` is only evaluated inside the in-range `ite` branch (its
+     * out-of-range result is unspecified).
+     */
+    protected open fun fpToInteger(value: SExpr, width: Int): SExpr {
+        require(width == 32 || width == 64) { "unsupported FP -> integer width $width" }
+        val zero = term.makeBitvector(width, 0L)
+        val max = term.makeBitvector(width, if (width == 64) Long.MAX_VALUE else Int.MAX_VALUE.toLong())
+        val min = term.makeBitvector(width, if (width == 64) Long.MIN_VALUE else Int.MIN_VALUE.toLong())
+        return term.ite(
+            term.fpIsNaN(value), zero,
+            term.ite(
+                term.fpGreaterOrEquals(value, fpPowerOfTwo(value, width - 1, false)), max,
+                term.ite(
+                    term.fpLessThan(value, fpPowerOfTwo(value, width - 1, true)), min,
+                    term.fpToSignedBitVector(width, value)
+                )
+            )
+        )
+    }
+
+    /** The exact literal `±2^[exponent]` in the FP sort of [like]. */
+    protected fun fpPowerOfTwo(like: SExpr, exponent: Int, negative: Boolean): SExpr {
+        val magnitude = Math.scalb(1.0, exponent)
+        val signed = if (negative) -magnitude else magnitude
+        return if (like.smtType === SmtType.FP32) term.fpFloatLiteral(signed.toFloat()) else term.fpDoubleLiteral(signed)
+    }
 
     override fun makeVar(rtype: ResolvedType): SExpr {
         TODO("Not yet implemented")

@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.smt
 
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType.BOOLEAN
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType.INT
 import com.github.javaparser.resolution.types.ResolvedType
@@ -84,18 +85,21 @@ object SmtTermFactory {
     fun add(left: SExpr, right: SExpr): SExpr {
         if (isInt(left, right)) return iadd(left, right)
         if (isBv(left, right)) return bvadd(left, right)
+        if (isFp(left, right)) return fpAdd(left, right)
         return typeException()
     }
 
     fun subtract(left: SExpr, right: SExpr): SExpr {
         if (isInt(left, right)) return isubstract(left, right)
         if (isBv(left, right)) return bvsubstract(left, right)
+        if (isFp(left, right)) return fpSubtract(left, right)
         return typeException()
     }
 
     fun modulo(left: SExpr, right: SExpr, b: Boolean): SExpr {
         if (isInt(left, right)) return imodulo(left, right)
         if (isBv(left, right)) return bvmodulo(left, right)
+        if (isFp(left, right)) return fpRemainder(left, right)
         return typeException()
     }
 
@@ -112,18 +116,21 @@ object SmtTermFactory {
     fun lessOrEquals(left: SExpr, right: SExpr, sign: Boolean): SExpr {
         if (isInt(left, right)) return ilessOrEquals(left, right)
         if (isBv(left, right)) return bvlessOrEquals(left, right)
+        if (isFp(left, right)) return fpLessOrEquals(left, right)
         return typeException("Could not handle types '%s <= %s'", left.smtType, right.smtType)
     }
 
     fun greaterOrEquals(left: SExpr, right: SExpr, b: Boolean): SExpr {
         if (isInt(left, right)) return igreaterOrEquals(left, right)
         if (isBv(left, right)) return bvgreaterOrEquals(left, right)
+        if (isFp(left, right)) return fpGreaterOrEquals(left, right)
         return typeException()
     }
 
     fun lessThan(left: SExpr, right: SExpr): SExpr {
         if (isInt(left, right)) return ilessThan(left, right)
         if (isBv(left, right)) return bvlessThan(left, right)
+        if (isFp(left, right)) return fpLessThan(left, right)
         return typeException("Could not handle types '%s <%s'", left.smtType!!, right.smtType!!)
     }
 
@@ -160,24 +167,28 @@ object SmtTermFactory {
     fun greaterThan(left: SExpr, right: SExpr): SExpr {
         if (isInt(left, right)) return igreaterThan(left, right)
         if (isBv(left, right)) return bvgreaterThan(left, right)
+        if (isFp(left, right)) return fpGreaterThan(left, right)
         return typeException("Could not handle types '%s > %s'", left.smtType, right.smtType)
     }
 
     fun negate(sexpr: SExpr): SExpr {
         if (isBool(sexpr)) return not(sexpr)
         if (isBv(sexpr)) return bvnegate(sexpr)
+        if (isFp(sexpr)) return fpNegate(sexpr)
         return typeException()
     }
 
     fun multiply(left: SExpr, right: SExpr): SExpr {
         if (isInt(left, right)) return imultiply(left, right)
         if (isBv(left, right)) return bvmultiply(left, right)
+        if (isFp(left, right)) return fpMultiply(left, right)
         return typeException()
     }
 
     fun divide(left: SExpr, right: SExpr, b: Boolean): SExpr {
         if (isInt(left, right)) return idivide(left, right)
         if (isBv(left, right)) return bvdivide(left, right)
+        if (isFp(left, right)) return fpDivide(left, right)
         return typeException()
     }
 
@@ -328,6 +339,193 @@ object SmtTermFactory {
     }
 
     //endregion
+    //region IEEE-754 floating point (SMT-LIB FloatingPoint theory, round-to-nearest-even)
+
+    /** True for the two modelled floating-point sorts (binary32/binary64). */
+    fun isFp(type: SmtType?): Boolean = type === SmtType.FP32 || type === SmtType.FP64
+
+    fun isFp(expr: SExpr): Boolean = isFp(expr.smtType)
+
+    /** `(eb, sb)` of an FP sort; `sb` includes the hidden bit. */
+    private fun fpFormat(type: SmtType): Pair<Int, Int> =
+        when (type) {
+            SmtType.FP32 -> 8 to 24
+            SmtType.FP64 -> 11 to 53
+            else -> throw RuntimeException("not a floating-point sort: $type")
+        }
+
+    /** A binary literal atom of exactly [width] bits (`#b0101…`). */
+    private fun binaryLiteral(value: Long, width: Int): SAtom =
+        SAtom(SmtType.SYMBOL, null, "#b" + java.lang.Long.toBinaryString(value).padStart(width, '0'))
+
+    /**
+     * The literal `(fp #b<sign> #b<exponent> #b<mantissa>)` of [type], built from the
+     * *exact* IEEE-754 bit fields (never from a decimal rendering, which would
+     * introduce a second rounding). [mantissa] has `sb - 1` bits.
+     */
+    fun fpLiteral(type: SmtType, sign: Boolean, exponent: Long, mantissa: Long): SExpr {
+        val (eb, sb) = fpFormat(type)
+        val javaType = if (type === SmtType.FP32) ResolvedPrimitiveType.FLOAT else ResolvedPrimitiveType.DOUBLE
+        return SList(
+            type, javaType,
+            listOf(
+                symbol("fp"),
+                binaryLiteral(if (sign) 1L else 0L, 1),
+                binaryLiteral(exponent, eb),
+                binaryLiteral(mantissa, sb - 1)
+            )
+        )
+    }
+
+    /** Literal from the raw IEEE-754 bit pattern of the sort (as `Float`/`Double` expose it). */
+    fun fpFromRawBits(type: SmtType, rawBits: Long): SExpr =
+        if (type === SmtType.FP32) {
+            fpLiteral(type, (rawBits ushr 31 and 1L) == 1L, rawBits ushr 23 and 0xFF, rawBits and 0x7FFFFFL)
+        } else {
+            fpLiteral(type, (rawBits ushr 63 and 1L) == 1L, rawBits ushr 52 and 0x7FF, rawBits and 0xFFFFFFFFFFFFFL)
+        }
+
+    /** The Java `float` literal [value] (exact bit pattern, `0.1f` is not `0.1`). */
+    fun fpFloatLiteral(value: Float): SExpr = fpFromRawBits(SmtType.FP32, value.toRawBits().toLong())
+
+    /** The Java `double` literal [value]. */
+    fun fpDoubleLiteral(value: Double): SExpr = fpFromRawBits(SmtType.FP64, value.toRawBits())
+
+    /** `+0.0` of [type] — the JLS default value of an uninitialized `float`/`double`. */
+    fun fpZero(type: SmtType): SExpr = fpLiteral(type, false, 0, 0)
+
+    /** `-0.0` of [type] (the Java result of e.g. `-4.0 % 2.0`). */
+    fun fpNegativeZero(type: SmtType): SExpr = fpLiteral(type, true, 0, 0)
+
+    /** `1.0` of [type] (sign 0, biased exponent, zero mantissa). */
+    fun fpOne(type: SmtType): SExpr {
+        val (eb, _) = fpFormat(type)
+        return fpLiteral(type, false, ((1L shl (eb - 1)) - 1).toLong(), 0)
+    }
+
+    /** `(fp.<op> RNE a b)`: the FP arithmetic operations take the rounding mode. */
+    private fun fpArithmetic(fn: String, left: SExpr, right: SExpr): SExpr =
+        SList(left.smtType, null, listOf(symbol(fn), symbol("RNE"), left, right))
+
+    /** `(fp.<cmp> a b)`: comparisons take no rounding mode. */
+    private fun fpComparison(fn: String, left: SExpr, right: SExpr): SExpr =
+        fnApply(BOOLEAN, SmtType.BOOL, fn, left, right)
+
+    fun fpAdd(left: SExpr, right: SExpr): SExpr = fpArithmetic("fp.add", left, right)
+
+    fun fpSubtract(left: SExpr, right: SExpr): SExpr = fpArithmetic("fp.sub", left, right)
+
+    fun fpMultiply(left: SExpr, right: SExpr): SExpr = fpArithmetic("fp.mul", left, right)
+
+    fun fpDivide(left: SExpr, right: SExpr): SExpr = fpArithmetic("fp.div", left, right)
+
+    /**
+     * Java's `%` on `float`/`double` (JLS 15.17.3): the truncated remainder
+     * `x - trunc(x/y) * y`, which keeps the sign of the dividend — C's `fmod`,
+     * **not** IEEE-754 `remainder`. SMT-LIB's `fp.rem` is the IEEE remainder
+     * (nearest quotient), so the magnitude remainder is recovered from it and the
+     * dividend's sign is applied: on `|x|, |y|` the IEEE remainder is either the
+     * non-negative fmod result or that result minus `|y|`, so a negative remainder
+     * is corrected by `+ |y|` (exact — the fmod result is representable). The
+     * invalid cases (`NaN` operand, infinite dividend, zero divisor) fall out of
+     * `fp.rem` as `NaN`; `x == ±0` returns `x` (preserving `-0.0`) and a negative
+     * exact multiple yields `-0.0` (Java: `-4.0 % 2.0` is `-0.0`).
+     */
+    fun fpRemainder(left: SExpr, right: SExpr): SExpr {
+        val type = left.smtType!!
+        val zero = fpZero(type)
+        val absDividend = fnApply(null, type, "fp.abs", left)
+        val absDivisor = fnApply(null, type, "fp.abs", right)
+        val remainder = fnApply(null, type, "fp.rem", absDividend, absDivisor)
+        fun ite(condition: SExpr, then: SExpr, otherwise: SExpr): SExpr =
+            SList(type, null, listOf(symbol("ite"), condition, then, otherwise))
+        val magnitude = ite(fpLessThan(remainder, zero), fpAdd(remainder, absDivisor), remainder)
+        val negative = ite(fpEquals(magnitude, zero), fpNegativeZero(type), fpNegate(magnitude))
+        return ite(
+            fpIsNaN(remainder), remainder,
+            ite(fpEquals(left, zero), left, ite(fpLessThan(left, zero), negative, magnitude))
+        )
+    }
+
+    fun fpNegate(expr: SExpr): SExpr = fnApply(null, expr.smtType!!, "fp.neg", expr)
+
+    fun fpLessThan(left: SExpr, right: SExpr): SExpr = fpComparison("fp.lt", left, right)
+
+    fun fpLessOrEquals(left: SExpr, right: SExpr): SExpr = fpComparison("fp.leq", left, right)
+
+    fun fpGreaterThan(left: SExpr, right: SExpr): SExpr = fpComparison("fp.gt", left, right)
+
+    fun fpGreaterOrEquals(left: SExpr, right: SExpr): SExpr = fpComparison("fp.geq", left, right)
+
+    /**
+     * IEEE-754 numeric equality (`fp.eq`): `NaN != NaN` and `+0.0 == -0.0`. Java
+     * `==`/`!=` on `float`/`double` uses this; SMT-LIB's generic [equality] on FP
+     * terms is *bitwise* and would wrongly separate the zeros.
+     */
+    fun fpEquals(left: SExpr, right: SExpr): SExpr = fpComparison("fp.eq", left, right)
+
+    fun fpIsNaN(expr: SExpr): SExpr = fnApply(BOOLEAN, SmtType.BOOL, "fp.isNaN", expr)
+
+    fun fpIsInfinite(expr: SExpr): SExpr = fnApply(BOOLEAN, SmtType.BOOL, "fp.isInfinite", expr)
+
+    private fun fpConversion(type: SmtType, arg: SExpr): SExpr {
+        val (eb, sb) = fpFormat(type)
+        return SList(
+            type, null,
+            listOf(
+                SList(null, null, listOf(symbol("_"), symbol("to_fp"), intValue(eb.toLong()), intValue(sb.toLong()))),
+                symbol("RNE"),
+                arg
+            )
+        )
+    }
+
+    /** `((_ to_fp eb sb) RNE x)` for a `Real`/`Int` operand (exact IEEE rounding). */
+    fun fpFromReal(type: SmtType, value: SExpr): SExpr = fpConversion(type, value)
+
+    /** `((_ to_fp eb sb) RNE bv)` — `bv` must have exactly `eb + sb` bits (signed). */
+    fun fpFromBitVector(type: SmtType, value: SExpr): SExpr = fpConversion(type, value)
+
+    /** `((_ to_fp eb' sb') RNE f)` — FP widening (`float` → `double`) or narrowing. */
+    fun fpFromFp(type: SmtType, value: SExpr): SExpr = fpConversion(type, value)
+
+    /** `((_ fp.to_sbv width) RTZ f)`: the truncated integer, unspecified out of range (guard with an `ite`). */
+    fun fpToSignedBitVector(width: Int, value: SExpr): SExpr = SList(
+        SmtType.getBitVec(width), null,
+        listOf(
+            SList(null, null, listOf(symbol("_"), symbol("fp.to_sbv"), intValue(width.toLong()))),
+            symbol("RTZ"),
+            value
+        )
+    )
+
+    /** `(fp.to_real f)`: the represented value as a `Real`. */
+    fun fpToReal(value: SExpr): SExpr = fnApply(null, SmtType.REAL, "fp.to_real", value)
+
+    /**
+     * The truncation-toward-zero of the exact FP value to an `Int`, matching the
+     * first step of the Java FP → integer conversion. SMT-LIB's `to_int` is the
+     * *floor*, so a negative value is truncated as `-floor(-x)`.
+     */
+    fun fpToInt(value: SExpr): SExpr {
+        val type = value.smtType!!
+        val floorMagnitude = fnApply(INT, SmtType.INT, "to_int", fpToReal(fpNegate(value)))
+        val negative = SList(SmtType.INT, INT, listOf(symbol("-"), intValue(0L), floorMagnitude))
+        val positive = fnApply(INT, SmtType.INT, "to_int", fpToReal(value))
+        return SList(SmtType.INT, INT, listOf(symbol("ite"), fpLessThan(value, fpZero(type)), negative, positive))
+    }
+
+    /** `(to_real i)`: the mathematical integer [value] as a `Real`. */
+    fun intToReal(value: SExpr): SExpr = fnApply(null, SmtType.REAL, "to_real", value)
+
+    /**
+     * `(sbv_to_int bv)`: the *signed* integer value of a bit-vector (Z3's extension,
+     * used only for the `long` → `float` conversion whose source is wider than the
+     * target FP sort, so no single `to_fp` applies).
+     */
+    fun signedBitVectorToInt(value: SExpr): SExpr = fnApply(INT, SmtType.INT, "sbv_to_int", value)
+
+    //endregion
     private fun isBool(sexpr: SExpr): Boolean = sexpr.smtType == SmtType.BOOL
 
     private fun isBool(left: SExpr, right: SExpr): Boolean = left.smtType === right.smtType && isBool(left)
@@ -340,6 +538,8 @@ object SmtTermFactory {
 
     private fun isInt(left: SExpr): Boolean = left.smtType === SmtType.INT
 
+    private fun isFp(left: SExpr, right: SExpr): Boolean = left.smtType === right.smtType && isFp(left)
+
     private fun typeException(): SExpr = throw RuntimeException("Type mismatch!")
 
     private fun fnApplyToInt(symbol: String, left: SExpr, right: SExpr): SExpr =
@@ -348,8 +548,17 @@ object SmtTermFactory {
     private fun fnApplyToBV(symbol: String, left: SExpr, right: SExpr): SExpr =
         fnApply(null, left.smtType!!, symbol, left, right)
 
-    fun fpType(width: Int): SExpr =
-        SList(SmtType.TYPE, null, listOf(symbol("_"), symbol("FloatingPoint"), intValue(width.toLong())))
+    /**
+     * The SMT-LIB sort `(_ FloatingPoint eb sb)` — [exponentBits] and
+     * [significandBits] (the latter includes the hidden bit), i.e. `8 24` for a
+     * Java `float` and `11 53` for a Java `double`. The historic single-argument
+     * `(_ FloatingPoint width)` was not a well-sorted SMT-LIB sort.
+     */
+    fun fpType(exponentBits: Int, significandBits: Int): SExpr =
+        SList(
+            SmtType.TYPE, null,
+            listOf(symbol("_"), symbol("FloatingPoint"), intValue(exponentBits.toLong()), intValue(significandBits.toLong()))
+        )
 
     fun arrayType(from: SExpr, to: SExpr): SExpr = SList(SmtType.TYPE, null, listOf(symbol("Array"), from, to))
 
@@ -399,8 +608,8 @@ object SmtTermFactory {
         if (type === SmtType.JAVA_OBJECT) return javaObjectType()
         if (type === SmtType.INT) return intType()
         if (type === SmtType.REAL) return realType()
-        if (type === SmtType.FP32) return fpType(32)
-        if (type === SmtType.FP64) return fpType(64)
+        if (type === SmtType.FP32) return fpType(8, 24)
+        if (type === SmtType.FP64) return fpType(11, 53)
         if (type === SmtType.BOOL) return boolType()
         if (type is SmtType.Array) {
             return arrayType(

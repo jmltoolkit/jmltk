@@ -29,7 +29,6 @@ import com.github.javaparser.ast.expr.CastExpr
 import com.github.javaparser.ast.expr.CharLiteralExpr
 import com.github.javaparser.ast.expr.ClassExpr
 import com.github.javaparser.ast.expr.ConditionalExpr
-import com.github.javaparser.ast.expr.DoubleLiteralExpr
 import com.github.javaparser.ast.expr.EnclosedExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
@@ -48,7 +47,6 @@ import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.NodeWithContracts
-import com.github.javaparser.ast.jml.body.JmlDatatypeDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
@@ -67,12 +65,10 @@ import com.github.javaparser.ast.stmt.ForEachStmt
 import com.github.javaparser.ast.stmt.TryStmt
 import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.ClassOrInterfaceType
-import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.UnionType
 import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.jml.datatype.JmlDatatypeIndex
-import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration
 import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -282,9 +278,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  - generalized/numeric quantifier binders (`\num_of`, `\product`, `\min`,
      *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
      *    to be silently encoded as a universal quantifier),
-     *  - floating-point constructs (`float`/`double` literals and types, including
-     *    fields of the enclosing type and inherited from its supertypes, and
-     *    `\datatype` components — no floating-point model exists),
+     *  - floating-point *literals* and types are supported as IEEE-754
+     *    binary32/binary64 (see `tools/vcg/README.md`); only the constructs listed
+     *    there as residual limits (boxed `Float`/`Double`, FP in the string model)
+     *    stay unmodeled,
      *  - boxed primitive types (`Integer`, `Boolean`, … in parameters, returns,
      *    locals, casts and enclosing fields — auto- (un-)boxing is not modeled),
      *  - `var` local variable declarations (type inference is not modeled) and
@@ -296,8 +293,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *    for-each has a normal-form desugaring).
      */
     private fun validateSupported() {
-        rejectFloatDoubleFields()
-        rejectFloatDoubleDatatypeComponents()
         rejectBoxedTypes()
         rejectGenericTypeVariables()
         rejectEnumMember(ctx.callable)
@@ -331,157 +326,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 enumDecl.range.orElse(null)
             )
         }
-    }
-
-    /**
-     * Rejects `float`/`double` fields of the enclosing type and of its resolved
-     * supertype hierarchy. Fields are siblings of the callable, so the generic
-     * [checkSupported] walk never reaches them; and a subclass reading an inherited
-     * `float`/`double` field (scalar or array) would otherwise leave the field
-     * undeclared in the query, silently modeling an unconstrained value. Such a
-     * field would also map to a REAL/FP sort while the arithmetic translators only
-     * implement integer/boolean operations. Verifying any member of such a class
-     * fails loudly with the field's range.
-     *
-     * Ancestors that cannot be resolved are skipped (the JavaParser hierarchy is
-     * only partially available for external or missing types); the verification
-     * then keeps its previous behaviour for those fields rather than failing on an
-     * unrelated resolver error. See `tools/vcg/README.md`.
-     */
-    private fun rejectFloatDoubleFields() {
-        for (field in ctx.enclosingType.fields) {
-            for (variable in field.variables) {
-                if (!isFloatDoubleType(variable.type)) continue
-                throw UnsupportedFeatureException(
-                    "unsupported: float/double types in enclosing field ${variable.nameAsString}" +
-                        " (floating-point values are not modeled)",
-                    field.range.orElse(variable.range.orElse(null))
-                )
-            }
-        }
-        for (declaration in enclosingTypeAncestors()) {
-            val fields = try {
-                declaration.declaredFields
-            } catch (e: Exception) {
-                emptyList()
-            }
-            for (field in fields) {
-                if (!isFloatDoubleType(field.type)) continue
-                val range = field.toAst(FieldDeclaration::class.java)
-                    .orElse(null)
-                    ?.range?.orElse(null)
-                    ?: ctx.enclosingType.range.orElse(null)
-                throw UnsupportedFeatureException(
-                    "unsupported: float/double types in inherited field ${field.name}" +
-                        " (floating-point values are not modeled)",
-                    range
-                )
-            }
-        }
-    }
-
-    /**
-     * The resolved supertype declarations of the enclosing type, nearest first.
-     * Resolution is best-effort: a missing/unresolved ancestor is skipped rather
-     * than aborting generation with an unrelated resolver error.
-     */
-    private fun enclosingTypeAncestors(): List<ResolvedReferenceTypeDeclaration> {
-        val root = try {
-            ctx.enclosingType.resolve()
-        } catch (e: Exception) {
-            return emptyList()
-        }
-        val seen = LinkedHashSet<String>()
-        seen.add(root.qualifiedName)
-        val result = ArrayList<ResolvedReferenceTypeDeclaration>()
-        val queue = ArrayDeque<ResolvedReferenceTypeDeclaration>()
-        queue.add(root)
-        while (queue.isNotEmpty()) {
-            val current = queue.removeFirst()
-            val ancestors = try {
-                current.getAncestors(true)
-            } catch (e: Exception) {
-                emptyList()
-            }
-            for (ancestor in ancestors) {
-                val declaration = try {
-                    ancestor.typeDeclaration.orElse(null)
-                } catch (e: Exception) {
-                    null
-                } ?: continue
-                if (seen.add(declaration.qualifiedName)) {
-                    result.add(declaration)
-                    queue.add(declaration)
-                }
-            }
-        }
-        return result
-    }
-
-    /**
-     * Rejects JML `\datatype` constructor components and function signatures of
-     * `float`/`double` (scalar or array). [DatatypeEncoder] maps those to a
-     * REAL/FP sort that the arithmetic translators do not implement, so a datatype
-     * must not be emitted at all. The check runs before the encoder is set up and
-     * points at the offending component.
-     */
-    private fun rejectFloatDoubleDatatypeComponents() {
-        val cu = ctx.callable.findAncestor(CompilationUnit::class.java).orElse(null) ?: return
-        for (datatype in cu.findAll(JmlDatatypeDeclaration::class.java)) {
-            for (constructor in datatype.constructors) {
-                for (parameter in constructor.parameters) {
-                    rejectFloatDoubleDatatypeComponent(
-                        datatype,
-                        parameter.type,
-                        "constructor ${constructor.nameAsString} component ${parameter.nameAsString}"
-                    )
-                }
-            }
-            for (function in datatype.functions) {
-                rejectFloatDoubleDatatypeComponent(
-                    datatype,
-                    function.type,
-                    "function ${function.nameAsString} result"
-                )
-                for (parameter in function.parameters) {
-                    rejectFloatDoubleDatatypeComponent(
-                        datatype,
-                        parameter.type,
-                        "function ${function.nameAsString} parameter ${parameter.nameAsString}"
-                    )
-                }
-            }
-        }
-    }
-
-    private fun rejectFloatDoubleDatatypeComponent(
-        datatype: JmlDatatypeDeclaration,
-        type: Type,
-        component: String,
-    ) {
-        if (!isFloatDoubleType(type)) return
-        throw UnsupportedFeatureException(
-            "unsupported: float/double types in \\datatype ${datatype.nameAsString}" +
-                " ($component; floating-point values are not modeled)",
-            type.range.orElse(datatype.range.orElse(null))
-        )
-    }
-
-    /** True for `float`/`double`, unwrapping arrays (and nested arrays). */
-    private fun isFloatDoubleType(type: Type): Boolean {
-        var element = type
-        while (element is ArrayType) element = element.componentType
-        val primitive = element as? PrimitiveType ?: return false
-        return primitive.type == PrimitiveType.Primitive.FLOAT ||
-            primitive.type == PrimitiveType.Primitive.DOUBLE
-    }
-
-    /** True for a resolved `float`/`double` type, unwrapping arrays. */
-    private fun isFloatDoubleType(type: ResolvedType): Boolean {
-        var element = type
-        while (element.isArray) element = element.asArrayType().componentType
-        val primitive = if (element.isPrimitive) element.asPrimitive() else return false
-        return primitive == ResolvedPrimitiveType.FLOAT || primitive == ResolvedPrimitiveType.DOUBLE
     }
 
     /**
@@ -844,17 +688,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is ObjectCreationExpr ->
                 if (node.anonymousClassBody.isPresent) "anonymous classes" else null
-
-            is DoubleLiteralExpr -> "float/double literals"
-
-            is PrimitiveType ->
-                if (node.type == PrimitiveType.Primitive.FLOAT ||
-                    node.type == PrimitiveType.Primitive.DOUBLE
-                ) {
-                    "float/double types"
-                } else {
-                    null
-                }
 
             is NameExpr -> unsupportedJmlKeyword(node.nameAsString)
 
@@ -2405,6 +2238,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     when (val type = slot.smtType) {
                         is SmtType.BitVec -> term.makeBitvector(type.width, BigInteger.ZERO)
                         SmtType.INT -> translator.makeInt(BigInteger.ZERO)
+                        SmtType.FP32, SmtType.FP64 -> term.fpZero(type)
                         SmtType.BOOL -> term.makeBoolean(false)
                         SmtType.JAVA_OBJECT -> term.makeNull()
                         is SmtType.Array -> nullArrayValue(type)
@@ -2789,19 +2623,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * Java numeric conversion of [v] to the bit-vector width of [target]
      * (JLS 5.1.2 widening / 5.1.3 narrowing): widening sign-extends — `char`
      * zero-extends, it is unsigned — and narrowing keeps the low-order bits, the
-     * Java wrap-around (`(byte) 300 == 44`). Non-bit-vector targets (booleans,
-     * references, arrays) and already-matching widths pass through unchanged.
+     * Java wrap-around (`(byte) 300 == 44`). The IEEE-754 `float`/`double`
+     * conversions are delegated to the arithmetic translator (see
+     * [ArithmeticTranslator.convert]): `int`/`long` → FP rounds, `float` →
+     * `double` is exact, and FP → integer saturates. Non-numeric targets
+     * (booleans, references, arrays) pass through unchanged.
      */
     private fun convertTo(v: SExpr, target: SmtType?): SExpr {
-        if (target !is SmtType.BitVec) return v
-        val vw = (v.smtType as? SmtType.BitVec)?.width ?: return v
-        if (vw == target.width) return v
-        return if (vw > target.width) {
-            term.extractLow(v, target.width)
-        } else {
-            val isChar = (v.javaType as? ResolvedPrimitiveType) === ResolvedPrimitiveType.CHAR
-            if (isChar) term.zeroExtend(v, target.width) else term.signExtend(v, target.width)
-        }
+        if (target == null) return v
+        return translator.convert(v, target)
     }
 
     /**
@@ -3663,8 +3493,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun fieldSelectorType(
         receiver: SExpr, scopeText: String, field: String
     ): Pair<ResolvedType?, SmtType> {
-        val thisJ = if (scopeText == "this") envJavaTypes["this.$field"] else null
-        if (thisJ != null) return thisJ to (envTypes["this.$field"] ?: safeType(thisJ))
+        if (scopeText == "this") {
+            // own field, otherwise an inherited one (setupContext declares only the
+            // enclosing type's own fields, but the hierarchy supplies the type)
+            val declared = envJavaTypes["this.$field"] ?: enclosingFieldType(field)
+            if (declared != null) return declared to (envTypes["this.$field"] ?: safeType(declared))
+        }
         val resolved = receiver.javaType
         val fieldJType = (resolved as? com.github.javaparser.resolution.types.ResolvedReferenceType)
             ?.getFieldType(field)?.orElse(null)
@@ -3677,7 +3511,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** SMT sort for writing `scope.field`, mirroring [fieldSelectorType]. */
     private fun fieldWriteType(t: NfField, key: String): SmtType {
         envTypes[key]?.let { return it }
-        if (t.receiver == "this") return locType(t)
+        if (t.receiver == "this") {
+            return enclosingFieldSmtType(t.key.substringAfterLast('.')) ?: locType(t)
+        }
         val receiverExpr = env[t.receiver]
         val fieldName = t.key.substringAfterLast('.')
         if (receiverExpr != null) return fieldSelectorType(receiverExpr, t.receiver, fieldName).second
@@ -3687,26 +3523,52 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** Declares an unknown field of `this` on first use (flat constant model). */
     private fun declareUnknownField(field: String): SExpr {
         val key = "this.$field"
-        val sType = envTypes[key] ?: if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
+        // An inherited field is not in envTypes; the hierarchy supplies its sort.
+        val sType = envTypes[key]
+            ?: enclosingFieldSmtType(field)
+            ?: if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
         query.declareConst(key, sType)
-        val v = term.variable(sType, envJavaTypes[key], key)
+        val v = term.variable(sType, envJavaTypes[key] ?: enclosingFieldType(field), key)
         env[key] = v
         envTypes[key] = sType
+        if (v.javaType != null) envJavaTypes[key] = v.javaType
         return v
     }
 
     private fun declareUnknown(name: String): SExpr {
         val key = unknownKey(name)
-        val sType = envTypes[key] ?: if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
+        // An inherited field of the enclosing type is not declared by setupContext
+        // (it iterates the type's own fields); resolve its declared type from the
+        // supertype hierarchy so the slot gets the right sort instead of the
+        // mode's default integer.
+        val fieldType = if (key == "this.$name") enclosingFieldType(name) else null
+        val sType = envTypes[key]
+            ?: fieldType?.let { safeType(it) }
+            ?: if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
         query.declareConst(key, sType)
-        val v = term.variable(sType, envJavaTypes[key], key)
+        val v = term.variable(sType, envJavaTypes[key] ?: fieldType, key)
         env[key] = v
         envTypes[key] = sType
+        if (v.javaType != null) envJavaTypes[key] = v.javaType
         return v
     }
 
     private fun unknownKey(name: String): String =
-        if (env.containsKey("this.$name")) "this.$name" else "unk_" + name
+        if (env.containsKey("this.$name") || enclosingFieldType(name) != null) "this.$name" else "unk_" + name
+
+    /**
+     * The resolved type of a field visible on `this`: declared by the enclosing type
+     * or inherited from a resolvable supertype. `null` when the hierarchy cannot be
+     * resolved (the read then keeps the mode's default integer sort).
+     */
+    private fun enclosingFieldType(field: String): ResolvedType? =
+        try {
+            ctx.enclosingType.resolve().getAllFields().firstOrNull { it.name == field }?.type
+        } catch (e: Exception) {
+            null
+        }
+
+    private fun enclosingFieldSmtType(field: String): SmtType? = enclosingFieldType(field)?.let { safeType(it) }
     //endregion
 
     //region reference identity (must-alias support)
@@ -4047,8 +3909,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         else -> name
     }
 
+    /**
+     * Whether [name] denotes a field of the enclosing instance — its own field or
+     * one inherited from a resolvable supertype. Bare writes/reads of such a name
+     * denote `this.<name>`.
+     */
     private fun isFieldOfEnclosing(name: String): Boolean =
-        ctx.enclosingType.fields.any { f -> f.variables.any { it.nameAsString == name } }
+        ctx.enclosingType.fields.any { f -> f.variables.any { it.nameAsString == name } } ||
+            enclosingFieldType(name) != null
 
     private fun isStaticFieldOfEnclosing(name: String): Boolean =
         ctx.enclosingType.fields.any { f -> f.isStatic && f.variables.any { it.nameAsString == name } }
@@ -4985,8 +4853,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val key = locationKey(t)
         val declaredJType = (t as? NfLocal)?.declaredType?.let { dt -> tryResolve(dt) }
         val type = when (t) {
-            is NfLocal -> t.declaredType?.let { dt -> safeType(tryResolve(dt)) } ?: locType(t)
+            // A bare write of an inherited field normalizes to an `NfLocal` without a
+            // declared type; the hierarchy supplies the sort (it is not in envTypes,
+            // which only holds the enclosing type's own fields).
+            is NfLocal ->
+                t.declaredType?.let { dt -> safeType(tryResolve(dt)) }
+                    ?: (if (key.startsWith("this.")) enclosingFieldSmtType(key.removePrefix("this.")) else null)
+                    ?: locType(t)
+
             is NfField -> fieldWriteType(t, key)
+
             else -> locType(t)
         }
         // a local of a narrow primitive type (`byte b = 127 + 1`) truncates the
@@ -5036,6 +4912,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     } catch (e: Exception) {
         null
     }
+
+    /**
+     * Implicit call-argument conversion (JLS 5.3): the translated argument is
+     * converted to the declared parameter type — the bit-vector width or the
+     * IEEE-754 sort — so `m(1)` binds a `double` parameter to `1.0`, not to an
+     * integer-sorted term.
+     */
+    private fun convertArgument(arg: SExpr, jType: ResolvedType?): SExpr =
+        if (jType == null) arg else convertTo(arg, safeType(jType))
 
     private fun execIf(s: NfIf, guard: SExpr, mode: Mode) {
         val g = effectiveGuard(guard, s)
@@ -5475,7 +5360,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // other consumer.
             val (lp, rp) = translator.promote(e.operator, l, r)
             checkDivision(e, rp, guard, mode)
-            checkOverflow(e, guard, mode)
+            checkOverflow(e, l, r, guard, mode)
             // P4.2: arrays are ordinary references — `arr == null` compares against
             // the per-sort null-array value (arrays are nullable by default; only
             // `non_null`-declared locations and `new T[...]` results keep the
@@ -5573,10 +5458,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val el = atom(e.elseExpr, term.and(guard, term.not(c)), mode)
             // JLS 15.25 numeric promotion on the branches: byte/short/char met with
             // int (or long) promote to int/long, so a `b > 0 ? b : 300` ternary over
-            // a BV8 variable and a BV32 literal stays well-sorted.
+            // a BV8 variable and a BV32 literal stays well-sorted. A float/double
+            // branch promotes the other branch (`double` wins over `float`, both win
+            // over the integers).
             val tb = t.smtType as? SmtType.BitVec
             val eb = el.smtType as? SmtType.BitVec
-            val (t2, el2) = if (tb != null && eb != null && tb.width != eb.width) {
+            val (t2, el2) = if (term.isFp(t.smtType) || term.isFp(el.smtType)) {
+                val target =
+                    if (t.smtType === SmtType.FP64 || el.smtType === SmtType.FP64) SmtType.FP64 else SmtType.FP32
+                translator.convert(t, target) to translator.convert(el, target)
+            } else if (tb != null && eb != null && tb.width != eb.width) {
                 val w = if (tb.width >= 64 || eb.width >= 64) 64 else 32
                 convertTo(t, SmtType.getBitVec(w)) to convertTo(el, SmtType.getBitVec(w))
             } else {
@@ -5602,14 +5493,22 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // Java primitive casting (JLS 5.1.2/5.1.3): narrowing keeps the low
             // bits (wrap-around), widening sign-extends (`char` zero-extends). This
             // was previously a silent no-op, so `(byte)300` stayed 300 and mixing a
-            // narrowed BV8 with a BV32 literal produced ill-sorted SMT.
+            // narrowed BV8 with a BV32 literal produced ill-sorted SMT. A cast that
+            // involves `float`/`double` on either side goes through the FP
+            // conversions: `(int) 1e30` saturates to `Integer.MAX_VALUE`, never the
+            // bit truncation of the bit-vector.
             if (e.type.isPrimitiveType) {
                 val jType = try {
                     e.type.resolve() as? ResolvedPrimitiveType
                 } catch (ex: Exception) {
                     null
                 }
-                val converted = convertTo(v, jType?.let { translator.getType(it) })
+                val converted =
+                    if (jType != null && (term.isFp(v.smtType) || term.isFp(translator.getType(jType)))) {
+                        translator.cast(v, jType)
+                    } else {
+                        convertTo(v, jType?.let { translator.getType(it) })
+                    }
                 if (jType != null) converted.javaType = jType
                 converted
             } else if (PatternSupport.isSyntheticPatternCast(e)) {
@@ -5740,6 +5639,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
 
         is FieldAccessExpr -> {
+            // `Float.NaN`, `Double.MIN_VALUE`, `Integer.MAX_VALUE`, … are primitive
+            // constants of the language, not field reads of an object: substitute
+            // the value before the receiver-based read/nullcheck paths.
+            JavaConstants.resolve(e, translator)?.let { return it }
             // Dereferencing a null receiver is a runtime error; `this` is already
             // asserted non-null. P4.2: an array's `length` is a dereference too —
             // arrays are nullable references, so `a.length` on a possibly null
@@ -5816,6 +5719,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun checkDivision(e: BinaryExpr, divisor: SExpr, guard: SExpr, mode: Mode) {
         if (!options.checkDivision) return
         if (e.operator != BinaryExpr.Operator.DIVIDE && e.operator != BinaryExpr.Operator.REMAINDER) return
+        // IEEE-754 division/remainder by zero is defined (`±Infinity` / `NaN`), not a
+        // Java exception: emit no division-by-zero obligation for float/double.
+        if (term.isFp(divisor.smtType)) return
         addObligation(
             "divbyzero",
             "division by zero ${describe(e)}",
@@ -5825,8 +5731,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         )
     }
 
-    private fun checkOverflow(e: BinaryExpr, guard: SExpr, mode: Mode) {
+    private fun checkOverflow(e: BinaryExpr, left: SExpr, right: SExpr, guard: SExpr, mode: Mode) {
         if (!options.checkOverflow || options.mode != VerificationMode.BOUNDED) return
+        // FP operations overflow to ±Infinity per IEEE-754 (defined), and the check
+        // is a signed bit-vector predicate; skip float/double operands.
+        if (term.isFp(left.smtType) || term.isFp(right.smtType)) return
         if (e.operator != BinaryExpr.Operator.PLUS &&
             e.operator != BinaryExpr.Operator.MINUS &&
             e.operator != BinaryExpr.Operator.MULTIPLY
@@ -5926,9 +5835,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** The SMT array type of a `new T[..]` when the expression's resolved type is
      *  unavailable (the node is a detached copy, e.g. from a re-parented parsed
      *  fragment). Mirrors `translator.getType` on the array's resolved type: the
-     *  element sort follows the mode (BV32..BV64 / FP in BOUNDED, Int / Real in
-     *  UNBOUNDED) and so does the index sort (BV32 in BOUNDED — `bv$length` is
-     *  declared over `(Array (_ BitVec 32) _)` — and Int in UNBOUNDED). */
+     *  element sort follows the mode (BV32..BV64 / FP in BOUNDED, Int / FP in
+     *  UNBOUNDED — `float`/`double` are IEEE-754 in both modes) and so does the
+     *  index sort (BV32 in BOUNDED — `bv$length` is declared over
+     *  `(Array (_ BitVec 32) _)` — and Int in UNBOUNDED). */
     private fun arraySmtType(e: ArrayCreationExpr): SmtType {
         val t = e.elementType
         val element = when {
@@ -5936,12 +5846,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             t.asString() == "boolean" -> SmtType.BOOL
 
-            t.asString() == "float" || t.asString() == "double" ->
-                if (options.mode == VerificationMode.BOUNDED) {
-                    if (t.asString() == "float") SmtType.FP32 else SmtType.FP64
-                } else {
-                    SmtType.REAL
-                }
+            t.asString() == "float" -> SmtType.FP32
+
+            t.asString() == "double" -> SmtType.FP64
 
             options.mode != VerificationMode.BOUNDED -> SmtType.INT
 
@@ -5966,10 +5873,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * default in this engine). An empty initializer therefore yields a fresh array
      * of length zero, exactly like `new T[0]`.
      *
-     * Known gap (pre-existing, tracked as a follow-up): [convertTo] only narrows
-     * bit-vectors, so an `int`-literal element of a `float[]`/`double[]` initializer
-     * is stored at its integer sort and the query is ill-sorted — the same gap as a
-     * plain `a[0] = 1` on such an array, not introduced here.
+     * [convertTo] applies the element conversion, so an `int` literal element of a
+     * `float[]`/`double[]` initializer is rounded to its FP sort (the IEEE-754
+     * widening) instead of being stored as an integer.
      */
     private fun arrayInitializerValue(
         e: ArrayCreationExpr,
@@ -6517,7 +6423,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     val byRef = pj?.isArray == true ||
                         (pj?.isReferenceType == true && envTypes[p.nameAsString] !== SmtType.INT)
                     val post = if (byRef) env[p.nameAsString] else null
-                    m[p.nameAsString] = post ?: args[i]
+                    m[p.nameAsString] = post ?: convertArgument(args[i], pj)
                 }
             }
             m[ExprTranslator.RESULT] = result
@@ -6929,7 +6835,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         calleeEnv.remove(ExprTranslator.RET)
         calleeEnv.remove(ExprTranslator.RESULT)
         decl.parameters.forEachIndexed { i, p ->
-            if (i < args.size) calleeEnv[p.nameAsString] = args[i]
+            if (i < args.size) calleeEnv[p.nameAsString] = convertArgument(args[i], tryResolve(p.type))
         }
         // local declarations of the callee shadow nothing; declare its result variable
         val sRet = safeType(jRet)

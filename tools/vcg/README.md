@@ -26,16 +26,55 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   precondition, havoc assignable locations, assume postcondition). The
   supported-construct gate is applied to inlined callee bodies and enum-member
   callees.
-* Frame self-check: the verified method's own *direct* heap writes — field stores
-  (`this.f`, `o.f`, static fields) and array element stores (`a[i] = v`) — are
-  checked at exit against its `assignable` clauses. A case without a clause is the
-  JML default `\everything` and imposes no check; `\everything` likewise; `\nothing`
-  rejects any direct write; field entries cover the matching normalized key (bare
-  `f` normalizes to `this.f`, a static field keeps its bare key); `a[*]` covers
-  every index and `a[i]` covers a write to the same, provably equal index. Writes
-  performed by called methods are out of scope (the callee's own frame and the
-  call-site havoc handle them), and unsupported frame shapes are rejected instead
-  of being treated as `\everything`.
+* **Assignable frames**: `assignable`/`modifies` clauses (including the `_free` and
+  `_redundantly` variants) are honored in three places:
+    * *Method self-check*: the verified method's own *direct* heap writes — field
+      stores (`this.f`, `o.f`, static fields) and array element stores (`a[i] = v`)
+      — are checked at exit against its `assignable` clauses. A case without a
+      clause is the JML default `\everything` and imposes no check; `\everything`
+      likewise; `\nothing` rejects any direct write; field entries cover the
+      matching normalized key (bare `f` normalizes to `this.f`, a static field
+      keeps its bare key); `a[*]` covers every index and `a[i]` covers a write to
+      the same, provably equal index. Writes performed by called methods are out
+      of scope (the callee's own frame and the call-site havoc handle them).
+    * *Call-site havoc*: a `CONTRACT` call maps every callee frame entry into the
+      caller's state using the already-evaluated argument expressions and the
+      receiver (arguments are never re-evaluated):
+        * `\everything` (or no frame clause) havocs every caller-visible field and
+          array; `\nothing`/`\strictly_nothing` havocs nothing;
+        * `this.f` and a bare field `f` of the callee havoc the receiver's `f`
+          (identity-keyed field map plus the flat `this.f` slot);
+        * `this` havocs every field of the receiver (scalar/object fields through
+          their field map, arrays through their flat caller slot; a field the
+          caller never read or wrote has no slot and needs nothing);
+        * `p.f` (`p` a callee parameter) refreshes the caller's field-map entry for
+          `f` on the argument term;
+        * `p[i]`/`p[*]` (`p` an array parameter) havocs the caller's whole argument
+          array (element precision is not modeled, whole-array havoc is sound);
+        * `p` (a primitive or array parameter) has no caller-visible effect (the
+          variable is callee-local);
+        * `C.f` (a static field) havocs the bare `f` key when `C` is the verified
+          callable's enclosing type; a static field of another class is not
+          tracked by the query (no effect).
+    * *Loop frames*: with `LoopStrategy.LOOP_CONTRACT`, every heap write recorded
+      while executing the abstract loop iteration gets a `loop-assignable`
+      obligation `write.guard ==> covered` against the loop's `assignable` clause.
+      `\nothing` makes every body write falsifiable, `\everything` / no clause
+      imposes nothing, and a local-variable-only write is not a heap write. The
+      body-derived havoc (`modifiedLocations`) is unchanged. `UNROLL` does not
+      consult loop contracts at all, and the plain `INVARIANT` strategy keeps its
+      previous behavior (select `LOOP_CONTRACT` to enforce the loop frame).
+    * *Rejection instead of silent drops*: object-parameter entries (`assignable p`
+      for a reference `p`), array-field entries of a non-`this` receiver
+      (`b.data[0]`, `b.f[i]`), nested selectors (`p.f.g`), conditionals,
+      `\datatype` selectors and every other unmodeled frame shape abort generation
+      with a source-anchored `UnsupportedFeatureException`; a frame entry is never
+      read as `\everything`. Casts and parentheses around a supported location are
+      looked through (a cast does not change the denoted storage). A loop contract
+      may only carry the modeled clause kinds (`assignable`/`modifies`,
+      `loop_invariant`/`maintaining`/`invariant`, `decreases`/`decreasing`/
+      `measured_by`, `breaks`, `continues`, `returns`); `requires`, `ensures`,
+      `signals`, `signals_only` in a loop contract are rejected loudly.
 * Exceptions: `try/catch/finally` are encoded via abrupt-completion flags,
   including multi-catch (`catch (A | B e)`). Every catch clause’s post-body
   environment is merged into the post-try state as a first-match-guarded `ite`
@@ -135,9 +174,10 @@ verified callable or its enclosing type (parameters, return types, locals and
 fields whose resolved type is a type variable) are rejected as well; ordinary
 parameterized reference types such as `List<String>` remain supported because
 their type arguments are erased to the reference sort. An `assignable` frame
-expression the self-check cannot reason about (for example a conditional or a
-cast over a location) is rejected the same way when the body has a direct heap
-write, rather than being widened to `\everything`. Other unsupported Java
+expression the engine cannot map soundly (for example a conditional, a nested
+selector such as `p.f.g`, or an array-field entry of a non-`this` receiver) is
+rejected the same way at the method self-check, at contract call sites and in
+loop contracts, rather than being widened to `\everything`. Other unsupported Java
 constructs include labeled statements, `synchronized` blocks, local classes, and
 multi-dimensional arrays. A callee's JML `signals`/`signals_only` clauses are
 assumed at contract call sites (see above); the verified callable's own clauses

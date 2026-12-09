@@ -4055,4 +4055,205 @@ class VcgSemanticsTest {
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
     //endregion
+
+    //region assignable frames at contract call sites and in loop contracts
+    //
+    // The call-site frame must map every callee `assignable` location into the
+    // caller's state (parameters by their already-evaluated arguments, `this` by
+    // the receiver), and the loop frame must check the body's heap writes against
+    // the loop's `assignable`. Unsupported shapes reject loudly instead of being
+    // silently dropped.
+
+    private val frameCu by lazy {
+        val r = parser.parse(javaClass.getResourceAsStream("/FrameExamples.java")!!)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        r.result.get()
+    }
+
+    private fun frameMethod(name: String): MethodDeclaration =
+        frameCu.types
+            .flatMap { t -> if (t is ClassOrInterfaceDeclaration) t.methods else emptyList() }
+            .first { it.nameAsString == name }
+
+    private fun frameLoop(name: String): WhileStmt =
+        frameMethod(name).findAll(WhileStmt::class.java).single()
+
+    private fun vcgFrame(name: String, options: VcgOptions = VcgOptions()): VcgResult {
+        val res = Vcg(VcgContext.of(frameMethod(name)), options).verify()
+        assertTrue(res.conditions.isNotEmpty(), "no VCs generated for $name")
+        return res
+    }
+
+    /** Selects [LoopStrategy.LOOP_CONTRACT] for the single loop of [name]. */
+    private fun loopContract(name: String, base: VcgOptions): VcgOptions =
+        base.copy(loopStrategies = mapOf(frameLoop(name) to LoopStrategy.LOOP_CONTRACT))
+
+    /** Runs Z3 and returns the falsifiable conditions of [kind] (asserts at least one). */
+    private fun expectFalsifiableKind(
+        result: VcgResult,
+        kind: String,
+        label: String,
+    ): VerificationCondition {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val failed = result.failedConditions()
+        val hits = failed.filter { it.kind == kind }
+        assertTrue(
+            hits.isNotEmpty(),
+            "$label: expected a falsifiable `$kind` condition; " +
+                "failed=${failed.map { "${it.kind}: ${it.description}" }}"
+        )
+        return hits.first()
+    }
+
+    @Test
+    fun testCallSiteParameterReceiverFieldIsHavoced() {
+        // `assignable b.value` with `b` a callee parameter: CONTRACT does not
+        // inline the body, so the caller must not keep its stale `b.value == 1`.
+        // Before the frame mapping this silently proved (unsound).
+        for (options in listOf(u, b)) {
+            val vc = expectFalsifiableKind(
+                vcgFrame("callParamReceiverField", options), "assert", "parameter receiver $options"
+            )
+            assertNotNull(vc.range, "the falsifiable assertion lost its source location: ${vc.id}")
+        }
+    }
+
+    @Test
+    fun testCallSiteArrayParameterIsHavoced() {
+        // `assignable a[*]` on an array parameter havocs the caller's argument
+        // array; the stale `x[0] == 1` assertion must be falsifiable.
+        for (options in listOf(u, b)) {
+            expectFalsifiableKind(vcgFrame("callArrayParam", options), "assert", "array parameter $options")
+        }
+    }
+
+    @Test
+    fun testCallSiteArrayNothingControlProves() {
+        // a `\nothing` callee frame havocs nothing: the same caller assertion proves
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("callArrayParamNothing", options))
+        }
+    }
+
+    @Test
+    fun testCallSiteThisFrameIsHavoced() {
+        // `assignable this` on `Box.reset()` havocs every field of the receiver,
+        // so the caller's pre-call `b.value == 1` cannot be assumed any more.
+        for (options in listOf(u, b)) {
+            expectFalsifiableKind(vcgFrame("callThisFrame", options), "assert", "this frame $options")
+        }
+    }
+
+    @Test
+    fun testCallSiteThisNothingControlProves() {
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("callThisNothingFrame", options))
+        }
+    }
+
+    @Test
+    fun testCallSiteStaticFrameIsHavoced() {
+        // `assignable FrameExamples.counter` names the enclosing class's static
+        // field; the caller observes a fresh value.
+        for (options in listOf(u, b)) {
+            expectFalsifiableKind(vcgFrame("callStaticFrame", options), "assert", "static frame $options")
+        }
+    }
+
+    @Test
+    fun testCallSiteStaticNothingControlProves() {
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("callStaticNothingFrame", options))
+        }
+    }
+
+    @Test
+    fun testCallSiteAssignableFreeIsHonored() {
+        // `assignable_free \nothing` is in the assignable kind set: the callee
+        // frame havocs nothing, so the caller assertion proves.
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("callFreeNothingFrame", options))
+        }
+    }
+
+    @Test
+    fun testCallSiteOnlyNamedObjectIsHavoced() {
+        // `assignable other.value` names `o`, not `b`: the caller's `b.value`
+        // must survive the call (no over-havoc of the whole caller frame).
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("callOtherOnly", options))
+        }
+    }
+
+    @Test
+    fun testCallSiteUnsupportedFramesRejected() {
+        // nested field selectors, array fields of a non-`this` receiver, and
+        // object-parameter entries cannot be mapped soundly: reject loudly with a
+        // source-anchored diagnostic instead of silently dropping the frame entry.
+        for (name in listOf(
+            "callUnsupportedNestedFrame",
+            "callUnsupportedArrayFieldFrame",
+            "callUnsupportedObjectParamFrame",
+        )) {
+            val ex = assertThrows(UnsupportedFeatureException::class.java) { vcgFrame(name, u) }
+            assertTrue(ex.message!!.contains("unsupported"), "$name: ${ex.message}")
+            assertNotNull(ex.range, "$name: diagnostic must carry a source range: ${ex.message}")
+            assertTrue(ex.range!!.begin.line > 0, "$name: ${ex.message}")
+        }
+    }
+
+    @Test
+    fun testLoopFrameNothingIsFalsifiable() {
+        // a heap write in the loop body with `assignable \nothing` violates the
+        // loop frame: a falsifiable `loop-assignable` obligation anchored at write
+        for (options in listOf(u, b)) {
+            val res = vcgFrame("loopFrameNothing", loopContract("loopFrameNothing", options))
+            val vc = expectFalsifiableKind(res, "loop-assignable", "loop \\nothing $options")
+            assertNotNull(vc.range, "the loop-assignable obligation lost its source location: ${vc.id}")
+        }
+    }
+
+    @Test
+    fun testLoopFrameThisFieldProves() {
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("loopFrameThisField", loopContract("loopFrameThisField", options)))
+        }
+    }
+
+    @Test
+    fun testLoopFrameIgnoresLocalWrites() {
+        // a loop body that only writes locals has no heap write to cover
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("loopFrameLocalOnly", loopContract("loopFrameLocalOnly", options)))
+        }
+    }
+
+    @Test
+    fun testLoopFrameArrayWildcardProves() {
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFrame("loopFrameArray", loopContract("loopFrameArray", options)))
+        }
+    }
+
+    @Test
+    fun testLoopFrameArrayNothingIsFalsifiable() {
+        for (options in listOf(u, b)) {
+            val res = vcgFrame("loopFrameArrayNothing", loopContract("loopFrameArrayNothing", options))
+            expectFalsifiableKind(res, "loop-assignable", "loop array \\nothing $options")
+        }
+    }
+
+    @Test
+    fun testLoopUnmodeledClauseKindsRejected() {
+        // a loop contract may only carry the modeled clause kinds; `ensures` in a
+        // loop contract must reject instead of being silently dropped
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            vcgFrame("loopRejectsEnsures", u)
+        }
+        assertTrue(ex.message!!.contains("ensures"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+        assertTrue(ex.range!!.begin.line > 0, ex.message)
+    }
+
+    //endregion
 }

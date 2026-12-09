@@ -146,10 +146,9 @@ class FrameExamples {
         other.value = 9;
     }
 
+    //@ requires b != null && o != null && b != o;
     //@ ensures true;
-    void callOtherOnly() {
-        Box b = new Box();
-        Box o = new Box();
+    void callOtherOnly(Box b, Box o) {
         b.value = 1;
         touchOther(o);
         //@ assert b.value == 1;
@@ -236,7 +235,7 @@ class FrameExamples {
     //@ ensures true;
     void loopFrameArray(int[] a, int n) {
         int i = 0;
-        //@ loop_invariant 0 <= i && i <= n;
+        //@ loop_invariant 0 <= i && i <= n && a != null && a.length >= n;
         //@ assignable a[*];
         while (i < n) {
             a[i] = 1;
@@ -248,7 +247,7 @@ class FrameExamples {
     //@ ensures true;
     void loopFrameArrayNothing(int[] a, int n) {
         int i = 0;
-        //@ loop_invariant 0 <= i && i <= n;
+        //@ loop_invariant 0 <= i && i <= n && a != null && a.length >= n;
         //@ assignable \nothing;
         while (i < n) {
             a[i] = 1;

@@ -4256,4 +4256,89 @@ class VcgSemanticsTest {
     }
 
     //endregion
+
+    //region verification challenges (JJBMC/JBMC comparison)
+    //
+    // Programs collected while comparing the VCG with JJBMC/JBMC/KeY. The fixtures
+    // document the issue each tool had and pin the VCG's corresponding behaviour.
+
+    private val challengeCu by lazy {
+        val r = parser.parse(javaClass.getResourceAsStream("/ChallengeExamples.java")!!)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        r.result.get()
+    }
+
+    private fun challengeMethod(name: String): MethodDeclaration =
+        challengeCu.findAll(MethodDeclaration::class.java).first { it.nameAsString == name }
+
+    private fun challengeVcg(name: String, options: VcgOptions = VcgOptions()): VcgResult {
+        val res = Vcg(VcgContext.of(challengeMethod(name)), options).verify()
+        assertTrue(res.conditions.isNotEmpty(), "no VCs generated for $name")
+        return res
+    }
+
+    @Test
+    fun testChallengeContainsDuplicateRequiresAContractForTheSortCall() {
+        // `Arrays.sort(nums)` is a library call without a JML contract and without a
+        // body to inline, so the VCG refuses to guess its effect instead of silently
+        // assuming it does nothing (which would also contradict `assignable \nothing`).
+        val ex = assertThrows(IllegalStateException::class.java) { challengeVcg("containsDuplicate") }
+        assertTrue(ex.message!!.contains("could not be resolved"), ex.message)
+        assertTrue(ex.message!!.contains("no JML contract"), ex.message)
+    }
+
+    @Test
+    fun testChallengeContainsDuplicateQuantifiedContractIsModeled() {
+        // The multi-variable binder with interdependent bounds (`0 <= i && i < j &&
+        // j < nums.length`), which JJBMC cannot express, is translated: the trivial
+        // `return false` body refutes the `\forall` half of the contract.
+        for (options in listOf(u, b)) {
+            val res = challengeVcg("containsDuplicateQuantified", options)
+            val query = res.query.toString()
+            assertTrue(query.contains("(exists ("), "the \\exists binder is not translated: $query")
+            assertTrue(query.contains("(forall ("), "the \\forall binder is not translated: $query")
+            expectSomeFalsifiable(res)
+        }
+    }
+
+    @Test
+    fun testChallengeConvertTemperatureProves() {
+        // JBMC forgets the length of a nondeterministically created array; the VCG
+        // binds the length and every element of the literal initializer, and models
+        // `double` as IEEE-754 (the elements are `fp.add`/`fp.mul` terms, not REAL).
+        for (options in listOf(u, b)) {
+            val res = challengeVcg("convertTemperature", options)
+            assertTrue(res.query.toString().contains("fp.add"), "the FP model was not used")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testChallengeEchoUnrollsWithinTheBound() {
+        // The plain loop has no upper bound on its iteration count; unrolling proves
+        // the postcondition only under the bounded semantics (the cut assumes the
+        // loop exits after the unrolling depth), which is the bounded-model-checking
+        // issue the fixture documents. No loop-invariant VCs are generated here.
+        for (options in listOf(u, b)) {
+            val res = challengeVcg("echo", options)
+            assertTrue(res.conditions.none { it.kind.startsWith("loop-invariant") }, "unexpected loop contract")
+            expectAllProven(res)
+        }
+    }
+
+    @Test
+    fun testChallengeEchoWithInvariantProvesUnbounded() {
+        // An annotated loop is abstracted by its invariant (LoopStrategy.INVARIANT),
+        // so the postcondition holds for every `x`, not only within the unroll depth.
+        for (options in listOf(u, b)) {
+            val res = challengeVcg("echoWithInvariant", options)
+            assertTrue(
+                res.conditions.any { it.kind == "loop-invariant-init" },
+                "the loop was not verified by its invariant: ${res.conditions.map { it.kind }}"
+            )
+            assertTrue(res.conditions.any { it.kind == "loop-invariant-preserved" })
+            expectAllProven(res)
+        }
+    }
+    //endregion
 }

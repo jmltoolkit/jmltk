@@ -53,10 +53,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A stuck Windows test worker used to keep this job alive for the full
     # GitHub default (6 h); fail after 20 min so a rerun can take over. The
-    # macOS runners are consistently slower (the unit-test step alone takes
-    # 15–18 min there), so the shell-script step does not fit in 20 min and the
-    # job was cancelled mid-step; give macOS its own, larger bound.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 35 || 20 }}
+    # hosted runners are consistently slower than that bound now: the unit-test
+    # step alone takes 15-18 min on macOS and Windows (observed 12-18 min job
+    # totals across runs), so a slow run is cancelled mid-step. Keep the tight
+    # 20-minute hang guard on Ubuntu (which finishes in ~14 min) and give macOS
+    # and Windows a larger bound.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 20 || 35 }}
 
     steps:
       ## Checkout the current version of the code from the repo.

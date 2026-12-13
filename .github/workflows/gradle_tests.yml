@@ -101,12 +101,28 @@ jobs:
       - name: Check z3 is on PATH
         run: z3 --version
 
+      # The single `--parallel test` invocation intermittently deadlocks on the
+      # hosted Windows runners (the whole job is then cancelled at the timeout and
+      # GitHub discards the log). Running the VCG module on its own first — it is
+      # the solver-heavy module — and the rest afterwards keeps the two from
+      # contending, localizes a failure, and was measured faster on Windows
+      # (7m04s + 5m06s serialized vs ~15m combined). The step-level bound keeps a
+      # hung worker a *failed* step with a retained log instead of a lost one.
       - &gradletest
-        name: Test with Gradle and generate coverage
+        name: Test tools/vcg with Gradle and generate coverage
+        timeout-minutes: 30
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
-          ./gradlew --continue --parallel test
+          ./gradlew --continue :tools:vcg:test
+
+      - &gradletestrest
+        name: Test remaining modules with Gradle and generate coverage
+        timeout-minutes: 30
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
+        run: |
+          ./gradlew --continue --parallel test -x :tools:vcg:test
 
       - &integrationtests
         name: Assemble full version for shell testing

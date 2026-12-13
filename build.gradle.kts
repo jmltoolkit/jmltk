@@ -22,6 +22,21 @@ plugins {
 
 repositories { mavenCentral() }
 
+// GitHub-hosted runners share their egress IPs with every other Actions job, so Maven Central
+// occasionally answers 429 Too Many Requests and a job fails halfway through resolving
+// dependencies. On CI, ask Google's Central mirror first; `mavenCentral()` stays behind it, so
+// anything that is not (yet) mirrored still resolves from the canonical repository. Local
+// builds, and anyone consuming the published artifacts, never see this repository.
+val centralMirrorOnCi: String? =
+    providers
+        .environmentVariable("JMLTK_CENTRAL_MIRROR")
+        .getOrElse("https://maven-central.storage-download.googleapis.com/maven2/")
+        .takeIf { !providers.environmentVariable("CI").orNull.isNullOrBlank() }
+
+allprojects {
+    repositories { centralMirrorOnCi?.let { maven(it) } }
+}
+
 dependencies {
     subprojects.forEach {
         if (it.buildFile.exists()) {

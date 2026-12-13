@@ -150,4 +150,80 @@ final class CountSumExamples {
         }
         return c;
     }
+
+    // ---- more simple count cases (literal bounds keep them mode-independent) ----
+
+    // every element matches: the count equals the range length
+    //@ ensures \result == 3;
+    static int countAllMatch() {
+        int[] a = {7, 7, 7};
+        //@ assert (\sum int i; 0 <= i && i < 3; a[i] == 7 ? 1 : 0) == 3;
+        return 3;
+    }
+
+    // the empty range counts nothing
+    //@ ensures \result == 0;
+    static int countEmptyRange() {
+        int[] a = {5, 6};
+        //@ assert (\sum int i; 0 <= i && i < 0; a[i] == 5 ? 1 : 0) == 0;
+        return 0;
+    }
+
+    // a single-element range: hit and miss
+    //@ ensures \result == 1;
+    static int countSingleElementHit() {
+        int[] a = {5};
+        //@ assert (\sum int i; 0 <= i && i < 1; a[i] == 5 ? 1 : 0) == 1;
+        return 1;
+    }
+
+    //@ ensures \result == 0;
+    static int countSingleElementMiss() {
+        int[] a = {5};
+        //@ assert (\sum int i; 0 <= i && i < 1; a[i] == 6 ? 1 : 0) == 0;
+        return 0;
+    }
+
+    // a non-zero lower bound: a[1..2) is {2}, so it contains no 1
+    //@ ensures \result == 0;
+    static int countNonZeroLowerBound() {
+        int[] a = {1, 2, 1};
+        //@ assert (\sum int i; 1 <= i && i < 2; a[i] == 1 ? 1 : 0) == 0;
+        return 0;
+    }
+
+    // the counted value may be a parameter (a symbolic term, not a literal)
+    //@ requires v == 2;
+    //@ ensures \result == 1;
+    static int countParameterValue(int v) {
+        int[] a = {1, 2, 1};
+        //@ assert (\sum int i; 0 <= i && i < 3; a[i] == v ? 1 : 0) == 1;
+        return 1;
+    }
+
+    // the count in a postcondition of a callable with an unconstrained body; the
+    // requires clause pins the length and contents of the array parameter. In
+    // BOUNDED mode `a.length` is still folded into an implicit `$len_a`, so this
+    // case proves in UNBOUNDED only (see README; PR #181 removes the fold).
+    //@ requires a != null && a.length == 3 && a[0] == 5 && a[1] == 5 && a[2] == 5;
+    //@ ensures (\sum int i; 0 <= i && i < 3; a[i] == 5 ? 1 : 0) == 3;
+    static void countInEnsures(int[] a) {
+    }
+
+    // a boolean element array: the count result is still an integer
+    //@ ensures \result == 2;
+    static int countBooleans() {
+        boolean[] b = {true, false, true};
+        //@ assert (\sum int i; 0 <= i && i < 3; b[i] == true ? 1 : 0) == 2;
+        return 2;
+    }
+
+    // a floating-point element array: the indicator compares with SMT `=` (bitwise),
+    // so exactly representable values are counted as expected
+    //@ ensures \result == 2;
+    static int countDoubles() {
+        double[] d = {1.0, 2.0, 1.0};
+        //@ assert (\sum int i; 0 <= i && i < 3; d[i] == 1.0 ? 1 : 0) == 2;
+        return 2;
+    }
 }

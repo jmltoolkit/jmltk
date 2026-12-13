@@ -4391,6 +4391,45 @@ class VcgSemanticsTest {
     }
 
     @Test
+    fun testCountSumSimpleExamplesProveInBothModes() {
+        // Simple, literal-bounded count cases: all/empty/single-element ranges, a
+        // non-zero lower bound, a parameter value pinned by the requires clause, the
+        // count in a postcondition, a boolean element array (count result is an
+        // integer) and an FP element array (bitwise `=` over exactly representable
+        // values). Literal bounds keep every case independent of the BOUNDED
+        // array-length model.
+        val names = listOf(
+            "countAllMatch",
+            "countEmptyRange",
+            "countSingleElementHit",
+            "countSingleElementMiss",
+            "countNonZeroLowerBound",
+            "countParameterValue",
+            "countBooleans",
+            "countDoubles",
+        )
+        for (options in listOf(u, b)) {
+            for (name in names) {
+                expectAllProven(vcgForCount(name, options))
+            }
+        }
+    }
+
+    @Test
+    fun testCountSumContractExample() {
+        // The count in a postcondition over an array parameter whose length and
+        // contents are pinned by the requires clause: UNBOUNDED proves it, BOUNDED
+        // is limited by the folded `a.length` (the same pre-existing limitation as
+        // `countLiteralLength`; PR #181 removes the fold).
+        expectAllProven(vcgForCount("countInEnsures", u))
+        expectFalsifiableKind(
+            vcgForCount("countInEnsures", b),
+            "postcondition",
+            "BOUNDED count-in-ensures must stay unproven while the folded length is untied"
+        )
+    }
+
+    @Test
     fun testCountSumOverArrayLengthProvesUnbounded() {
         expectAllProven(vcgForCount("countLiteralLength", u))
     }

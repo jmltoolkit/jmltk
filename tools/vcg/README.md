@@ -132,6 +132,33 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   store). The residual limitation is an array whose runtime component type is
   not statically known — a parameter, field, callee result, alias, or
   loop-merged allocation: those keep the older model and emit no obligation.
+* JML bounded `\sum` (`jmlSum`/`jmlCount`): a generalized quantifier
+  `\sum T j; lo <= j && j < hi; a[j]` over a direct array read is modeled as the
+  lazily declared recursive function `(jmlSum a lo hi)` with the element result sort
+  (FP element arrays stay rejected: the summation recurrence is integer-only). The
+  count/indicator idiom `\sum T j; lo <= j && j < hi; a[j] == v ? 1 : 0` — also
+  `v == a[j] ? 1 : 0`, parenthesized, and with `v` an *outer* binder value as in
+  `\forall int a; …; \sum int b; …; votes[b] == a ? 1 : 0` — is modeled as
+  `(jmlCount a lo hi v)` with the array's **index** result sort (`Int` in UNBOUNDED,
+  `(_ BitVec 32)` in BOUNDED), because a count is an integer, not an element. Both
+  functions unfold along the range (`hi <= lo` → `0`) and are declared once per
+  query and array sort, with deterministic, SMT-safe sort suffixes (e.g.
+  `jmlCount$Int_fp64`). Counts accept any element sort, including FP: the indicator
+  compares elements with SMT-LIB `=` (bitwise, so a `NaN` element counts itself).
+  The `jmlCount` recurrence step is guarded by `lo <= hi` (and, in BOUNDED, by the
+  signed maximum, where `hi+1` would wrap); an unguarded step also constrains the
+  empty range and turns the whole query unsat. Any other `\sum` shape (multi-variable
+  binders, missing/extra range conjuncts, non-array terms, and conditional terms that
+  are not the count idiom) is rejected with a structured
+  `UnsupportedFeatureException`. Known limitations: a BOUNDED `\sum` query folds an
+  array symbol's length into an implicit `$len_<symbol>` constant (to keep Z3's
+  recursive-function instantiation tractable), and an array copy does not tie that
+  constant to the initializer/allocated length — a count whose upper bound is
+  `a.length` is therefore not provable in BOUNDED when `a` was assigned from another
+  array (a literal upper bound works); the pre-existing `jmlSum` recurrence axiom is
+  still unguarded, so a query containing a *direct* `\sum` can be inconsistent and
+  vacuously prove all its conditions — fixing that is follow-up work, `jmlCount` is
+  unaffected.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Abstract string model (`--check-string-index`, on by default): `equals`,
@@ -229,7 +256,8 @@ cast keeps the low bits. An `int`/`long` operand of an FP operation is promoted
 Residual limits: floating-point stays outside the abstract-string model (`"" + f`
 and `String.valueOf(f)` are rejected), auto-boxed `Float`/`Double` references are
 rejected (no boxing model), `\sum` over an FP array is rejected (the summation
-recurrence is integer-only), and `\datatype` components are compared with SMT-LIB
+recurrence is integer-only; the count/indicator shape `a[j] == v ? 1 : 0` *is*
+supported over FP arrays, with bitwise equality), and `\datatype` components are compared with SMT-LIB
 `=` — bitwise on FP — so a datatype term with a `NaN` component is equal to
 itself and `+0.0`/`-0.0` components are distinct. Bitwise/shift operators on FP do
 not exist in Java and stay unsupported.

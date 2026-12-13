@@ -712,6 +712,141 @@ class ExprTranslatorTest {
         }
         assertTrue(ex.message!!.contains("\\sum range must bound"), ex.message)
     }
+
+    @Test
+    fun testCountTranslatesToRecursiveFunction() {
+        // `\sum int j; lo <= j && j < hi; a[j] == v ? 1 : 0` ~~> `(jmlCount a lo hi v)`
+        // with the count recurrence, its E-matching trigger and an integer result.
+        val q = SmtQuery()
+        val sum = quantified(
+            JmlDefaultBinder.SUM,
+            listOf(binder("j", PrimitiveType.intType())),
+            listOf(parseExpr("lo <= j && j < hi"), parseExpr("a[j] == v ? 1 : 0"))
+        )
+        val env = mapOf("a" to aVar("a"), "lo" to iVar("lo"), "hi" to iVar("hi"), "v" to iVar("v"))
+        val e = ExprTranslator(q, IntArithmeticTranslator(q), env, emptyMap(), { term.symbol("call") }, { term.symbol("unk") })
+        assertEquals("(jmlCount a lo hi v)", e.tr(sum).toString())
+        val text = q.toString()
+        assertTrue(
+            text.contains(
+                "(define-fun-rec jmlCount ((a (Array Int Int)) (lo Int) (hi Int) (v Int)) Int " +
+                    "(ite (<= hi lo) 0 (+ (jmlCount a lo (- hi 1) v) (ite (= (select a (- hi 1)) v) 1 0))))"
+            ),
+            "missing definition in:\n$text"
+        )
+        assertTrue(
+            text.contains("(= (jmlCount a lo (+ hi 1) v) (+ (jmlCount a lo hi v) (ite (= (select a hi) v) 1 0)))"),
+            "missing recurrence in:\n$text"
+        )
+        assertTrue(
+            text.contains(":pattern ((jmlCount a lo (+ hi 1) v)))"),
+            "missing E-matching trigger in:\n$text"
+        )
+    }
+
+    @Test
+    fun testCountAcceptsSymmetricAndParenthesizedSpellings() {
+        // `v == a[j] ? 1 : 0` and `(a[j] == v) ? 1 : 0` are the same idiom
+        val env = mapOf("a" to aVar("a"), "lo" to iVar("lo"), "hi" to iVar("hi"), "v" to iVar("v"))
+        for (body in listOf("v == a[j] ? 1 : 0", "(a[j] == v) ? 1 : 0", "((a[j]) == v) ? 1 : 0")) {
+            assertEquals(
+                "(jmlCount a lo hi v)",
+                trExpr(
+                    quantified(
+                        JmlDefaultBinder.SUM,
+                        listOf(binder("j", PrimitiveType.intType())),
+                        listOf(parseExpr("lo <= j && j < hi"), parseExpr(body))
+                    ),
+                    env
+                ).toString(),
+                body
+            )
+        }
+    }
+
+    @Test
+    fun testCountBitVectorMode() {
+        // the result sort is the index sort (BV32), and the literals are bit-vectors
+        val q = SmtQuery()
+        val sum = quantified(
+            JmlDefaultBinder.SUM,
+            listOf(binder("j", PrimitiveType.intType())),
+            listOf(parseExpr("lo <= j && j < hi"), parseExpr("a[j] == v ? 1 : 0"))
+        )
+        val env = mapOf(
+            "a" to term.variable(SmtType.Array(SmtType.BV32, SmtType.BV32), null, "a"),
+            "lo" to bvVar("lo"),
+            "hi" to bvVar("hi"),
+            "v" to bvVar("v")
+        )
+        val e = ExprTranslator(q, BitVectorArithmeticTranslator(q), env, emptyMap(), { term.symbol("call") }, { term.symbol("unk") })
+        assertEquals("(jmlCount a lo hi v)", e.tr(sum).toString())
+        val text = q.toString()
+        assertTrue(
+            text.contains(
+                "(define-fun-rec jmlCount ((a (Array (_ BitVec 32) (_ BitVec 32))) (lo (_ BitVec 32))" +
+                    " (hi (_ BitVec 32)) (v (_ BitVec 32))) (_ BitVec 32) (ite (bvsle hi lo)"
+            ),
+            "missing BV definition in:\n$text"
+        )
+        assertTrue(
+            text.contains("(bvadd (jmlCount a lo (bvsub hi"),
+            "missing BV recursion in:\n$text"
+        )
+        assertTrue(
+            text.contains(":pattern ((jmlCount a lo (bvadd hi"),
+            "missing BV trigger in:\n$text"
+        )
+    }
+
+    @Test
+    fun testCountOverFloatingPointArrayUsesBitwiseEquality() {
+        // `\sum` over an FP array stays rejected for the *direct* sum, but the count
+        // indicator only compares elements: it is modeled with SMT-LIB `=`.
+        val q = SmtQuery()
+        val sum = quantified(
+            JmlDefaultBinder.SUM,
+            listOf(binder("j", PrimitiveType.intType())),
+            listOf(parseExpr("lo <= j && j < hi"), parseExpr("a[j] == v ? 1 : 0"))
+        )
+        val arr = term.variable(SmtType.Array(SmtType.INT, SmtType.FP64), null, "a")
+        val v = term.variable(SmtType.FP64, null, "v")
+        val env = mapOf("a" to arr, "lo" to iVar("lo"), "hi" to iVar("hi"), "v" to v)
+        val e = ExprTranslator(q, IntArithmeticTranslator(q), env, emptyMap(), { term.symbol("call") }, { term.symbol("unk") })
+        assertEquals("(jmlCount\$Int_fp64 a lo hi v)", e.tr(sum).toString())
+        val text = q.toString()
+        assertTrue(text.contains("(define-fun-rec jmlCount"), "missing FP count definition in:\n$text")
+        assertTrue(text.contains("(= (select a (- hi 1)) v)"), "FP indicator must use `=` in:\n$text")
+    }
+
+    @Test
+    fun testCountRejectsNonIndicatorConditional() {
+        // `a[j] > 0 ? a[j] : 0` is a conditional term, but not the count idiom:
+        // the new acceptance must not widen to arbitrary conditional terms
+        val sum = quantified(
+            JmlDefaultBinder.SUM,
+            listOf(binder("j", PrimitiveType.intType())),
+            listOf(parseExpr("lo <= j && j < hi"), parseExpr("a[j] > 0 ? a[j] : 0"))
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            trExpr(sum, mapOf("a" to aVar("a"), "lo" to iVar("lo"), "hi" to iVar("hi")))
+        }
+        assertTrue(ex.message!!.contains("\\sum conditional term must be the count idiom"), ex.message)
+    }
+
+    @Test
+    fun testCountRejectsValueMentioningBoundVariable() {
+        // `a[j] == j ? 1 : 0` — the counted value must not mention the bound `j`
+        val sum = quantified(
+            JmlDefaultBinder.SUM,
+            listOf(binder("j", PrimitiveType.intType())),
+            listOf(parseExpr("lo <= j && j < hi"), parseExpr("a[j] == j ? 1 : 0"))
+        )
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            trExpr(sum, mapOf("a" to aVar("a"), "lo" to iVar("lo"), "hi" to iVar("hi")))
+        }
+        assertTrue(ex.message!!.contains("\\sum conditional term must be the count idiom"), ex.message)
+    }
     //endregion
 
     //region array creation

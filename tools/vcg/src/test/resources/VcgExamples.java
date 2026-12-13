@@ -4011,6 +4011,14 @@ final class KeySumBadShapes {
         return 0;
     }
 
+    // a conditional sum term that is not the count/indicator idiom must stay
+    // rejected instead of being widened to arbitrary `? :` terms
+    //@ requires a != null;
+    //@ ensures \result == (\sum int j; 0 <= j && j < a.length; a[j] > 0 ? a[j] : 0);
+    int sumNonIndicatorConditional() {
+        return 0;
+    }
+
     // core #83 element/range-domain bindings have no VCG encoding (the domain is
     // a property of the binding node, not of the range clause): must be rejected
     // loudly instead of expanding the body over the whole index type

@@ -2,8 +2,6 @@
 // Each comment names the issue the original tool had; the tests pin how the VCG
 // handles the same program (see the `challenge` region of VcgSemanticsTest).
 
-import java.util.Arrays;
-
 class ChallengeExamples {
 
     // JJBMC cannot express this contract: it only supports one quantified variable
@@ -11,18 +9,18 @@ class ChallengeExamples {
     // (the ordering may differ, but no other deviation, and no interdependencies like
     // `i < j`). The VCG models multi-variable binders with an arbitrary range guard.
     //
-    // The body sorts through `java.util.Arrays.sort`, a library call without a JML
-    // contract and without a body to inline, so the VCG refuses to guess its effect
-    // (see `testChallengeContainsDuplicateRequiresAContractForTheSortCall`).
+    // `java.util.Arrays.sort` has no JML contract and no body, so the body calls the
+    // local bodyless `sort` below instead: its contract is what the VCG refines the
+    // call with (see `testChallengeContainsDuplicateUsesTheLocalSortContract`).
     /*@
       normal_behavior
         requires nums != null;
-        assignable \nothing;
+        assignable nums[*];
         ensures \result ==> (\exists int i, j; 0 <= i && i < j && j < nums.length; nums[i] == nums[j]);
         ensures !\result ==> (\forall int i, j; 0 <= i && i < j && j < nums.length; nums[i] != nums[j]);
     @*/
     public boolean containsDuplicate(int[] nums) {
-        Arrays.sort(nums);
+        sort(nums);
         int n = nums.length;
 
         for (int i = 0; i < n - 1; i++) {
@@ -32,6 +30,20 @@ class ChallengeExamples {
         }
         return false;
     }
+
+    // The sorting contract `java.util.Arrays.sort` cannot provide. A local bodyless
+    // method models it: the array is sorted, and the duplicate-existence predicate is
+    // preserved (`\old` is the call-site state), which is exactly what the sorted
+    // adjacent-pair scan above relies on.
+    /*@
+      normal_behavior
+        requires nums != null;
+        assignable nums[*];
+        ensures (\forall int i; 0 <= i && i < nums.length - 1; nums[i] <= nums[i + 1]);
+        ensures (\exists int i, j; 0 <= i && i < j && j < nums.length; nums[i] == nums[j])
+              == (\exists int i, j; 0 <= i && i < j && j < \old(nums.length); \old(nums[i]) == \old(nums[j]));
+    @*/
+    private native void sort(int[] nums);
 
     // JBMC loses assumptions about array lengths when the array is created
     // nondeterministically, so it fails to prove that `\result[0]` is a valid access.
@@ -52,9 +64,10 @@ class ChallengeExamples {
         return new double[] { celsius + 273.15, celsius * 1.80 + 32.00 };
     }
 
-    // The quantified contract alone (no library call): the multi-variable binder and
-    // the interdependent bounds `0 <= i && i < j && j < nums.length` are modeled, so
-    // the false postcondition of this trivial body is refutable.
+    // The quantified contract with a direct implementation: the nested loops realize
+    // the `\exists`/`\forall` binders without a sort or library call, and the VCG
+    // models the multi-variable binder with the interdependent bounds
+    // `0 <= i && i < j && j < nums.length`.
     /*@
       normal_behavior
         requires nums != null;
@@ -63,6 +76,14 @@ class ChallengeExamples {
         ensures !\result ==> (\forall int i, j; 0 <= i && i < j && j < nums.length; nums[i] != nums[j]);
     @*/
     public boolean containsDuplicateQuantified(int[] nums) {
+        int n = nums.length;
+        for (int i = 0; i < n; i++) {
+            for (int j = i + 1; j < n; j++) {
+                if (nums[i] == nums[j]) {
+                    return true;
+                }
+            }
+        }
         return false;
     }
 

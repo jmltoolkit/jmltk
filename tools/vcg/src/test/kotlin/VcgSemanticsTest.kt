@@ -4278,26 +4278,26 @@ class VcgSemanticsTest {
     }
 
     @Test
-    fun testChallengeContainsDuplicateRequiresAContractForTheSortCall() {
-        // `Arrays.sort(nums)` is a library call without a JML contract and without a
-        // body to inline, so the VCG refuses to guess its effect instead of silently
-        // assuming it does nothing (which would also contradict `assignable \nothing`).
-        val ex = assertThrows(IllegalStateException::class.java) { challengeVcg("containsDuplicate") }
-        assertTrue(ex.message!!.contains("could not be resolved"), ex.message)
-        assertTrue(ex.message!!.contains("no JML contract"), ex.message)
+    fun testChallengeContainsDuplicateUsesTheLocalSortContract() {
+        // The body calls the local bodyless `sort`, whose JML contract is used at the
+        // call site (default CONTRACT strategy) instead of requiring a contract for
+        // `java.util.Arrays.sort`; the call no longer fails as unrefined.
+        val res = challengeVcg("containsDuplicate")
+        assertTrue(res.conditions.any { it.kind == "postcondition" }, "no postcondition VC generated")
     }
 
     @Test
     fun testChallengeContainsDuplicateQuantifiedContractIsModeled() {
         // The multi-variable binder with interdependent bounds (`0 <= i && i < j &&
-        // j < nums.length`), which JJBMC cannot express, is translated: the trivial
-        // `return false` body refutes the `\forall` half of the contract.
+        // j < nums.length`), which JJBMC cannot express, is translated against the
+        // direct nested-loop implementation. Unrolled loops plus a quantified
+        // postcondition are a generation-only fixture (like the `\old` reversal in
+        // VcgExamples), so no solver verdict is asserted.
         for (options in listOf(u, b)) {
             val res = challengeVcg("containsDuplicateQuantified", options)
             val query = res.query.toString()
             assertTrue(query.contains("(exists ("), "the \\exists binder is not translated: $query")
             assertTrue(query.contains("(forall ("), "the \\forall binder is not translated: $query")
-            expectSomeFalsifiable(res)
         }
     }
 

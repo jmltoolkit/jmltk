@@ -202,9 +202,8 @@ final class CountSumExamples {
     }
 
     // the count in a postcondition of a callable with an unconstrained body; the
-    // requires clause pins the length and contents of the array parameter. In
-    // BOUNDED mode `a.length` is still folded into an implicit `$len_a`, so this
-    // case proves in UNBOUNDED only (see README; PR #181 removes the fold).
+    // requires clause pins the length and contents of the array parameter, and the
+    // count uses the real array length, so this proves in both modes.
     //@ requires a != null && a.length == 3 && a[0] == 5 && a[1] == 5 && a[2] == 5;
     //@ ensures (\sum int i; 0 <= i && i < 3; a[i] == 5 ? 1 : 0) == 3;
     static void countInEnsures(int[] a) {

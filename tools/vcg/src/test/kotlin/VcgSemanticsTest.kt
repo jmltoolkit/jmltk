@@ -4470,15 +4470,12 @@ class VcgSemanticsTest {
     @Test
     fun testCountSumContractExample() {
         // The count in a postcondition over an array parameter whose length and
-        // contents are pinned by the requires clause: UNBOUNDED proves it, BOUNDED
-        // is limited by the folded `a.length` (the same pre-existing limitation as
-        // `countLiteralLength`; PR #181 removes the fold).
-        expectAllProven(vcgForCount("countInEnsures", u))
-        expectFalsifiableKind(
-            vcgForCount("countInEnsures", b),
-            "postcondition",
-            "BOUNDED count-in-ensures must stay unproven while the folded length is untied"
-        )
+        // contents are pinned by the requires clause: the repaired length term is the
+        // real `bv$length`, so this proves in both modes now (the undeclared folded
+        // `$len_a` constant used to make BOUNDED unprovable).
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgForCount("countInEnsures", options))
+        }
     }
 
     @Test

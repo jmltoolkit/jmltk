@@ -145,20 +145,21 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   query and array sort, with deterministic, SMT-safe sort suffixes (e.g.
   `jmlCount$Int_fp64`). Counts accept any element sort, including FP: the indicator
   compares elements with SMT-LIB `=` (bitwise, so a `NaN` element counts itself).
-  The `jmlCount` recurrence step is guarded by `lo <= hi` (and, in BOUNDED, by the
-  signed maximum, where `hi+1` would wrap); an unguarded step also constrains the
-  empty range and turns the whole query unsat. Any other `\sum` shape (multi-variable
-  binders, missing/extra range conjuncts, non-array terms, and conditional terms that
-  are not the count idiom) is rejected with a structured
-  `UnsupportedFeatureException`. Known limitations: a BOUNDED `\sum` query folds an
-  array symbol's length into an implicit `$len_<symbol>` constant (to keep Z3's
-  recursive-function instantiation tractable), and an array copy does not tie that
-  constant to the initializer/allocated length — a count whose upper bound is
-  `a.length` is therefore not provable in BOUNDED when `a` was assigned from another
-  array (a literal upper bound works); the pre-existing `jmlSum` recurrence axiom is
-  still unguarded, so a query containing a *direct* `\sum` can be inconsistent and
-  vacuously prove all its conditions — fixing that is follow-up work, `jmlCount` is
-  unaffected.
+  Both recurrence steps are guarded by `lo <= hi` (and, in BOUNDED, by the signed
+  maximum, where `hi+1` would wrap); an unguarded step also constrains the empty
+  range, where it forces every element to zero (sum) or to differ from `v` (count)
+  and turns the whole query unsat. The guarded model is **sound**: a direct `\sum`
+  over known contents refutes a wrong total instead of proving every obligation
+  vacuously. Any other `\sum` shape (multi-variable binders, missing/extra range
+  conjuncts, non-array terms, and conditional terms that are not the count idiom)
+  is rejected with a structured `UnsupportedFeatureException`. Array lengths use
+  the real per-sort length function in both modes; the earlier BOUNDED fold into an
+  undeclared `$len_<symbol>` constant (which Z3 rejected and which was not tied to
+  the array's actual length) has been removed, so a `\sum` bounded by `a.length`
+  can use the known length. Known solver limitation: the BOUNDED KeyFor-style
+  loop invariant over a symbolic prefix (`jmlSum`/`jmlCount` at an abstract
+  `\index`) is not discharged by Z3 — it reports `UNKNOWN`/`FAILED`, never a
+  vacuous proof; UNBOUNDED proves it.
 * Java type hierarchy: `T`/`U` sorts with `subtype`/`instanceof`/`cast`/`typeof`;
   instance fields read/written on arbitrary receivers via per-field heap selectors.
 * Abstract string model (`--check-string-index`, on by default): `equals`,

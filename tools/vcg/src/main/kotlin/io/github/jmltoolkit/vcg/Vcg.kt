@@ -815,10 +815,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     //region entry point
     fun verify(): VcgResult {
         validateSupported()
-        // BOUNDED `\sum` queries fold array-length terms of constant symbols into
-        // implicit length constants (see arrayLengthOf); detect the binder once up
-        // front so every length term in the query takes the same form.
-        sumInScope = hasSumInScope()
         query.addCommand(term.command("set-logic", term.symbol("ALL")))
         setupDatatypes()
         setupTypeHierarchy()
@@ -2783,69 +2779,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** Length term of [arr]: `bv$length`/`int$length` on int arrays, the per-sort
      *  `_<tag>` variant otherwise (object arrays have a distinct signature).
      *
-     *  In BOUNDED `\sum` queries an array *constant symbol* (never a `store`/`select`
-     *  expression) is folded into a single shared `$len_<symbol>` constant. An array
-     *  symbol is not reassigned within a frame, so its length is fixed and the fold
-     *  is semantically exact (the old value `bv$length sym` was unconstrained apart
-     *  from the `>= 0` axiom — the fold keeps exactly that via a ground non-negativity
-     *  assertion). Crucially the constant is left *implicit* (not `declare-const`ed):
-     *  Z3's recursive-function instantiation stalls when the `\sum` recurrence axioms
-     *  coexist with an explicitly declared length constant — measured on KeyFor's
-     *  invariant-preserved/variant checks it is a full timeout with
-     *  `(declare-const $len …)`, but an immediate `unsat` with the same symbol used
-     *  implicitly. UNBOUNDED keeps the declared `int$length` function, which behaves
-     *  well there, and non-`\sum` BOUNDED queries keep the declared function too. */
+     *  The declared length function is used directly in both modes. A BOUNDED
+     *  `\sum` query used to fold an array symbol's length into an implicit
+     *  `$len_<symbol>` constant, but that constant was not declared (Z3 reports
+     *  `unknown constant` and drops every assertion that mentions it) and was at
+     *  best tied only to `>= 0`, so a sum bounded by `a.length` could not use the
+     *  known length. The fold is gone: the function application is the real
+     *  length and the array/length constraints already in the query apply to it. */
     private fun arrayLengthOf(arr: SExpr): SExpr {
         val a = arr.smtType as? SmtType.Array
         if (a == null) return translator.arrayLength(arr)
-        if (options.mode == VerificationMode.BOUNDED && sumInScope && arr is SAtom) {
-            val name = foldedLengthName.getOrPut(a) { HashMap() }.getOrPut(arr.value) {
-                val base = "\$len_" + arr.value.replace(Regex("[^A-Za-z0-9_]"), "_")
-                var candidate = base
-                var n = 1
-                while (candidate in foldedLengthNames) candidate = base + "_" + n++
-                foldedLengthNames.add(candidate)
-                // non-negativity of the folded length, asserted once per constant
-                query.addCommand(
-                    term.command(
-                        "assert",
-                        term.greaterOrEquals(term.variable(SmtType.BV32, null, candidate), translator.makeInt(0), true)
-                    )
-                )
-                candidate
-            }
-            return term.variable(SmtType.BV32, null, name)
-        }
         ensureLengthFn(a)
         val unbounded = options.mode == VerificationMode.UNBOUNDED
         val ret = if (unbounded) SmtType.INT else SmtType.BV32
         return term.list(null, ret, term.symbol(lengthFnName(a)), arr)
     }
-
-    /** BOUNDED-mode folded length constants: per array sort and symbol name, plus the
-     *  set of used names for collision-free (and run-deterministic) naming. */
-    private val foldedLengthName = HashMap<SmtType.Array, MutableMap<String, String>>()
-    private val foldedLengthNames = HashSet<String>()
-
-    /** Whether the verified callable contains a `\sum` binder (see arrayLengthOf).
-     *
-     *  A `\sum` can hide in three places that are not all reachable through the
-     *  standard child traversal: (1) the ordinary AST walk of the callable
-     *  (`findAll`), (2) the callable's own JML spec cases ([VcgContext.contracts],
-     *  which the [Vcg] already walks explicitly — see [validateSupported]), and
-     *  (3) JML *loop* contracts, which JavaParser keeps off the parent's child list
-     *  (only the loop statement itself is a child) — so every contract-bearing node
-     *  must be found and its contract subtrees scanned directly. */
-    private fun hasSumInScope(): Boolean {
-        fun List<com.github.javaparser.ast.jml.clauses.JmlContract>.hasSum() =
-            any { c -> c.findAll(JmlQuantifiedExpr::class.java).any { q -> q.binder == JmlDefaultBinder.SUM } }
-        return ctx.callable.findAll(JmlQuantifiedExpr::class.java).any { it.binder == JmlDefaultBinder.SUM } ||
-            ctx.contracts.hasSum() ||
-            ctx.callable.findAll(Node::class.java)
-                .filterIsInstance<NodeWithContracts<*>>()
-                .any { n -> n.contracts.hasSum() }
-    }
-    private var sumInScope = false
 
     /**
      * Declared heap selector functions for instance fields, keyed by field name.

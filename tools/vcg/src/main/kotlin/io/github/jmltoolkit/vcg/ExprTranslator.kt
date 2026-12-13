@@ -666,21 +666,48 @@ class ExprTranslator(
         }
     }
 
-    //region JML `\sum` model (P6.1)
+    //region JML `\sum` model (P6.1/P6.2)
 
-    /** Shape of a supported `\sum T j; <lo <= j && j < hi>; <a[j]>`. */
-    private class SumShape(val lo: Expression, val hi: Expression, val array: Expression)
+    /**
+     * Shape of a supported bounded-range `\sum`:
+     *  - [Direct] is the plain sum `\sum T j; lo <= j && j < hi; a[j]`;
+     *  - [Count] is the count/indicator idiom
+     *    `\sum T j; lo <= j && j < hi; a[j] == v ? 1 : 0`.
+     */
+    private sealed class SumShape {
+        abstract val lo: Expression
+        abstract val hi: Expression
+        abstract val array: Expression
+
+        class Direct(
+            override val lo: Expression,
+            override val hi: Expression,
+            override val array: Expression
+        ) : SumShape()
+
+        class Count(
+            override val lo: Expression,
+            override val hi: Expression,
+            override val array: Expression,
+            /** the counted value `v`, translated in the outer environment */
+            val value: Expression
+        ) : SumShape()
+    }
 
     /**
      * Translates a JML `\sum` as a bounded integer-range sum: `\sum T j; lo <= j
      * && j < hi; a[j]` becomes the application `(jmlSum a lo hi)` of a recursive
-     * summation function (see [ensureSumFunction]). The range bounds and the
-     * array expression are translated against the *outer* environment — only the
-     * shape is validated against the bound variable — so symbolic ranges over
-     * `a.length` or the KeY `\index` are modeled faithfully instead of being
-     * unrolled statically. Any other shape (multi-variable sums, missing range,
-     * non-array terms, …) is rejected with a structured [UnsupportedFeatureException]
-     * rather than silently mis-encoded (P3.2).
+     * summation function (see [ensureSumFunction]); the count idiom `\sum T j;
+     * lo <= j && j < hi; a[j] == v ? 1 : 0` becomes `(jmlCount a lo hi v)` (see
+     * [ensureCountFunction]) and yields an integer. The range bounds, the array
+     * expression and the counted value are translated against the *outer*
+     * environment — only the shape is validated against the bound variable — so
+     * symbolic ranges over `a.length` or the KeY `\index`, and outer quantifier
+     * binders in `v` (`\forall int a; …; \sum int b; …; a[b] == a ? 1 : 0`), are
+     * modeled faithfully instead of being unrolled statically. Any other shape
+     * (multi-variable sums, missing range, non-array terms, non-indicator
+     * conditionals, …) is rejected with a structured
+     * [UnsupportedFeatureException] rather than silently mis-encoded (P3.2).
      */
     private fun translateSum(n: JmlQuantifiedExpr, arg: Any?): SExpr {
         val shape = sumShape(n)
@@ -692,19 +719,37 @@ class ExprTranslator(
                 "unsupported: \\sum term must index an array (saw ${arr.smtType})",
                 n.range.orElse(null)
             )
-        // The recursive summation is an integer recurrence (`0`/`+` on the element
-        // sort); a floating-point element would need an FP zero and FP addition,
-        // which the model does not have, so reject instead of emitting an
-        // ill-sorted query.
-        if (term.isFp(arrSort.to)) {
-            throw UnsupportedFeatureException(
-                "unsupported: \\sum over a floating-point array (the summation model is integer-only)",
-                n.range.orElse(null)
-            )
+        return when (shape) {
+            is SumShape.Direct -> {
+                // The recursive summation is an integer recurrence (`0`/`+` on the
+                // element sort); a floating-point element would need an FP zero and
+                // FP addition, which the model does not have, so reject instead of
+                // emitting an ill-sorted query.
+                if (term.isFp(arrSort.to)) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: \\sum over a floating-point array (the summation model is integer-only)",
+                        n.range.orElse(null)
+                    )
+                }
+                val fnName = sumFunctionName(arrSort)
+                ensureSumFunction(fnName, arrSort)
+                term.list(null, arrSort.to, term.symbol(fnName), arr, lo, hi)
+            }
+
+            is SumShape.Count -> {
+                // `v` is E-sorted and free of the bound variable; it may mention
+                // outer binders (`\forall int a; … \sum int b; … a[b] == a`), so
+                // translate it against this translator's environment.
+                val value = shape.value.accept(this, arg)!!
+                val fnName = countFunctionName(arrSort)
+                ensureCountFunction(fnName, arrSort)
+                // The count is integer-valued: its result sort is the array's
+                // index sort (Int in UNBOUNDED, BV32 in BOUNDED), not the element
+                // sort. FP elements are fine: the indicator compares them with
+                // SMT-LIB `=`, i.e. bitwise (a `NaN` element counts itself).
+                term.list(null, arrSort.from, term.symbol(fnName), arr, lo, hi, value)
+            }
         }
-        val fnName = sumFunctionName(arrSort)
-        ensureSumFunction(fnName, arrSort)
-        return term.list(null, arrSort.to, term.symbol(fnName), arr, lo, hi)
     }
 
     private fun sumShape(n: JmlQuantifiedExpr): SumShape {
@@ -773,14 +818,61 @@ class ExprTranslator(
             )
         }
         val body = n.expressions[1]
-        if (body !is ArrayAccessExpr || !isName(body.index, j) || mentions(body.name, j)) {
-            throw UnsupportedFeatureException(
-                "unsupported: \\sum term must be a direct array read `a[$j]`" +
-                    " over an array expression free of $j",
-                body.range.orElse(range)
-            )
+        val termExpr = unwrap(body)
+        if (termExpr is ArrayAccessExpr && isName(termExpr.index, j) && !mentions(termExpr.name, j)) {
+            return SumShape.Direct(lo, hi, termExpr.name)
         }
-        return SumShape(lo, hi, body.name)
+        if (termExpr is ConditionalExpr) {
+            val count = countTerm(termExpr, j)
+                ?: throw UnsupportedFeatureException(
+                    "unsupported: \\sum conditional term must be the count idiom" +
+                        " `a[$j] == v ? 1 : 0` (an array read indexed by $j over an array" +
+                        " expression free of $j and a value `v` free of $j, with the" +
+                        " literal branches `1`/`0`)",
+                    body.range.orElse(range)
+                )
+            return SumShape.Count(lo, hi, count.first, count.second)
+        }
+        throw UnsupportedFeatureException(
+            "unsupported: \\sum term must be a direct array read `a[$j]`" +
+                " over an array expression free of $j",
+            body.range.orElse(range)
+        )
+    }
+
+    /**
+     * Recognises the count/indicator term `a[j] == v ? 1 : 0` (and the symmetric
+     * `v == a[j] ? 1 : 0`): an equality between an array read indexed by the bound
+     * variable and a value free of it, with the literal branches `1`/`0`. Returns
+     * the array expression and the counted value, or `null` for any other
+     * conditional term (which is then rejected instead of being widened).
+     */
+    private fun countTerm(body: ConditionalExpr, j: String): Pair<Expression, Expression>? {
+        if (!isIntLiteral(body.thenExpr, "1") || !isIntLiteral(body.elseExpr, "0")) return null
+        val cond = unwrap(body.condition)
+        if (cond !is BinaryExpr || cond.operator != BinaryExpr.Operator.EQUALS) return null
+        val leftRead = countArrayRead(cond.left, j)
+        val rightRead = countArrayRead(cond.right, j)
+        return when {
+            leftRead != null && rightRead == null && !mentions(cond.right, j) ->
+                Pair(leftRead, cond.right)
+
+            rightRead != null && leftRead == null && !mentions(cond.left, j) ->
+                Pair(rightRead, cond.left)
+
+            else -> null
+        }
+    }
+
+    private fun countArrayRead(e: Expression, j: String): Expression? {
+        val u = unwrap(e)
+        if (u !is ArrayAccessExpr || !isName(u.index, j) || mentions(u.name, j)) return null
+        return u.name
+    }
+
+    private fun isIntLiteral(e: Expression, value: String): Boolean {
+        val u = unwrap(e)
+        return u is IntegerLiteralExpr && u.value == value
     }
 
     private fun single(prev: Expression?, e: Expression, j: String, range: Range?, bound: String): Expression {
@@ -821,7 +913,22 @@ class ExprTranslator(
      *  int-array sort (index and element sorts coincide), a deterministic
      *  sort-suffixed variant otherwise — stable so committed goldens hold. */
     private fun sumFunctionName(arrSort: SmtType.Array): String =
-        if (arrSort.from == arrSort.to) "jmlSum" else "jmlSum\$${arrSort.from}_${arrSort.to}"
+        if (arrSort.from == arrSort.to) "jmlSum" else "jmlSum\$${sortTag(arrSort.from)}_${sortTag(arrSort.to)}"
+
+    /** An SMT-safe token for a sort, used in generated function names: sorts such
+     *  as `(_ BitVec 32)` or `(_ FloatingPoint 11 53)` contain spaces and
+     *  parentheses, which cannot appear in an unquoted SMT symbol. */
+    private fun sortTag(t: SmtType): String = when (t) {
+        is SmtType.BitVec -> "bv${t.width}"
+        is SmtType.Array -> "arr_${sortTag(t.from)}_${sortTag(t.to)}"
+        is SmtType.Seq -> "seq_${sortTag(t.of)}"
+        SmtType.INT -> "Int"
+        SmtType.REAL -> "Real"
+        SmtType.BOOL -> "Bool"
+        SmtType.FP32 -> "fp32"
+        SmtType.FP64 -> "fp64"
+        else -> t.toString().replace(Regex("[^A-Za-z0-9_]"), "_")
+    }
 
     /**
      * Declares the recursive `jmlSum` function and its recurrence axiom once per
@@ -891,6 +998,97 @@ class ExprTranslator(
         smtLog.addAssert(axiom)
     }
 
+    /** The `jmlCount` function name for an array sort: the plain name for the
+     *  common int-array sort (index and element sorts coincide), a deterministic
+     *  sort-suffixed variant otherwise — stable so committed goldens hold. The
+     *  element sort matters because it sorts the compared value, so both sorts
+     *  are part of the suffix. */
+    private fun countFunctionName(arrSort: SmtType.Array): String =
+        if (arrSort.from == arrSort.to) "jmlCount" else "jmlCount\$${sortTag(arrSort.from)}_${sortTag(arrSort.to)}"
+
+    /**
+     * Declares the recursive `jmlCount` function and its recurrence axiom once per
+     * query (per array sort). It models the JML count/indicator idiom
+     * `\sum T j; lo <= j && j < hi; a[j] == v ? 1 : 0` — the number of indices in
+     * `[lo, hi)` whose element equals `v` — with an integer result:
+     *
+     * ```
+     * (define-fun-rec jmlCount ((a (Array I E)) (lo I) (hi I) (v E)) I
+     *   (ite (<= hi lo) 0
+     *        (+ (jmlCount a lo (- hi 1) v)
+     *           (ite (= (select a (- hi 1)) v) 1 0))))
+     * (assert (forall ((a (Array I E)) (lo I) (hi I) (v E))
+     *   (! (=> (lo <= hi)
+     *          (= (jmlCount a lo (+ hi 1) v)
+     *             (+ (jmlCount a lo hi v) (ite (= (select a hi) v) 1 0))))
+     *      :pattern ((jmlCount a lo (+ hi 1) v)))))
+     * ```
+     *
+     * with `I`/`E` the mode's index/element sorts (`Int` in UNBOUNDED, `(_ BitVec 32)`
+     * in BOUNDED). The result sort is `I` (a count is an integer), not `E`; `1`/`0`
+     * are the mode's integer literals and `+`/`-` the polymorphic arithmetic
+     * helpers. The `+1` E-matching trigger drives the SMT induction over the range,
+     * exactly like [ensureSumFunction]. The step is guarded by [recurrenceGuard]:
+     * an unguarded step also constrains the empty range (and, in BOUNDED mode, the
+     * signed-maximum wrap), where it is false and would make the whole query unsat —
+     * i.e. prove every obligation vacuously. FP elements stay supported because the
+     * indicator only compares them with SMT-LIB `=` (bitwise, so a `NaN` element
+     * counts itself).
+     */
+    private fun ensureCountFunction(fnName: String, arrSort: SmtType.Array) {
+        if (sumState.contains(fnName)) return
+        sumState.declare(fnName)
+        val idxSort = arrSort.from
+        val elemSort = arrSort.to
+        val zero = translator.makeInt(java.math.BigInteger.ZERO)
+        val one = translator.makeInt(java.math.BigInteger.ONE)
+        val a = term.binder(arrSort, "a")
+        val loB = term.binder(idxSort, "lo")
+        val hiB = term.binder(idxSort, "hi")
+        val vB = term.binder(elemSort, "v")
+        val aR = term.variable(arrSort, null, "a")
+        val loR = term.variable(idxSort, null, "lo")
+        val hiR = term.variable(idxSort, null, "hi")
+        val vR = term.variable(elemSort, null, "v")
+        val call = { array: SExpr, lo: SExpr, hi: SExpr, v: SExpr ->
+            term.list(null, idxSort, term.symbol(fnName), array, lo, hi, v)
+        }
+        // indicator: 1 when a[at] == v, else 0
+        val indicator = { at: SExpr ->
+            term.ite(term.equality(term.select(elemSort, null, aR, at), vR), one, zero)
+        }
+        // definition: jmlCount(a, lo, hi, v) =
+        //   ite(hi <= lo, 0, jmlCount(a, lo, hi-1, v) + ite(a[hi-1] == v, 1, 0))
+        val hiMinus1 = term.subtract(hiR, one)
+        val body = SList(
+            idxSort, null,
+            listOf(
+                term.symbol("ite"),
+                term.lessOrEquals(hiR, loR, true),
+                zero,
+                term.add(call(aR, loR, hiMinus1, vR), indicator(hiMinus1))
+            )
+        )
+        smtLog.addCommand(
+            term.command(
+                "define-fun-rec", term.symbol(fnName),
+                SList(null, null, listOf(a, loB, hiB, vB)),
+                term.type(idxSort),
+                body
+            )
+        )
+        // recurrence: jmlCount(a, lo, hi+1, v) =
+        //   jmlCount(a, lo, hi, v) + ite(a[hi] == v, 1, 0), for `lo <= hi`
+        val hiPlus1 = term.add(hiR, one)
+        val countPlus = call(aR, loR, hiPlus1, vR)
+        val step = term.equality(countPlus, term.add(call(aR, loR, hiR, vR), indicator(hiR)))
+        val axiom = term.forall(
+            listOf(a, loB, hiB, vB),
+            withPattern(term.impl(recurrenceGuard(loR, hiR, idxSort), step), listOf(countPlus))
+        )
+        smtLog.addAssert(axiom)
+    }
+
     /** `(! formula :pattern (patterns...))`: attaches an E-matching trigger to a
      *  quantified axiom so Z3 instantiates it on matching ground terms. */
     private fun withPattern(formula: SExpr, patterns: List<SExpr>): SExpr =
@@ -901,6 +1099,25 @@ class ExprTranslator(
                 term.symbol(":pattern"), SList(null, null, patterns)
             )
         )
+
+    /**
+     * Guard of the `jmlCount` recurrence axiom: the step
+     * `jmlCount(a, lo, hi+1, v) = jmlCount(a, lo, hi, v) + …` is only valid for a
+     * non-empty range (`lo <= hi`), and in BOUNDED mode only below the signed
+     * maximum (where `hi+1` would wrap to the minimum). Without the guard the
+     * axiom also constrains the empty range (`hi+1 <= lo`), where it forces every
+     * element to differ from `v` — an inconsistent axiom that would make every
+     * query unsat and every obligation vacuously proven.
+     */
+    private fun recurrenceGuard(lo: SExpr, hi: SExpr, idxSort: SmtType): SExpr {
+        val nonEmpty = term.lessOrEquals(lo, hi, true)
+        val idx = idxSort as? SmtType.BitVec ?: return nonEmpty
+        val max = term.makeBitvector(
+            idx.width,
+            java.math.BigInteger.ONE.shiftLeft(idx.width - 1).subtract(java.math.BigInteger.ONE)
+        )
+        return term.and(nonEmpty, term.not(term.equality(hi, max)))
+    }
 
     //endregion
 

@@ -662,6 +662,9 @@ class VcgSemanticsTest {
             Arguments.of("sumNoUpperBound", "\\sum range must bound"),
             Arguments.of("sumExtraRangeConjunct", "does not bound"),
             Arguments.of("sumNonArrayTerm", "\\sum term must be a direct array read"),
+            // a conditional term that is not the count/indicator idiom
+            // (`a[j] == v ? 1 : 0`) stays rejected
+            Arguments.of("sumNonIndicatorConditional", "\\sum conditional term must be the count idiom"),
             // core #83 element/range-domain bindings (`\forall int e : a; …`,
             // `\sum int e : a; …`): the domain lives on the binding node and the
             // VCG has no desugarer — rejecting loudly beats expanding the body
@@ -4255,5 +4258,148 @@ class VcgSemanticsTest {
         assertTrue(ex.range!!.begin.line > 0, ex.message)
     }
 
+    //endregion
+
+    //region count-style \sum (P6.2): `A[j] == v ? 1 : 0`
+    private val countCu by lazy {
+        val r = parser.parse(javaClass.getResourceAsStream("/MajorityVoting.java")!!)
+        assertTrue(r.isSuccessful, r.problems.toString())
+        r.result.get()
+    }
+
+    private fun countMethod(name: String): MethodDeclaration =
+        countCu.findAll(MethodDeclaration::class.java).first { it.nameAsString == name }
+
+    private fun vcgForCount(name: String, options: VcgOptions): VcgResult {
+        val res = Vcg(VcgContext.of(countMethod(name)), options).verify()
+        assertTrue(res.conditions.isNotEmpty(), "no VCs generated for $name")
+        return res
+    }
+
+    /** The per-condition status map of a bounded solver run (whole-query deadline). */
+    private fun boundedStatus(result: VcgResult, timeoutMillis: Long = 60_000): Map<String, VcgResult.Status> {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
+        return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
+    }
+
+    @Test
+    fun testCountSumProvesInBothModes() {
+        // `\sum int i; 0 <= i && i < 3; a[i] == 1 ? 1 : 0` over a literal array is
+        // the count idiom; the literal upper bound keeps the proof independent of
+        // the (BOUNDED) array-length model. Symmetric operand order and the zero
+        // count must prove too.
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgForCount("countLiteral", options))
+            expectAllProven(vcgForCount("countLiteralSymmetric", options))
+            expectAllProven(vcgForCount("countLiteralAbsent", options))
+        }
+    }
+
+    @Test
+    fun testCountSumWrongCountIsFalsifiable() {
+        // Soundness probe for the count axiom: a count that is off by one must be
+        // falsifiable, i.e. the recurrence axiom is not inconsistent (an unguarded
+        // step axiom would make the whole query unsat and prove this too).
+        for (options in listOf(u, b)) {
+            expectSomeFalsifiable(vcgForCount("countWrongCountFalsifiable", options))
+        }
+    }
+
+    @Test
+    fun testCountSumOverArrayLengthProvesUnbounded() {
+        expectAllProven(vcgForCount("countLiteralLength", u))
+    }
+
+    @Test
+    fun testCountSumOverArrayLengthBoundedLimitation() {
+        // Known pre-existing limitation, unrelated to the count model: in BOUNDED
+        // `\sum` queries an array symbol's length is folded into an implicit
+        // `$len_<symbol>` constant, and an array copy does not tie that constant to
+        // the literal initializer's length. The literal-bound counts above avoid it.
+        expectFalsifiableKind(
+            vcgForCount("countLiteralLength", b),
+            "assert",
+            "BOUNDED count over a.length must stay falsifiable while the folded length is untied"
+        )
+    }
+
+    @Test
+    fun testCountSumLoopInvariantProvesUnbounded() {
+        // The real count induction: the prefix-count invariant is established and
+        // preserved through the recurrence axiom, and the postcondition follows at
+        // loop exit.
+        expectAllProven(vcgForCount("countOnes", u.copy(defaultLoopStrategy = LoopStrategy.INVARIANT)))
+    }
+
+    @Test
+    fun testCountSumLoopInvariantBoundedLimitation() {
+        // BOUNDED uses the same implicit `$len_a` fold on the array parameter, so
+        // the invariant's `0 <= i && i <= a.length` and the count bounds are not
+        // tied to a consistent length; pin the current (failing) verdicts instead
+        // of weakening the fixture.
+        val result = vcgForCount("countOnes", b.copy(defaultLoopStrategy = LoopStrategy.INVARIANT))
+        val status = boundedStatus(result)
+        for (kind in listOf("loop-invariant-init", "loop-invariant-preserved", "postcondition")) {
+            val vc = result.conditions.first { it.kind == kind }
+            assertEquals(
+                VcgResult.Status.FAILED, status[vc.id],
+                "BOUNDED $kind expected to stay falsifiable (${vc.description})\n${result.query}"
+            )
+        }
+    }
+
+    @Test
+    fun testMajorityVotingCountSumsAreModeledButNotDischarged() {
+        // The KeY MajorityVoting challenge is *accepted*: both counting sums (the
+        // first loop invariant's `\sum ... < i` and the postcondition's
+        // `\forall a; \sum ... == a` over an outer binder) are translated to
+        // `jmlCount` VCs. The challenge is *not* verified by the current engine:
+        //  - the first invariant's init is falsifiable because `new int[C+1]` does
+        //    not assert the JLS default `0` elements,
+        //  - `assignable res[*]` havocs the array value, so the loop-body reads and
+        //    the post-loop reads of `res` are not provable,
+        //  - the count invariant-preservation query needs the quantified count
+        //    induction, which Z3 does not complete in the bounded run.
+        // The fixture is kept unchanged; the exact per-condition verdicts are pinned.
+        for ((modeName, options) in listOf("UNBOUNDED" to u, "BOUNDED" to b)) {
+            val result = vcgForCount(
+                "majorityVoting",
+                options.copy(defaultLoopStrategy = LoopStrategy.INVARIANT)
+            )
+            assertTrue(
+                result.query.toString().contains("(define-fun-rec jmlCount"),
+                "$modeName: the count model must be declared\n${result.query}"
+            )
+            // both loops carry an invariant and the postcondition carries the two sums
+            assertEquals(
+                2, result.conditions.count { it.kind == "loop-invariant-init" },
+                "$modeName: both loop invariants must be generated"
+            )
+            assertEquals(
+                2, result.conditions.count { it.kind == "loop-invariant-preserved" },
+                "$modeName: both loop invariants must be preservation obligations"
+            )
+            assertTrue(
+                result.conditions.any { it.kind == "postcondition" },
+                "$modeName: the count postcondition must be generated"
+            )
+            val status = boundedStatus(result, timeoutMillis = 30_000)
+            // deterministic, fast verdict: the first invariant is not valid at
+            // entry because the freshly allocated `res` elements are unconstrained
+            val firstInit = result.conditions.first { it.kind == "loop-invariant-init" }
+            assertEquals(
+                VcgResult.Status.FAILED, status[firstInit.id],
+                "$modeName: first count invariant init expected falsifiable " +
+                    "(`new int[n]` default zero is not modeled)\n${result.query}"
+            )
+            // the count induction is not discharged; whether Z3 times out (UNKNOWN)
+            // or finds a spurious counterexample (FAILED) depends on the mode/solver
+            val firstPreserved = result.conditions.first { it.kind == "loop-invariant-preserved" }
+            assertNotEquals(
+                VcgResult.Status.PROVEN, status[firstPreserved.id],
+                "$modeName: the count invariant must not be reported proven (${firstPreserved.description})"
+            )
+        }
+    }
     //endregion
 }

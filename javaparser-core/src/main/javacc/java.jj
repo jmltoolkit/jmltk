@@ -46,8 +46,6 @@ options {
     JDK_VERSION = "1.8";
     STATIC = false;
     TOKEN_EXTENDS = "TokenBase";
-    //DEBUG_LOOKAHEAD = true;
-    //DEBUG_PARSER = true;
 }
 
 
@@ -78,26 +76,15 @@ PARSER_BEGIN(GeneratedJavaParser)
  */
 package com.github.javaparser;
 
+import java.io.*;
 import java.util.*;
-import com.github.javaparser.jml.JmlUtility;
 import com.github.javaparser.ast.*;
-import com.github.javaparser.ast.comments.*;
 import com.github.javaparser.ast.body.*;
+import com.github.javaparser.ast.comments.*;
 import com.github.javaparser.ast.modules.*;
-import com.github.javaparser.ast.jml.clauses.*;
-import com.github.javaparser.ast.jml.expr.*;
-import com.github.javaparser.ast.jml.body.*;
-import com.github.javaparser.ast.jml.stmt.*;
-import com.github.javaparser.ast.jml.proof.*;
-import com.github.javaparser.ast.jml.doc.*;
-import com.github.javaparser.ast.jml.doc.JmlDoc;
-import com.github.javaparser.ast.jml.doc.JmlDocModifier;
-import com.github.javaparser.ast.jml.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.type.*;
-import com.github.javaparser.ast.key.*;
-import com.github.javaparser.ast.key.sv.*;
 import com.github.javaparser.utils.*;
 import static com.github.javaparser.JavaToken.INVALID;
 import static com.github.javaparser.ast.Node.Parsedness.UNPARSABLE;
@@ -132,44 +119,6 @@ final class GeneratedJavaParser extends GeneratedJavaParserBase {
     GeneratedJavaParserTokenManager getTokenSource() {
         return token_source;
     }
-
-    /* Contextual keyword check for the JML merge-point statement: {@code merge_point}
-     * (or the KeY {@code $mergePoint} spelling, a valid identifier here) is a merge point
-     * only when directly followed by {@code ;} or one of the {@code \by}/{@code \lattice}/
-     * {@code \predicate} options. When followed by {@code ( ... )} it is an ordinary
-     * method invocation. */
-    boolean isJmlMergePointStatement() {
-        Token next = getToken(1);
-        if (next.kind != IDENTIFIER
-                || (!"merge_point".equals(next.image) && !"$mergePoint".equals(next.image))) {
-            return false;
-        }
-        Token after = getToken(2);
-        return after.kind == SEMICOLON || after.kind == BY || after.kind == JML_IDENTIFIER;
-    }
-
-    /* Contextual check for the argument list of a JML proof-script command (see
-     * {@code JmlProofArgList}). The list must stop before the tokens that delimit or
-     * continue a command: the {@code \by} proof-script suffix, the command terminator
-     * {@code ;}, the braces of a proof block, and the {@code case}/{@code default}
-     * labels inside it. JavaCC's FIRST-set approximation for expressions is too wide
-     * here because {@code \by} is a valid identifier token, so without this guard the
-     * loop would consume {@code \by} as an ordinary argument expression and never
-     * reach the nested proof script. */
-    boolean isJmlProofArgStart() {
-        switch (getToken(1).kind) {
-            case BY:
-            case SEMICOLON:
-            case LBRACE:
-            case RBRACE:
-            case CASE:
-            case _DEFAULT:
-            case EOF:
-                return false;
-            default:
-                return true;
-        }
-    }
 }
 PARSER_END(GeneratedJavaParser)
 
@@ -199,25 +148,8 @@ PARSER_END(GeneratedJavaParser)
  * }</pre>                                                                 *
  ***************************************************************************/
 
-
-//region JML
-/**
-<JML_MULTI_CONTRACT>
-SPECIAL_TOKEN : {
-  /*"\n" ([" ","\t","\f"])* */
-//  <AT_AT_BEGINN: <AT>> //treat as whitespace
-//}
-/*
-<JML_SINGLE_CONTRACT>
-SPECIAL_TOKEN : {
-  <JML_IGNORE_SINGLE_LINE_START : ("\n" (" ")*) "//@">
-}
-*/
-
-
-
 /* WHITE SPACE */
-<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
+
 SPECIAL_TOKEN :
 {
   <SPACE: [ // TODO: Rename (or document) this as `WHITESPACE`?
@@ -250,250 +182,11 @@ SPECIAL_TOKEN :
      "\u3000", // 'IDEOGRAPHIC SPACE' (U+3000)
      "\ufeff"  // 'ZERO WIDTH NO-BREAK SPACE' (U+FEFF)
   ]>
-}
-
-<DEFAULT,JML_MULTI_CONTRACT>
-SPECIAL_TOKEN :
-{
-  <WINDOWS_EOL : "\r\n">
+| <WINDOWS_EOL : "\r\n">
 | <UNIX_EOL: "\n">
 | <OLD_MAC_EOL: "\r">
 }
 
-<JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
-TOKEN : {
-  <INVARIANT: "invariant" >
-| <INVARIANT_FREE: "invariant_free" >
-| <ABRUPT_BEHAVIOR: "abrupt_behavior">
-| <ABRUPT_BEHAVIOUR: "abrupt_behaviour">
-| <MODEL_BEHAVIOR: "model_behavior">
-| <MODEL_BEHAVIOUR: "model_behaviour">
-| <ACCESSIBLE: "accessible">
-| <ACCESSIBLE_REDUNDANTLY: "accessible_redundantly">
-| <ALSO: "also">
-| <ANTIVALENCE: "<=!=>">
-| <FAT_ARROW: "=>">
-| <JML_ASSERT: "assert">
-| <ASSERT_REDUNDANTLY: "assert_redundantly">
-| <ASSIGNABLE: "assignable">
-| <ASSIGNABLE_FREE: "assignable_free">
-| <ASSIGNABLE_REDUNDANTLY: "assignable_redundantly">
-| <ASSUME: "assume">
-| <ASSUME_REDUNDANTLY: "assume_redundantly">
-| <AXIOM: "axiom">
-| <DATATYPE: "\\datatype">
-| <LEMMA: "lemma">
-| <BEHAVIOR: "behavior">
-| <BEHAVIOUR: "behaviour">
-| <BIGINT: "\\BIGINT">
-| <BIGINT_MATH: "\\bigint_math">
-| <BREAKS: "breaks">
-| <BREAKS_REDUNDANTLY: "breaks_redundantly">
-| <BREAK_BEHAVIOR : "break_behavior">
-| <BREAK_BEHAVIOUR : "break_behaviour">
-//| <BY : "\\by">
-| <CALLABLE: "callable">
-| <CALLABLE_REDUNDANTLY: "callable_redundantly">
-| <CAPTURES: "captures">
-| <CAPTURES_REDUNDANTLY: "captures_redundantly">
-| <CHOOSE: "choose">
-| <CHOOSE_IF: "choose_if">
-| <CODE: "code">
-| <CODE_BIGINT_MATH: "code_bigint_math">
-| <CODE_JAVA_MATH: "code_java_math">
-| <CODE_SAFE_MATH: "code_safe_math">
-| <IMMUTABLE: "immutable">
-| <CONSTRAINT: "constraint">
-| <CONSTRAINT_REDUNDANTLY: "constraint_redundantly">
-| <CONSTRUCTOR: "constructor">
-| <CONTINUES: "continues">
-| <CONTINUES_REDUNDANTLY: "continues_redundantly">
-| <CONTINUE_BEHAVIOR: "continue_behavior">
-| <CONTINUE_BEHAVIOUR: "continue_behaviour">
-| <DECLASSIFIES : "\\declassifies">
-| <DECREASES: "decreases">
-| <DECREASES_REDUNDANTLY: "decreases_redundantly">
-| <DECREASING: "decreasing">
-| <DECREASING_REDUNDANTLY: "decreasing_redundantly">
-| <DETERMINES : "determines">
-| <LOOP_DETERMINES : "loop_determines">
-| <SEPARATES : "separates">
-| <LOOP_SEPARATES : "loop_separates">
-| <NEW_OBJECTS : "\\new_objects">
-| <BY : "\\by">
-| <DIVERGES: "diverges">
-| <DIVERGES_REDUNDANTLY: "diverges_redundantly">
-| <DURATION: "\\duration">
-| <DURATION_REDUNDANTLY: "duration_redundantly">
-| <ENSURES: "ensures">
-| <ENSURES_REDUNDANTLY: "ensures_redundantly">
-| <ENSURES_FREE: "ensures_free">
-| <REQUIRES_FREE: "requires_free">
-| <EQUIVALENCE: "<==>">
-| <IMPLICATION: "==>">
-| <IMPLICATION_BACKWARD: "<==">
-| <ERASES :  "\\erases">
-| <EXAMPLE: "example">
-| <EXCEPTIONAL_BEHAVIOR: "exceptional_behavior">
-| <EXCEPTIONAL_BEHAVIOUR: "exceptional_behaviour">
-| <EXCEPTIONAL_EXAMPLE: "exceptional_example">
-| <EXISTS: "\\exists">
-| <EXSURES: "exsures">
-| <EXSURES_REDUNDANTLY: "exsures_redundantly">
-| <EXTRACT: "extract">
-| <FIELD: "field">
-| <FORALLQ: "\\forall">
-| <LET: "\\let">
-| <MATCH: "\\match">
-| <FORALL: "forall">
-| <FOR_EXAMPLE: "for_example">
-//| <FRESH: "\\fresh">
-| <PEER: "peer">
-| <REP: "rep">
-| <READ_ONLY: "read_only">
-| <BEGIN: "BEGIN">
-| <END: "END">
-| <HELPER: "helper">
-| <HENCE_BY: "hence_by">
-| <HENCE_BY_REDUNDANTLY: "hence_by_redundantly">
-| <IMPLIES_THAT: "implies_that">
-| <IN: "in">
-| <INITIALIZER: "initializer">
-| <INITIALLY: "initially">
-| <INSTANCE: "instance">
-| <TWO_STATE: "two_state">
-| <NO_STATE: "no_state">
-| <NON_NULL_BY_DEFAULT: "non_null_by_default">
-//| <INTO: "\\into">
-| <INVARIANT_REDUNDANTLY: "invariant_redundantly">
-//| <INVARIANT_FOR: "\\invariant_for">
-| <IN_REDUNDANTLY: "in_redundantly">
-//| <IS_INITIALIZED: "\\is_initialized">
-| <JAVA_MATH: "\\java_math">
-| <LBLNEG: "\\lblneg">
-| <LBLPOS: "\\lblpos">
-| <LBL: "\\lbl">
-//| <LOCKSET: "\\lockset">
-| <LOOP_CONTRACT : "loop_contract">
-| <LOOP_INVARIANT: "loop_invariant">
-| <LOOP_INVARIANT_FREE: "loop_invariant_free">
-| <LOOP_INVARIANT_REDUNDANTLY: "loop_invariant_redundantly">
-| <MAINTAINING: "maintaining">
-| <MAINTAINING_REDUNDANTLY: "maintaining_redundantly">
-| <MAPS: "maps">
-| <MAPS_REDUNDANTLY: "maps_redundantly">
-| <MAX: "\\max">
-| <MEASURED_BY: "measured_by">
-| <ESC_MEASURED_BY: "\\measured_by">
-| <MEASURED_BY_REDUNDANTLY: "measured_by_redundantly">
-| <METHOD: "method">
-| <MIN: "\\min">
-| <MODEL_PROGRAM: "model_program">
-| <MODIFIABLE: "modifiable">
-| <MODIFIABLE_REDUNDANTLY: "modifiable_redundantly">
-| <LOOP_MODIFIES: "loop_modifies">
-| <MODIFIES: "modifies">
-| <MODIFIES_REDUNDANTLY: "modifies_redundantly">
-| <MONITORED: "monitored">
-| <MONITORS_FOR: "monitors_for">
-| <NESTED_CONTRACT_END : "|}">
-| <NESTED_CONTRACT_START : "{|">
-//| <ESC_NONNULLELEMENTS: "\\nonnullelements">
-| <NONNULLELEMENTS: "nonnullelements">
-| <NON_NULL: "non_null">
-| <NORMAL_BEHAVIOR: "normal_behavior">
-| <NORMAL_BEHAVIOUR: "normal_behaviour">
-| <FEASIBLE_BEHAVIOR: "feasible_behavior">
-| <FEASIBLE_BEHAVIOUR: "feasible_behaviour">
-| <NORMAL_EXAMPLE: "normal_example">
-//| <NOTHING: "\\nothing">
-//| <NOT_ASSIGNED: "\\not_assigned">
-//| <NOT_MODIFIED: "\\not_modified">
-//| <NOT_SPECIFIED: "\\not_specified">
-//| <STRICTLY_NOTHING: "\\strictly_nothing">
-| <NOWARN: "\\nowarn">
-| <NOWARN_OP: "\\nowarn_op">
-| <NULLABLE: "nullable">
-| <NULLABLE_BY_DEFAULT: "nullable_by_default">
-| <NUM_OF: "\\num_of">
-//| <OLD_ESC: "\\old">
-| <OLD: "old">
-/*| <ONLY_ACCESSED: "\\only_accessed">
-| <ONLY_ASSIGNED: "\\only_assigned">
-| <ONLY_CALLED: "\\only_called">
-| <ONLY_CAPTURED: "\\only_captured">*/
-| <OR: "or">
-| <POST: "post">
-| <POST_REDUNDANTLY: "post_redundantly">
-| <PRE_ESC: "\\pre">
-| <PRE: "pre">
-| <PRE_REDUNDANTLY: "pre_redundantly">
-| <PRODUCT: "\\product">
-| <PURE: "pure">
-//| <REACH: "\\reach">
-| <READABLE: "readable">
-//| <REAL: "\\real">
-| <REFINING: "refining">
-| <REPRESENTS: "represents">
-| <REPRESENTS_REDUNDANTLY: "represents_redundantly">
-| <REQUIRES_REDUNDANTLY: "requires_redundantly">
-| <RESULT: "\\result">
-| <RETURNS: "returns">
-| <RETURNS_REDUNDANTLY: "returns_redundantly">
-| <RETURN_BEHAVIOR : "return_behavior">
-| <BACKARROW: "<-">
-| <RETURN_BEHAVIOUR : "return_behaviour">
-| <SAFE_MATH: "\\safe_math">
-//| <SAME: "\\same">
-| <SET: "set">
-| <SIGNALS: "signals">
-| <SIGNALS_ONLY: "signals_only">
-| <SIGNALS_ONLY_REDUNDANTLY: "signals_only_redundantly">
-| <SIGNALS_REDUNDANTLY: "signals_redundantly">
-//| <SPACE_ESC: "\\space">
-| <SPEC_BIGINT_MATH: "spec_bigint_math">
-| <SPEC_JAVA_MATH: "spec_java_math">
-| <SPEC_PACKAGE : "spec_package">
-| <SPEC_PRIVATE : "spec_private">
-| <SPEC_PROTECTED: "spec_protected">
-| <SPEC_PUBLIC: "spec_public">
-| <SPEC_SAFE_MATH: "spec_safe_math">
-| <STATIC_INITIALIZER: "static_initializer">
-| <STRICTLY_PURE : "strictly_pure">
-| <SUBTYPE: "<:">
-| <SUCH_THAT: "\\such_that">
-| <FROM_GOAL: "\\from_goal">
-| <SUM: "\\sum">
-| <TYPE: "\\TYPE" | "\\type">
-//| <TYPEOF: "\\typeof">
-| <UNINITIALIZED: "uninitialized">
-| <UNKNOWN_OP: "<#">
-| <UNKNOWN_OP_EQ: "<#=">
-| <UNREACHABLE: "unreachable">
-| <WARN: "\\warn">
-| <WARN_OP: "\\warn_op">
-| <WHEN_REDUNDANTLY: "when_redundantly">
-| <WORKING_SPACE_ESC: "\\working_space">
-| <WORKING_SPACE: "working_space">
-| <WORKING_SPACE_REDUNDANTLY: "working_space_redundantly">
-| <WRITABLE: "writable">
-//| <LOCSET: "\\locset">
-//| <STOREREF: "\\storeref">
-//| <EMPTYSET: "\\emptyset">
-//| <SINGLETON: "\\singleton">  //KeY extension, not official JML
-//| <STATIC_INVARIANT_FOR: "\\static_invariant_for">  //KeY extension, not official JML
-//| <SETMINUS: "\\set_minus">  //KeY extension, not official JML
-//| <ALLFIELDS: "\\all_fields">  //KeY extension, not official JML
-//| <ALLOBJECTS: "\\all_objects">  //KeY extension, not official JML
-//| <NEWELEMSFRESH: "\\new_elems_fresh">  //KeY extension, not official JML
-//| <NEW_OBJECTS: "\\new_objects">  //KeY extension, not official JML
-//| <DISJOINT: "\\disjoint">  //KeY extension, not official JML
-//| <SUBSET: "\\subset">
-//| <UNION: "\\set_union">  //KeY extension, not official JML
-//| <INFINITE_UNION: "\\infinite_union">  //KeY extension, not official JML
-//| <INTERSECT: "\\intersect">  //KeY extension, not official JML
-}
-//endregion
 
 /*
  * GeneratedJavaParserTokenManager.java is generated,
@@ -504,7 +197,7 @@ TOKEN_MGR_DECLS :
     private List<JavaToken> tokens = new ArrayList<JavaToken>();
     private CommentsCollection commentsCollection = new CommentsCollection();
     private JavaToken homeToken;
-    private ArrayDeque<Token> tokenWorkStack = new ArrayDeque<Token>();
+    private Stack<Token> tokenWorkStack = new Stack<Token>();
     private boolean storeTokens;
     private boolean yieldSupported = false;
     private ArrayDeque<Token> markdownCommentTokens = new ArrayDeque<Token>();
@@ -557,28 +250,13 @@ TOKEN_MGR_DECLS :
         }
     }
 
-	/** Handle the situation <digit>..<digit> on lexer level. */
-	private void handleFloatingPointRangeTokens(Token matchedToken) {
-        try {
-	        // If we matched "<digits>." with no fraction digits, check what's next.
-	        if (image.charAt(image.length() - 1) == '.') {
-	          // last char was '.'
-	          int c = input_stream.readChar();
-	          if (c == '.') {
-	            // It's really "<digits>" followed by "..": undo both peeked chars,
-	            // and re-tag this token as INTEGER without the trailing dot.
-	            input_stream.backup(2);
-	            //matchedToken = jjFillToken();
-	            matchedToken.kind = INTEGER_LITERAL;
-	            matchedToken.image = image.substring(0, image.length() - 1);
-	          } else {
-	            input_stream.backup(1);
-	          }
-	        }
-        } catch(java.io.IOException ignore) {}
-      }
-
     private void CommonTokenAction(Token token) {
+        // Use an intermediary stack to avoid recursion, see issue 1003
+        do {
+            tokenWorkStack.push(token);
+            token = token.specialToken;
+        } while (token != null);
+
         // A /// sequence only indicates the start of a markdown comment if it is only preceded by whitespace characters
         // in the line. This variable is used to keep track of this.
         expectMarkdownComment = true;
@@ -587,121 +265,88 @@ TOKEN_MGR_DECLS :
         // newline should end the markdown comment (if currently processing one).
         expectEndOfMarkdownLine = false;
 
-        if (token.specialToken == null) {
-            processToken(token);
-            return;
-        }
-
-        // Use an intermediary stack to avoid recursion, see issue 1003
-        do {
-            tokenWorkStack.push(token);
-            token = token.specialToken;
-        } while (token != null);
-
         // The stack is now filled with tokens in left-to-right order. Process them.
-        while (!tokenWorkStack.isEmpty()) {
-            processToken(tokenWorkStack.pop());
-        }
-    }
+        while(!tokenWorkStack.empty()) {
+            token = tokenWorkStack.pop();
+            token.javaToken = new JavaToken(token, tokens);
 
-    private void processToken(Token token) {
-        token.javaToken = new JavaToken(token, tokens);
+            if(storeTokens) {
+                tokens.add(token.javaToken);
+            }
 
-        if (storeTokens) {
-            tokens.add(token.javaToken);
-        }
+            if (homeToken == null) {
+                homeToken = token.javaToken;
+            }
 
-        if (homeToken == null) {
-            homeToken = token.javaToken;
-        }
-
-        // While processing the list of tokens, markdown comments are constructed from consecutive line comments
-        // starting with ///. This is done using effectively a second state machine on top of the javacc. The core
-        // observation is that the start of a markdown comment line must be preceded by only whitespace. When
-        // the processing of the token stream starts, EXPECT_MARKDOWN_COMMENT = true since no non-whitespace tokens
-        // have been processed. Processing then proceeds as follows:
-        //  1. If a non-whitespace, non-line-comment token is read, then a markdown comment cannot start on that
-        //     line. Continue reading tokens until the newline while not expecting markdown comments.
-        //  2. If only whitespace tokens have been processed on a line, followed by a line comment starting with
-        //     ///, start processing a markdown comment.
-        //  3. While processing a markdown comment, add all whitespace tokens and line comments to the
-        //     markdownCommentTokens. These will be used to construct the markdown comment later.
-        //  4. If a newline is read while processing a markdown comment, then either the next line will continue
-        //     the comment (i.e. the newline is followed by only non-newline whitespace characters before the
-        //     next line comment starting with ///), or the markdown comment will be ended by another newline
-        //     or non-line-comment.
-        //  5. If the markdown comment is ended, use the markdownCommentTokens buffer to create the actual markdown
-        //     comment node.
-        if (TokenTypes.isEndOfLineToken(token.kind)) {
-            if (expectEndOfMarkdownLine) {
-                // A newline is processed, but it's the first newline after a markdown comment line
-                // (expectEndOfMarkdownComment is still true), so it does not end the comment yet.
+            // While processing the list of tokens, markdown comments are constructed from consecutive line comments
+            // starting with ///. This is done using effectively a second state machine on top of the javacc. The core
+            // observation is that the start of a markdown comment line must be preceded by only whitespace. When
+            // the processing of the token stream starts, EXPECT_MARKDOWN_COMMENT = true since no non-whitespace tokens
+            // have been processed. Processing then proceeds as follows:
+            //  1. If a non-whitespace, non-line-comment token is read, then a markdown comment cannot start on that
+            //     line. Continue reading tokens until the newline while not expecting markdown comments.
+            //  2. If only whitespace tokens have been processed on a line, followed by a line comment starting with
+            //     ///, start processing a markdown comment.
+            //  3. While processing a markdown comment, add all whitespace tokens and line comments to the
+            //     markdownCommentTokens. These will be used to construct the markdown comment later.
+            //  4. If a newline is read while processing a markdown comment, then either the next line will continue
+            //     the comment (i.e. the newline is followed by only non-newline whitespace characters before the
+            //     next line comment starting with ///), or the markdown comment will be ended by another newline
+            //     or non-line-comment.
+            //  5. If the markdown comment is ended, use the markdownCommentTokens buffer to create the actual markdown
+            //     comment node.
+            if (TokenTypes.isEndOfLineToken(token.kind)) {
+                if (expectEndOfMarkdownLine) {
+                    // A newline is processed, but it's the first newline after a markdown comment line
+                    // (expectEndOfMarkdownComment is still true), so it does not end the comment yet.
+                    markdownCommentTokens.add(token);
+                    expectEndOfMarkdownLine = false;
+                } else {
+                    // A newline is processed, but it's not the first newline after a markdown comment line, so
+                    // create the comment now.
+                    createMarkdownComment();
+                }
+                // A new line is started, so until a non-whitespace non-line-comment token is processed, expect a new
+                // markdown comment.
+                expectMarkdownComment = true;
+            } else if (expectMarkdownComment && isMarkdownCommentLineCandidate(token)) {
+                // The next markdown line comment is processed, so add it to the buffer.
+                expectEndOfMarkdownLine = true;
                 markdownCommentTokens.add(token);
-                expectEndOfMarkdownLine = false;
-            } else {
-                // A newline is processed, but it's not the first newline after a markdown comment line, so
-                // create the comment now.
+            } else if (expectMarkdownComment && TokenTypes.isWhitespaceButNotEndOfLine(token.kind)) {
+                // Non-newline whitespace characters are always included in the token range for the markdown comment, so
+                // add them to the buffer
+                markdownCommentTokens.add(token);
+            } else if(TokenTypes.isComment(token.kind)) {
+                // A comment token is found, but not one that is a markdown line candidate (those are handled in an
+                // else above). This could be a line comment not starting with ///, or a block comment. At this point,
+                // end the markdown comment and handle the other comment separately.
+                createMarkdownComment();
+                Comment comment = createCommentFromToken(token);
+                commentsCollection.addComment(comment);
+            } else if (!TokenTypes.isWhitespace(token.kind)) {
+                // Any non-whitespace token ends the markdown comment. If the markdownCommentTokens buffer is empty or
+                // only contains whitespace, it is simply cleared.
+                expectMarkdownComment = false;
                 createMarkdownComment();
             }
-            // A new line is started, so until a non-whitespace non-line-comment token is processed, expect a new
-            // markdown comment.
-            expectMarkdownComment = true;
-        } else if (expectMarkdownComment && isMarkdownCommentLineCandidate(token)) {
-            // The next markdown line comment is processed, so add it to the buffer.
-            expectEndOfMarkdownLine = true;
-            markdownCommentTokens.add(token);
-        } else if (expectMarkdownComment && TokenTypes.isWhitespaceButNotEndOfLine(token.kind)) {
-            // Non-newline whitespace characters are always included in the token range for the markdown comment, so
-            // add them to the buffer
-            markdownCommentTokens.add(token);
-        } else if (TokenTypes.isComment(token.kind)) {
-            // A comment token is found, but not one that is a markdown line candidate (those are handled in an
-            // else above). This could be a line comment not starting with ///, or a block comment. At this point,
-            // end the markdown comment and handle the other comment separately.
-            createMarkdownComment();
-            Comment comment = createCommentFromToken(token);
-            commentsCollection.addComment(comment);
-        } else if (!TokenTypes.isWhitespace(token.kind)) {
-            // Any non-whitespace token ends the markdown comment. If the markdownCommentTokens buffer is empty or
-            // only contains whitespace, it is simply cleared.
-            expectMarkdownComment = false;
-            createMarkdownComment();
         }
     }
 }
 
 
 /* COMMENTS */
-TOKEN :
-{
-  <JML_LINE_COMMENT: "//" (("+"|"-") <IDENTIFIER>)* "@" (~["\n","\r"])*>
-}
 
-<DEFAULT, JML_MULTI_CONTRACT, JML_SINGLE_CONTRACT>
 SPECIAL_TOKEN :
 {
   <SINGLE_LINE_COMMENT: "//" (~["\n","\r"])*>
-}
-
-<JML_MULTI_CONTRACT, JML_SINGLE_CONTRACT>
-MORE:
-{
-  <JML_ENTER_MULTILINE_COMMENT: "/*"> : IN_JML_MULTI_LINE_COMMENT
 }
 
 MORE :
 {
   <ENTER_JAVADOC_COMMENT: "/**" ~["/"]> { input_stream.backup(1); } : IN_JAVADOC_COMMENT
 |
-  <ENTER_JML_BLOCK_COMMENT: "/*" (("+"|"-") <IDENTIFIER> )* "@"> : IN_JML_BLOCK_COMMENT
-|
   <ENTER_MULTILINE_COMMENT: "/*"> : IN_MULTI_LINE_COMMENT
-}
-
-
-<IN_JML_BLOCK_COMMENT>
-TOKEN : {
-  <JML_BLOCK_COMMENT: "*/" > : DEFAULT
 }
 
 <IN_JAVADOC_COMMENT>
@@ -716,14 +361,7 @@ SPECIAL_TOKEN :
   <MULTI_LINE_COMMENT: "*/" > : DEFAULT
 }
 
-<IN_JML_MULTI_LINE_COMMENT>
-SPECIAL_TOKEN :
-{
-  <JML_MULTI_LINE_COMMENT: "*/" > : JML_MULTI_CONTRACT
-}
-
-
-<IN_JAVADOC_COMMENT, IN_MULTI_LINE_COMMENT, IN_JML_BLOCK_COMMENT, IN_JML_MULTI_LINE_COMMENT>
+<IN_JAVADOC_COMMENT, IN_MULTI_LINE_COMMENT>
 MORE :
 {
   <COMMENT_CONTENT: ~[] >
@@ -731,14 +369,11 @@ MORE :
 
 
 /* RESERVED WORDS AND LITERALS */
-<DEFAULT> TOKEN :{
-	< ASSERT: "assert" > // ASSERT in JML contracts is called JML_ASSERT
-}
 
-<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
 TOKEN :
 {
   < ABSTRACT: "abstract" >
+| < ASSERT: "assert" >
 | < BOOLEAN: "boolean" >
 | < BREAK: "break" >
 | < BYTE: "byte" >
@@ -806,33 +441,10 @@ TOKEN :
 | < PROVIDES: "provides" >
 | < TRANSITIVE: "transitive" >
 | < WHEN: "when" >
-| <MODEL: "model">
-| <GHOST: "ghost">
-| < SOURCE: "source">
-| < TRANSACTIONBEGIN: "#beginJavaCardTransaction" >
-| < TRANSACTIONCOMMIT: "#commitJavaCardTransaction" >
-| < TRANSACTIONFINISH: "#finishJavaCardTransaction" >
-| < TRANSACTIONABORT: "#abortJavaCardTransaction" >
-| < RETURNTYPE: "\\Return" >
-| < LOOPSCOPE: "loop-scope" | "$loopScope" >
-| < METHODFRAME: "method-frame" | "$methodFrame" >
-| < EXEC: "exec" >
-| < CONTINUETYPE: "\\Continue" >
-| < CCATCH: "ccatch" >
-| < CCAT: "ccat" >
-| < BREAKTYPE: "\\Break" >
-| < TYPEOF: "#typeof" >
-| < SETSV: "#set" >
-| <CATCHALL: "#catchAll" >
-//| <BEGIN: "#begin" >
-| <COMMIT: "#commit" >
-| <FINISH: "#finish" >
-| <ABORT: "#abort" >
-| <RESULTARROW: "result->"> // $result =
 }
 
 /* LITERALS */
-<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
+
 TOKEN :
 {
  /**
@@ -1002,14 +614,12 @@ TOKEN :
         <DECIMAL_FLOATING_POINT_LITERAL>
       | <HEXADECIMAL_FLOATING_POINT_LITERAL>
   >
-  { handleFloatingPointRangeTokens(matchedToken);	}
 |
   < #DECIMAL_FLOATING_POINT_LITERAL:
-				<DECIMAL_LITERAL> "." (<DECIMAL_LITERAL>)? (<DECIMAL_EXPONENT>)? (["f","F","d","D"])?
+        <DECIMAL_LITERAL> "." (<DECIMAL_LITERAL>)? (<DECIMAL_EXPONENT>)? (["f","F","d","D"])?
       | "." <DECIMAL_LITERAL> (<DECIMAL_EXPONENT>)? (["f","F","d","D"])?
       | <DECIMAL_LITERAL> <DECIMAL_EXPONENT> (["f","F","d","D"])?
       | <DECIMAL_LITERAL> (<DECIMAL_EXPONENT>)? ["f","F","d","D"]
-
   >
 |
   < #DECIMAL_EXPONENT: ["e","E"] (["+","-"])? (<DECIMAL_LITERAL>)+ >
@@ -1233,8 +843,9 @@ MORE: { <ENTER_TEXT_BLOCK: "\"\"\"" >: IN_TEXT_BLOCK }
 // the second alternative is the fallback for ordinary text-block characters.
 <IN_TEXT_BLOCK> MORE :{ <TEXT_BLOCK_CONTENT:  ( "\\" ~[] | ~[] ) > }
 
+
 /* IDENTIFIERS */
-<DEFAULT,JML_SINGLE_CONTRACT,JML_MULTI_CONTRACT>
+
 TOKEN :
 {
   < IDENTIFIER: ( <NON_UNDERSCORE_LETTER> | "_" ) (<PART_LETTER>)* >
@@ -1243,12 +854,6 @@ TOKEN :
          matchedToken.kind = UNNAMED_PLACEHOLDER;
      }
   }
-|
-  < JML_IDENTIFIER: "\\"<IDENTIFIER> >
-|
-  < SVIDENTIFIER:  "#" <IDENTIFIER> >
-|
-  < KEYIDENTIFIER:  "$" <IDENTIFIER> >
 |
   < #NON_UNDERSCORE_LETTER: [
          "\u0024",  "\u0041"-"\u005a",  "\u0061"-"\u007a",  "\u00a2"-"\u00a5",  "\u00aa",  "\u00b5",
@@ -1421,7 +1026,6 @@ TOKEN :
  *     (   )   {   }   [   ]   ;   ,   .   ...   @   ::
  * }</pre
  */
-<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
 TOKEN :
 {
   < LPAREN: "(" >
@@ -1432,9 +1036,8 @@ TOKEN :
 | < RBRACKET: "]" >
 | < SEMICOLON: ";" >
 | < COMMA: "," >
-| < DOTDOT: "..">
-| < ELLIPSIS: "..." >
 | < DOT: "." >
+| < ELLIPSIS: "..." >
 | < AT: "@" >
 | < DOUBLECOLON: "::" >
 }
@@ -1454,7 +1057,6 @@ TOKEN :
  *     +=  -=  *=  /=  &=  |=  ^=  %=  <<=  >>=  >>>=
  * }</pre
  */
-<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
 TOKEN :
 {
   < ASSIGN: "=" >
@@ -1484,9 +1086,9 @@ TOKEN :
 | < XOR: "^" >
 | < REM: "%" >
 | < LSHIFT: "<<" >
-| < SHARP: "#">
 // RSIGNEDSHIFT - see below
 // RUNSIGNEDSHIFT - see below
+
 | < PLUSASSIGN: "+=" >
 | < MINUSASSIGN: "-=" >
 | < STARASSIGN: "*=" >
@@ -1506,7 +1108,6 @@ TOKEN :
  * Note that {@code >}'s need special attention due to generics syntax, thus are listed separately.
  * TODO: Investigate (and comment) if the ordering matters, or if it's just that there's a code block associated with the token.
 .*/
-<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
 TOKEN :
 {
   < RUNSIGNEDSHIFT: ">>>" >
@@ -1526,7 +1127,6 @@ TOKEN :
 
 TOKEN: { <CTRL_Z: "\u001A" /** ctrl+z char **/> }
 
-<DEFAULT,JML_MULTI_CONTRACT,JML_SINGLE_CONTRACT>
 TOKEN: { <UNNAMED_PLACEHOLDER: "_" > }
 
 
@@ -1593,7 +1193,6 @@ public CompilationUnit CompilationUnit():
     ModifierHolder modifier;
     BodyDeclaration<?> bodyDeclaration = null;
     ModuleDeclaration module = null;
-    JmlDocType doc;
 }
 {
     try {
@@ -1601,8 +1200,6 @@ public CompilationUnit CompilationUnit():
         [ LOOKAHEAD(PackageDeclaration()) packageDeclaration = PackageDeclaration() ]
         (
             in = ImportDeclaration() { imports = add(imports, in); }
-         |
-            doc = JmlDocType() { bodyDeclarations = add(bodyDeclarations, doc); }
          |
             (
                 modifier = Modifiers()
@@ -1768,106 +1365,43 @@ ModifierHolder Modifiers():
     (
         LOOKAHEAD(2)
         (
-            "public" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PUBLIC)); begin = orIfInvalid(begin, token()); }
+            "public" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.PUBLIC)); begin = orIfInvalid(begin, token()); }
          |
-            "static" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.STATIC)); begin = orIfInvalid(begin, token()); }
+            "static" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.STATIC)); begin = orIfInvalid(begin, token()); }
          |
-            "protected" {  add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PROTECTED)); begin = orIfInvalid(begin, token()); }
+            "protected" {  add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.PROTECTED)); begin = orIfInvalid(begin, token()); }
          |
-            "private" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PRIVATE)); begin = orIfInvalid(begin, token()); }
+            "private" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.PRIVATE)); begin = orIfInvalid(begin, token()); }
          |
-            "final" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.FINAL)); begin = orIfInvalid(begin, token()); }
+            "final" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.FINAL)); begin = orIfInvalid(begin, token()); }
          |
-            "abstract" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.ABSTRACT)); begin = orIfInvalid(begin, token()); }
+            "abstract" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.ABSTRACT)); begin = orIfInvalid(begin, token()); }
          |
-            "synchronized" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.SYNCHRONIZED)); begin = orIfInvalid(begin, token()); }
+            "synchronized" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.SYNCHRONIZED)); begin = orIfInvalid(begin, token()); }
          |
-            "native" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.NATIVE)); begin = orIfInvalid(begin, token()); }
+            "native" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.NATIVE)); begin = orIfInvalid(begin, token()); }
          |
-            "transient" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.TRANSIENT)); begin = orIfInvalid(begin, token()); }
+            "transient" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.TRANSIENT)); begin = orIfInvalid(begin, token()); }
          |
-            "volatile" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.VOLATILE)); begin = orIfInvalid(begin, token()); }
+            "volatile" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.VOLATILE)); begin = orIfInvalid(begin, token()); }
          |
-            "strictfp" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.STRICTFP));  begin = orIfInvalid(begin, token()); }
+            "strictfp" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.STRICTFP));  begin = orIfInvalid(begin, token()); }
          |
-            "transitive" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.TRANSITIVE));  begin = orIfInvalid(begin, token()); }
+            "transitive" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.TRANSITIVE));  begin = orIfInvalid(begin, token()); }
          |
-            "default" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.DEFAULT));  begin = orIfInvalid(begin, token()); }
+            "default" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.DEFAULT));  begin = orIfInvalid(begin, token()); }
          |
-            JmlDocModifier(modifiers)
+            "sealed" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.SEALED));  begin = orIfInvalid(begin, token()); }
          |
-            jmlModifiersInner(modifiers)
+            "non-sealed" { add(modifiers, new Modifier(tokenRange(), Modifier.Keyword.NON_SEALED));  begin = orIfInvalid(begin, token()); }
          |
-            "sealed" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.SEALED));  begin = orIfInvalid(begin, token()); }
-         |
-            "non-sealed" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.NON_SEALED));  begin = orIfInvalid(begin, token()); }
-      /*   |
-            "ghost"   { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.GHOST));  begin = orIfInvalid(begin, token()); }
-         |
-            "model"   { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.MODEL));  begin = orIfInvalid(begin, token()); }
-         |
-            "no_state"   { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.NO_STATE));  begin = orIfInvalid(begin, token()); }
-         |
-            "two_state"   { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.TWO_STATE));  begin = orIfInvalid(begin, token()); }*/
-         |
-            ann = Annotation() { annotations = add(annotations, ann); begin = orIfInvalid(begin, ann); }
+             ann = Annotation() { annotations = add(annotations, ann); begin = orIfInvalid(begin, ann); }
         )
     )*
     {
         return new ModifierHolder(begin, modifiers, annotations);
     }
 }
-
-
-ModifierHolder ModifiersReq():
-{
-    JavaToken begin = INVALID;
-    NodeList<Modifier> modifiers = new NodeList<Modifier>();
-    NodeList<AnnotationExpr> annotations = new NodeList<AnnotationExpr>();
-    AnnotationExpr ann;
-}
-{
-    (
-        LOOKAHEAD(2)
-        (
-            "public" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PUBLIC)); begin = orIfInvalid(begin, token()); }
-         |
-            "static" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.STATIC)); begin = orIfInvalid(begin, token()); }
-         |
-            "protected" {  add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PROTECTED)); begin = orIfInvalid(begin, token()); }
-         |
-            "private" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PRIVATE)); begin = orIfInvalid(begin, token()); }
-         |
-            "final" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.FINAL)); begin = orIfInvalid(begin, token()); }
-         |
-            "abstract" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.ABSTRACT)); begin = orIfInvalid(begin, token()); }
-         |
-            "synchronized" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.SYNCHRONIZED)); begin = orIfInvalid(begin, token()); }
-         |
-            "native" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.NATIVE)); begin = orIfInvalid(begin, token()); }
-         |
-            "transient" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.TRANSIENT)); begin = orIfInvalid(begin, token()); }
-         |
-            "volatile" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.VOLATILE)); begin = orIfInvalid(begin, token()); }
-         |
-            "strictfp" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.STRICTFP));  begin = orIfInvalid(begin, token()); }
-         |
-            "transitive" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.TRANSITIVE));  begin = orIfInvalid(begin, token()); }
-         |
-            "default" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.DEFAULT));  begin = orIfInvalid(begin, token()); }
-         |
-            JmlDocModifier(modifiers)
-         |
-            jmlModifiersInner(modifiers)
-         |
-            ann = Annotation() { annotations = add(annotations, ann); begin = orIfInvalid(begin, ann); }
-        )
-    )+
-    {
-        return new ModifierHolder(begin, modifiers, annotations);
-    }
-}
-
 
 /*
  * Declaration syntax follows.
@@ -2106,12 +1640,6 @@ NodeList<ClassOrInterfaceType> PermitsList():
  *     EnumBodyDeclarations:
  *         ; {ClassBodyDeclaration}
  * }</pre>
- *
- * JML documentation comments are accepted everywhere a body declaration can appear:
- * before the constant list (e.g. a class invariant), between constants and the member
- * declarations, and before ordinary members. Since {@link EnumConstantDeclaration} cannot
- * carry JML documentation, comments found before a constant are kept as
- * {@link JmlDocDeclaration} members of the enum.
  */
 EnumDeclaration EnumDeclaration(ModifierHolder modifier):
 {
@@ -2128,28 +1656,14 @@ EnumDeclaration EnumDeclaration(ModifierHolder modifier):
     name = SimpleName()
     [ impList = ImplementsList() ]
     "{"
-    (
-        member = JmlDocMember() { members = add(members, member); }
-     )*
     [
         entry = EnumConstantDeclaration() { entries.add(entry); }
-        (
-            LOOKAHEAD(2) ","
-            (
-                member = JmlDocMember() { members = add(members, member); }
-             )*
-            entry = EnumConstantDeclaration() { entries.add(entry); }
-        )*
+        ( LOOKAHEAD(2) "," entry = EnumConstantDeclaration() { entries.add(entry); } )*
     ]
     [ "," ]
-    (
-        member = JmlDocMember() { members = add(members, member); }
-     )*
     [
         ";"
         (
-            member = JmlDocMember() { members = add(members, member); }
-         |
             member = ClassOrInterfaceBodyDeclaration() { members = add(members, member); }
          |
             ";"
@@ -2345,8 +1859,6 @@ NodeList<BodyDeclaration<?>> ClassOrInterfaceBody():
 {
     "{"
     (
-        member = JmlDocMember() { ret.add(member); }
-     |
         member = ClassOrInterfaceBodyDeclaration() { ret.add(member); }
      |
         ";"
@@ -2354,7 +1866,6 @@ NodeList<BodyDeclaration<?>> ClassOrInterfaceBody():
     "}"
     { return ret; }
 }
-
 
 /**
  * Everything that can go into a "regular" class or interface declaration,
@@ -2374,8 +1885,6 @@ NodeList<BodyDeclaration<?>> RecordBody():
 {
     "{"
     (
-        member = JmlDocMember()  { ret.add(member); }
-     |
         member = RecordBodyDeclaration() { ret.add(member); }
      |
         ";"
@@ -2476,7 +1985,6 @@ CompactConstructorDeclaration CompactConstructorDeclaration(ModifierHolder modif
     JavaToken begin = modifier.begin;
     JavaToken blockBegin = INVALID;
     ReferenceType throwType;
-    BlockStmt stmt = null;
 }
 {
     [ typeParameters = TypeParameters() { begin = orIfInvalid(begin, typeParameters.range.getBegin()); } ]
@@ -2488,14 +1996,12 @@ CompactConstructorDeclaration CompactConstructorDeclaration(ModifierHolder modif
         throwType = AnnotatedReferenceType() { throws_ = add(throws_, throwType); }
         ("," throwType = AnnotatedReferenceType() { throws_ = add(throws_, throwType); })*
     ]
-    (
-	    "{" { blockBegin=token(); }
-	    stmts = Statements()
-	    "}" { stmt = new BlockStmt(range(blockBegin, token()), stmts); }
-    | ";" // KeY Extension
-		)
+    "{" { blockBegin=token(); }
+    stmts = Statements()
+    "}"
+
     {
-    return new CompactConstructorDeclaration(range(begin, token()), modifier.modifiers, modifier.annotations, typeParameters.list, name, throws_, stmt);
+    return new CompactConstructorDeclaration(range(begin, token()), modifier.modifiers, modifier.annotations, typeParameters.list, name, throws_, new BlockStmt(range(blockBegin, token()), stmts));
 }
 }
 
@@ -2791,8 +2297,7 @@ MethodDeclaration MethodDeclaration(ModifierHolder modifier):
 
     {
         type = juggleArrayType(type, arrayBracketPairs);
-        return new MethodDeclaration(range(begin, token()), modifier.modifiers, modifier.annotations,
-        typeParameters.list, type, name, parameters.a, throws_, body, parameters.b, new NodeList<>());
+        return new MethodDeclaration(range(begin, token()), modifier.modifiers, modifier.annotations, typeParameters.list, type, name, parameters.a, throws_, body, parameters.b);
     }
 }
 
@@ -3070,7 +2575,6 @@ ConstructorDeclaration ConstructorDeclaration(ModifierHolder modifier):
     JavaToken begin = modifier.begin;
     JavaToken blockBegin = INVALID;
     ReferenceType throwType;
-    BlockStmt stmt = null;
 }
 {
     [ typeParameters = TypeParameters() { begin = orIfInvalid(begin, typeParameters.range.getBegin()); } ]
@@ -3082,17 +2586,12 @@ ConstructorDeclaration ConstructorDeclaration(ModifierHolder modifier):
         throwType = AnnotatedReferenceType() { throws_ = add(throws_, throwType); }
         ("," throwType = AnnotatedReferenceType() { throws_ = add(throws_, throwType); })*
     ]
-    (
-	    "{" { blockBegin=token(); }
-      stmts = Statements()
-      "}"
-      { stmt = new BlockStmt(range(blockBegin, token()), stmts); }
-    | ";" // KEY extension
-    )
+    "{" { blockBegin=token(); }
+    stmts = Statements()
+    "}"
 
     {
-        return new ConstructorDeclaration(range(begin, token()), modifier.modifiers, modifier.annotations, typeParameters.list, name, parameters.a, throws_,
-        stmt, parameters.b);
+        return new ConstructorDeclaration(range(begin, token()), modifier.modifiers, modifier.annotations, typeParameters.list, name, parameters.a, throws_, new BlockStmt(range(blockBegin, token()), stmts), parameters.b);
     }
 }
 
@@ -3234,10 +2733,6 @@ Type Type(NodeList<AnnotationExpr> annotations):
         ret = ReferenceType(annotations)
      |
         ret = PrimitiveType(annotations)
-     |
-        ret =TypeSV(annotations)
-     |
-        ret =TypeMC(annotations)
     )
     { return ret; }
 }
@@ -3596,53 +3091,16 @@ String Identifier():
     String ret;
 }
 {
-    LOOKAHEAD({ !jj_lookingAhead || TokenTypes.isIdentifierKind(getToken(1).kind) })
     (
-        <IDENTIFIER> | <SVIDENTIFIER> | <KEYIDENTIFIER> | <JML_IDENTIFIER> |
         // TODO: Explain why these keywords are explicitly flagged up as "included", and why they're not already covered by {@code <IDENTIFIER>}.
         // TODO: Explain how / where boolean and null literals are excluded.
         // Make sure the module info keywords don't interfere with normal Java parsing by matching them as normal identifiers.
         <MODULE> | <REQUIRES> | <TO> | <WITH> | <OPEN> | <OPENS> | <USES> | <EXPORTS> | <PROVIDES> | <TRANSITIVE> |
         // Make sure older Java versions parse
         <ENUM> | <STRICTFP> | <YIELD> | <RECORD> | <PERMITS> | <SEALED> | <WHEN> | "_" | <ASSERT> |
-        // overwritten by Key/SV but still valid in Java
-        "source" | "exec" | "ccatch" | "ccat"
-        // or a bunch of JML clause words
-        | <INVARIANT> | <ABRUPT_BEHAVIOR> | <ABRUPT_BEHAVIOUR> | <ACCESSIBLE> | <ACCESSIBLE_REDUNDANTLY>
-        | <MODEL_BEHAVIOR> | <MODEL_BEHAVIOUR>
-        | <ALSO> | <ASSERT_REDUNDANTLY> | <ASSIGNABLE> | <ASSIGNABLE_REDUNDANTLY> | <ASSUME>
-        | <ASSUME_REDUNDANTLY> | <AXIOM> | <LEMMA> | <BEHAVIOR> | <BEHAVIOUR> | <BREAKS> | <BREAKS_REDUNDANTLY>
-        | <BREAK_BEHAVIOR> | <BREAK_BEHAVIOUR> | <CALLABLE> | <CALLABLE_REDUNDANTLY> | <CAPTURES>
-        | <CAPTURES_REDUNDANTLY> | <CHOOSE> | <CHOOSE_IF> | <CODE> | <CODE_BIGINT_MATH>
-        | <CODE_JAVA_MATH> | <CODE_SAFE_MATH> | <CONSTRAINT> | <CONSTRAINT_REDUNDANTLY>
-        | <CONSTRUCTOR> | <CONTINUES> | <CONTINUES_REDUNDANTLY> | <IMMUTABLE>
-        | <CONTINUE_BEHAVIOR> | <CONTINUE_BEHAVIOUR> | <DECLASSIFIES > | <DECREASES>
-        | <DECREASES_REDUNDANTLY> | <DECREASING> | <DECREASING_REDUNDANTLY> | <DETERMINES >
-        | <LOOP_DETERMINES> | <SEPARATES> | <LOOP_SEPARATES> | <BY> | <NEW_OBJECTS> | <ERASES>
-        | <DIVERGES> | <DIVERGES_REDUNDANTLY> | <DURATION_REDUNDANTLY> | <ENSURES>
-        | <ENSURES_REDUNDANTLY> | <ENSURES_FREE> | <REQUIRES_FREE>
-        | <EXAMPLE> | <EXCEPTIONAL_BEHAVIOR> | <EXCEPTIONAL_BEHAVIOUR> | <EXCEPTIONAL_EXAMPLE>
-        | <EXSURES> | <EXSURES_REDUNDANTLY> | <EXTRACT> | <FIELD> | <FORALL>
-        | <FOR_EXAMPLE> | <GHOST> | <HELPER> | <HENCE_BY> | <HENCE_BY_REDUNDANTLY>
-        | <IMPLIES_THAT> | <IN> | <INITIALIZER> | <INITIALLY> | <INSTANCE>
-        | <INVARIANT_REDUNDANTLY> | <LOOP_INVARIANT> | <LOOP_INVARIANT_REDUNDANTLY> | <MAINTAINING>
-        | <LOOP_CONTRACT> | <TYPE> | <BEGIN> | <END>
-        | <MAINTAINING_REDUNDANTLY> | <MAPS> | <MAPS_REDUNDANTLY> | <MEASURED_BY>
-        | <MEASURED_BY_REDUNDANTLY> | <METHOD> | <MODEL> | <MODEL_PROGRAM> | <MODIFIABLE>
-        | <MODIFIABLE_REDUNDANTLY> | <MODIFIES> | <MODIFIES_REDUNDANTLY> | <MONITORED>
-        | <MONITORS_FOR> | <NON_NULL> | <NORMAL_BEHAVIOR> | <NORMAL_BEHAVIOUR>
-        | <NORMAL_EXAMPLE> | <NULLABLE> | <NULLABLE_BY_DEFAULT> | <OLD> | <OR> //| <OLD_ESC>
-        | <POST> | <POST_REDUNDANTLY> | <PRE> | <PRE_REDUNDANTLY> | <PURE>
-        | <READABLE> | <REFINING> | <REPRESENTS> | <REPRESENTS_REDUNDANTLY> | <REQUIRES_REDUNDANTLY>
-        | <RETURNS> | <RETURNS_REDUNDANTLY> | <RETURN_BEHAVIOR > | <RETURN_BEHAVIOUR > | <SET>
-        | <SIGNALS> | <SIGNALS_ONLY> | <SIGNALS_ONLY_REDUNDANTLY> | <SIGNALS_REDUNDANTLY>
-        | <SPEC_BIGINT_MATH> | <SPEC_JAVA_MATH> | <SPEC_PACKAGE > | <SPEC_PRIVATE >
-        | <SPEC_PROTECTED> | <SPEC_PUBLIC> | <SPEC_SAFE_MATH> | <STATIC_INITIALIZER> | <STRICTLY_PURE >
-        | <UNINITIALIZED> | <UNREACHABLE> | <WHEN_REDUNDANTLY> | <WORKING_SPACE>
-        | <WORKING_SPACE_REDUNDANTLY> | <WRITABLE> //| <INVARIANT_FOR>
-        | <RESULT> //| <SUBSET> | <INTERSECT> | <UNION> | <LOCSET> | <SINGLETON>
-        | <PEER> | <REP> | <READ_ONLY>
-    ) { ret = token().getText(); setTokenKind(IDENTIFIER);}
+        // An actual plain old identifier
+        <IDENTIFIER>
+    ) { ret = token.image; setTokenKind(IDENTIFIER);}
     { return ret; }
 }
 
@@ -3747,7 +3205,7 @@ Expression ConditionalExpression():
     Expression right;
 }
 {
-    ret = JmlEquivExpression()
+    ret = ConditionalOrExpression()
     [
         "?"
         left = Expression()
@@ -3760,48 +3218,6 @@ Expression ConditionalExpression():
     ]
     { return ret; }
 }
-
-/**
- */
-Expression JmlEquivExpression():
-{
-    Expression ret;
-    Expression right;
-    BinaryExpr.Operator op;
-}
-{
-    ret = JmlImplicationExpression()
-    (
-        ( <EQUIVALENCE> {op = BinaryExpr.Operator.EQUIVALENCE;}
-        | <ANTIVALENCE> {op = BinaryExpr.Operator.ANTIVALENCE;}
-        )
-        right = JmlImplicationExpression()
-        { ret = new BinaryExpr(range(ret, token()), ret, right, op); }
-    )*
-    { return ret; }
-}
-
-
-/**
- */
-Expression JmlImplicationExpression():
-{
-    Expression ret;
-    Expression right;
-    BinaryExpr.Operator op;
-}
-{
-    ret = ConditionalOrExpression()
-    (
-        ( <IMPLICATION> {op = BinaryExpr.Operator.IMPLICATION;}
-        | <IMPLICATION_BACKWARD> {op = BinaryExpr.Operator.RIMPLICATION;}
-        )
-        right = ConditionalOrExpression()
-        { ret = new BinaryExpr(range(ret, token()), ret, right, op); }
-    )*
-    { return ret; }
-}
-
 
 /**
  * <strong>
@@ -4165,29 +3581,21 @@ Expression InstanceOfExpression():
     ReferenceType type;
     NodeList<AnnotationExpr> annotations;
     PatternExpr pattern;
-    Expression expr;
-    JavaToken op;
 }
 {
     ret = RelationalExpression()
     [
+        "instanceof"
         (
-            <SUBTYPE> {op=token();}
-            expr = Expression()
-            { ret = new JmlBinaryInfixExpr(range(ret, token()), ret, expr, op); }
-        |
-            "instanceof"
-            (
-                LOOKAHEAD(PatternExpression())
-                pattern = PatternExpression()
+            LOOKAHEAD(PatternExpression())
+            pattern = PatternExpression()
             // From the JLS https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-Pattern, the type of
-	            // a top-level pattern must be a reference type. This means that converting the pattern type to a
-	            // reference type here is always safe if the code being parsed compiles.
-	            { ret = new InstanceOfExpr(range(ret, token()), ret, pattern.getType().asReferenceType(), pattern); }
-             |
-                type = AnnotatedReferenceType()
-                { ret = new InstanceOfExpr(range(ret, token()), ret, type, null); }
-            )
+            // a top-level pattern must be a reference type. This means that converting the pattern type to a
+            // reference type here is always safe if the code being parsed compiles.
+            { ret = new InstanceOfExpr(range(ret, token()), ret, pattern.getType().asReferenceType(), pattern); }
+         |
+            type = AnnotatedReferenceType()
+            { ret = new InstanceOfExpr(range(ret, token()), ret, type, null); }
         )
     ]
     { return ret; }
@@ -4220,13 +3628,12 @@ Expression InstanceOfExpression():
  */
 Expression RelationalExpression():
 {
-    NodeList<Expression> exprs = new NodeList<>();
-    List<BinaryExpr.Operator> ops = new ArrayList<>();
-    Expression e;
+    Expression ret;
+    Expression right;
     BinaryExpr.Operator op;
 }
 {
-    e = RangeExpr() { exprs.add(e); }
+    ret = ShiftExpression()
     (
         (
             "<"  { op = BinaryExpr.Operator.LESS; }
@@ -4237,48 +3644,12 @@ Expression RelationalExpression():
          |
             ">=" { op = BinaryExpr.Operator.GREATER_EQUALS; }
         )
-        e = RangeExpr()
-        { exprs.add(e); ops.add(op); }
+        right = ShiftExpression()
+        { ret = new BinaryExpr(range(ret, token()), ret, right, op); }
     )*
-    {
-        if(ops.isEmpty()) return exprs.get(0);
-        if(ops.size() == 1) return new BinaryExpr(range(exprs.get(0), token()), exprs.get(0), exprs.get(1), ops.get(0));
-        else return new JmlMultiCompareExpr(range(exprs), exprs, ops);
-    }
-}
 
-
-Expression RangeExpr():
-{
-    Expression ret;
-    Expression right;
-}
-{
-    ret=InfixExpr()
-    [
-       <DOTDOT>
-       right=RangeExpr()
-       { ret = new BinaryExpr(range(ret, token()), ret, right, BinaryExpr.Operator.RANGE); }
-    ]
     { return ret; }
 }
-
-Expression InfixExpr():
-{
-    Expression ret;
-    Expression right;
-    JavaToken op;
-}
-{
-    ret=ShiftExpression()
-    [
-       <JML_IDENTIFIER> {op=token();}
-       right=InfixExpr()
-       { ret = new JmlBinaryInfixExpr(range(ret, token()), ret, right, op); }
-    ]
-    { return ret; }
-}
-
 
 /**
  * https://docs.oracle.com/javase/specs/jls/se15/html/jls-15.html#jls-15.19
@@ -4539,7 +3910,6 @@ Expression CastExpression():
     Expression ret;
     ReferenceType referenceType;
     PrimitiveType primitiveType;
-    Type type;
     JavaToken begin = INVALID;
     NodeList<AnnotationExpr> annotations;
     NodeList<ReferenceType> typesOfMultiCast = emptyNodeList();
@@ -4554,14 +3924,6 @@ Expression CastExpression():
         ")"
         ret = UnaryExpression()
         { ret = new CastExpr(range(begin, token()), primitiveType, ret); }
-     |
-        //Schema
-        LOOKAHEAD(1) // "(#a) expr;"
-        (type=TypeSV(annotations) | type=TypeMC(annotations))
-        ")"
-        ret=UnaryExpression()
-        { ret = new CastExpr(range(begin, token()), type, ret); }
-
      |
         // ( ReferenceType {AdditionalBound} ) UnaryExpressionNotPlusMinus
         // ( ReferenceType {AdditionalBound} ) LambdaExpression
@@ -4642,12 +4004,10 @@ Expression PrimaryPrefix():
     NodeList<Parameter> params = emptyNodeList();
     boolean hasArgs = false;
     boolean isLambda = false;
-    Expression expr;
     Type type;
     JavaToken begin;
     Parameter p = null;
     SimpleName id = null;
-    NodeList<JmlDoc> docs = new NodeList<>();
 }
 {
     (
@@ -4676,25 +4036,22 @@ Expression PrimaryPrefix():
                 ret = new MethodReferenceExpr(range(ret, token()), ret, typeArgs.list, token.image);
             }
         )
-    |   LOOKAHEAD(3)
-        ret=JmlPrimaryPrefix()
     |
-        [ docs = JmlDocs() { lambdaDocs = docs; } ]
         "(" { begin=token(); }
         (
             ")"
-            { ret = new LambdaExpr(range(begin, token()), params, new BlockStmt(), true); ret.asLambdaExpr().setJmlDocs(docs); }
+            { ret = new LambdaExpr(range(begin, token()), params, new BlockStmt(), true); requireLambdaArrow(); }
          |
             LOOKAHEAD(Parameter())
             params = LambdaParameters()
             ")"
-            { ret = new LambdaExpr(range(begin, token()), params, new BlockStmt(), true); ret.asLambdaExpr().setJmlDocs(docs); }
+            { ret = new LambdaExpr(range(begin, token()), params, new BlockStmt(), true); requireLambdaArrow(); }
          |
             // Inferred parameters `(x, y) -> ...`: identifiers only, see InferredLambdaParameters()
             LOOKAHEAD(SimpleName() ",")
             params = InferredLambdaParameters()
             ")"
-            { ret = new LambdaExpr(range(begin, token()), params, new BlockStmt(), true); ret.asLambdaExpr().setJmlDocs(docs); }
+            { ret = new LambdaExpr(range(begin, token()), params, new BlockStmt(), true); requireLambdaArrow(); }
          |
             // This could still be a lambda expression, but this is handled after matching -> elsewhere
             ret = Expression()
@@ -4717,13 +4074,8 @@ Expression PrimaryPrefix():
         (Identifier() | "new")
         {
             ret = new TypeExpr(range(type, type), type);
-            ret = new MethodReferenceExpr(range(ret, token()), ret, typeArgs.list, token().getText());
+            ret = new MethodReferenceExpr(range(ret, token()), ret, typeArgs.list, token.image);
         }
-     |
-        "@" "(" {begin=token();} expr = Expression() ")"
-        {
-            ret=  new KeyPassiveExpression(range(begin, token()), expr);
-      	}
      |
         name = SimpleName() { begin=token(); }
         [ args = Arguments() { hasArgs=true; } ]
@@ -4737,133 +4089,6 @@ Expression PrimaryPrefix():
     )
     { return ret; }
 }
-
-Expression JmlPrimaryPrefix():
-{
-    Expression expr;
-    NodeList<Expression> exprs = new NodeList<>();
-    NodeList<Expression> lsexprs;
-    JavaToken begin, quant;
-    NodeList<VariableDeclarator> vars;
-    Type retType;
-    VariableDeclarationExpr decls;
-    SimpleName name;
-    Expression ret;
-    Expression iterable;
-    NodeList<JmlMatchArm> arms = new NodeList<>();
-    JmlMatchArm arm;
-}
-{
-  LOOKAHEAD({ isProcessJml() })
-  (  LOOKAHEAD(2)
-     "(" {begin=token();}
-      (<LBLNEG>|<LBLPOS>|<LBL>) {quant=token();}
-      name=SimpleName()
-      expr=Expression()
-      ")"
-      { ret = new JmlLabelExpr(range(begin, token()), quant, name, expr);}
-  |
-      LOOKAHEAD(2)
-      "(" {begin=token();}
-       <LET> {quant=token();}
-       decls=VariableDeclarationExpression()
-       ";"
-       expr=Expression()
-       ")"
-       { ret = new JmlLetExpr(range(begin, token()), decls, expr);}
-  |
-      "(" {begin=token();}
-       (<FORALLQ> | <EXISTS> | <NUM_OF> |  <SUM> | <MIN> | <PRODUCT> | <MAX> | <JML_IDENTIFIER>)
-       {quant=token();}
-       vars=QuantifiedVariables()
-       [
-           ":" iterable=Expression()
-           {
-               if (vars.size() != 1) throw new ParseException(
-                       "an iterable domain binds exactly one variable; nest quantifiers for more");
-               VariableDeclarator d = vars.get(0);
-               Type t = d.getType();
-               if (t instanceof ClassOrInterfaceType
-                       && ((ClassOrInterfaceType) t).getNameAsString().equals("var")
-                       && !((ClassOrInterfaceType) t).getTypeArguments().isPresent()
-                       && t.getArrayLevel() == 0) {
-                   t = new VarType(t.getTokenRange().orElse(null));
-               }
-               vars = new NodeList<>(new JmlQuantifiedVariable(
-                       t, d.getName(), d.getInitializer().orElse(null), iterable));
-           }
-       ]
-       ";"
-       expr=Expression() {exprs.add(expr);} (";" expr=Expression() {exprs.add(expr);})*
-      ")"
-      { ret =  new JmlQuantifiedExpr(range(begin, token()), quant, vars, exprs);}
-  |
-      <TYPE> {begin=token();} "(" retType=ResultType(new NodeList<>()) ")"
-      {
-        ret =  new MethodCallExpr(range(begin,token()), null, new NodeList<>(),
-                        new SimpleName("\\type"), new NodeList<>(new JmlTypeExpr(retType)));
-      }
-  |
-      <MATCH> {begin=token();}
-      expr=Expression()
-      "{" (arm=JmlMatchArm() {arms.add(arm);})* "}"
-      { ret = new JmlMatchExpr(range(begin, token()), expr, arms); }
-  )
-  { return ret; }
-}
-
-JmlMatchArm JmlMatchArm():
-{
-    JmlPattern pattern;
-    Expression body;
-}
-{
-    <CASE> pattern=JmlPattern() <FAT_ARROW> body=Expression() ";"
-    { return new JmlMatchArm(range(pattern, body), pattern, body); }
-}
-
-NodeList<JmlPattern> JmlPatternList():
-{
-    NodeList<JmlPattern> patterns = new NodeList<>();
-    JmlPattern pattern;
-}
-{
-    pattern=JmlPattern() { patterns.add(pattern); }
-    ( "," pattern=JmlPattern() { patterns.add(pattern); } )*
-    { return patterns; }
-}
-
-JmlPattern JmlPattern():
-{
-    SimpleName name;
-    NodeList<JmlPattern> arguments = new NodeList<>();
-}
-{
-    <UNNAMED_PLACEHOLDER>
-    { return new JmlWildcardPattern(tokenRange()); }
-  |
-    LOOKAHEAD(SimpleName() "(")
-    name=SimpleName() "(" [ arguments=JmlPatternList() ] ")"
-    { return new JmlConstructorPattern(range(name, token()), name, arguments); }
-  |
-    name=SimpleName()
-    { return new JmlVariablePattern(range(name, name), name); }
-}
-
-NodeList<VariableDeclarator> QuantifiedVariables() :
-{
-    Type partialType; VariableDeclarator val; NodeList<VariableDeclarator> variables = new NodeList<>();
-}
-{
-    partialType = Type(emptyNodeList())
-    val = VariableDeclarator(partialType) { variables.add(val); }
-    (
-        ","
-        val = VariableDeclarator(partialType) { variables.add(val); }
-    )*
-    { return variables; }
-}
-
 
 /**
  * // TODO: Unclear exactly which part of the JLS this relates to - a JavaParser-specific thing with no 1:1 mapping, perhaps?
@@ -4889,7 +4114,7 @@ Expression PrimarySuffix(Expression scope):
  */
 Expression PrimarySuffixWithoutSuper(Expression scope):
 {
-    Expression ret, a, b;
+    Expression ret;
     RangedList<Type> typeArgs = new RangedList<Type>(null);
     NodeList<Expression> args = emptyNodeList();
     boolean hasArgs = false;
@@ -4899,9 +4124,6 @@ Expression PrimarySuffixWithoutSuper(Expression scope):
     (
         "."
         (
-            "*"
-            {ret = FieldAccessExpr.allMemberAccess(range(scope,token()), scope); }
-         |
             "this"
             { ret = new ThisExpr(range(scope, token()), scopeToName(scope)); }
          |
@@ -4921,17 +4143,9 @@ Expression PrimarySuffixWithoutSuper(Expression scope):
         )
      |
         "["
-        (
-          "*"
-            {ret = ArrayAccessExpr.allElementsAccess(range(scope,token()), scope); }
-        /*| LOOKAHEAD(Expression(), "..")
-          a = Expression() ".." b = Expression()
-          { ret = new LocationSetArrayAccess(range(scope, token()), scope, a, b); }*/
-        |
-          ret = Expression()
-          { ret = new ArrayAccessExpr(range(scope, token()), scope, ret); }
-        )
+        ret = Expression()
         "]"
+        { ret = new ArrayAccessExpr(range(scope, token()), scope, ret); }
     )
     { return ret; }
 }
@@ -5216,24 +4430,17 @@ ArrayCreationExpr ArrayCreation(JavaToken begin, Type type):
  */
 Statement Statement():
 {
-    Statement ret = null;
+    Statement ret;
 }
 {
     try {
         (
-             LOOKAHEAD(3) ret = AssertStatement() //precedence over JML assert
-		    | LOOKAHEAD(3) ret = JmlStatement()
-            | LOOKAHEAD({ isJmlMergePointStatement() }) ret = JmlMergePoint()
-			| LOOKAHEAD(2) ret = LabeledStatement()
+            LOOKAHEAD(2) ret = LabeledStatement()
+            | LOOKAHEAD(3) ret = AssertStatement()
             | LOOKAHEAD(3) ret = YieldStatement()
-            | LOOKAHEAD(2) ret = KeyMethodCallStatement()
-            | LOOKAHEAD(KeyMethodBodyStatement()) ret = KeyMethodBodyStatement()
             | ret = Block()
             | ret = EmptyStatement()
-            | LOOKAHEAD({ isKeyMetaConstructName(getToken(1).image) && getToken(2).kind == LPAREN })
-            ret = KeyMetaConstructStatement()
-            | LOOKAHEAD(24) ret = StatementExpression()
-            | LOOKAHEAD(2) ret = StatementSV()
+            | ret = StatementExpression()
             | ret = SwitchStatement()
             | ret = IfStatement()
             | ret = WhileStatement()
@@ -5245,12 +4452,6 @@ Statement Statement():
             | ret = ThrowStatement()
             | ret = SynchronizedStatement()
             | ret = TryStatement()
-            // KEY
-            | ret = KeyTransactionStatement()
-            | ret = KeyLoopScope()
-            | ret = KeyCatchAllStatement()
-            | ret = KeyExecStatement()
-            | ret = KeyMethodCallStatement()
         )
         { return ret; }
     } catch (ParseException e) {
@@ -5258,55 +4459,6 @@ Statement Statement():
         return new UnparsableStmt(errorRange);
     }
 }
-
-/*
- * Imagine the following situation:
- * <pre>
- * if(...) //@ ...
- *  foo();
- * </pre>
- * In this case //@ belongs to the then-branch. And there must be an implicit block.
- * This Rule handles this. It is only applicable on places there zero statatements are invalid, e.g,
- * if, loop ... but not applicable for arbitrary BlockStatement.
- */
-Statement StatementCreatesBlock():
-{
-    Statement ret = null;
-    JmlDocStmt jml = null;
-}
-{
-    (
-        LOOKAHEAD(1) jml = JmlDocStatements()
-        [ret = Statement()]
-      |
-        ret = Statement()
-    )
-    {
-      if(jml != null && ret != null) {
-        return new BlockStmt(range(jml, ret), new NodeList<>(jml, ret));
-      }
-      if(jml != null && ret == null) {
-        return jml;
-      }
-      return ret;
-    }
-}
-
-
-/*
-JmlDocStmt JmlDocUnit():
-{ List<JavaToken> seq = new LinkedList<>(); }
-{
-  (<JML_BLOCK_COMMENT> | <JML_LINE_COMMENT>)
-  { seq.add(token()); }
-  (
-    (<JML_BLOCK_COMMENT> | <JML_LINE_COMMENT>)
-    { seq.add(token()); }
-  )*
-  {return  new JmlDocUnit(seq);}
-}
-*/
-
 
 /**
  * https://docs.oracle.com/javase/specs/jls/se15/html/jls-14.html#jls-14.10
@@ -5330,7 +4482,6 @@ AssertStmt AssertStatement():
     { return new AssertStmt(range(begin, token()), check, msg);  }
 }
 
-
 /**
  * // TODO: Examine more closely.
  * https://docs.oracle.com/javase/specs/jls/se15/html/jls-14.html#jls-14.7
@@ -5343,7 +4494,7 @@ AssertStmt AssertStatement():
  */
 LabeledStmt LabeledStatement():
 {
-    SimpleName label = null;
+    SimpleName label;
     Statement stmt;
     JavaToken begin;
 }
@@ -5457,16 +4608,7 @@ Statement BlockStatement():
             LOOKAHEAD( AssertStatement() )
             ret = AssertStatement()
          |
-         	// try JML statement separate from more general Statement() because assert/assume & Co.
-         	// can be confused with VariableDeclarationExpression sometimes
-            LOOKAHEAD( JmlDocStatements() )
-            ret = JmlDocStatements()
-         |
-            // A syntactic lookahead that doesn't perform a full parse of the
-            // variable declaration expression keeps precise error positions:
-            // the full VariableDeclarationExpression() below then reports the
-            // offending token (e.g. the misplaced "=") instead of the statement start.
-            LOOKAHEAD( Modifiers() Type() Identifier() ( ArrayBracketPair() )* ( "," | "=" | ";" ) )
+            LOOKAHEAD( VariableDeclarationExpression() )
             expr = VariableDeclarationExpression()
             ";"
             { ret = new ExpressionStmt(range(expr, token()), expr); }
@@ -5488,30 +4630,6 @@ Statement BlockStatement():
         return new UnparsableStmt(errorRange);
     }
 }
-
-Statement BlockStatementCreatesBlock():
-{
-    Statement ret = null;
-    JmlDocStmt jml = null;
-}
-{
-    (   // precedence over LocalVariableDeclaration
-        LOOKAHEAD(1) jml = JmlDocStatements()
-        [ret = BlockStatement()]
-      |
-        ret = BlockStatement()
-    )
-    {
-        if(jml != null && ret != null) {
-            return new BlockStmt(range(jml, ret), new NodeList<>(jml, ret));
-        }
-        if(jml != null && ret == null){
-            return jml;
-        }
-        return ret;
-    }
-}
-
 
 VariableDeclarationExpr VariableDeclarationExpression():
 {
@@ -5874,11 +4992,11 @@ IfStmt IfStatement():
     "("
     condition = Expression()
     ")"
-    thenStmt = StatementCreatesBlock()
+    thenStmt = Statement()
     [
         LOOKAHEAD(1)
         "else"
-        elseStmt = StatementCreatesBlock()
+        elseStmt = Statement()
     ]
     {
         return new IfStmt(range(begin, token()), condition, thenStmt, elseStmt);
@@ -5905,7 +5023,7 @@ WhileStmt WhileStatement():
     "("
     condition = Expression()
     ")"
-    body = StatementCreatesBlock()
+    body = Statement()
     { return new WhileStmt(range(begin, token()),condition, body); }
 }
 
@@ -5924,7 +5042,7 @@ DoStmt DoStatement():
 }
 {
     "do" { begin=token(); }
-    body = StatementCreatesBlock()
+    body = Statement()
     "while"
     "("
     condition = Expression()
@@ -5973,7 +5091,7 @@ Statement ForStatement():
     )
 
     ")"
-    body = StatementCreatesBlock()
+    body = Statement()
 
     {
         if (varExpr != null) {
@@ -6239,39 +5357,40 @@ TryStmt TryStatement():
     "try" { begin=token(); }
     [ resources = ResourceSpecification() ]
     tryBlock = Block()
-    ( LOOKAHEAD(3)
-      "catch" {catchBegin=token();}
-      <SVIDENTIFIER>
-      { catchs = add(catchs, new KeyCatchClauseSV(range(catchBegin, token()), token().getText())); }
-    |
-      LOOKAHEAD(2)
-      "catch" {catchBegin=token();}
-      "("
-      exceptModifier = Modifiers() { typesBegin = exceptModifier.begin; }
-      exceptionType = ReferenceType(emptyNodeList()) { exceptionTypes.add(exceptionType); typesBegin = orIfInvalid(typesBegin, token()); }
-      (
-          "|"
-          exceptionType = AnnotatedReferenceType() { exceptionTypes.add(exceptionType); }
-      )*
-      exceptId = VariableDeclaratorId() { paramEnd = token(); }
-      ")"
+    (
+        LOOKAHEAD(2)
+        (
+            "catch" {catchBegin=token();}
+            "("
+            exceptModifier = Modifiers() { typesBegin = exceptModifier.begin; }
+            exceptionType = ReferenceType(emptyNodeList()) { exceptionTypes.add(exceptionType); typesBegin = orIfInvalid(typesBegin, token()); }
+            (
+                "|"
+                exceptionType = AnnotatedReferenceType() { exceptionTypes.add(exceptionType); }
+            )*
+            exceptId = VariableDeclaratorId() { paramEnd = token(); }
+            ")"
 
-      catchBlock = Block()
-      {
-          if (exceptionTypes.size() > 1) {
-              type = new UnionType(range(exceptionTypes.get(0), exceptionTypes.get(exceptionTypes.size() - 1)), exceptionTypes);
-          } else {
+            catchBlock = Block()
+            {
+                if (exceptionTypes.size() > 1) {
+                    type = new UnionType(range(exceptionTypes.get(0), exceptionTypes.get(exceptionTypes.size() - 1)), exceptionTypes);
+                } else {
                     type = (Type)exceptionTypes.get(0);
-          }
-          Parameter catchType = new Parameter(range(typesBegin, paramEnd), exceptModifier.modifiers, exceptModifier.annotations, type, false, emptyNodeList(), exceptId.a);
-          catchs = add(catchs, new CatchClause(range(catchBegin, token()), catchType, catchBlock));
-          exceptionTypes = emptyNodeList();
-      }
-    )*
-    [
+                }
+                Parameter catchType = new Parameter(range(typesBegin, paramEnd), exceptModifier.modifiers, exceptModifier.annotations, type, false, emptyNodeList(), exceptId.a);
+                catchs = add(catchs, new CatchClause(range(catchBegin, token()), catchType, catchBlock));
+                exceptionTypes = emptyNodeList();
+            }
+        )*
+        [
+            "finally"
+            finallyBlock = Block()
+        ]
+     |
         "finally"
         finallyBlock = Block()
-    ]
+    )
     { return new TryStmt(range(begin, token()), resources, tryBlock, catchs, finallyBlock); }
 }
 
@@ -6678,8 +5797,6 @@ NodeList<BodyDeclaration<?>> AnnotationTypeBody():
 {
     "{"
     (
-        member = JmlDocMember()  { ret.add(member); }
-     |
         member = AnnotationBodyDeclaration() { ret = addWhenNotNull(ret, member); }
      |
         ";"
@@ -6943,11 +6060,6 @@ ModuleDeclaration ModuleDeclaration(ModifierHolder modifier):
  */
 
 
-BlockStmt StatementsParseStart():
-{ NodeList<Statement> ret; }
-{ ret = Statements() <EOF> { return new BlockStmt(ret); } }
-
-
 BlockStmt BlockParseStart():
 { BlockStmt ret; }
 { ret = Block() <EOF> { return ret; } }
@@ -7059,1809 +6171,4 @@ MethodDeclaration MethodDeclarationParseStart():
     ret = MethodDeclaration(modifier)
     <EOF>
     { return ret; }
-}
-
-
-//region JML Docs
-JmlDoc JmlDoc():
-{}
-{
-  (<JML_BLOCK_COMMENT> | <JML_LINE_COMMENT>)
-  { return new JmlDoc(token()); }
-}
-
-NodeList<JmlDoc> JmlDocs():
-{
-  NodeList<JmlDoc> seq = new NodeList<>();
-  JmlDoc doc;
-}
-{
-  doc=JmlDoc()
-  { seq.add(doc); }
-  (
-    doc=JmlDoc()
-    { seq.add(doc); }
-  )*
-  { return seq; }
-}
-
-JmlDocDeclaration JmlDocMember():
-{ NodeList<com.github.javaparser.ast.jml.doc.JmlDoc> seq = new NodeList<>(); }
-{
-  seq = JmlDocs()
-  { return new JmlDocDeclaration(range(seq), seq); }
-}
-
-JmlDocStmt JmlDocStatements():
-{ NodeList<JmlDoc> seq = new NodeList<>(); }
-{
-  seq = JmlDocs()
-  { return  new JmlDocStmt(range(seq), seq); }
-}
-
-void JmlDocModifier(NodeList<Modifier> modifiers):
-{ NodeList<JmlDoc> seq = new NodeList<>(); }
-{
-  seq = JmlDocs()
-  { JmlDocModifier d =  new JmlDocModifier(seq);
-    modifiers.add(new Modifier(range(seq.get(0), seq.get(seq.size() - 1)), d));
- }
-}
-
-JmlDocType JmlDocType():
-{ NodeList<JmlDoc> seq = new NodeList<>(); }
-{
-  seq = JmlDocs()
-  { return  new JmlDocType(seq); }
-}
-//endregion
-
-//region JML rules
-NodeList<ImportDeclaration> JmlImportDeclarations():
-{
-  ImportDeclaration in;
-  NodeList<ImportDeclaration> imports =emptyNodeList();
-  JavaToken begin;
-  DefaultJmlContainer c = new DefaultJmlContainer();
-}
-{
-  ( <MODEL> {begin=token();} in=ImportDeclaration()
-    { in.setIsJmlModel(true); add(imports,in); }
-  )+
-  {
-    return imports;
-  }
-}
-
-ArbitraryNodeContainer JmlMethodLevelStart():
-{
-    ArbitraryNodeContainer ret = new ArbitraryNodeContainer();
-    NodeList<JmlStatement> statements=null;
-    JmlStatement statement = null;
-    NodeList<Modifier> mods = new NodeList<>();
-    NodeList<JmlContract> contracts = new NodeList<>();
-    ArbitraryNodeContainer refining;
-    JavaToken semi = null, end = null;
-    SimpleName label;
-}
-{
-  ( LOOKAHEAD(4)
-    contracts = JmlLoopInvariants()   { ret.getChildren().addAll(contracts); }
-  //| LOOKAHEAD(2)
-  //  label=SimpleName() ":" {end=token();} [";" {semi=token();}]
-  //  { ret.getChildren().add(new LabeledStmt(range(label,end), label,
-  //                            new EmptyStmt(semi!=null ? range(semi,semi) : null))); }
-  | LOOKAHEAD(4)
-    statement = JmlSpecialStatement() { ret.getChildren().add(statement); }
-  | LOOKAHEAD(4)
-    statement = JmlStatement()       { ret.getChildren().add(statement); }
-  | LOOKAHEAD(
-        { isJmlMergePointStatement() }
-      )
-      statement = JmlMergePoint()    { ret.getChildren().add(statement); }
-  | LOOKAHEAD(4)
-    refining = JmlRefiningContract() { ret.getChildren().addAll(refining.getChildren()); }
-  | jmlModifiersInner(mods)           { ret.getChildren().addAll(mods); mods.clear();}
-  )+
-  <EOF>
-  { return ret; }
-}
-
-ArbitraryNodeContainer JmlRefiningContract():
-{
-    ArbitraryNodeContainer ret = new ArbitraryNodeContainer();
-    NodeList<JmlContract> contracts;
-    JavaToken begin = null;
-}
-{
-    [ <REFINING> { begin = token(); } ]
-    contracts=JmlContracts()
-    {
-        if (begin != null) {
-            ret.getChildren().add(
-                new JmlRefiningStmt(range(begin, token()), new NodeList<>(), contracts, new NodeList<>()));
-        } else {
-            ret.getChildren().addAll(contracts);
-        }
-        return ret;
-    }
-}
-
-NodeList<JmlStatement> JmlStatements():
-{
- NodeList<JmlStatement> statements = new NodeList<>();
- JmlStatement first, last=null;
-}
-{
-  first=JmlStatement() {statements.add(first);}
-  (LOOKAHEAD(3) last=JmlStatement() {statements.add(last);} )*
-  {
-    return statements;
-  }
-}
-
-JmlStatement JmlStatement():
-{
-	JavaToken begin;
-	Expression expr , target;
-	Statement stmt;
-	SimpleName label = null;
-    JmlStatement ret;
-    NodeList<JmlProofStmt> script = null;
-}
-{
-  (
-    ( <JML_ASSERT> | <ASSUME> | <HENCE_BY> | <HENCE_BY_REDUNDANTLY> | <SET> | <ASSERT_REDUNDANTLY> )
-    { begin = token(); }
-    [ LOOKAHEAD(<IDENTIFIER> ":") label=SimpleName() ":" ]
-    expr=Expression()
-    ( <BY> script=JmlProofBlock() [ LOOKAHEAD(1) ";" ]
-    | ";"
-    )
-    { ret =  new JmlExpressionStmt(range(begin, token()), new NodeList<>(), expr, script, label); }
-  | <GHOST> { begin = token(); }
-    stmt=BlockStatement()
-    { ret =  new JmlGhostStmt(range(begin, token()), new NodeList<>(), stmt); }
-  | <UNREACHABLE> {begin=token();} ";"
-    { ret =  new JmlUnreachableStmt(range(begin, token()), new NodeList<>()); }
-  )
-  { return ret; }
-}
-
-JmlStatement JmlSpecialStatement():
-{
-    JavaToken begin; Expression expr,target;
-    Statement stmt; SimpleName label;
-    JmlStatement ret;
-}
-{
-  (
-    LOOKAHEAD(3)
-    label=SimpleName() {begin=token();} ":"
-	{ ret =  new JmlLabelStmt(range(begin, token()), new NodeList<>(), label); }
-  | LOOKAHEAD({ getToken(1).kind == IDENTIFIER && "begin".equals(getToken(1).image) })
-    <IDENTIFIER>
-    { ret =  new JmlBeginStmt(range(token(), token()), new NodeList<>()); }
-  | LOOKAHEAD({ getToken(1).kind == IDENTIFIER && "end".equals(getToken(1).image) })
-    <IDENTIFIER>
-    { ret =  new JmlEndStmt(range(token(), token()), new NodeList<>()); }
-  | <BEGIN>
-    { ret =  new JmlBeginStmt(range(token(), token()), new NodeList<>()); }
-  | <END>
-    { ret =  new JmlEndStmt(range(token(), token()), new NodeList<>()); }
-  )
-  { return ret; }
-}
-
-/**
- * JML {@code merge_point} statement, e.g.
- * <pre>{@code
- * merge_point \\by "MergeByPredicateAbstraction"
- *             \\lattice conjunctive
- *             \\predicate (int x) : x >= 0, x == \\old(b) || x == -\\old(b);
- * }</pre>
- * The options {@code \\by}, {@code \\lattice} and {@code \\predicate} are each optional
- * and appear in exactly this order. Values after {@code \\by}/{@code \\lattice} may be
- * given either as a string literal or as a plain identifier; the latter is normalised to a
- * string literal in the AST. {@code \\by} is a dedicated token (shared with JML proof scripts),
- * so the option matches on the token image and accepts either the {@code BY} or the
- * {@code JML_IDENTIFIER} token kind.
- *
- * {@code merge_point} itself is not a reserved word: it is matched contextually as a plain
- * identifier (see {@link #isJmlMergePointStatement()}). When directly followed by
- * {@code ( ... )} it is an ordinary method invocation, not a merge point.
- */
-JmlMergePointStmt JmlMergePoint():
-{
-    JavaToken begin;
-    StringLiteralExpr by = null, lattice = null;
-    Parameter predicateVariable = null;
-    NodeList<Expression> predicates = null;
-}
-{
-    <IDENTIFIER> { begin = token(); }
-    [ LOOKAHEAD({ "\\by".equals(getToken(1).image) })
-      ( <BY> | <JML_IDENTIFIER> ) by = JmlKeyValue() ]
-    [ LOOKAHEAD({ getToken(1).kind == JML_IDENTIFIER && "\\lattice".equals(getToken(1).image) })
-      <JML_IDENTIFIER> lattice = JmlKeyValue() ]
-    [ LOOKAHEAD({ getToken(1).kind == JML_IDENTIFIER && "\\predicate".equals(getToken(1).image) })
-      <JML_IDENTIFIER>
-      "(" predicateVariable = Parameter() ")" ":" predicates = ExpressionList() ]
-    ";"
-    { return new JmlMergePointStmt(range(begin, token()), new NodeList<>(), by, lattice, predicateVariable, predicates); }
-}
-
-/**
- * A key/value option argument of {@code merge_point}: either a string literal or a
- * plain identifier, normalised into a {@link StringLiteralExpr}.
- */
-StringLiteralExpr JmlKeyValue():
-{
-    StringLiteralExpr ret;
-}
-{
-    (
-        <STRING_LITERAL> { ret = new StringLiteralExpr(tokenRange(), unquote(token.image)); }
-      | <IDENTIFIER>     { ret = new StringLiteralExpr(tokenRange(), token.image); }
-    )
-    { return ret; }
-}
-
-/*
- * Proof scripts in JML assert statements, mirroring KeY's JmlParser.g4:
- * assertionProof / proofCmd / proofCmdSuffix / proofArg / proofCmdCase.
- * `obtain` is not a reserved word here: like in KeY it is recognised contextually
- * by the following semantic lookahead on the token image.
- */
-NodeList<JmlProofStmt> JmlProofBlock():
-{
-    JmlProofStmt stmt;
-    NodeList<JmlProofStmt> stmts = new NodeList<>();
-    JavaToken begin = INVALID;
-}
-{
-  (
-    "{" ( stmt=JmlProofStmt() { begin = orIfInvalid(begin, stmt); stmts.add(stmt); } )* "}"
-  |
-     stmt=JmlProofStmt() { begin = orIfInvalid(begin, stmt); stmts.add(stmt); }
-  )
-  { return  stmts; }
-}
-
-JmlProofStmt JmlProofStmt():
-{
-    JmlProofStmt ret;
-    JavaToken begin = INVALID;
-}
-{
-    ( LOOKAHEAD(1)
-      ret=JmlProofCaseStmt()
-    | ret=JmlProofCmdStmt()
-    ) { return ret; }
-}
-
-JmlProofStmt JmlProofCmdStmt():
-{
-    JavaToken begin = INVALID;
-    JmlProofObtainStmt.ObtainKind kind = null;
-    NodeList<JmlProofArg> args;
-    NodeList<JmlProofStmt> suffix = null;
-    Type type = null;
-    SimpleName var = null, name = null;
-    Expression value = null;
-}
-{
-  (
-    LOOKAHEAD({ getToken(1).kind == IDENTIFIER && "obtain".equals(getToken(1).image) })
-    <IDENTIFIER> { begin = token(); }
-    type=Type(emptyNodeList()) { begin = orIfInvalid(begin, type); }
-    var=SimpleName() { begin = orIfInvalid(begin, var); }
-    (
-        "=" value=Expression() { kind = JmlProofObtainStmt.ObtainKind.EQUAL; }
-      | <SUCH_THAT> value=Expression() { kind = JmlProofObtainStmt.ObtainKind.SUCH_THAT; }
-      | <FROM_GOAL> { kind = JmlProofObtainStmt.ObtainKind.FROM_GOAL; }
-    )
-    suffix=JmlProofCmdSuffix()
-    { return new JmlProofObtainStmt(range(begin, token()), type, var, kind, value, suffix); }
-  |
-    LOOKAHEAD({ getToken(1).kind == IDENTIFIER && "use_lemma".equals(getToken(1).image) })
-    <IDENTIFIER> { begin = token(); name = new SimpleName(tokenRange(), "use_lemma"); }
-    args=JmlProofArgList()
-    suffix=JmlProofCmdSuffix()
-    { return new JmlProofCmdStmt(range(begin, token()), name, args, suffix); }
-  |
-    name=JmlProofCmdName() { begin = token(); }
-    args=JmlProofArgList()
-    suffix=JmlProofCmdSuffix()
-    { return new JmlProofCmdStmt(range(begin, token()), name, args, suffix); }
-  )
-}
-
-/*
- * The name of a proof-script command. Most commands are plain identifiers, but a
- * nested JML assertion inside a proof block ({@code assert P \by auto;}) is a command
- * too; its keyword is lexed as {@code JML_ASSERT} rather than an identifier.
- */
-SimpleName JmlProofCmdName():
-{
-    SimpleName ret;
-}
-{
-  (
-    <JML_ASSERT> { ret = new SimpleName(tokenRange(), token.image); }
-  | ret=SimpleName()
-  )
-  { return ret; }
-}
-
-NodeList<JmlProofStmt> JmlProofCmdSuffix():
-{
-    NodeList<JmlProofStmt> ret = null;
-}
-{
-    ";" { return new NodeList<JmlProofStmt>(); }
-  | <BY> ret=JmlProofBlock() { return ret; }
-}
-
-NodeList<JmlProofArg> JmlProofArgList():
-{
-    NodeList<JmlProofArg> ret = new NodeList<>();
-    JmlProofArg arg;
-}
-{
-  ( LOOKAHEAD( { isJmlProofArgStart() } ) arg=JmlProofArg() { ret.add(arg); } )*
-  { return ret; }
-}
-
-JmlProofArg JmlProofArg():
-{
-    JavaToken begin = INVALID;
-    SimpleName label = null;
-    Expression expr;
-}
-{
-  [ LOOKAHEAD(2) label=SimpleName() ":" { begin = orIfInvalid(begin, label); } ]
-  expr=Expression() { begin = orIfInvalid(begin, expr); }
-  { return new JmlProofArg(range(begin, token()), label, expr); }
-}
-
-JmlProofCaseStmt JmlProofCaseStmt():
-{
-    JavaToken begin = INVALID;
-    StringLiteralExpr label = null; JmlProofStmt cmd;
-    NodeList<JmlProofStmt> cmds = new NodeList<>();
-}
-{
-    ( <CASE> { begin = token(); }
-      [ <STRING_LITERAL> { label = new StringLiteralExpr(tokenRange(), unquote(token.image)); } ]
-    | <_DEFAULT> { begin = token(); }
-    )
-    ":"
-    (LOOKAHEAD(2) cmd=JmlProofCmdStmt() {cmds.add(cmd); })+
-    { return new JmlProofCaseStmt(range(begin, token()), label, cmds); }
-}
-
-JmlClause JmlLoopInvClause():
-{
-    NodeList<SimpleName> heaps = new NodeList<>();
-    Expression expr;
-    JavaToken begin;
-    SimpleName label = null;
-}
-{
-    ( <LOOP_INVARIANT>
-    | <LOOP_INVARIANT_FREE>
-    | <MAINTAINING>
-    | <LOOP_INVARIANT_REDUNDANTLY>
-    | <MAINTAINING_REDUNDANTLY>
-    )
-    {begin=token();}
-    (heaps=JmlHeaps())
-	[ LOOKAHEAD(2) label=SimpleName() ":"]
-    expr=Expression()
-    {return new JmlSimpleExprClause(range(begin, token()), begin, label, heaps, expr);}
-}
-
-JmlContract JmlLoopContract():
-{
-  JmlContractBehavior b = null;
-  SimpleName name = null;
-  JavaToken begin;
-  JmlClause clause;
-  NodeList<JmlClause> clauses = new NodeList<>();
-}
-{
-	<LOOP_CONTRACT> { begin=token(); }
-	[ b=JmlBehavior() ]
-	[LOOKAHEAD(2) name=SimpleName() ":"]
-	(
-	    clause=JmlContractClause() {clauses.add(clause);}
-	  |
-	    clause=JmlLoopInvClauses() {clauses.add(clause);}
-	)*
-	{ return new JmlContract(range(begin, token()), new NodeList<>(),
-                              ContractType.LOOP, b, name, new NodeList<>(),
-                              clauses, new NodeList<>());
-    }
-}
-
-
-NodeList<JmlContract> JmlLoopInvariants():
-{
-    NodeList<JmlContract> contracts = new NodeList<>();
-    NodeList<JmlClause> clauses = emptyNodeList();
-    JavaToken begin;
-    JmlClause clause;
-    SimpleName name = null;
-}
-{
-  (
-    {
-      JmlContract contract;
-    }
-    (
-      contract=JmlLoopContract()
-    |
-      contract = JmlInvContract()
-    )
-    {contracts.add(contract);}
-  )+
-  { return contracts;}
-}
-
-JmlContract JmlInvContract():
-{
-  JavaToken begin;
-  JmlClause clause;
-  NodeList<JmlClause> clauses = new NodeList<>();
-  SimpleName name=null;
-}
-{
-  //[name=SimpleName() ":"]
-  //This line is unfolded -- important for the fast lookahead
-  clause = JmlLoopInvClause() ";" { clauses.add(clause); }
-  (
-      clause=JmlLoopInvClauses() { clauses.add(clause); }
-  )*
-  { return new JmlContract(range(clause, token()), ContractType.LOOP_INV, false, null,
-                                    name, new NodeList<>(), clauses, new NodeList<>()); }
-}
-
-JmlClause JmlLoopInvClauses():
-{
- JmlClause ret;
-}
-{
-  ( ret=JmlLoopInvClause()
-  | ret=JmlBreaksClause()
-  | ret=JmlContinuesClause()
-  | ret=JmlReturnsClause()
-  | ret=JmlDecreasesClause()
-  | ret=JmlDefaultClause()
-  | ret=JmlMultiExprClauses()
-  | ret=JmlInfFlowClause()
-  )
-  ";"
-  {return ret;}
-}
-
-JmlInfFlowClause JmlInfFlowClause():
-{
-    NodeList<SimpleName> heaps = new NodeList<>();
-    Expression e;
-    JavaToken begin;
-    SimpleName name = null;
-    NodeList<Expression> determined = emptyNodeList();
-    NodeList<Expression> by = emptyNodeList();
-    NodeList<Expression> declassifies = emptyNodeList();
-    NodeList<Expression> erases = emptyNodeList();
-    NodeList<Expression> newObjects = emptyNodeList();
-}
-{
-	(<DETERMINES> | <SEPARATES> | <LOOP_SEPARATES> | <LOOP_DETERMINES> )
-	{begin = token();}
-	[LOOKAHEAD(2) name = SimpleName() ":"]
-	determined = ExpressionList()
-	[ <BY> by=ExpressionList() ]
-	(
-		  <DECLASSIFIES> declassifies = ExpressionList()
-		| <ERASES> 	     erases = ExpressionList()
-		| <NEW_OBJECTS>  newObjects = ExpressionList()
-	)*
-    { return new JmlInfFlowClause(range(begin, token()), begin, name, determined, by, declassifies, erases, newObjects); }
-}
-
-NodeList<JmlContract> JmlContracts():
-{ NodeList<JmlContract> ret;}
-{
-    ret = JmlContractsM(new NodeList<Modifier>())
-    { return ret; }
-}
-
-NodeList<JmlContract> JmlContractsM(NodeList<Modifier> modifiers):
-{
-    JmlContract bc = null;
-    NodeList<JmlContract> contracts = emptyNodeList();
-	JavaToken begin;
-}
-{
-  (<ALSO>)? {begin=token();}
-  bc=JmlContractM(modifiers) {contracts.add(bc);}
-  (<ALSO> {begin=token();} bc=JmlContract() {contracts.add(bc);})*
-  {return contracts;}
-}
-
-JmlContract JmlContract():
-{ JmlContract c ;}
-{
-    c = JmlContractM(new NodeList<Modifier>())
-    {return c;}
-}
-
-JmlContract JmlContractM(NodeList<Modifier> modifiers):
-{
-    JavaToken beginVisibility = INVALID, beginBehavior=INVALID;
-    NodeList<JmlClause> clauses = new NodeList<>();
-    NodeList<JmlContract> subContracts = new NodeList<>();
-
-    JmlContractBehavior b = null;
-    JmlClause clause;
-    SimpleName name = null;
-}
-{
-  (( "public"  { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PUBLIC));  }
-   | "private" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PRIVATE)); }
-   | "package" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_PACKAGE)); }
-   | "protected" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PROTECTED)); }
-   )
-   {beginVisibility=token();}
-  )?
-
-  (b=JmlBehavior()  {beginBehavior=token();}  (LOOKAHEAD(3) name=SimpleName() ":")? )?
-  (clause=JmlContractClause() {clauses.add(clause);})+
-  (<NESTED_CONTRACT_START> subContracts=JmlContracts() <NESTED_CONTRACT_END>)?
-  { JavaToken begin = orIfInvalid(beginVisibility,beginBehavior, name, clauses.get(0));
-	return new JmlContract(range(begin, token()), ContractType.METHOD, false, b,
-				name, modifiers, clauses, subContracts);}
-}
-
-JmlModelProgram JmlModelProgram():
-{
- JavaToken begin;
- ModifierHolder modifiers;
- JmlContract contracts;
- NodeList<Statement> statements;
-}
-{
-  modifiers=Modifiers()
-  <MODEL_PROGRAM>   { begin = orIfInvalid(modifiers.begin,token()); }
-  "{"
-      contracts=JmlContract()
-      statements=Statements()
-  "}"
-  {
-      return new JmlModelProgram(range(begin, token()), modifiers.modifiers, modifiers.annotations, contracts, statements);
-  }
-}
-
-JmlClause JmlContractClause():
-{
- JmlClause ret;
-}
-{
-  ( ret=ForallClause()
-  | ret=JmlOldClause()
-  | ret=JmlBreaksClause()
-  | ret=JmlContinuesClause()
-  | ret=JmlReturnsClause()
-  | ret=JmlSignalsClause()
-  | ret=JmlSignalsOnlyClause()
-  | ret=JmlAccessibleClause()
-  | ret=JmlDefaultClause()
-  | ret=JmlMultiExprClauses()
-  | ret=JmlInfFlowClause()
-  )
-  ";"
-  {return ret;}
-}
-
-JmlClause JmlOldClause():
-{
-    JavaToken begin;
-    VariableDeclarationExpr expr;
-}
-{
-  (<OLD>) {begin=token();}
-  expr=VariableDeclarationExpression()
-  {return new JmlOldClause(range(begin,token()), expr);}
-}
-
-
-JmlClause JmlDecreasesClause():
-{
-    JavaToken begin;
-    Expression expr;
-    SimpleName label = null;
-}
-{
-  (<DECREASES> | <DECREASING> | <DECREASES_REDUNDANTLY> | <DECREASING_REDUNDANTLY> )
-  {begin=token();}
-  [ LOOKAHEAD(2) label=SimpleName() ":"]
-  expr=Expression()
-  {return new JmlSimpleExprClause(range(begin,token()), begin, label, expr);}
-}
-
-JmlContractBehavior JmlBehavior():
-{ JmlContractBehavior ret;}
-{
-  (
-    (<BEHAVIOUR>|<BEHAVIOR>)
-  | (<FEASIBLE_BEHAVIOR>|<FEASIBLE_BEHAVIOUR>)
-  | (<NORMAL_BEHAVIOR>|<NORMAL_BEHAVIOUR>)
-  | (<EXCEPTIONAL_BEHAVIOR>|<EXCEPTIONAL_BEHAVIOUR>)
-  | (<ABRUPT_BEHAVIOR>|<ABRUPT_BEHAVIOUR>)
-  | (<BREAK_BEHAVIOR>|<BREAK_BEHAVIOUR>)
-  | (<CONTINUE_BEHAVIOR>|<CONTINUE_BEHAVIOUR>)
-  | (<RETURN_BEHAVIOR>|<RETURN_BEHAVIOUR>)
-  | (<MODEL_BEHAVIOR> | <MODEL_BEHAVIOUR>)
-  )
-  {return new JmlContractBehavior(token());}
-}
-
-JmlClause ForallClause():
-{
-    JavaToken begin;
-    NodeList<Parameter> vars;
-}
-{
-  <FORALL> {begin=token();}
-  vars=ParameterList()
-  {return new JmlForallClause(range(begin, token()), new JmlClauseKind(begin), vars);}
-}
-
-JmlClause JmlBreaksClause():
-{
-    SimpleName label=null;
-    Expression expr;
-    JavaToken begin;
-}
-{
-  (<BREAKS> |<BREAKS_REDUNDANTLY>)  { begin = token();}
-  <LPAREN> (label=SimpleName())? <RPAREN>
-  expr=Expression()
-  { return new JmlLabeledClause(range(begin, token()), begin, label, expr); }
-}
-
-JmlClause JmlContinuesClause():
-{
-    SimpleName label=null;
-    Expression expr;
-    JavaToken begin;
-}
-{
-  (<CONTINUES>|<CONTINUES_REDUNDANTLY>) { begin = token();}
-  <LPAREN> (label=SimpleName())? <RPAREN>
-  expr=Expression()
-  { return new JmlLabeledClause(range(begin, token()), begin, label, expr); }
-}
-
-JmlClause JmlReturnsClause():
-{
-    Expression expr;
-    JavaToken begin;
-}
-{
-  <RETURNS> {begin = token();}
-  expr=Expression()
-  { return new JmlSimpleExprClause(range(begin, token()), begin, expr); }
-}
-
-SimpleName JmlHeap():
-{
-    SimpleName name;
-}
-{
-  <LT> name=SimpleName() <GT>
-  { return name; }
-}
-
-NodeList<SimpleName> JmlHeaps():
-{
-    NodeList<SimpleName> names = new NodeList<SimpleName>();
-    SimpleName name;
-}
-{
-  (name=JmlHeap() { names.add(name); })*
-  { return names; }
-}
-
-
-JmlClause JmlAccessibleClause():
-{
-    NodeList<SimpleName> heaps=new NodeList<>();
-    Expression e=null;
-    NodeList<Expression> exprs = new NodeList<>();
-    JavaToken begin;
-    SimpleName label = null;
-}
-{
-  (<ACCESSIBLE> | <ACCESSIBLE_REDUNDANTLY>)
-  { begin = token();}
-  (heaps=JmlHeaps())
-  [ LOOKAHEAD(2) label=SimpleName() ":"]
-  exprs=ExpressionList()
-  (<ESC_MEASURED_BY> e=Expression())? //TODO weigl: add measured by expression, new ast class
-  { return new JmlMultiExprClause(range(begin, token()), begin, label, heaps, exprs); }
-}
-
-
-JmlClause JmlDefaultClause():
-{
-    NodeList<SimpleName> heaps = new NodeList<>();
-    Expression e;
-    JavaToken begin;
-    SimpleName name = null;
-}
-{
-  ( <REQUIRES> | <REQUIRES_FREE> | <REQUIRES_REDUNDANTLY>
-  | <ENSURES> | <ENSURES_FREE> | <ENSURES_REDUNDANTLY>
-  )
-  { begin = token();}
-  (heaps=JmlHeaps())
-  [LOOKAHEAD(5) name = SimpleName() ":"]
-  e=Expression()
-  { return new JmlSimpleExprClause(range(begin, token()), begin, name, heaps, e); }
-}
-
-JmlClause JmlMultiExprClauses():
-{
-    NodeList<SimpleName> heaps=new NodeList<>();
-    Expression e=null;
-    NodeList<Expression> exprs = new NodeList<>();
-    JavaToken begin;
-    SimpleName label = null;
-}
-{
-  ( <DIVERGES> | <DIVERGES_REDUNDANTLY> | <MEASURED_BY>
-  | <ASSIGNABLE> |  <MODIFIABLE> | <MODIFIES>
-  | <ASSIGNABLE_FREE>
-  | <ASSIGNABLE_REDUNDANTLY> | <MODIFIABLE_REDUNDANTLY> | <MODIFIES_REDUNDANTLY> )
-  { begin = token();}
-  (heaps=JmlHeaps())
-  [ LOOKAHEAD(2) label=SimpleName() ":"]
-  exprs=ExpressionList()
-  { return new JmlMultiExprClause(range(begin, token()), begin, label, heaps, exprs); }
-}
-
-
-/**
-*/
-JmlClause JmlSignalsClause():
-{
-    SimpleName id=null;
-    Expression e;
-    JavaToken begin, typesBegin, paramEnd;
-    ModifierHolder exceptModifier;
-	NodeList<ReferenceType> exceptionTypes = new NodeList<>();
-    Type type; ReferenceType exceptionType;
-    Pair<SimpleName, List<ArrayBracketPair>> exceptId = null;
-    Parameter parameter;
-}
-{
-  <SIGNALS>   { begin = token(); }
-  "("
-              exceptModifier = Modifiers() { typesBegin = exceptModifier.begin; }
-              exceptionType = ReferenceType(emptyNodeList()) { exceptionTypes.add(exceptionType); typesBegin = orIfInvalid(typesBegin, token()); }
-              (
-                  "|"
-                  exceptionType = AnnotatedReferenceType() { exceptionTypes.add(exceptionType); }
-              )*
-              [ exceptId = VariableDeclaratorId() ] { paramEnd = token(); }
-              ")"
-  {
-      if (exceptionTypes.size() > 1) {
-          type = new UnionType(range(exceptionTypes.get(0), exceptionTypes.get(exceptionTypes.size() - 1)), exceptionTypes);
-      } else {
-          type = exceptionTypes.get(0);
-      }
-      parameter = new Parameter(range(typesBegin, paramEnd), exceptModifier.modifiers, exceptModifier.annotations, type, false, emptyNodeList(),
-      exceptId != null ? exceptId.a  : new SimpleName("\\exception"));
-  }
-  [ LOOKAHEAD(3) id=SimpleName() ":" ]
-  e=Expression()
-  { return new JmlSignalsClause(range(begin, token()), new JmlClauseKind(begin), id, parameter, e); }
-}
-
-
-/**
-signals_only  \nothing;
-singals_only  \everything;
-singals_only  \everything;
-*/
-JmlClause JmlSignalsOnlyClause():
-{
-  JavaToken begin;
-  Type type;
-  NodeList<Type> types = new NodeList<>();
-}
-{
-  <SIGNALS_ONLY> {begin=token();} type=Type(emptyNodeList()) {types.add(type);}
-  (<COMMA> type=Type(emptyNodeList()) {types.add(type);})*
-  { return new JmlSignalsOnlyClause(range(begin, token()), new JmlClauseKind(begin), types); }
-}
-
-
-void jmlModifiers(NodeList<Modifier> modifiers):
-{
-}
-{
-  try {
-      /*JmlStart(c) (jmlModifiersInner(modifiers))* JmlEnd()
-    | */ jmlModifiersInner(modifiers)
-    //This seems odd, but is required for model methods/fields which are already wrapped in JML comment.
-    // but this is not a danger overall, as the modifiers are only lexed properly inside JML comments.
-  } catch (ParseException e) {
-       TokenRange range = recover(EOF, e);
-       Modifier m = new Modifier(range, Modifier.DefaultKeyword.JML_UNPARSABLE_MODIFIERS);
-       m.setParsed(UNPARSABLE);
-       add(modifiers, m);
-       return;
-  }
-}
-
-void jmlModifiersInner(NodeList<Modifier> modifiers):
-{ JavaToken begin = INVALID; }
-{
-    <PURE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_PURE));  begin = orIfInvalid(begin, token()); }
-  | <STRICTLY_PURE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_STRICTLY_PURE));  begin = orIfInvalid(begin, token()); }
-  | <MODEL> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_MODEL));  begin = orIfInvalid(begin, token()); }
-  | <GHOST> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_GHOST));  begin = orIfInvalid(begin, token()); }
-  | <HELPER> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_HELPER));  begin = orIfInvalid(begin, token()); }
-  | <NULLABLE_BY_DEFAULT> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_NULLABLE_BY_DEFAULT));  begin = orIfInvalid(begin, token()); }
-  | <NON_NULL> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_NON_NULL));  begin = orIfInvalid(begin, token()); }
-  | <NULLABLE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_NULLABLE));  begin = orIfInvalid(begin, token()); }
-  | <SPEC_PUBLIC> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_SPEC_PUBLIC));  begin = orIfInvalid(begin, token()); }
-  | <SPEC_PRIVATE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_SPEC_PRIVATE));  begin = orIfInvalid(begin, token()); }
-  | <SPEC_PACKAGE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_SPEC_PACKAGE));  begin = orIfInvalid(begin, token()); }
-  | <SPEC_PROTECTED> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_SPEC_PROTECTED));  begin = orIfInvalid(begin, token()); }
-  | <INSTANCE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_INSTANCE));  begin = orIfInvalid(begin, token()); }
-  | <NO_STATE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_NO_STATE));  begin = orIfInvalid(begin, token()); }
-  | <TWO_STATE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_TWO_STATE));  begin = orIfInvalid(begin, token()); }
-  | <NON_NULL_BY_DEFAULT> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_NON_NULL_BY_DEFAULT));  begin = orIfInvalid(begin, token()); }
-  | <NONNULLELEMENTS> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_NON_NULL_ELEMENTS));  begin = orIfInvalid(begin, token()); }
-  | <CODE_BIGINT_MATH> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_CODE_BIGINT_MATH));  begin = orIfInvalid(begin, token()); }
-  | <CODE_JAVA_MATH> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_CODE_JAVA_MATH));  begin = orIfInvalid(begin, token()); }
-  | <CODE_SAFE_MATH> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_CODE_SAFE_MATH));  begin = orIfInvalid(begin, token()); }
-  | <SPEC_BIGINT_MATH> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_SPEC_BIGINT_MATH));  begin = orIfInvalid(begin, token()); }
-  | <SPEC_JAVA_MATH> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_SPEC_JAVA_MATH));  begin = orIfInvalid(begin, token()); }
-  | <SPEC_SAFE_MATH> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_SPEC_SAFE_MATH));  begin = orIfInvalid(begin, token()); }
-  | <CODE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_CODE));  begin = orIfInvalid(begin, token()); }
-  | <PEER> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_OT_PEER));  begin = orIfInvalid(begin, token()); }
-  | <REP> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_OT_REP));  begin = orIfInvalid(begin, token()); }
-  | <READ_ONLY> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_OT_READ_ONLY));  begin = orIfInvalid(begin, token()); }
-  | <IMMUTABLE> { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_NON_NULL_ELEMENTS));  begin = orIfInvalid(begin, token()); }
-
-
-}
-
-void JmlClassLevelInner(ModifierHolder modifiers,  NodeList<Node> ret):
-{
-		JmlClassLevelDeclaration element;
-		NodeList<JmlContract> contracts;
-		MethodDeclaration method = null;
-		boolean hit = false;
-}
-{
-	  LOOKAHEAD(1) element = JmlClassExpr(modifiers)         { ret.add(element); }
-	| LOOKAHEAD(1) element = JmlClassAccessible(modifiers)   { ret.add(element); }
-	| LOOKAHEAD(1) element = JmlClassRepresents(modifiers)   { ret.add(element); }
-	| LOOKAHEAD(1) element = JmlDatatypeDeclaration(modifiers) { ret.add(element); }
-	| LOOKAHEAD(1) element = JmlLemmaDeclaration(modifiers)  { ret.add(element); }
-	| LOOKAHEAD(3) contracts = JmlContractsM(modifiers.modifiers)
-		(
-			LOOKAHEAD(Modifiers() <LEMMA>)
-			modifiers = Modifiers()
-			element = JmlLemmaDeclaration(modifiers)
-			{
-				((JmlLemmaDeclaration) element).setContracts(contracts);
-				JmlUtility.fixRangeContracts((JmlLemmaDeclaration) element);
-				ret.add(element);
-			}
-		|
-			[ LOOKAHEAD(10)
-				modifiers = Modifiers()
-				method=MethodDeclaration(modifiers) ]
-			{
-				if( method != null )  {
-					method.setContracts(contracts);
-	                JmlUtility.fixRangeContracts(method);
-					ret.add(new JmlMethodDeclaration(
-									range(contracts.get(0), method),
-									new NodeList<>(), method, null));
-					method = null;
-				}
-				else
-					ret.addAll(contracts);
-			}
-		)
-	| LOOKAHEAD(4) element = JmlFieldDeclaration(modifiers)  { ret.add(element); }
-	| method = MethodDeclaration(modifiers)
-	  { ret.add(new JmlMethodDeclaration(range(method, method), new NodeList<>(), method, null)); }
-}
-
-ArbitraryNodeContainer JmlContractsStart():
-{
-    NodeList<JmlContract> contracts;
-}
-{
-	contracts = JmlContracts()
-    {
-        return new ArbitraryNodeContainer(contracts);
-    }
-}
-
-ArbitraryNodeContainer JmlClassLevelStart():
-{
-    NodeList<Node> ret = new NodeList<>();
-    JmlClassLevelDeclaration element;
-    NodeList<JmlContract> contracts;
-    ModifierHolder modifiers;
-    JavaToken begin;
-    boolean hit = false;
-}{
-		(
-			modifiers = Modifiers()
-			( LOOKAHEAD(<EOF>) <EOF>
-			  {
-					  ret.addAll(modifiers.modifiers);
-						ret.addAll(modifiers.annotations);
-		        return new ArbitraryNodeContainer(ret);
-		    }
-
-		  |
-				JmlClassLevelInner(modifiers, ret)
-			)
-		)+
-    {
-        return new ArbitraryNodeContainer(ret);
-    }
-}
-
-ArbitraryNodeContainer JmlTypeLevelStart():
-{
-    NodeList<Node> ret = new NodeList<>();
-    NodeList<ImportDeclaration> imports = new NodeList<>();
-    ModifierHolder modifiers;
-    TypeDeclaration<?> type;
-    JmlClassLevelDeclaration datatype;
-}
-{
-    [ LOOKAHEAD(2)
-      imports=JmlImportDeclarations()
-      {ret.addAll(imports);}
-    ]
-    (
-      modifiers = Modifiers()
-      (
-        LOOKAHEAD(<EOF>) <EOF>
-        {
-          ret.addAll(modifiers.modifiers);
-          ret.addAll(modifiers.annotations);
-          return new ArbitraryNodeContainer(ret);
-        }
-      |
-        LOOKAHEAD(<DATATYPE>) datatype = JmlDatatypeDeclaration(modifiers) { ret.add(datatype); }
-      |
-        type = ClassOrInterfaceDeclaration(modifiers) { ret.add(type); }
-      )
-    )*
-    <EOF>
-    {
-        return new ArbitraryNodeContainer(ret);
-    }
-}
-
-
-ArbitraryNodeContainer JmlModifierLevelStart():
-{
-    NodeList<Node> ret = new NodeList<>();
-    ModifierHolder modifiers;
-}{
-    (
-        modifiers = Modifiers()
-        {
-                ret.addAll(modifiers.modifiers);
-                ret.addAll(modifiers.annotations);
-        }
-    )
-    <EOF>
-    {
-        return new ArbitraryNodeContainer(ret);
-    }
-}
-
-
-NodeList<Parameter> ParameterList():
-{
-  NodeList<Parameter> variables = new NodeList<>();
-  Parameter p;
-}
-{
-  p = Parameter() { variables.add(p); }
-  ( "," p = QParameter(p.getType()) { variables.add(p); })*
-  { return variables; }
-}
-
-Parameter QParameter(Type previousType):
-{
-    ModifierHolder modifier;
-    Type partialType = previousType;
-    boolean isVarArg = false;
-    Pair<SimpleName, List<ArrayBracketPair>> id;
-    NodeList<AnnotationExpr> varArgAnnotations = emptyNodeList();
-}
-{
-    modifier = Modifiers()
-    [ LOOKAHEAD(Type() [Annotations() "..."] VariableDeclaratorId())
-      partialType = Type(emptyNodeList())]
-    [
-        varArgAnnotations = Annotations()
-        "..." { isVarArg = true;}
-    ]
-    id = VariableDeclaratorId()
-    {
-        JavaToken begin = orIfInvalid(modifier.begin, partialType);
-        return new Parameter(range(begin, token()), modifier.modifiers, modifier.annotations, juggleArrayType(partialType, id.b), isVarArg, varArgAnnotations, id.a);
-    }
-}
-
-
-JmlClassLevelDeclaration JmlFieldDeclaration(ModifierHolder modifier):
-{
-    FieldDeclaration decl;
-}
-{
-    decl=FieldDeclaration(modifier)
-    {
-        return new JmlFieldDeclaration(range(decl, decl), new NodeList<>(), decl);
-    }
-}
-
-JmlClassLevelDeclaration JmlMethodDeclaration(ModifierHolder modifier):
-{
-    RangedList<TypeParameter> typeParameters = new RangedList<TypeParameter>(emptyNodeList());
-    Type type;
-    SimpleName name;
-    Pair<NodeList<Parameter>, ReceiverParameter> parameters = new Pair<NodeList<Parameter>, ReceiverParameter>(emptyNodeList(), null);
-    ArrayBracketPair arrayBracketPair;
-    List<ArrayBracketPair> arrayBracketPairs = new ArrayList<ArrayBracketPair>(0);
-    NodeList<ReferenceType> throws_ = emptyNodeList();
-    BlockStmt body = null;
-    NodeList<AnnotationExpr> annotations;
-    JavaToken begin = modifier.begin;
-    ReferenceType throwType;
-    NodeList<JmlClause> clauses = new NodeList<>();
-    JmlClause clause;
-    NodeList<JmlContract> subContracts = new NodeList<>();
-    JmlContract c=null;
-}
-{
-    ( LOOKAHEAD(2)
-      [<MODEL_BEHAVIOR> | <MODEL_BEHAVIOUR>]
-      {begin=token();}
-      (clause=JmlContractClause() { clauses.add(clause);  begin=orIfInvalid(begin==null?INVALID:begin, clause); })+
-      (<NESTED_CONTRACT_START> subContracts=JmlContracts() <NESTED_CONTRACT_END>)?
-      {
-       c = new JmlContract(range(begin,token()), new JmlContractBehavior(begin), new NodeList<>(), clauses, subContracts);
-      }
-    )?
-    modifier=Modifiers() {begin = modifier.begin;}
-    [ typeParameters = TypeParameters() { begin = orIfInvalid(begin, typeParameters.range.getBegin()); } ]
-    annotations = Annotations() { modifier.annotations.addAll(annotations); begin = orIfInvalid(begin, nodeListBegin(annotations)); }
-    type = ResultType(emptyNodeList()) { begin = orIfInvalid(begin, type); }
-    name = SimpleName()
-    parameters = Parameters()
-    ( arrayBracketPair = ArrayBracketPair(Origin.NAME) { arrayBracketPairs=add(arrayBracketPairs, arrayBracketPair); } )*
-    [
-        "throws"
-        throwType = AnnotatedReferenceType() { throws_ = add(throws_, throwType); }
-        ("," throwType = AnnotatedReferenceType() { throws_ = add(throws_, throwType); } )*
-    ]
-    (
-        body = Block()
-     |
-        ";"
-    )
-    {
-        type = juggleArrayType(type, arrayBracketPairs);
-        MethodDeclaration m = new  MethodDeclaration(range(begin, token()),
-            modifier.modifiers, modifier.annotations, typeParameters.list,
-            type, name, parameters.a, throws_, body, parameters.b);
-        return new JmlMethodDeclaration(range(m,m), new NodeList<>(), m, c);
-    }
-}
-
-JmlClassLevelDeclaration JmlClassExpr(ModifierHolder modifiers):
-{ Expression expr; JavaToken begin, kind; SimpleName id = null;}
-{
-  (<AXIOM> | <INVARIANT> | <INVARIANT_REDUNDANTLY> | <INVARIANT_FREE> | <INITIALLY> | <CONSTRAINT> | <CONSTRAINT_REDUNDANTLY>)
-  {kind=token();}
-  [ LOOKAHEAD(3) id=SimpleName() ":" ]
-  expr=Expression() ";"
-  {
-    begin = orIfInvalid(modifiers.begin, kind);
-    JmlClassExprDeclaration ret = new JmlClassExprDeclaration(range(begin, token()), kind, modifiers.modifiers, expr);
-    ret.setName(id);
-    return ret;
-  }
-}
-
-
-JmlClassLevelDeclaration JmlLemmaDeclaration(ModifierHolder modifier):
-{
-    JavaToken begin;
-    SimpleName name;
-    Pair<NodeList<Parameter>, ReceiverParameter> params;
-    NodeList<JmlProofStmt> script;
-}
-{
-    <LEMMA> { begin = orIfInvalid(modifier.begin, token()); }
-    name = SimpleName()
-    params = Parameters()
-    <BY> script = JmlProofBlock()   // proof script is mandatory (KeY assertionProof: BY (...))
-    ";"
-    {
-        return new JmlLemmaDeclaration(range(begin, token()),
-            new NodeList<>(), modifier.modifiers, name, params.a, script, new NodeList<>());
-    }
-}
-
-
-JmlClassLevelDeclaration JmlDatatypeDeclaration(ModifierHolder modifier):
-{
-    JavaToken begin;
-    SimpleName name;
-    RangedList<TypeParameter> typeParameters = new RangedList<TypeParameter>(emptyNodeList());
-    NodeList<JmlDatatypeConstructor> constructors = new NodeList<>();
-    NodeList<JmlDatatypeFunction> functions = new NodeList<>();
-    JmlDatatypeConstructor constructor;
-    JmlDatatypeFunction function;
-}
-{
-    <DATATYPE> { begin = orIfInvalid(modifier.begin, token()); }
-    name = SimpleName()
-    [ typeParameters = TypeParameters() ]
-    "{"
-    ( LOOKAHEAD(SimpleName() "(") constructor = JmlDatatypeConstructor() { constructors.add(constructor); } )*
-    ( function = JmlDatatypeFunction() { functions.add(function); } )*
-    "}"
-    ";"
-    {
-        return new JmlDatatypeDeclaration(range(begin, token()),
-            new NodeList<>(), modifier.modifiers, name, typeParameters.list,
-            constructors, functions);
-    }
-}
-
-JmlDatatypeConstructor JmlDatatypeConstructor():
-{
-    SimpleName name;
-    NodeList<Parameter> parameters = new NodeList<>();
-}
-{
-    name = SimpleName() "(" [ parameters = ParameterList() ] ")" ";"
-    { return new JmlDatatypeConstructor(range(name, token()), name, parameters); }
-}
-
-JmlDatatypeFunction JmlDatatypeFunction():
-{
-    Type type;
-    SimpleName name;
-    NodeList<Parameter> parameters = new NodeList<>();
-    Expression body = null;
-    NodeList<JmlDatatypeFunctionClause> clauses = new NodeList<>();
-    JmlDatatypeFunctionClause clause;
-}
-{
-    type = Type(emptyNodeList())
-    name = SimpleName()
-    "(" [ parameters = ParameterList() ] ")"
-    [ "=" body = Expression() ]
-    ";"
-    ( LOOKAHEAD(EquationStart()) clause = JmlDatatypeFunctionClause() { clauses.add(clause); } )*
-    { return new JmlDatatypeFunction(range(type, token()), type, name, parameters, body, clauses); }
-}
-
-JmlDatatypeFunctionClause JmlDatatypeFunctionClause():
-{
-    SimpleName name;
-    NodeList<JmlPattern> patterns = new NodeList<>();
-    Expression body;
-}
-{
-    name = SimpleName() "(" [ patterns = JmlPatternList() ] ")" "=" body = Expression() ";"
-    { return new JmlDatatypeFunctionClause(range(name, body), name, patterns, body); }
-}
-
-void EquationStart():
-{
-}
-{
-    SimpleName() "(" [ JmlPattern() ( "," JmlPattern() )* ] ")" "="
-}
-
-
-JmlClassLevelDeclaration JmlClassAccessible(ModifierHolder modifiers):
-{
-    JavaToken begin;
-    Expression var;
-    Expression expr, measuredBy = null;
-    NodeList<Expression> expressions = new NodeList<>();
-    NodeList<SimpleName> heaps = new NodeList<>();
-}
-{
-  (<ACCESSIBLE>|<ACCESSIBLE_REDUNDANTLY>)
-  {begin=token();}
-  (heaps=JmlHeaps())
-  var=Expression() <COLON>
-  expressions=ExpressionList()
-  [<ESC_MEASURED_BY> measuredBy=Expression()]
-  ";"
-  {
-    return new JmlClassAccessibleDeclaration(range(begin, token()), new NodeList<>(),
-                             modifiers.modifiers, heaps, var, expressions, measuredBy);}
-}
-
-JmlClassLevelDeclaration JmlClassRepresents(ModifierHolder modifiers):
-{
-     JavaToken begin;
-     Name id=null;
-     Expression expr;
-}
-{
-  <REPRESENTS> {begin=token();}
-  ( LOOKAHEAD(3)
-    id=Name() (<ASSIGN> | <SUCH_THAT> | <BACKARROW>) expr=Expression()
-  | expr=Expression()
-  )
-  ";"
-  {
-    begin = orIfInvalid(modifiers.begin, begin);
-    return new JmlRepresentsDeclaration(range(begin, token()), new NodeList<>(), modifiers.modifiers, id, expr);
-  }
-}
-
-
-//endregion
-
-
-//region Key additions
-/*
-Expression ADTGetter() :
-{
-    JavaToken begin;
-    Expression result;
-    Expression expr;
-}
-{
-    (
-    "\\indexOf" "(" expr = Expression() "," result = Expression() ")"
-    {
-        result = new SeqIndexOf(expr,result);
-    }
-    |
-    "\\seq_length" "(" expr = Expression() ")"
-    {
-        result = new SeqLength(expr);
-    }
-    |
-    "\\seq_get" "(" expr = Expression() "," result = Expression() ")"
-    {
-        result = new SeqGet(expr, result);
-    }
-    )
-    {
-        return result;
-    }
-}
-
-Expression ADTConstructor() :
-{
-    JavaToken begin;
-    Expression result;
-    Expression expr, expr2;
-    Token begin;
-}
-
-{
-    (
-    "\\singleton" {begin=token;} "(" expr = Expression() ")"
-    {
-        ParserUtil.checkValidSingletonReference(expr, begin);
-        result = new Singleton(expr);
-        setPrefixInfo(result);
-    }
-    |
-    "\\set_union" "(" expr = Expression() "," result = Expression() ")"
-    {
-        result = new SetUnion(expr, result);
-        setPrefixInfo(result);
-    }
-    |
-    "\\intersect" "(" expr = Expression() "," result = Expression() ")"
-    {
-        result = new Intersect(expr, result);
-        setPrefixInfo(result);
-    }
-    |
-    "\\set_minus" "(" expr = Expression() "," result = Expression() ")"
-    {
-        result = new SetMinus(expr, result);
-        setPrefixInfo(result);
-    }
-    |
-    "\\all_fields" "(" expr = Expression() ")"
-    {
-        result = new AllFields(expr);
-        setPrefixInfo(result);
-    }
-    |
-    "\\all_objects" "(" expr = Expression() ")"
-    {
-        result = new AllObjects(expr);
-        setPrefixInfo(result);
-    }
-    |
-    "\\seq_singleton" "(" expr = Expression() ")"
-    {
-        result = new SeqSingleton(expr);
-        setPrefixInfo(result);
-    }
-    |
-    "\\seq_concat" "(" expr = Expression() "," result = Expression() ")"
-    {
-        result = new SeqConcat(expr, result);
-        setPrefixInfo(result);
-    }
-    |
-    "\\seq_sub" "(" expr = Expression() "," expr2 = Expression() "," result = Expression() ")"
-    {
-        result = new SeqSub(expr, expr2, result);
-        setPrefixInfo(result);
-    }
-    |
-    "\\seq_reverse" "(" expr = Expression() ")"
-    {
-        result = new SeqReverse(expr);
-        setPrefixInfo(result);
-    }
-    |
-    "\\seq_put" "(" expr = Expression() "," expr2 = Expression() "," result = Expression() ")"
-    {
-        // desugaring
-        final Expression one = factory.createIntLiteral(1);
-        final Expression first = new SeqSub(expr, factory.createIntLiteral(0), factory.createMinus(expr2, one));
-        final Expression second = new SeqSingleton(result);
-        final Expression third = new SeqSub(expr, factory.createPlus(expr2,one), factory.createMinus(new SeqLength(expr),one));
-        result = new SeqConcat(first, new SeqConcat(second, third));
-        setPrefixInfo(result);
-    }
-    )
-    {
-      checkConstruction(result);
-      setPostfixInfo(result);
-      return result;
-  }
-}
-*/
-
-/*Expression KeyGeneralEscapeExpression() :
-{
-   JavaToken begin;
-   NodeList<Expression> arguments = null;
-}
-{
-    <JMLIDENTIFIER> { begin=token(); }
-    (
-        "("
-          { arguments = emptyNodeList(); }
-          [ arguments=ExpressionList() ]
-        ")"
-    )?
-    {
-      return new KeyEscapeExpression(range(begin, token()), begin, arguments);
-    }
-}*/
-
-
-Statement KeyCatchAllStatement() :
-{
-  JavaToken begin;
-  Name qn;
-  BlockStmt block;
-}
-{
-  "#catchAll" {begin=token();} "(" qn = Name() ")" block = Block()
-  {
-      return new KeyCatchAllStmt(range(begin,token()), qn,block);
-  }
-}
-
-
-KeyMethodCallStmt KeyMethodCallStatement() :
-{
-  JavaToken begin;
-  Name qn = null;
-  BlockStmt block;
-  KeyAbstractExecutionContext ec;
-}
-{
-    <METHODFRAME> {begin = token(); }
-    "("
-     [LOOKAHEAD(3) ["result->"] qn = Name() ","]
-     (ec=KeyExecutionContext() | ec=KeyExecutionContextSV())
-    ")"
-    [":"]
-  block = Block()
-  {   return new KeyMethodCallStmt(range(begin, token()), qn, ec, block); }
-}
-
-KeyAbstractExecutionContext KeyExecutionContextSV():
-{}
-{
-  <SVIDENTIFIER>
-  {return new KeyExecutionContextSV(token().toTokenRange(), token().getText());}
-}
-
-KeyMethodBodyStatement KeyMethodBodyStatement() :
-{
-  Type bodySource;
-  Expression expr;
-  Name qn = null;
-}
-{
-    [LOOKAHEAD(20)
-        qn = Name() "=" ]
-    expr = Expression()
-    "@" bodySource = Type(emptyNodeList())
-    ";"
-  {
-    return new KeyMethodBodyStatement(range(qn!=null?qn:expr, token()), qn, expr, bodySource);
-  }
-}
-
-KeyAbstractExecutionContext KeyExecutionContext() :
-{
-  JavaToken begin;
-  Type classContext;
-  Expression runtimeInstance = null;
-  KeyMethodSignature methodSignature;
-}
-{
-  "source" {begin = token(); } "="
-  methodSignature = KeyMethodSignature() "@" classContext = Type(emptyNodeList())
-  [ "," "this" "=" runtimeInstance = Expression() ]
-
-  { return new KeyExecutionContext(range(begin, token()), classContext, methodSignature, runtimeInstance);
-  }
-}
-
-KeyMethodSignature KeyMethodSignature() :
-{
-     Name name;
-     Type tr;
-     NodeList<Type> paramTypes = emptyNodeList();
-}
-{
-     name = Name() "("
-        [ tr = Type(emptyNodeList()) { paramTypes.add(tr); }
-         ( "," tr = Type(emptyNodeList()) {
-                // check if more params are admissible (no more after a vararg) occurs in FormalParameter()
-                paramTypes.add(tr);
-           }
-         )*
-       ] ")"
-     {
-        return new KeyMethodSignature(range(name, token()), name, paramTypes);
-     }
-}
-
-/*
-KeyActiveCommentStatement KeyActiveCommentStatement() :
-{
-  JavaToken begin;
-}
-{
-  <SPECIAL_KEY_COMMENT>
-  {begin=token();}
-  { return new KeyActiveCommentStatement(begin); }
-}
- */
-
-
-
-KeyTransactionStmt KeyTransactionStatement() :
-{
-  JavaToken begin;
-}
-{
-  ( <TRANSACTIONBEGIN>
-  | <TRANSACTIONCOMMIT>
-  | <TRANSACTIONFINISH>
-  | <TRANSACTIONABORT>
-  ) {begin=token();}
-
-  ";"
-  { return new KeyTransactionStmt(range(begin, token()), begin); }
-}
-
-KeyLoopScopeBlockStmt KeyLoopScope() :
-{
-    KeyLoopScopeBlockStmt result;
-    Expression indexPV;
-    BlockStmt block;
-    JavaToken begin;
-}
-{
-  <LOOPSCOPE> { begin = token(); }
-  "(" indexPV = Expression() ")"
-  block = Block()
-  { return new KeyLoopScopeBlockStmt(range(begin, token()), indexPV, block); }
-}
-
-KeyExecStmt KeyExecStatement() :
-{
-    JavaToken begin, beginC;
-    BlockStmt block,execBlock;
-    Parameter param; Name name;
-    KeyCcatchSV cfsv;
-    NodeList<KeyCcatchBranch> branches = new NodeList<KeyCcatchBranch>();
-}
-{
-    "exec"
-    { begin = token(); }
-    execBlock = Block()
-    [
-        LOOKAHEAD(5)
-        ("ccatch"|"ccat") {beginC=token();} "("  "\\Return" ")"
-        block = Block()
-        {
-            branches.add(new KeyCcatchReturn(range(beginC, token()), block));
-		}
-    ]
-    (
-        LOOKAHEAD(5)
-        ("ccatch"|"ccat") {beginC=token();} "("  "\\Return" param = Parameter() ")"
-        block = Block()
-        {  branches.add(new KeyCcatchReturn(range(beginC, token()), param, block)); }
-    )*
-    [
-        LOOKAHEAD(5)
-        ("ccatch"|"ccat") {beginC=token();} "("  "\\Break" ")"
-        block = Block()
-        {  branches.add(new KeyCcatchBreak(range(beginC, token()), block)); }
-    ]
-    (
-        LOOKAHEAD(5)
-        ("ccatch"|"ccat") {beginC=token();} "("  "\\Break" name=Name() ")"
-        block = Block()
-        {  branches.add(new KeyCcatchBreak(range(beginC, token()), name, block)); }
-    )*
-
-    [
-        LOOKAHEAD(5)
-        ("ccatch"|"ccat") {beginC=token();} "("  "\\Break" "*" ")"
-        block = Block()
-        {  branches.add(new KeyCcatchBreak(range(beginC, token()), "*", block)); }
-    ]
-
-    [
-        LOOKAHEAD(4)
-        ("ccatch"|"ccat")  {beginC=token();} "("  "\\Continue" ")"
-
-        block = Block()
-        {  branches.add(new KeyCcatchContinue(range(beginC, token()), block)); }
-    ]
-
-    (
-        LOOKAHEAD(4)
-        ("ccatch"|"ccat") {beginC=token();} "("  "\\Continue" name=Name() ")"
-        block = Block()
-        {  branches.add(new KeyCcatchContinue(range(beginC, token()), name, block)); }
-    )*
-
-    [
-        LOOKAHEAD(4)
-        ("ccatch"|"ccat")  {beginC=token();} "("  "\\Continue" "*" ")"
-
-        block = Block()
-        {  branches.add(new KeyCcatchContinue(range(beginC, token()), "*", block)); }
-    ]
-    (
-        LOOKAHEAD(3)
-        ("ccatch"|"ccat") {beginC=token();} "("  param = Parameter() ")"
-        block = Block()
-        {  branches.add(new KeyCcatchParameter(range(beginC, token()), param, block)); }
-    )*
-    ( LOOKAHEAD(3) ["ccatch"|"ccat"] cfsv=CcatchSV() { branches.add(cfsv); } )*
-    { return new KeyExecStmt(range(begin, token()), execBlock, branches); }
-}
-
-KeyTypeSV TypeSV(NodeList<AnnotationExpr> annotations) :
-{
-    KeyTypeSV result;
-}
-{
-    <SVIDENTIFIER>
-	{
-	    return new KeyTypeSV(range(token(),token()), annotations,  token().getText());
-	}
-}
-
-
-KeyMetaConstructType TypeMC(NodeList<AnnotationExpr> annotations) :
-{
-    KeyMetaConstructType result;
-    Expression e; JavaToken begin;
-}
-{
-    <TYPEOF> {begin=token();} "(" e = Expression() ")"
-     {
-        result = new KeyMetaConstructType(range(begin, token()), annotations, "#typeof", e);
-        return result;
-     }
-}
-
-
-KeyExpressionSV ExpressionSV() :
-{
-    KeyExpressionSV result;
-}
-{
-    <SVIDENTIFIER>
-	{
-        return new KeyExpressionSV(token().toTokenRange(), token().getText());
-    }
-}
-
-/*
-KeyCatchSV KeyCatchSV() :
-{
-}
-{
-    <SVIDENTIFIER>
-	{
-	    return new KeyCatchSV(token().getText());
-	}
-}
-
-KeyCcatchSV KeyCcatchSV() :
-{
-}
-{
-    <SVIDENTIFIER>
-    {
-        return new KeyCcatchSV(token().getText());
-    }
-}
-*/
-
-KeyStatementSV StatementSV() :
-{
-    KeyStatementSV result;
-}
-{
-  <SVIDENTIFIER>
-  { return new KeyStatementSV(token().toTokenRange(), token().getText()); }
-}
-
-KeyMetaConstruct KeyMetaConstructStatement() :
-{
-    JavaToken begin;
-    String kind;
-    Node arg;
-    NodeList<Node> args = emptyNodeList();
-}
-{
-    <SVIDENTIFIER>
-    {
-        begin = token();
-        kind = token().getText();
-    }
-    "("
-    [
-        arg = KeyMetaConstructArg() { args.add(arg); }
-        ( "," arg = KeyMetaConstructArg() { args.add(arg); } )*
-    ]
-    ")"
-    [ ";" ]
-    {
-        return new KeyMetaConstruct(range(begin, token()), kind, args);
-    }
-}
-
-Node KeyMetaConstructArg() :
-{
-    Node r;
-}
-{
-    // A bare schema variable, e.g. "#innerLabel" or "#ex", directly followed by "," or ")".
-    LOOKAHEAD( <SVIDENTIFIER> ( "," | ")" ) )
-    <SVIDENTIFIER>
-    {
-        return new KeyExpressionSV(token().toTokenRange(), token().getText());
-    }
-  |
-    // A labeled statement, e.g. "#lb0: break #lb1;"
-    LOOKAHEAD( (<SVIDENTIFIER> | <IDENTIFIER>) ":" )
-    r = Statement()
-    { return r; }
-  |
-    // A control-flow statement, e.g. "for (...) #s", "while (#nse) #body", "do #s while (#e);"
-    LOOKAHEAD( "{" | "for" | "while" | "do" | "if" | "switch" | "try" | "synchronized" | "assert" | "break" | "continue" | "return" | "throw" )
-    r = Statement()
-    { return r; }
-  |
-    r = Expression()
-    { return r; }
-}
-
-KeyContextStatementBlock StartBlock() :
-{
-    BlockStmt result = null;
-    NodeList<Statement> sl = new NodeList<Statement>();
-    Statement stat;
-    KeyExecCtxtSV ec = null;
-    KeyTypeSV tr = null;
-    KeyMethodSignatureSV pm = null;
-    KeyExpressionSV sv = null;
-    JavaToken begin;
-}
-{
-   "{" {begin=token();}
-        ( LOOKAHEAD(2)
-           ( <DOT>
-             ( LOOKAHEAD(2)
-		         pm=KeyMethodSignatureSV() "@" tr = TypeSV(emptyNodeList())  "(" (sv = ExpressionSV())? ")"
-		       |
-	             ec = ExecutionContextSV() )
-	       )?
-           <DOTDOT>
-           (stat = BlockStatement() { sl.add(stat); } )*
-           <ELLIPSIS>
-       |
-         ( stat = BlockStatement() {sl.add(stat); } )*
-       )
-   "}"
-   {
-        if (pm!=null) {
-            return new KeyContextStatementBlock(range(begin, token()), sl, tr, pm, sv);
-        } else{
-            return new KeyContextStatementBlock(range(begin, token()), sl,ec);
-        }
-   }
-}
-
-KeyExecCtxtSV ExecutionContextSV() : {}
-{
-    <SVIDENTIFIER>
-	{
-        return new KeyExecCtxtSV(token().toTokenRange(), token().getText());
-    }
-}
-
-KeyMethodSignatureSV KeyMethodSignatureSV() : {}
-{
-    <SVIDENTIFIER>
-    {
-        return new KeyMethodSignatureSV(token().toTokenRange(), token().getText());
-    }
-}
-
-KeyCcatchSV CcatchSV() :
-{
-}
-{
-    <SVIDENTIFIER>
-    { return new KeyCcatchSV(token().toTokenRange(), token().getText()); }
 }

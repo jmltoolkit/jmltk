@@ -19,6 +19,7 @@ import com.github.javaparser.utils.Pair;
 import java.util.*;
 import java.util.Set;
 
+import static com.github.javaparser.GeneratedJavaParserConstants.ARROW;
 import static com.github.javaparser.GeneratedJavaParserConstants.EOF;
 import static com.github.javaparser.ast.type.ArrayType.unwrapArrayTypes;
 import static com.github.javaparser.ast.type.ArrayType.wrapInArrayTypes;
@@ -398,6 +399,17 @@ abstract class GeneratedJavaParserBase {
                 }
             });
             node.setTokenRange(range(node, endNode));
+        }
+    }
+
+    /**
+     * The parameters of a lambda are matched before its "->", which completes it later, see generateLambda.
+     * Without "->" they are not a lambda (JLS 15.27), so report it rather than keep a lambda with an empty body.
+     * https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.27
+     */
+    void requireLambdaArrow() {
+        if (getToken(1).kind != ARROW) {
+            addProblem("Expected \"->\" after lambda parameters");
         }
     }
 

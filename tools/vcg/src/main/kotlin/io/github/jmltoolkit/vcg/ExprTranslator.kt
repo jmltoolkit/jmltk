@@ -933,13 +933,14 @@ class ExprTranslator(
     /**
      * Declares the recursive `jmlSum` function and its recurrence axiom once per
      * query (per array sort). The definition mirrors the JML semantics of a
-     * bounded integer-range sum (Z3 4.16-proven in both modes):
+     * bounded integer-range sum:
      *
      * ```
      * (define-fun-rec jmlSum ((a (Array I E)) (lo I) (hi I)) E
      *   (ite (<= hi lo) 0 (+ (jmlSum a lo (- hi 1)) (select a (- hi 1)))))
      * (assert (forall ((a (Array I E)) (lo I) (hi I))
-     *   (! (= (jmlSum a lo (+ hi 1)) (+ (jmlSum a lo hi) (select a hi)))
+     *   (! (=> (lo <= hi)
+     *          (= (jmlSum a lo (+ hi 1)) (+ (jmlSum a lo hi) (select a hi))))
      *      :pattern ((jmlSum a lo (+ hi 1))))))
      * ```
      *
@@ -948,7 +949,11 @@ class ExprTranslator(
      * `\index`) in both modes. The `+1` E-matching trigger lets Z3 drive the
      * SMT induction that discharges the invariant-preservation obligations;
      * without the trigger the recurrence is inert (the model-based prover would
-     * not instantiate it).
+     * not instantiate it). The step is guarded by [recurrenceGuard] exactly like
+     * [ensureCountFunction]: an unguarded step also constrains the empty range
+     * (`hi + 1 <= lo`), where it forces every element to be zero — an
+     * inconsistent axiom that makes every query unsat and every obligation
+     * vacuously proven.
      */
     private fun ensureSumFunction(fnName: String, arrSort: SmtType.Array) {
         if (sumState.contains(fnName)) return
@@ -985,15 +990,13 @@ class ExprTranslator(
                 body
             )
         )
-        // recurrence: jmlSum(a, lo, hi+1) = jmlSum(a, lo, hi) + a[hi]
+        // recurrence: jmlSum(a, lo, hi+1) = jmlSum(a, lo, hi) + a[hi], for `lo <= hi`
         val hiPlus1 = term.add(hiR, one)
         val sumPlus = call(aR, loR, hiPlus1)
+        val step = term.equality(sumPlus, term.add(call(aR, loR, hiR), term.select(elemSort, null, aR, hiR)))
         val axiom = term.forall(
             listOf(a, loB, hiB),
-            withPattern(
-                term.equality(sumPlus, term.add(call(aR, loR, hiR), term.select(elemSort, null, aR, hiR))),
-                listOf(sumPlus)
-            )
+            withPattern(term.impl(recurrenceGuard(loR, hiR, idxSort), step), listOf(sumPlus))
         )
         smtLog.addAssert(axiom)
     }
@@ -1101,13 +1104,14 @@ class ExprTranslator(
         )
 
     /**
-     * Guard of the `jmlCount` recurrence axiom: the step
-     * `jmlCount(a, lo, hi+1, v) = jmlCount(a, lo, hi, v) + …` is only valid for a
-     * non-empty range (`lo <= hi`), and in BOUNDED mode only below the signed
-     * maximum (where `hi+1` would wrap to the minimum). Without the guard the
-     * axiom also constrains the empty range (`hi+1 <= lo`), where it forces every
-     * element to differ from `v` — an inconsistent axiom that would make every
-     * query unsat and every obligation vacuously proven.
+     * Guard of the `jmlSum`/`jmlCount` recurrence axioms: the step
+     * `f(a, lo, hi+1) = f(a, lo, hi) + …` is only valid for a non-empty range
+     * (`lo <= hi`), and in BOUNDED mode only below the signed maximum (where
+     * `hi+1` would wrap to the minimum). Without the guard the axiom also
+     * constrains the empty range (`hi+1 <= lo`), where it forces every element
+     * to be zero (for `jmlSum`) or to differ from `v` (for `jmlCount`) — an
+     * inconsistent axiom that would make every query unsat and every obligation
+     * vacuously proven.
      */
     private fun recurrenceGuard(lo: SExpr, hi: SExpr, idxSort: SmtType): SExpr {
         val nonEmpty = term.lessOrEquals(lo, hi, true)

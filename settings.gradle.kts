@@ -2,6 +2,13 @@ pluginManagement {
     // Include 'plugins build' to define convention plugins.
     includeBuild("build-logic")
     repositories {
+        // Plugin classpath artifacts (e.g. the Kotlin plugin Gradle's `kotlin-dsl` resolves at
+        // the embedded Kotlin version) are the other half of the Maven Central traffic. On CI,
+        // ask Google's mirror first and keep the Plugin Portal and Central as fallbacks; see
+        // build.gradle.kts for the same rule applied to project dependencies.
+        if (!providers.environmentVariable("CI").orNull.isNullOrBlank()) {
+            maven(providers.environmentVariable("JMLTK_CENTRAL_MIRROR").getOrElse("https://maven-central.storage-download.googleapis.com/maven2/"))
+        }
         gradlePluginPortal()
         mavenCentral()
     }

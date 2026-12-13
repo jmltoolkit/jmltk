@@ -3760,6 +3760,59 @@ class ConstantInitCtor {
     public int countAfterAnyCtor() {
         return count;
     }
+
+    // Soundness probes for the direct `\sum` model: a sum over an array with known
+    // contents must refute a wrong total. Before the recurrence step was guarded the
+    // axiom was inconsistent (it forced `a[lo-1] == 0` for every array), so every
+    // query containing a direct `\sum` was unsat and *both* totals were "proven".
+
+    //@ ensures true;
+    static int sumLiteralRightTotal() {
+        int[] a = {1, 2, 3};
+        //@ assert (\sum int i; 0 <= i && i < 3; a[i]) == 6;
+        return 0;
+    }
+
+    //@ ensures true;
+    static int sumLiteralWrongTotal() {
+        int[] a = {1, 2, 3};
+        //@ assert (\sum int i; 0 <= i && i < 3; a[i]) == 5;
+        return 0;
+    }
+
+    // an `a.length`-bounded sum over a parameter: the length is pinned by the
+    // requires clause, so the concrete total must be provable (and a wrong total
+    // refutable) in both verification modes.
+    //@ requires a != null && a.length == 3 && a[0] == 1 && a[1] == 2 && a[2] == 3;
+    //@ ensures true;
+    static int sumLengthBoundRightTotal(int[] a) {
+        //@ assert (\sum int i; 0 <= i && i < a.length; a[i]) == 6;
+        return 0;
+    }
+
+    //@ requires a != null && a.length == 3 && a[0] == 1 && a[1] == 2 && a[2] == 3;
+    //@ ensures true;
+    static int sumLengthBoundWrongTotal(int[] a) {
+        //@ assert (\sum int i; 0 <= i && i < a.length; a[i]) == 5;
+        return 0;
+    }
+
+    // the same over a local array initializer, i.e. an array copy symbol: this
+    // exercises the BOUNDED length model (the copy keeps the real `bv$length`
+    // relationship instead of an untied `$len_<symbol>` constant).
+    //@ ensures true;
+    static int sumInitializerLengthRightTotal() {
+        int[] a = {1, 2, 3};
+        //@ assert (\sum int i; 0 <= i && i < a.length; a[i]) == 6;
+        return 0;
+    }
+
+    //@ ensures true;
+    static int sumInitializerLengthWrongTotal() {
+        int[] a = {1, 2, 3};
+        //@ assert (\sum int i; 0 <= i && i < a.length; a[i]) == 5;
+        return 0;
+    }
 }
 
 // P3.2: verification of enum members is rejected up front — enumerations would
@@ -3956,8 +4009,10 @@ class KeyBinarySearch {
 // generalized quantifier over a symbolic range (the KeY-specific `\index` loop
 // variable bounds the version inside the loop; `a.length` bounds the version in
 // the postcondition). The VCG models `\sum int j; lo <= j && j < hi; a[j]` as a
-// recursive SMT summation (see ExprTranslator.translateSum), so the example must
-// verify in both modes (see the `proven` list). Deviations from the example: an
+// recursive SMT summation (see ExprTranslator.translateSum), so the example
+// verifies in UNBOUNDED mode (see the `proven` list; BOUNDED is a documented
+// solver limitation, see `testSumLoopInvariantBoundedLimitation`). Deviations
+// from the example: an
 // explicit `a != null` requires (KeY assumes non-null fields through its proof
 // config; the VCG needs the clause), and the `implements Iterable`/`Trivial`
 // machinery is dropped.
@@ -4118,4 +4173,3 @@ class KeySITA3 {
         }
     }
 }
-

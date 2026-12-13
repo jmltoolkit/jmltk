@@ -606,7 +606,7 @@ class ExprTranslatorTest {
     @Test
     fun testSumTranslatesToRecursiveFunction() {
         // `\sum int j; lo <= j && j < hi; a[j]` ~~> `(jmlSum a lo hi)`, and the
-        // query gains the recursive definition + recurrence axiom exactly once.
+        // query gains the recursive definition + guarded recurrence axiom once.
         val q = SmtQuery()
         val range = parseExpr("lo <= j && j < hi")
         val body = parseExpr("a[j]")
@@ -628,8 +628,10 @@ class ExprTranslatorTest {
             "missing recursive body in:\n$text"
         )
         assertTrue(
-            text.contains("(= (jmlSum a lo (+ hi 1)) (+ (jmlSum a lo hi) (select a hi)))"),
-            "missing recurrence in:\n$text"
+            text.contains(
+                "(=> (<= lo hi) (= (jmlSum a lo (+ hi 1)) (+ (jmlSum a lo hi) (select a hi))))"
+            ),
+            "missing guarded recurrence in:\n$text"
         )
         assertTrue(
             text.contains(":pattern ((jmlSum a lo (+ hi 1))))"),
@@ -678,6 +680,13 @@ class ExprTranslatorTest {
         assertTrue(
             text.contains("(bvadd (jmlSum a lo (bvsub hi"),
             "missing BV recursion in:\n$text"
+        )
+        assertTrue(
+            text.contains(
+                "(=> (and (bvsle lo hi) (not (= hi ((_ int2bv 32) 2147483647))))" +
+                " (= (jmlSum a lo (bvadd hi ((_ int2bv 32) 1)))"
+            ),
+            "missing signed-max-guarded BV recurrence in:\n$text"
         )
         assertTrue(
             text.contains(":pattern ((jmlSum a lo (bvadd hi"),

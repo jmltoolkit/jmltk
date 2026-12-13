@@ -273,9 +273,11 @@ class VcgSemanticsTest {
             Arguments.of("sumBoundedArr", b.copy(defaultUnrollDepth = 6)),
             // KeY firstTouch 08-Java5 (KeyFor): the `\sum` generalized quantifier is
             // modeled as a recursive SMT summation (P6.1), and the for-each sum with
-            // the `\index`-bounds invariant verifies in both modes
+            // the `\index`-bounds invariant verifies in UNBOUNDED mode. BOUNDED is a
+            // documented solver limitation (the recursive definition does not
+            // terminate on the symbolic prefix range); see
+            // `testSumLoopInvariantBoundedLimitation`.
             Arguments.of("sum", u.copy(defaultLoopStrategy = LoopStrategy.INVARIANT)),
-            Arguments.of("sum", b.copy(defaultLoopStrategy = LoopStrategy.INVARIANT)),
             Arguments.of("binarySearch", u.copy(defaultUnrollDepth = 4)),
             Arguments.of("binarySearch", b.copy(defaultUnrollDepth = 4)),
             // KeY's binary search end-to-end through the loop invariant (regression: a
@@ -4260,6 +4262,56 @@ class VcgSemanticsTest {
 
     //endregion
 
+    //region direct \sum soundness (P6.1 recurrence guard)
+    @Test
+    fun testDirectSumLiteralTotals() {
+        // The direct sum over known contents must *prove* the correct total and
+        // *refute* the wrong one. Pre-fix the unguarded recurrence axiom was
+        // inconsistent, so the wrong total was vacuously PROVEN as well.
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFor("sumLiteralRightTotal", options))
+            expectSomeFalsifiable(vcgFor("sumLiteralWrongTotal", options))
+        }
+    }
+
+    @Test
+    fun testDirectSumLengthBoundTotals() {
+        // `a.length`-bounded sums: a parameter whose length/contents are pinned by
+        // the requires clause, and a local initializer (an array copy symbol). The
+        // correct total must prove and the wrong total must stay falsifiable in
+        // both modes; this also covers the BOUNDED folded-length repair.
+        for (options in listOf(u, b)) {
+            expectAllProven(vcgFor("sumLengthBoundRightTotal", options))
+            expectSomeFalsifiable(vcgFor("sumLengthBoundWrongTotal", options))
+            expectAllProven(vcgFor("sumInitializerLengthRightTotal", options))
+            expectSomeFalsifiable(vcgFor("sumInitializerLengthWrongTotal", options))
+        }
+    }
+
+    @Test
+    fun testSumLoopInvariantBoundedLimitation() {
+        // KeyFor's for-each sum over a symbolic prefix verifies in UNBOUNDED mode,
+        // but the `define-fun-rec` unfolding does not terminate on the BOUNDED
+        // symbolic range (the unrelated decreasing obligation alone keeps the
+        // solver busy). This is the same shape as the count limitation: pin the
+        // honest verdicts instead of restoring a vacuous proof.
+        val result = vcgFor("sum", b.copy(defaultLoopStrategy = LoopStrategy.INVARIANT))
+        assertTrue(
+            result.query.toString().contains("(=> (and (bvsle lo hi)"),
+            "the BOUNDED sum recurrence must be guarded\n${result.query}"
+        )
+        val status = boundedStatus(result, timeoutMillis = 15_000)
+        for (kind in listOf("loop-invariant-preserved", "variant")) {
+            val vc = result.conditions.first { it.kind == kind }
+            assertNotEquals(
+                VcgResult.Status.PROVEN, status.getOrDefault(vc.id, VcgResult.Status.UNKNOWN),
+                "BOUNDED $kind is a known solver limitation and must not be reported proven " +
+                    "(${vc.description})\n${result.query}"
+            )
+        }
+    }
+    //endregion
+
     //region count-style \sum (P6.2): `A[j] == v ? 1 : 0`
     private val countCu by lazy {
         val r = parser.parse(javaClass.getResourceAsStream("/MajorityVoting.java")!!)
@@ -4311,16 +4363,12 @@ class VcgSemanticsTest {
     }
 
     @Test
-    fun testCountSumOverArrayLengthBoundedLimitation() {
-        // Known pre-existing limitation, unrelated to the count model: in BOUNDED
-        // `\sum` queries an array symbol's length is folded into an implicit
-        // `$len_<symbol>` constant, and an array copy does not tie that constant to
-        // the literal initializer's length. The literal-bound counts above avoid it.
-        expectFalsifiableKind(
-            vcgForCount("countLiteralLength", b),
-            "assert",
-            "BOUNDED count over a.length must stay falsifiable while the folded length is untied"
-        )
+    fun testCountSumOverArrayLengthBoundedProves() {
+        // The length fold was repaired by dropping the undeclared `$len_<symbol>`
+        // constant: the query now uses the real `bv$length` function, so a count
+        // over `a.length` is provable in BOUNDED mode as well (the initializer
+        // ties the copy's length to 3).
+        expectAllProven(vcgForCount("countLiteralLength", b))
     }
 
     @Test
@@ -4333,17 +4381,24 @@ class VcgSemanticsTest {
 
     @Test
     fun testCountSumLoopInvariantBoundedLimitation() {
-        // BOUNDED uses the same implicit `$len_a` fold on the array parameter, so
-        // the invariant's `0 <= i && i <= a.length` and the count bounds are not
-        // tied to a consistent length; pin the current (failing) verdicts instead
-        // of weakening the fixture.
+        // With the length fold gone, the invariant's `0 <= i && i <= a.length` and
+        // the count bounds share the same real length, so the init condition now
+        // proves (it used to be rejected with `unknown constant $len_a`). The
+        // quantified count induction itself is still not discharged by Z3 in
+        // BOUNDED mode; pin the honest verdicts instead of restoring vacuity.
         val result = vcgForCount("countOnes", b.copy(defaultLoopStrategy = LoopStrategy.INVARIANT))
         val status = boundedStatus(result)
-        for (kind in listOf("loop-invariant-init", "loop-invariant-preserved", "postcondition")) {
+        val init = result.conditions.first { it.kind == "loop-invariant-init" }
+        assertEquals(
+            VcgResult.Status.PROVEN, status[init.id],
+            "BOUNDED count invariant init must prove now that the length is real (${init.description})\n${result.query}"
+        )
+        for (kind in listOf("loop-invariant-preserved", "variant", "postcondition")) {
             val vc = result.conditions.first { it.kind == kind }
-            assertEquals(
-                VcgResult.Status.FAILED, status[vc.id],
-                "BOUNDED $kind expected to stay falsifiable (${vc.description})\n${result.query}"
+            assertNotEquals(
+                VcgResult.Status.PROVEN, status[vc.id],
+                "BOUNDED $kind is a known solver limitation and must not be reported proven " +
+                    "(${vc.description})\n${result.query}"
             )
         }
     }

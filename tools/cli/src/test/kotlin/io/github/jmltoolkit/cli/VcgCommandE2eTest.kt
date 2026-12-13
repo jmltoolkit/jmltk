@@ -133,20 +133,47 @@ class VcgCommandE2eTest {
     }
 
     @Test
-    fun java5SumIsVerifiedInBothModes() {
+    fun java5SumIsVerifiedInUnboundedMode() {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         // KeY firstTouch 08-Java5: the JML `\sum` quantifier is modeled as a
-        // recursive SMT summation (`jmlSum`), so every generated condition solves
-        // to `ok` — runtime checks, loop-invariant init/preservation and variant,
-        // and the `\sum` postcondition. Assert the bounded default and the
-        // `--unbounded` mode alike; the CLI exits 0 and reports 11 conditions.
-        val base = listOf(fixture("08-Java5", "For.java").toString())
-        for (extra in listOf(listOf("--loop-invariant"), listOf("--unbounded", "--loop-invariant"))) {
-            val res = runCli(*((base + extra).toTypedArray()))
-            assertEquals(0, res.exitCode, res.output)
-            assertEquals("11 conditions, 0 failing", res.summary(), res.output)
-            assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
-        }
+        // recursive SMT summation (`jmlSum`); in UNBOUNDED mode every generated
+        // condition solves to `ok` — runtime checks, loop-invariant
+        // init/preservation and variant, and the `\sum` postcondition. The CLI
+        // exits 0 and reports 11 conditions.
+        val res = runCli(
+            fixture("08-Java5", "For.java").toString(),
+            "--unbounded", "--loop-invariant",
+        )
+        assertEquals(0, res.exitCode, res.output)
+        assertEquals("11 conditions, 0 failing", res.summary(), res.output)
+        assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
+    }
+
+    @Test
+    fun java5SumIsNotVacuouslyProvenInBoundedMode() {
+        assumeTrue(Z3.z3Installed(), "z3 not installed")
+        // The same example in BOUNDED mode. The `jmlSum` step axiom is guarded
+        // (`lo <= hi`), so the query is *not* inconsistent any more and the
+        // symbolic-prefix unfolding of the recursive sum is a documented solver
+        // limitation: the preserved/variant and `\sum` postcondition conditions
+        // come back UNKNOWN (`????`). Pre-fix the unguarded step axiom forced every
+        // array element to zero, made each query unsat, and reported all of them
+        // vacuously `ok`. Pin the honest verdicts: all 11 conditions are generated,
+        // none is *falsified* (FAIL), and the sum conditions are not PROVEN.
+        val res = runCli(
+            fixture("08-Java5", "For.java").toString(),
+            "--loop-invariant",
+        )
+        assertEquals(0, res.exitCode, res.output)
+        assertEquals("11 conditions, 0 failing", res.summary(), res.output)
+        assertTrue(
+            res.nonOkConditions().none { it.trimStart().startsWith("FAIL") },
+            "the BOUNDED limitation must not turn into a falsified condition:\n${res.output}"
+        )
+        assertTrue(
+            res.nonOkConditions().any { it.contains("#postcondition-") },
+            "the \\sum postconditions must not be reported proven in BOUNDED mode:\n${res.output}"
+        )
     }
 
     @Test

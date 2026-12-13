@@ -1,8 +1,10 @@
 // KeY firstTouch 08-Java5 (key.ui/examples/firstTouch), VCG-adapted: the
 // for-each sum whose contract uses the JML `\sum` generalized quantifier (and
 // the KeY-specific `\index` loop variable). The VCG models `\sum` as a
-// recursive SMT summation (`jmlSum`) over the quantifier's integer range, so
-// the example verifies in both modes (see VcgExamples.KeyFor). Deviations from
+// recursive SMT summation (`jmlSum`) over the quantifier's integer range. The
+// guarded recurrence verifies in UNBOUNDED mode; BOUNDED is a documented solver
+// limitation (the symbolic-prefix unfolding stays UNKNOWN) — see
+// `VcgCommandE2eTest.java5SumIsNotVacuouslyProvenInBoundedMode`. Deviations from
 // the KeY source: an explicit `a != null` requires (KeY assumes non-null fields
 // through its proof config; the VCG needs the clause) and the `implements
 // Iterable`/`Trivial` machinery is dropped.

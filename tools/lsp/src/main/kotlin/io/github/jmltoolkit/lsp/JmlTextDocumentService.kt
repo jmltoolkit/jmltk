@@ -421,7 +421,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         repo[Uri(params.textDocument.uri)]
             .thenApplyAsync {
                 val node = it.narrowDownTo(params.range)
-                CodeActionCollector.collect(params.textDocument.uri, node)
+                CodeActionCollector(server.actions).collect(params.textDocument.uri, node)
                     .toMutableList().also {
                         it.addAll(universalCommands(Uri(params.textDocument.uri)))
                     }
@@ -436,7 +436,9 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
 
     override fun codeLens(params: CodeLensParams): CompletableFuture<MutableList<out CodeLens>> {
         Logger.info("codeLens: {}", params)
-        return repo[params.textDocument].applyOn(CodeLensCollector(params.textDocument.uri), arrayListOf())
+        return repo[params.textDocument].applyOn(
+            CodeLensCollector(params.textDocument.uri, server.actions), arrayListOf()
+        )
     }
 
     override fun resolveCodeLens(unresolved: CodeLens): CompletableFuture<CodeLens> {

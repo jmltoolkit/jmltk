@@ -62,8 +62,8 @@ class VerifyMethodProgressTest : TestUtilities() {
 
     private fun jmlMethod(name: String): MethodDeclaration {
         val cu = languageServer.jmlTextDocumentService.repo
-            .createJavaParser().parse(File(workspace, "Stack.java"))
-            .result.orElseThrow { IllegalStateException("workspace/Stack.java does not parse") }
+            .getParseResult(Uri(File(workspace, "Stack.java").toUri)).get().result
+            .orElseThrow { IllegalStateException("workspace/Stack.java does not parse") }
         return cu.findAll(MethodDeclaration::class.java).first { it.nameAsString == name }
     }
 
@@ -74,7 +74,8 @@ class VerifyMethodProgressTest : TestUtilities() {
         languageServer.client = client
 
         val action = VerifyMethod()
-        val lens = action.createCodeLens("file:///Test.java", jmlMethod("push"))!!
+        // the lens carries the document uri and the method range; execute re-resolves it
+        val lens = action.createCodeLens(File(workspace, "Stack.java").toUri, jmlMethod("push"))!!
         action.execute(languageServer, lens.command.arguments).get()
 
         assertEquals(1, client.createProgressTokens.size, "exactly one progress session is created")

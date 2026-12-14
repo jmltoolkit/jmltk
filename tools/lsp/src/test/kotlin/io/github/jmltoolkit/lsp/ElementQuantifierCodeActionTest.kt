@@ -30,7 +30,7 @@ class ElementQuantifierCodeActionTest {
             .setProcessJml(true)
             .setSymbolResolver(JavaSymbolSolver(ReflectionTypeSolver(true)))
         val cu: CompilationUnit = JavaParser(config).parse(code).result.get()
-        return CodeActionCollector.collect("file:///A.java", cu)
+        return CodeActionCollector(testActions).collect("file:///A.java", cu)
     }
 
     @Test

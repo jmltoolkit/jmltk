@@ -21,7 +21,7 @@ class CodeActionCollectorTest {
             }
             """.trimIndent()
         )
-        val actions = CodeActionCollector.collect("file:///A.java", cu)
+        val actions = CodeActionCollector(testActions).collect("file:///A.java", cu)
         val titles = actions.mapNotNull { it.left?.title ?: it.right?.title }
         assertThat(titles).contains("Add a behavior keyword")
         assertThat(titles).contains("Add a name to clause or contract")
@@ -31,12 +31,12 @@ class CodeActionCollectorTest {
     @Test
     fun `collect ignores nodes with no matching action`() {
         val cu = JmlTestSupport.parse("public class A { }")
-        assertThat(CodeActionCollector.collect("file:///A.java", cu)).isEmpty()
+        assertThat(CodeActionCollector(testActions).collect("file:///A.java", cu)).isEmpty()
     }
 
     @Test
     fun `collect with null node returns empty list`() {
-        assertThat(CodeActionCollector.collect("file:///A.java", null)).isEmpty()
+        assertThat(CodeActionCollector(testActions).collect("file:///A.java", null)).isEmpty()
     }
 
     @Test
@@ -52,7 +52,7 @@ class CodeActionCollectorTest {
             """.trimIndent()
         )
         val type = cu.types.first()
-        val actions = CodeActionCollector.createCodeAction("file:///A.java", type)
+        val actions = CodeActionCollector(testActions).createCodeAction("file:///A.java", type)
         assertThat(actions).isEmpty()
     }
 }

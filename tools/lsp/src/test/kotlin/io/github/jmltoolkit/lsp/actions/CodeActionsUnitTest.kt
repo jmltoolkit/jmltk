@@ -14,6 +14,7 @@ import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.google.common.truth.Truth.assertThat
 import io.github.jmltoolkit.lsp.JmlLanguageServer
 import io.github.jmltoolkit.lsp.JmlTestSupport
+import io.github.jmltoolkit.lsp.asRange
 import io.github.jmltoolkit.utils.JMLUtils.isInJML
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.MessageActionItem
@@ -334,7 +335,7 @@ class WellDefinednessCheckTest {
 
 class VerifyAgainstParentTest {
     @Test
-    fun `creates command carrying node hash for contracts`() {
+    fun `creates command carrying uri and range for contracts`() {
         val cu = JmlTestSupport.parse(
             """
             class A {
@@ -348,7 +349,7 @@ class VerifyAgainstParentTest {
         assertThat(VerifyAgainstParent().isCallableForNode(contract)).isTrue()
         val result = VerifyAgainstParent().createCodeAction("file:///A.java", contract)
         assertThat(result!!.left.command).isEqualTo("jml.verify.liskov")
-        assertThat(result.left.arguments).containsExactly(contract.hashCode())
+        assertThat(result.left.arguments).containsExactly("file:///A.java", contract.asRange).inOrder()
     }
 
     @Test

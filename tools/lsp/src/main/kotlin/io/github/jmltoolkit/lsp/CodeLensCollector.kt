@@ -7,13 +7,16 @@ package io.github.jmltoolkit.lsp
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.jml.clauses.ContractType
 import com.github.javaparser.ast.jml.clauses.JmlContract
-import io.github.jmltoolkit.lsp.actions.VerifyMethod
+import io.github.jmltoolkit.lsp.actions.LspAction
 import org.eclipse.lsp4j.CodeLens
 
 /**
- * Runs through the AST and collect code lens actions.
+ * Runs through the AST and collects the code lenses offered by the action registry.
  */
-class CodeLensCollector(private val uri: String = "") : ResultingVisitor<MutableList<out CodeLens>>() {
+class CodeLensCollector(
+    private val uri: String,
+    private val actions: List<LspAction>,
+) : ResultingVisitor<MutableList<out CodeLens>>() {
     override val result = arrayListOf<CodeLens>()
 
     override fun visit(n: JmlContract, arg: Unit?) {
@@ -24,7 +27,7 @@ class CodeLensCollector(private val uri: String = "") : ResultingVisitor<Mutable
 
     override fun visit(n: MethodDeclaration, arg: Unit?) {
         if (n.contracts.isNotEmpty()) {
-            VerifyMethod().createCodeLens(uri, n)?.let { result.add(it) }
+            actions.forEach { action -> action.createCodeLens(uri, n)?.let { result.add(it) } }
         }
     }
 }

@@ -99,6 +99,29 @@ class ReviewFixesVcgTest {
 
     private val fixtureCu: CompilationUnit by lazy { parseSource(fixtures, "ReviewFixtures.java") }
 
+    /** Void-postcondition fixtures (item 7): a void method that can throw, and one
+     *  that cannot. */
+    private val postFixtures = """
+        class Post {
+            static class E extends RuntimeException {
+            }
+
+            //@ signals_only E;
+            //@ ensures x == 1;
+            static void throwsThenAsserts(int x) {
+                if (x == 0) {
+                    throw new E();
+                }
+                x = 1;
+            }
+
+            //@ ensures x == 1;
+            static void noThrow(int x) {
+                x = 1;
+            }
+        }
+    """.trimIndent()
+
     /**
      * Overload fixtures (item 5): two same-arity overloads of `f` with different
      * postconditions, an unambiguous and an unresolvable call site.
@@ -309,6 +332,61 @@ class ReviewFixesVcgTest {
         }
         assertTrue(ex.message!!.contains("ambiguous"), ex.message)
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    //endregion
+
+    //region 7. a void method's `ensures` is a normal-completion postcondition
+
+    /** The balanced S-expression that starts at [start] (the index of its `(`). */
+    private fun sExprAt(text: String, start: Int): String {
+        var depth = 0
+        for (i in start until text.length) {
+            when (text[i]) {
+                '(' -> depth++
+
+                ')' -> {
+                    depth--
+                    if (depth == 0) return text.substring(start, i + 1)
+                }
+            }
+        }
+        return text.substring(start)
+    }
+
+    @Test
+    fun `a void postcondition is guarded by normal completion`() {
+        val dollar = '$'
+        val post = postcondition(vcgForSource(postFixtures, "throwsThenAsserts", "Post.java"))
+        assertTrue(post.startsWith("(=> "), "expected an implication obligation:\n$post")
+        val antecedent = sExprAt(post, "(=> ".length)
+        assertTrue(
+            antecedent.contains("(not ${dollar}exc"),
+            "`!${dollar}exc` must guard the normal-completion postcondition:\n$post"
+        )
+        val consequent = post.substring("(=> ".length + antecedent.length)
+        assertTrue(
+            consequent.contains("(= x${dollar}1 1)") || consequent.contains("(= x 1)"),
+            "the ensures must stay the consequent:\n$post"
+        )
+    }
+
+    @Test
+    fun `a signals-free void postcondition keeps its normal shape`() {
+        // nothing in this body throws, so `$exc` is the literal `false` flag: the
+        // `(not false)` conjunct folds away and the obligation is exactly the one
+        // from before the fix
+        val dollar = '$'
+        val post = postcondition(vcgForSource(postFixtures, "noThrow", "Post.java"))
+        assertTrue(post.startsWith("(=> "), "expected an implication obligation:\n$post")
+        assertFalse(
+            post.contains("${dollar}exc"),
+            "no exceptional exit, so no `!${dollar}exc` conjunct is needed:\n$post"
+        )
+        assertTrue(
+            post.contains("(= x${dollar}1 1)") || post.contains("(= x 1)"),
+            "the ensures must stay the consequent:\n$post"
+        )
     }
 
     //endregion

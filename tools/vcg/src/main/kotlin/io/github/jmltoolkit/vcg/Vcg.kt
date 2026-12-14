@@ -2870,6 +2870,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val m = callable as? MethodDeclaration
         val isVoid = m == null || m.type.toString() == "void"
         val ret = flag(ExprTranslator.RET)
+        // A JML `ensures` is a *normal-completion* postcondition: it constrains only
+        // executions that return normally. `$exc` is the abrupt exceptional exit, so
+        // the obligation is guarded by `!$exc` in addition to `$ret` (a non-void
+        // callable falls off its end only through `return`; a void one never sets
+        // `$ret`, and without the `!$exc` conjunct a throwing path asserted its
+        // postcondition unconditionally).
+        val exc = flag(ExprTranslator.EXC)
         // Multiple spec cases are verified *separately*: for case i the obligation is
         // `guard /\ requires_i (/\ ret) ==> ensures_i`, i.e. the callee must satisfy
         // every case whenever that case's own requires held at entry. A case without
@@ -2890,6 +2897,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (r in entryCaseRequires.getOrElse(i) { emptyList() }) {
                 ante = term.and(ante, r)
             }
+            // `!$exc` is a real conjunct only when an exceptional exit is possible;
+            // the literal `false` flag is the straight-line case, where adding
+            // `(not false)` would only churn every postcondition obligation
+            val normal = term.not(exc)
+            if (!triviallyTrue(normal)) ante = term.and(ante, normal)
             if (!isVoid) ante = term.and(ante, ret)
             addObligation("postcondition", "postcondition", term.impl(ante, post), Mode.Real, callable)
         }

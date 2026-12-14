@@ -153,29 +153,28 @@ class ReviewFixesVcgTest {
         }
     """.trimIndent()
 
-    /** Receiver-bound havoc sort (item 11): the callee's `this.value` is `Distant`'s
-     *  `int`, not the enclosing class's `long` of the same name. */
+    /** Receiver-bound `\everything` havoc sort (I3): the callee's `this.value` is
+     *  `Distant`'s `int` (BV32), not the enclosing class's `long` of the same name. */
     private val havocSort = """
         class Distant {
             int value;
 
-            //@ assignable this.value;
+            //@ assignable \everything;
             //@ ensures true;
-            void touch() {
-                this.value = 9;
+            void havocAll() {
             }
         }
 
         class SortCaller {
             long value;
 
-            // the write creates the caller's own field map, which the
-            // callee's `this.value` frame entry must not touch
+            // the write creates the caller's own long field map; the callee's
+            // `\everything` frame entry must map the receiver's `int` field instead
             //@ requires d != null && this.value == 0;
-            //@ ensures this.value == 1;
-            void callTouch(Distant d) {
+            //@ ensures true;
+            void callHavocAll(Distant d) {
                 this.value = 1;
-                d.touch();
+                d.havocAll();
             }
         }
     """.trimIndent()
@@ -662,11 +661,15 @@ class ReviewFixesVcgTest {
     }
 
     @Test
-    fun `a receiver-bound havoc takes the field sort from the receiver`() {
-        val query = vcgForSource(havocSort, "callTouch", "HavocSort.java", bounded).query.toString()
+    fun `a receiver-bound everything havoc takes the field sort from the receiver`() {
+        val query = vcgForSource(havocSort, "callHavocAll", "HavocSort.java", bounded).query.toString()
+        assertTrue(
+            Regex("\\(store fld\\\$bv32\\.value d ").containsMatchIn(query),
+            "the callee's receiver-bound `\\everything` must store the receiver's BV32 `int` field:\n$query"
+        )
         assertFalse(
-            Regex("\\(store fld\\\$bv64\\.value").containsMatchIn(query),
-            "the callee's `this.value` must not havoc the enclosing class's `long value`:\n$query"
+            Regex("\\(store fld\\\$t__BitVec64\\.value d ").containsMatchIn(query),
+            "the receiver-bound havoc must not use the enclosing class's BV64 `long` field map:\n$query"
         )
     }
 

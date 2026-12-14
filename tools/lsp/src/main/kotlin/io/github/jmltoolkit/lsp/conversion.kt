@@ -52,7 +52,7 @@ val com.github.javaparser.Range.asStartPosition: Position
     get() = this.begin.asPosition
 
 val com.github.javaparser.Range.asEndPosition: Position
-    get() = this.end.asPosition
+    get() = this.end.withColumn(this.end.column + 1).asPosition
 
 val JavaToken.asEndPosition: Position?
     get() = this.range.getOrNull()?.asEndPosition

@@ -19,6 +19,16 @@ class CursorMappingTest : TestUtilities() {
     }
 
     @Test
+    fun `diagnostics cover the whole token with an exclusive end`() {
+        val file = TextDocumentIdentifier(File(workspace, "Example.java").toUri)
+        val report = docService.diagnostic(DocumentDiagnosticParams(file)).get()
+        val item = report.left.items.firstOrNull { it.range.start == Position(11, 20) }
+        assertThat(item).isNotNull()
+        // line 11 is `    requires req1 : true;`; `true` spans characters 20..23
+        assertThat(item!!.range.end).isEqualTo(Position(11, 24))
+    }
+
+    @Test
     fun `selection ranges cover every requested position`() {
         val cu = JmlTestSupport.parse("class A { }\n")
         val ranges = languageServer.jmlTextDocumentService.selectionRanges(cu, listOf(Position(100, 0)))

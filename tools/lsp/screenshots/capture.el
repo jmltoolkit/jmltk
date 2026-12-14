@@ -24,6 +24,8 @@
 (when (fboundp 'scroll-bar-mode) (scroll-bar-mode -1))
 (global-display-line-numbers-mode 1)
 (column-number-mode 1)
+(setq-default mode-line-format
+              '("%e" mode-line-buffer-identification "   " mode-line-position))
 
 (defvar capture-shot-dir (getenv "SHOT_DIR"))
 (defvar capture-demo (getenv "DEMO"))
@@ -36,7 +38,8 @@
 
 (defun capture-shot (name)
   (let ((file (expand-file-name name capture-shot-dir)))
-    (call-process capture-import nil nil nil "-display" (or (getenv "DISPLAY") ":99") "-window" "root" file)
+    (call-process capture-import nil nil nil "-display" (or (getenv "DISPLAY") ":99")
+                  "-window" "root" file)
     (capture-log (format "captured %s" name))))
 
 (defun capture-later (secs fn)
@@ -60,7 +63,7 @@
       (goto-char (+ (match-beginning 0) (or offset 0)))
     (capture-log (format "not found: %s" needle))))
 
-(defun capture-render (title text)
+(defun capture-make (title text)
   (let ((buffer (get-buffer-create (format "*%s*" title))))
     (with-current-buffer buffer
       (erase-buffer)
@@ -68,7 +71,25 @@
       (goto-char (point-min))
       (special-mode)
       (setq header-line-format (propertize (format " %s " title) 'face 'bold)))
-    (switch-to-buffer buffer)))
+    buffer))
+
+(defun capture-show-below (source feature height)
+  (delete-other-windows)
+  (switch-to-buffer source)
+  (split-window-below (- height))
+  (other-window 1)
+  (switch-to-buffer feature)
+  (goto-char (point-min))
+  (other-window -1))
+
+(defun capture-show-right (source feature width)
+  (delete-other-windows)
+  (switch-to-buffer source)
+  (split-window-right (- width))
+  (other-window 1)
+  (switch-to-buffer feature)
+  (goto-char (point-min))
+  (other-window -1))
 
 (defun capture-request (server method params)
   (jsonrpc-request server method params :timeout 60))
@@ -81,7 +102,8 @@
   (capture-wait-eglot #'capture-editor 90))
 
 (defun capture-editor ()
-  (capture-goto "requires" 1)
+  (switch-to-buffer (get-file-buffer capture-demo))
+  (goto-char (point-min))
   (recenter 0)
   (capture-later 2 (lambda () (capture-shot "01-editor.png") (capture-hover))))
 
@@ -92,11 +114,14 @@
                        :position (eglot--pos-to-lsp-position)))
          (result (capture-request server :textDocument/hover params))
          (contents (plist-get result :contents))
-         (text (or (plist-get contents :value) (format "%s" contents))))
-    (capture-render "JML hover"
-                    (format "textDocument/hover at Demo.java:%d\n\n%s\n"
-                            (line-number-at-pos) text)))
-  (capture-later 1 (lambda () (capture-shot "02-hover.png") (capture-diagnostics))))
+         (text (or (plist-get contents :value) (format "%s" contents)))
+         (feature (capture-make "JML hover"
+                                (format "textDocument/hover at Demo.java:%d\n\n%s\n"
+                                        (line-number-at-pos) text))))
+    (capture-goto "requires" 1)
+    (recenter 0)
+    (capture-show-below (get-file-buffer capture-demo) feature 22))
+  (capture-later 2 (lambda () (capture-shot "02-hover.png") (capture-diagnostics))))
 
 (defun capture-buffer-server (buffer)
   (with-current-buffer buffer (eglot-current-server)))
@@ -115,21 +140,25 @@
       (capture-wait-buffer-eglot buffer #'capture-render-diagnostics 30))))
 
 (defun capture-render-diagnostics ()
-  (with-current-buffer (get-file-buffer (expand-file-name "Diagnostics.java" (file-name-directory capture-demo)))
-    (let* ((server (eglot-current-server))
-           (params (list :textDocument (eglot--TextDocumentIdentifier)))
-           (report (capture-request server :textDocument/diagnostic params))
-           (items (plist-get report :items))
-           (lines (mapconcat
-                   (lambda (item)
-                     (format "line %-3d  %s"
-                             (1+ (plist-get (plist-get (plist-get item :range) :start) :line))
-                             (plist-get item :message)))
-                   items "\n")))
-      (capture-render "JML diagnostics (Diagnostics.java)"
-                      (format "textDocument/diagnostic (%d finding(s))\n\n%s\n"
-                              (length items) lines))))
-  (capture-later 1 (lambda () (capture-shot "03-diagnostics.png") (capture-actions))))
+  (let ((source (get-file-buffer (expand-file-name "Diagnostics.java" (file-name-directory capture-demo)))))
+    (with-current-buffer source
+      (let* ((server (eglot-current-server))
+             (params (list :textDocument (eglot--TextDocumentIdentifier)))
+             (report (capture-request server :textDocument/diagnostic params))
+             (items (plist-get report :items))
+             (lines (mapconcat
+                     (lambda (item)
+                       (format "line %-3d  %s"
+                               (1+ (plist-get (plist-get (plist-get item :range) :start) :line))
+                               (plist-get item :message)))
+                     (append items nil) "\n"))
+             (feature (capture-make "JML diagnostics (Diagnostics.java)"
+                                    (format "textDocument/diagnostic (%d finding(s))\n\n%s\n"
+                                            (length items) lines))))
+        (goto-char (point-min))
+        (forward-line 1)
+        (capture-show-below source feature 15))))
+  (capture-later 2 (lambda () (capture-shot "03-diagnostics.png") (capture-actions))))
 
 (defun capture-actions ()
   (capture-goto "public void broken" 0)
@@ -146,30 +175,37 @@
                  (lambda (action)
                    (format "- %s" (or (plist-get action :title)
                                       (plist-get (plist-get action :command) :title))))
-                 actions "\n")))
-    (capture-render "JML code actions"
-                    (format "textDocument/codeAction (%d action(s))\n\n%s\n"
-                            (length actions) lines)))
-  (capture-later 1 (lambda () (capture-shot "04-code-actions.png") (capture-symbols))))
+                 (append actions nil) "\n"))
+         (feature (capture-make "JML code actions"
+                                (format "textDocument/codeAction (%d action(s))\n\n%s\n"
+                                        (length actions) lines))))
+    (capture-goto "public void broken" 0)
+    (forward-line -1)
+    (beginning-of-line)
+    (recenter -10)
+    (capture-show-below (get-file-buffer capture-demo) feature 9))
+  (capture-later 2 (lambda () (capture-shot "04-code-actions.png") (capture-symbols))))
 
 (defun capture-symbols ()
   (with-current-buffer (get-file-buffer capture-demo)
     (condition-case err
         (let* ((server (eglot-current-server))
                (params (list :textDocument (eglot--TextDocumentIdentifier)))
-               (symbols (jsonrpc-request server :textDocument/documentSymbol params :timeout 30)))
-          (with-temp-buffer
-            (insert "textDocument/documentSymbol\n\n")
-            (cl-labels ((render (nodes depth)
-                                (dolist (node (append nodes nil))
-                                  (insert (make-string (* depth 2) ?\s)
-                                          "- " (plist-get node :name)
-                                          "  [" (number-to-string (plist-get node :kind)) "]\n")
-                                  (render (plist-get node :children) (1+ depth)))))
-              (render (append symbols nil) 0))
-            (capture-render "JML document symbols" (buffer-string))))
-      (error (capture-log (format "symbols: %S" err))
-             (capture-render "JML document symbols" (format "request failed: %S" err)))))
+               (symbols (jsonrpc-request server :textDocument/documentSymbol params :timeout 30))
+               (feature (with-temp-buffer
+                          (insert "textDocument/documentSymbol\n\n")
+                          (cl-labels ((render (nodes depth)
+                                              (dolist (node (append nodes nil))
+                                                (insert (make-string (* depth 2) ?\s)
+                                                        "- " (plist-get node :name)
+                                                        "  [" (number-to-string (plist-get node :kind)) "]\n")
+                                                (render (plist-get node :children) (1+ depth)))))
+                            (render (append symbols nil) 0))
+                          (capture-make "JML document symbols" (buffer-string)))))
+          (capture-goto "public class Demo" 0)
+          (recenter 0)
+          (capture-show-right (get-file-buffer capture-demo) feature 62))
+      (error (capture-log (format "symbols: %S" err)))))
   (capture-later 2 (lambda () (capture-shot "05-symbols.png") (capture-log "done") (kill-emacs 0))))
 
 (add-hook 'emacs-startup-hook #'capture-start)

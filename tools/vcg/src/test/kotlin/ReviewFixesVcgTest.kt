@@ -99,6 +99,103 @@ class ReviewFixesVcgTest {
 
     private val fixtureCu: CompilationUnit by lazy { parseSource(fixtures, "ReviewFixtures.java") }
 
+    /** Constructor-frame fixtures (item 11): the `\everything`/`\nothing` predicates,
+     *  a field whose name merely contains "everything", and a conditional frame. */
+    private val ctorFrames = """
+        class EverythingFieldCtor {
+            int everythingValue;
+
+            //@ assignable this.everythingValue;
+            //@ ensures true;
+            EverythingFieldCtor(int v) {
+                this.everythingValue = v;
+            }
+        }
+
+        class EverythingCtor {
+            //@ assignable \everything;
+            //@ ensures true;
+            EverythingCtor(int v) {
+            }
+        }
+
+        class ConditionalCtor {
+            int value;
+
+            //@ assignable (value > 0 ? this.value : this.value);
+            //@ ensures true;
+            ConditionalCtor(int v) {
+                this.value = v;
+            }
+        }
+
+        class CtorCaller {
+            int value;
+
+            // the entry only *contains* the word "everything": it is not \everything
+            //@ requires this.value == 0;
+            //@ ensures this.value == 0;
+            void makeField() {
+                EverythingFieldCtor c = new EverythingFieldCtor(1);
+            }
+
+            //@ requires this.value == 0;
+            //@ ensures this.value == 0;
+            void makeEverything() {
+                EverythingCtor c = new EverythingCtor(1);
+            }
+
+            //@ ensures true;
+            void makeConditional() {
+                ConditionalCtor c = new ConditionalCtor(1);
+            }
+        }
+    """.trimIndent()
+
+    /** Receiver-bound havoc sort (item 11): the callee's `this.value` is `Distant`'s
+     *  `int`, not the enclosing class's `long` of the same name. */
+    private val havocSort = """
+        class Distant {
+            int value;
+
+            //@ assignable this.value;
+            //@ ensures true;
+            void touch() {
+                this.value = 9;
+            }
+        }
+
+        class SortCaller {
+            long value;
+
+            // the write creates the caller's own field map, which the
+            // callee's `this.value` frame entry must not touch
+            //@ requires d != null && this.value == 0;
+            //@ ensures this.value == 1;
+            void callTouch(Distant d) {
+                this.value = 1;
+                d.touch();
+            }
+        }
+    """.trimIndent()
+
+    /** Abstracted-loop exception fixture (item 11). */
+    private val loopExc = """
+        class LoopExc {
+            //@ requires n >= 0;
+            //@ ensures \result >= 0;
+            static int sum(int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n;
+                //@ decreasing n - i;
+                while (i < n) {
+                    i = i + 1;
+                }
+                return i;
+            }
+        }
+    """.trimIndent()
+
     /** Callee-binding fixtures (item 8): the callee's parameter name differs from the
      *  caller's argument, and a same-named unrelated caller variable exists. */
     private val calleeBinding = """
@@ -471,6 +568,64 @@ class ReviewFixesVcgTest {
         assertTrue(
             Regex("\\(assert \\(= \\(select fld\\\$\\S+ b\\) 7\\)\\)").containsMatchIn(query),
             "the callee's ensures must be about the argument `b`:\n$query"
+        )
+    }
+
+    //endregion
+
+    //region 11. smaller defects (Vcg share)
+
+    @Test
+    fun `a constructor frame entry is not read as everything by substring`() {
+        // the frame names `this.everythingValue`; a substring test for "everything"
+        // havoced the caller's whole visible state
+        val query = vcgForSource(ctorFrames, "makeField", "CtorFrames.java").query.toString()
+        assertFalse(
+            query.contains("${'$'}havoc_"),
+            "a field frame entry is not \\everything, so nothing may be havoced:\n$query"
+        )
+    }
+
+    @Test
+    fun `a constructor everything frame havocs the caller state`() {
+        val query = vcgForSource(ctorFrames, "makeEverything", "CtorFrames.java").query.toString()
+        assertTrue(
+            query.contains("${'$'}havoc_"),
+            "\\everything must havoc the caller-visible frame:\n$query"
+        )
+    }
+
+    @Test
+    fun `an unmodelled constructor frame shape is rejected`() {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            vcgForSource(ctorFrames, "makeConditional", "CtorFrames.java")
+        }
+        assertTrue(ex.message!!.contains("assignable frame expression"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
+    fun `a receiver-bound havoc takes the field sort from the receiver`() {
+        val query = vcgForSource(havocSort, "callTouch", "HavocSort.java", bounded).query.toString()
+        assertFalse(
+            Regex("\\(store fld\\\$bv64\\.value").containsMatchIn(query),
+            "the callee's `this.value` must not havoc the enclosing class's `long value`:\n$query"
+        )
+    }
+
+    @Test
+    fun `an abstracted loop keeps its exceptional exit`() {
+        val result = vcgForSource(loopExc, "sum", "LoopExc.java")
+        val post = postcondition(result)
+        val antecedent = sExprAt(post, "(=> ".length)
+        val notHavoc = Regex("\\(not (\\\$havoc_\\d+)\\)").find(antecedent)?.groupValues?.get(1)
+        assertNotNull(
+            notHavoc,
+            "the continuation after an abstracted loop must guard on the loop's exceptional exit:\n$post"
+        )
+        assertTrue(
+            result.query.toString().lines().any { it.startsWith("(declare-const $notHavoc Bool)") },
+            "the loop-exit exception flag must be a havocked Bool:\n${result.query}"
         )
     }
 

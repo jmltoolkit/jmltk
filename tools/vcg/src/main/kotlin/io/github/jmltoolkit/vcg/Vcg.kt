@@ -5259,6 +5259,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val havocEnv = LinkedHashMap(env)
         val modified = modifiedLocations(s.body) + ExprTranslator.RET +
             (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId)
+        // An abstracted loop may throw (`throw` in the body, or a callee that can
+        // raise), so its exceptional exit survives the loop: `$exc`/`$excval` are
+        // modified slots of the *continuation* state. They are not havocked for the
+        // abstract iteration entry: that iteration starts on a path that has not
+        // thrown, and an arbitrary entry flag would make every body statement
+        // conditional (a residual `ite`/`=>` per assignment) for no gain.
+        val continued = modified + ExprTranslator.EXC + ExprTranslator.EXCVAL
         // the arbitrary iteration starts from havoced array locations: any component
         // type known before the loop no longer applies to them
         for (key in modified) arrayComponentTypes.remove(key)
@@ -5363,7 +5370,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (key in modified) arrayComponentTypes.remove(key)
 
         // (3) continue on the main path with a havoced, invariant-constrained state
-        for (key in modified) {
+        for (key in continued) {
             if (envTypes.containsKey(key)) {
                 val type = envTypes[key]!!
                 val name = "\$havoc_${++uid}"
@@ -6272,11 +6279,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val strategy = options.callStrategy(call)
         // Prefer the declaration in the same compilation unit: it carries the JML
         // contracts. (The symbol solver may re-parse the file without JML processing.)
+        // An unresolvable call is not an error of its own: the strategies below turn a
+        // missing declaration into the documented unrefined-call behaviour (fail
+        // loudly, or havoc when allowed), so the failure stays silent here.
         val decl = findDeclarationInCu(call)
             ?: try {
                 call.resolve().toAst().orElse(null) as? com.github.javaparser.ast.body.MethodDeclaration
             } catch (e: Exception) {
-                System.err.println("VCG: could not resolve call $call: ${e.javaClass.simpleName}: ${e.message}")
                 null
             }
         if (decl == null || decl.body.isEmpty) {
@@ -6579,8 +6588,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (locKey.startsWith("this.") && !isFieldMapKey(locKey)) {
                 val fieldName = target.substringAfterLast('.')
                 val recv = receiver ?: env["this"]
+                // the field's sort comes from the *receiver's* type: for a
+                // receiver-bound call (`o.m()`) the callee's `this.f` denotes `o.f`,
+                // not the enclosing instance's field of the same name (a field name
+                // can exist in both classes with different sorts)
+                val scopeText = receiverPrefix?.removeSuffix(".") ?: "this"
                 if (recv != null && recv.smtType === SmtType.JAVA_OBJECT) {
-                    val sType = fieldSelectorType(recv, "this", fieldName).second
+                    val sType = fieldSelectorType(recv, scopeText, fieldName).second
                     if (sType !is SmtType.Array && env.containsKey(fieldMapKey(fieldName, sType))) {
                         val fresh = freshTemp(sType, null)
                         fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
@@ -6918,7 +6932,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // refreshed. No assignable clause / `\everything` (the JML default) means the
         // constructor may touch anything reachable — mirror contractCall.
         val assignable = cases.flatMap { clauseExprs(it, ASSIGNABLE) }
-        if (assignable.isEmpty() || assignable.any { it.toString().contains("everything") }) {
+        if (assignable.isEmpty() || assignable.any { isEverythingFrame(it) }) {
             for (key in env.keys.toList()) {
                 if (key.startsWith("this.") || envTypes[key] is SmtType.Array || isFieldMapKey(key)) {
                     havocCallerKey(key, mode = mode)
@@ -6926,7 +6940,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         } else {
             for (loc in assignable) {
-                if (loc.toString().contains("nothing")) continue
+                if (isNothingFrame(loc)) continue
                 havocCtorLocation(loc, ctor, mode)
             }
         }
@@ -6955,9 +6969,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * are already unconstrained; only aliasable caller-visible state is refreshed —
      * a named receiver field (`o.f`) through its map entry, an array slot through a
      * fresh version, a scalar parameter through a fresh constant.
+     *
+     * A frame shape that cannot be mapped to caller-visible storage is rejected with
+     * a source-anchored [UnsupportedFeatureException] (mirroring
+     * [havocCalleeAssignable]); it is never silently ignored.
      */
     private fun havocCtorLocation(loc: Expression, ctor: ConstructorDeclaration, mode: Mode) {
         when (loc) {
+            is EnclosedExpr -> havocCtorLocation(loc.inner, ctor, mode)
+
+            // a cast does not change the denoted storage
+            is CastExpr -> havocCtorLocation(loc.expression, ctor, mode)
+
             is NameExpr -> {
                 // a bare field of the constructed class is fresh-object state; a
                 // parameter name is the caller's argument (by-reference for objects)
@@ -6970,47 +6993,55 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
 
             is FieldAccessExpr -> {
-                val key = try {
-                    Normalizer().key(loc)
-                } catch (ex: Exception) {
-                    return
-                }
+                val key = Normalizer().key(loc)
                 // `this.f` and bare fields of the constructed class are fresh state
                 if (key.startsWith("this.")) return
                 val recvName = key.substringBeforeLast('.')
                 val fieldName = key.substringAfterLast('.')
+                // a `C.f` static of another class is not tracked by the query; the
+                // constructed class's own statics belong to the fresh object's class
                 val recv = env[recvName]
-                val sType = if (recv != null) {
-                    try {
-                        fieldSelectorType(recv, recvName, fieldName).second
-                    } catch (ex: Exception) {
-                        null
-                    }
-                } else {
-                    null
+                    ?: throw unsupportedFrame(
+                        loc,
+                        "field selector `$key` does not denote a caller-visible location"
+                    )
+                val sType = try {
+                    fieldSelectorType(recv, recvName, fieldName).second
+                } catch (e: Exception) {
+                    throw unsupportedFrame(
+                        loc,
+                        "field selector `$key` cannot be resolved (${e.message})"
+                    )
                 }
                 if (sType is SmtType.Array) {
                     havocCallerKey(key, mode = mode)
                     return
                 }
-                if (recv != null && recv.smtType === SmtType.JAVA_OBJECT &&
-                    sType != null && env.containsKey(fieldMapKey(fieldName, sType))
-                ) {
+                if (recv.smtType !== SmtType.JAVA_OBJECT) {
+                    throw unsupportedFrame(
+                        loc,
+                        "field selector `$key` has a non-object receiver `$recvName`"
+                    )
+                }
+                if (env.containsKey(fieldMapKey(fieldName, sType))) {
                     val fresh = freshTemp(sType, null)
                     fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
                 }
             }
 
             is ArrayAccessExpr -> {
-                val key = try {
-                    localKey(Normalizer().key(loc.name))
-                } catch (ex: Exception) {
-                    return
+                // an element of a caller array: the whole array value is refreshed
+                val key = localKey(Normalizer().key(loc.name))
+                if (!envTypes.containsKey(key) || envTypes[key] !is SmtType.Array) {
+                    throw unsupportedFrame(
+                        loc,
+                        "array location `${loc.name}` does not denote a caller array"
+                    )
                 }
                 havocCallerKey(key, mode = mode)
             }
 
-            else -> {}
+            else -> throw unsupportedFrame(loc, frameShape(loc))
         }
     }
 

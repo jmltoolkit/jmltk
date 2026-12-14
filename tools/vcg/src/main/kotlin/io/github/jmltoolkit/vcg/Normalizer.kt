@@ -6,6 +6,7 @@ package io.github.jmltoolkit.vcg
 
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.ArrayCreationLevel
+import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.ArrayAccessExpr
@@ -22,6 +23,7 @@ import com.github.javaparser.ast.expr.IntegerLiteralExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.ThisExpr
+import com.github.javaparser.ast.expr.TypePatternExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
@@ -43,6 +45,7 @@ import com.github.javaparser.ast.stmt.IfStmt
 import com.github.javaparser.ast.stmt.LabeledStmt
 import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.ast.stmt.Statement
+import com.github.javaparser.ast.stmt.SwitchEntry
 import com.github.javaparser.ast.stmt.SwitchStmt
 import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.TryStmt
@@ -643,7 +646,20 @@ class Normalizer {
             breakStack.addLast(switchId) // so case `break` targets the switch
             val body = entry.statements.flatMap { normalizeStmt(it) }
             breakStack.removeLast()
-            cases.add(NfSwitchCase(entry.labels.toList(), body))
+            // An arrow entry (`case 1 -> stmt`, `case 1 -> { ... }`, `case 1 -> throw ...`)
+            // never falls through into the next group (JLS 14.11.2): the arm completes
+            // the switch. Without the implicit break the `started` flag would let every
+            // later group run, so store `b` of `case 2 -> b = 2;` under `s == 1` too.
+            cases.add(
+                NfSwitchCase(
+                    entry.labels.toList(),
+                    if (entry.type == SwitchEntry.Type.STATEMENT_GROUP) {
+                        body
+                    } else {
+                        body + NfBreak(switchId).apply { origin = entry }
+                    }
+                )
+            )
         }
         return listOf(NfSwitch(s.selector.clone(), cases, switchId)).withOrigin(s)
     }
@@ -652,7 +668,14 @@ class Normalizer {
      * Pattern switches are lowered to an if/else chain: each case tests the selector
      * against its pattern, binds the pattern variables, optionally checks the `when`
      * guard, and runs the (break-terminated) case body. Pattern switch fall-through is
-     * rejected; the corpus cases all use `break`.
+     * rejected; the corpus cases all use `break`. An arrow entry has no fall-through
+     * of its own (JLS 14.11.2), so it needs no trailing `break`.
+     *
+     * Every label of a multi-pattern case contributes its own match condition; the
+     * group matches on their disjunction. A multi-pattern label may not declare
+     * pattern variables (JLS 21 §14.11.1), so such a group has no bindings; a body or
+     * guard that mentions one of the syntactically declared (but definitively
+     * unmatched) variables is rejected instead of being left unbound.
      */
     private fun normalizePatternSwitch(s: SwitchStmt): List<NfStmt> {
         val defaultEntry = s.entries.firstOrNull { it.labels.isEmpty() }
@@ -662,21 +685,30 @@ class Normalizer {
             } ?: emptyList()
         for (entry in s.entries.reversed()) {
             if (entry.labels.isEmpty()) continue
-            if (entry.statements.isNotEmpty() && entry.statements.last() !is BreakStmt) {
+            val arrow = entry.type != SwitchEntry.Type.STATEMENT_GROUP
+            if (!arrow && entry.statements.isNotEmpty() && entry.statements.last() !is BreakStmt) {
                 throw UnsupportedFeatureException(
                     "unsupported: pattern switch fall-through is not modeled",
                     entry.range.orElse(null)
                 )
             }
-            val pattern =
-                entry.labels.firstNotNullOfOrNull { label ->
-                    if (PatternSupport.isPattern(label)) label as PatternExpr else null
-                } ?: throw UnsupportedFeatureException(
-                    "unsupported: pattern switch labels must be patterns",
+            val patterns = entry.labels.map { label ->
+                label as? PatternExpr ?: throw UnsupportedFeatureException(
+                    "unsupported: pattern switch labels must be patterns: $label",
                     entry.range.orElse(null)
                 )
-            val bindings = PatternSupport.bindings(pattern, s.selector)
-            var condition = PatternSupport.condition(pattern, s.selector)
+            }
+            val bindings =
+                if (patterns.size == 1) {
+                    PatternSupport.bindings(patterns[0], s.selector)
+                } else {
+                    rejectMultiPatternBindings(entry, patterns)
+                    emptyList()
+                }
+            var condition = PatternSupport.condition(patterns[0], s.selector)
+            for (pattern in patterns.drop(1)) {
+                condition = BinaryExpr(condition, PatternSupport.condition(pattern, s.selector), BinaryExpr.Operator.OR)
+            }
             entry.guard.orElse(null)?.let { guard ->
                 PatternSupport.replaceNamesInPlace(guard, bindings)
                 condition = BinaryExpr(condition, guard, BinaryExpr.Operator.AND)
@@ -692,5 +724,28 @@ class Normalizer {
             otherwise = listOf(NfIf(condition, body, otherwise)).withOrigin(entry)
         }
         return otherwise
+    }
+
+    /**
+     * Rejects a multi-pattern case group that mentions a variable declared by one of
+     * its patterns. Such a variable is not definitely matched (another alternative may
+     * have matched), so Java forbids its use in the group and no single binding exists;
+     * leaving the name unbound would make the engine read an unrelated location.
+     */
+    private fun rejectMultiPatternBindings(entry: SwitchEntry, patterns: List<PatternExpr>) {
+        val names = patterns
+            .flatMap { pattern -> pattern.findAll(TypePatternExpr::class.java).mapNotNull { it.name?.identifier } }
+            .toSet()
+        if (names.isEmpty()) return
+        val nodes: List<Node> = listOfNotNull(entry.guard.orElse(null)) + entry.statements
+        val mentioned = nodes.any { node -> node.findAll(NameExpr::class.java).any { it.nameAsString in names } }
+        if (mentioned) {
+            throw UnsupportedFeatureException(
+                "unsupported: multi-pattern switch case uses the pattern variable(s) " +
+                    "${names.joinToString(", ")}; a multi-pattern label does not bind its " +
+                    "variables, so split the labels into separate `case` groups",
+                entry.range.orElse(null)
+            )
+        }
     }
 }

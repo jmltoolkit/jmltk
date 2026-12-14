@@ -6,6 +6,7 @@ package io.github.jmltoolkit.lsp
 
 import org.eclipse.lsp4j.MessageActionItem
 import org.eclipse.lsp4j.MessageParams
+import org.eclipse.lsp4j.ProgressParams
 import org.eclipse.lsp4j.PublishDiagnosticsParams
 import org.eclipse.lsp4j.ShowMessageRequestParams
 import org.eclipse.lsp4j.WorkDoneProgressCreateParams
@@ -21,6 +22,7 @@ class RecordingClient : LanguageClient {
     val diagnostics = CopyOnWriteArrayList<PublishDiagnosticsParams>()
     val messages = CopyOnWriteArrayList<MessageParams>()
     val tokens = CopyOnWriteArrayList<String>()
+    val progress = CopyOnWriteArrayList<ProgressParams>()
 
     override fun publishDiagnostics(params: PublishDiagnosticsParams?) {
         params?.let { diagnostics.add(it) }
@@ -36,6 +38,10 @@ class RecordingClient : LanguageClient {
     override fun createProgress(params: WorkDoneProgressCreateParams?): CompletableFuture<Void> {
         params?.token?.takeIf { it.isLeft }?.left?.let { tokens.add(it) }
         return CompletableFuture.completedFuture(null)
+    }
+
+    override fun notifyProgress(params: ProgressParams?) {
+        params?.let { progress.add(it) }
     }
 
     override fun logMessage(params: MessageParams?) {}

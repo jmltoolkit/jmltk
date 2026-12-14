@@ -7,9 +7,11 @@ package io.github.jmltoolkit.lsp
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import com.google.common.truth.Truth.assertThat
+import io.github.jmltoolkit.lsp.actions.ExpandQuantifierDomain
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.Command
 import org.eclipse.lsp4j.jsonrpc.messages.Either
@@ -53,6 +55,24 @@ class ElementQuantifierCodeActionTest {
     }
 
     @Test
+    fun `expand action rewrites the quantifier`() {
+        val cu = JmlTestSupport.parse(
+            """
+            class Tst {
+                int[] a;
+                //@ invariant (\forall int e : a; e > 0);
+            }
+            """.trimIndent()
+        )
+        val quantifier = cu.findAll(JmlQuantifiedExpr::class.java).single()
+        val action = ExpandQuantifierDomain().createCodeAction("file:///A.java", quantifier)!!.right!!
+        val edit = action.edit.documentChanges.single().left.edits.single().left!!
+        assertThat(edit.range).isEqualTo(quantifier.asRange)
+        assertThat(edit.newText)
+            .isEqualTo("(\\forall int _i; 0 <= _i && _i < a.length; a[_i] > 0)")
+    }
+
+    @Test
     fun classicAndIterableDomainsOfferNoExpand() {
         val code = """
             class Tst {
@@ -66,7 +86,8 @@ class ElementQuantifierCodeActionTest {
         val expands = actions.mapNotNull { it.right?.title }
             .filter { it.startsWith("Expand quantifier domain") }
         assertThat(expands).isEmpty()
-        // the classic quantifier still gets its boundary action, without crashing
-        assertThat(actions.mapNotNull { it.right?.title }).contains("Add boundary")
+        // the classic quantifier already carries a guard, and the element domain cannot
+        // take one: neither offers a boundary action
+        assertThat(actions.mapNotNull { it.right?.title }).doesNotContain("Add boundary")
     }
 }

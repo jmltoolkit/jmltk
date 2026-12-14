@@ -104,11 +104,14 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] Symbol resolution: interface methods with no explicit access modifier are public, not package-private, so they are no longer discarded when called from another package (`MethodResolutionLogic`, `f680c8f6f`, PR #92).
 
 * Area `cli`
+  * [Fixed] cli: the shared parser configuration honours `--disable-jml` instead of inverting it, and the unimplemented `jml2java`, `lint`, `xpath` and `wd` subcommands fail with a clear error instead of throwing `NotImplementedError` or silently succeeding (`5c5726974`, PR #190).
   * [Added] cli: `jmltk vcg` end-to-end subprocess tests and shell fixtures for the four KeY firstTouch examples (05-ReverseArray honest UNKNOWN/FAIL, 06-BinarySearch and 10-SITA proven via loop invariants, 08-Java5 proven in both modes); the shell tester gained a `sortOutput` comparison mode (`d0ee30440`).
   * [Fixed] CLI/LSP: `jmltk` crashed on JDK 21 as soon as it ran on a real terminal, with `ClassCastException: Cannot cast java.lang.Integer to java.lang.foreign.MemorySegment` at `mordant...ffm.FfmLayoutsKt.varHandle`. Clikt 5.1.0 pulls Mordant 3.0.2, whose FFM terminal backend calls `MemoryLayout.varHandle` with the JDK 22 signature (an extra `long` offset coordinate); the CLI's `--enable-native-access` makes Mordant select that backend on JDK 21, where the preview FFM API yields a different coordinate type. Mordant is now constrained to 3.1.1, which skips the FFM provider below Java 22 and falls back to JNA (feature branch `weigl/prettyprint-cli`, commit `db7d5d10b`, PR #101).
   * [Fixed] cli: Windows `jmltk` launcher loaded the wrong `ParserConfiguration` — the distribution shipped two `com.github.javaparser` implementations, the fork core and KeY's proofjava fork (`org.key-project.proofjava:javaparser-core:3.28.0-K13.6`, pulled in by the LSP's `key.core`). The Windows start script must use the `%APP_HOME%\lib\*` classpath wildcard (cmd.exe cannot hold an explicit 100+-jar classpath: `%APP_HOME%` expands to absolute paths and any single `set CLASSPATH=` line exceeds the 8191-character limit), and Java expands that wildcard in directory-enumeration order, so Windows could load KeY's `ParserConfiguration` first and `jmltk vcg` crashed with `NoSuchMethodError` on `ParserConfiguration.setProcessJml(boolean)`. The CLI runtime now excludes the proofjava fork, so the distribution carries exactly one `com.github.javaparser` implementation (the fork core) and directory order cannot matter (`63aaf0907`).
 
 * Area `tools`
+  * [Fixed] tools: `Helper.findAndApply` traverses and replaces the polled node instead of looping on the root, `RecordClassBuilder` emits the correct transitivity invariant and keeps transformed nested/local records static, and `LambdaReplacer` generates the right functional-interface method names and return types (`5c5726974`, PR #190).
+  * [Fixed] tools: XPath DOM child access no longer recurses in its lazy initializer and attribute lookup is name-aware while returning an empty string for missing attributes; the web playground wires the ESC and OpenJml keys correctly (`5c5726974`, PR #190).
   * [Added] tools/smt: `\match` expressions delegate to a caller-supplied handler instead of fabricating selector names (feature branch `weigl/jml-datatypes`, `1c050a065`, PR #123).
   * [Added] Utility helpers in `tools/utils` (`JMLUtils`), `stat` counters, `lint` rule package move, `redux` `RecordClassBuilder`, `jmlstub` `JREClassStubGenerator` updated for the keyword nodes.
 
@@ -163,12 +166,25 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] Unimplemented actions no longer advertised: `WellDefinednessCheck` stops offering its quick-fix, `AddStubs` stops registering the code lens; `VerifyAgainstParent` cache populated so the offered command reports.
 
 * Area `tools/lint`
+  * [Fixed] tools/lint: a single `signals_only` clause no longer warns, visibility checking covers prefix references in access chains, long-literal comparison is exact and `x == x` is not assumed true for floating-point names, and `AllowedJmlClauses` checks constructor and nested contracts (`5c5726974`, PR #190).
   * [Added] tools/lint: JML `signals` clauses accept union exception types (`signals (A | B e) ...`) end-to-end; the lint rule resolves every union member against `java.lang.Exception` and no longer aborts on a detached `java.lang.Exception` node (`7587ff1ab`, PR #111).
   * [Added] Lint: rule registration re-enabled and seven new JML lint rules added — `AssignableLocsetValidator`, `DefaultNullityValidator`, `ExceptionVarCheck`, `JmlDuplicateNamesValidator`, `SignalsExceptionTypeCheck`, `SpecVisibilityValidator`, `TrivialFormulaValidator` — plus KSP-based export of rule documentation via the new `tools/build-helpers` processor module (`50560208f`, PR #68); the rules are exposed through the LSP. Fixes the missing KSP provider service file (the `build-*` ignore pattern hid `build-helpers`), rule initialization before use, and `DefaultNullityValidator` reading its config before initialization.
+
+* Area `tools/smt`
+  * [Fixed] tools/smt: `\exists` is encoded with `exists` instead of `forall`, Java integer literals are emitted as decimal SMT-LIB values, and string literals are escaped for SMT-LIB (`5c5726974`, PR #190).
+
+* Area `tools/wd`
+  * [Fixed] tools/wd: quantified well-definedness binds all declared variables and separates filters from the body, and method-call well-definedness includes receiver scope checks (`5c5726974`, PR #190).
 
 * Area `tools/stat`
   * [Changed] tools/stat: XML output recurses into refining blocks, so the contract and enclosed statements appear under the `jml-refining` element instead of being omitted (feature branch `feat/refining-blocks`, commit `3857398ab`, PR #138).
   * [Added] `tools/stat`: new AST-only specification metrics — `SPEC_LINES`, `SPEC_NODES`, `SPEC_COMPLEXITY`, top-level requires/ensures disjuncts, quantifier depth/alternations/rebindings/polarity flips, and model-method usages/unused models; `jmltk stat` now also supports `-t json`/`-t csv` and a working `--column` filter (`932c913`, feature branch `weigl/stat-spec-metrics`).
+
+* Area `tools/jml2java`
+  * [Fixed] tools/jml2java: classic quantifier upper bounds, loop-variable increments and `\forall` result handling are correct, and `\exists` uses dedicated existential loops instead of negated forall (`5c5726974`, PR #190).
+
+* Area `tools/jmlstub`
+  * [Fixed] tools/jmlstub: generated stub contracts use `assignable \everything;` instead of `accessible true;`, with updated JRE stub goldens (`5c5726974`, PR #190).
 
 * Area `tools/prettyprinting`
   * [Added] `tools/prettyprinting`: new `jmltk-pp` CLI (also `jmltk pp`, `jmltk format`) that pretty-prints Java/JML from files or stdin and highlights it for terminals (256-color ANSI), HTML (Pygments class names), and LaTeX (minted `\PYG` body or semantic `\jml` macros); snippets are auto-detected and JML comments are highlighted (`f4365af91`, feature branch `weigl/prettyprint-cli`, PR #101).

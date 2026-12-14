@@ -17,9 +17,9 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either
 private val Token.asRange: Range
     get() = Range(asStartPosition, asStopPosition)
 private val Token.asStopPosition: Position
-    get() = Position(line, charPositionInLine + startIndex - stopIndex)
+    get() = Position(line - 1, charPositionInLine + (stopIndex - startIndex) + 1)
 private val Token.asStartPosition: Position
-    get() = Position(line, charPositionInLine)
+    get() = Position(line - 1, charPositionInLine)
 private val ParserRuleContext.asRange: Range
     get() = Range(start.asStartPosition, stop.asStopPosition)
 
@@ -53,7 +53,7 @@ class KeyCatchSymbols(private val uri: Uri) {
         override fun visitSort_decls(ctx: JavaKeYParser.Sort_declsContext) = listOf(
             DocumentSymbol(
                 "Sorts", SymbolKind.Namespace, ctx.asRange,
-                Range(),
+                ctx.asRange,
                 null,
                 acceptAll(ctx.one_sort_decl())
             )
@@ -76,25 +76,25 @@ class KeyCatchSymbols(private val uri: Uri) {
         )
 
         override fun visitPreferences(ctx: JavaKeYParser.PreferencesContext): List<DocumentSymbol> =
-            symbol("Preferences", SymbolKind.String, ctx.KEYSETTINGS().symbol.asRange, ctx.asRange, ctx.text)
+            symbol("Preferences", SymbolKind.String, ctx.asRange, ctx.KEYSETTINGS().symbol.asRange, ctx.text)
 
         override fun visitFunc_decls(ctx: JavaKeYParser.Func_declsContext) = symbol(
             "Functions", SymbolKind.Function,
-            ctx.start.asRange, Range(), null,
+            ctx.asRange, ctx.asRange, null,
             acceptAll(ctx.func_decl())
         )
 
         override fun visitFunc_decl(ctx: JavaKeYParser.Func_declContext): List<DocumentSymbol> =
-            symbol(ctx.func_name.text, SymbolKind.Function, ctx.start.asRange, ctx.asRange, ctx.retSort.text)
+            symbol(ctx.func_name.text, SymbolKind.Function, ctx.asRange, ctx.asRange, ctx.retSort.text)
 
         override fun visitPred_decls(ctx: JavaKeYParser.Pred_declsContext) = symbol(
             "Predicates", SymbolKind.Namespace,
-            ctx.start.asRange, Range(), null,
+            ctx.asRange, ctx.asRange, null,
             acceptAll(ctx.pred_decl())
         )
 
         override fun visitPred_decl(ctx: JavaKeYParser.Pred_declContext): List<DocumentSymbol> =
-            symbol(ctx.pred_name.text, SymbolKind.Function, ctx.start.asRange, ctx.asRange)
+            symbol(ctx.pred_name.text, SymbolKind.Function, ctx.asRange, ctx.asRange)
 
         override fun visitSchema_var_decls(ctx: JavaKeYParser.Schema_var_declsContext): List<DocumentSymbol> =
             emptyList()
@@ -106,6 +106,6 @@ class KeyCatchSymbols(private val uri: Uri) {
         )
 
         override fun visitTaclet(ctx: JavaKeYParser.TacletContext): List<DocumentSymbol> =
-            symbol(ctx.name.text, SymbolKind.Method, ctx.start.asRange, ctx.asRange)
+            symbol(ctx.name.text, SymbolKind.Method, ctx.asRange, ctx.asRange)
     }
 }

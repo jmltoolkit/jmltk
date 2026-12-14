@@ -1053,7 +1053,7 @@ class ServerCapabilitiesTest {
             }
         ).get().capabilities
 
-        assertThat(capabilities.foldingRangeProvider).isNotNull()
+        assertThat(capabilities.foldingRangeProvider).isNull()
         assertThat(capabilities.workspaceSymbolProvider).isNull()
     }
 
@@ -1074,7 +1074,7 @@ offered for `.key` files.
 
 - [ ] **Step 3: Implement**
 
-- `capabilities.setFoldingRangeProvider(true)`; delete `capabilities.setWorkspaceSymbolProvider(true)`.
+- Keep `foldingRangeProvider` unset (the `foldingRange` request is an empty stub); delete `capabilities.setWorkspaceSymbolProvider(true)`.
 - `universalCommands(uri: Uri)` returns the `CreateKeyProjectFile` command only when `!uri.isKeyFile`; update
   `codeAction` to pass `Uri(params.textDocument.uri)`.
 
@@ -1340,6 +1340,22 @@ After merging W1–W5:
 Merge notes: W1 and W5 both edit `JmlTextDocumentService.kt`; W3 and W4 both edit `JmlLanguageServer.kt`. The hunks
 are in distinct functions. Resolve import-block conflicts by taking the union, then run `spotlessApply` and the full
 module suite before continuing.
+
+## Review follow-ups (commit `025c30f93`)
+
+The whole-branch review of the merged streams found no critical defects but five important edges; they and the cheap
+minors were fixed in one follow-up commit and pinned by tests:
+
+- Request guards: `codeAction`/`declaration`/`diagnostic`/`selectionRange` answer for unparseable or cancelled
+  buffers; `setContent` drops the in-flight entry instead of cancelling it (`LspRequestRobustnessTest`).
+- `.key` entry points: `diagnostic`/`codeAction`/`codeLens`/`selectionRange`/`foldingRange` do not parse key
+  documents as Java; symbols come from the buffer (`KeyCatchSymbols(uri, text)`), failures return an empty list
+  (`LspRequestRobustnessTest`).
+- Folding stays unadvertised (`ServerCapabilitiesTest`), the D4 re-analysis is tested
+  (`AstRepositoryTypeSolverTest`), and UNC URIs map to authority paths (`UriTest`).
+- Config lifecycle: atomic solver rebuild, `shutdown()` closes the watcher, create/modify/delete events, `rootUri`
+  fallback, lens filtering (`ProjectDefinitionServiceTest`, `ProjectConfigWiringTest`, `ServerLifecycleTest`).
+- Edit-only actions return `""` from `execute` instead of `TODO()`, so an advertised command id cannot throw.
 
 ## Notes for the implementer
 

@@ -38,7 +38,7 @@ Severity: C = broken core behaviour, I = user-visible defect, M = polish.
 | F14 | M | `JmlTextDocumentService.kt:550-551` | LSP `character` is mapped to JavaParser `column` without `+1`; hover/declaration at a token's first character miss. |
 | F15 | M | `JmlTextDocumentService.kt:480-497` | Positions outside every node (e.g. after the last character) are dropped by `mapNotNull`, returning fewer ranges than requested. |
 | F16 | M | `actions/AddBoundary.kt`, `actions/ExpandQuantifierDomain.kt` | Both advertise code actions with no `edit`/`command` and a `TODO` `execute`: visible in the IDE, doing nothing. |
-| F17 | M | `JmlLanguageServer.kt:93,101` | `workspaceSymbolProvider` is advertised while `symbol` delegates to the no-op default; `foldingRangeProvider` is set to `null` although `foldingRange` is implemented. |
+| F17 | M | `JmlLanguageServer.kt:93,101` | `workspaceSymbolProvider` is advertised while `symbol` delegates to the no-op default; `foldingRange` is an empty stub, so it must not be advertised either. |
 | F18 | M | `JmlTextDocumentService.kt:430-432` | The `CreateKeyProjectFile` command is added to every code-action response, including non-Java files. |
 | F19 | M | tests | No test drives `workspace/executeCommand` through JSON, opens a buffer that is not on disk, opens a `.key` file, or checks `.key` ranges; `VerifyMethodProgressTest` passes a Kotlin `Int` straight to `execute`. |
 
@@ -95,13 +95,40 @@ service (smaller diff, but drops a feature the maintainer wants).
 **D10 — No new dependencies.** The fixes use the JDK, existing LSP4J/Gson/Guava APIs, and the existing test stack.
 No generator, grammar, or symbol-solver change is needed.
 
-**D11 — Advertise only implemented features, and implement the stubbed ones.** `foldingRangeProvider` is enabled;
-the workspace symbol capability is removed; `ExpandQuantifierDomain` produces a real replacement edit;
+**D11 — Advertise only implemented features, and implement the stubbed ones.** `foldingRangeProvider` stays
+unadvertised because `foldingRange` still returns no ranges (advertising it would make clients drop their own
+indentation folding); the workspace symbol capability is removed; `ExpandQuantifierDomain` produces a real
+replacement edit;
 `AddBoundary` is implemented as the classic guard insertion it always implied: for `(\forall|\exists T v; body)` with
 one variable and one expression and an `array[v]` access in the body, insert
 `0 <= v && v < array.length; ` before the body (the same guard `JmlQuantifierDesugarer` builds for range and array
 domains). No array access, an element domain, or an existing guard means no action. The universal KeY command is
 offered for non-`.key` Java documents only.
+
+## Review follow-ups
+
+The whole-branch review found no critical defects but five important edges, all fixed and pinned by tests:
+
+- **Broken buffers answer requests.** `codeAction`, `declaration`, `diagnostic` and `selectionRange` no longer turn a
+  failed parse (or a cancelled in-flight parse) into a JSON-RPC error; `codeAction` still returns the universal
+  commands. `setContent` drops the in-flight entry without cancelling it, so joined requests cannot fail with
+  `CancellationException`. Test: `LspRequestRobustnessTest`.
+- **`.key` entry points do not parse as Java.** `diagnostic`, `codeAction`, `codeLens`, `selectionRange`,
+  `foldingRange` and `documentSymbol` treat `.key` documents as key documents; symbols come from the buffer via
+  `KeyCatchSymbols(uri, text)` (text-based `ParsingFacade.parseFile(CharStream)`), and a parse failure returns an
+  empty symbol list. Test: `LspRequestRobustnessTest`.
+- **Folding is not advertised.** The capability is gone again; advertising an always-empty provider makes clients
+  disable their own folding. Test: `ServerCapabilitiesTest`.
+- **UNC file URIs.** `file://server/share/a` maps to `//server/share/a` instead of falling back to the relative
+  `server/share/a`. Test: `UriTest`.
+- **The discovering parse is re-analysed.** The D4 guarantee is now tested: a parse that registers a source folder
+  is not cached, and the next request resolves the project class (`AstRepositoryTypeSolverTest`).
+- **Config lifecycle.** The solver rebuild is atomic under one lock; `shutdown()` closes the watcher; the watcher
+  sees create/modify/delete, resolves event paths, survives registration failures, and the config is also loaded
+  from `rootUri`/`rootPath` when no workspace folders are sent. Code lenses honor `disabledCodeActions`. Tests:
+  `ProjectDefinitionServiceTest`, `ProjectConfigWiringTest`, `ServerLifecycleTest`.
+- **Edit-only actions are harmless commands.** Their `execute` returns `""` instead of `TODO()`, so an
+  `executeCommand` for an advertised id cannot throw.
 
 ## Non-goals
 
@@ -115,8 +142,8 @@ offered for non-`.key` Java documents only.
 
 1. `./gradlew :tools:lsp:test` and `./gradlew :tools:lint:test` are green, including the new regression tests named
    in the plan.
-2. A document that is not on disk, a document whose package does not match its directory, and a
-   `.key` document all produce working requests (or an empty, non-error answer).
+2. A document that is not on disk, a document whose package does not match its directory, a buffer that does not
+   parse, and a `.key` document (saved or unsaved) all produce working requests or an empty, non-error answer.
 3. A code lens built for a method survives a JSON round trip of its command arguments and starts
    a VCG run (asserted behind the existing `Z3.z3Installed()` assumption), and the liskov action
    reports its stub message without Z3.

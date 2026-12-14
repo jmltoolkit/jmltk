@@ -34,6 +34,11 @@ data class JmlLintingConfig(
      * (e.g. a public invariant may not mention a private field).
      */
     val checkSpecVisibility: Boolean = true,
+    /**
+     * Fully qualified [LintRule] class names that are skipped by [JmlLintingFacade], i.e. the
+     * `disabledLinter` entries of a `jmlproject.json`.
+     */
+    val disabledRules: Set<String> = emptySet(),
 ) {
-    fun isDisabled(lintRule: LintRule): Boolean = false
+    fun isDisabled(lintRule: LintRule): Boolean = lintRule.javaClass.name in disabledRules
 }

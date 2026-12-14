@@ -1,0 +1,42 @@
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+ */
+package io.github.jmltoolkit.lsp
+
+import com.google.common.truth.Truth.assertThat
+import io.github.jmltoolkit.lsp.project.ProjectDefinition
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+
+class ProjectDefinitionServiceTest {
+    @Test
+    fun `resolves a document to its enclosing workspace config`(@TempDir dir: Path) {
+        val doc = dir.resolve("src/demo/A.java")
+        Files.createDirectories(doc.parent)
+        doc.toFile().writeText("class A {}")
+        val service = ProjectDefinitionService()
+        service.update(listOf(Uri(dir.toUri().toString())))
+        assertThat(service.get(doc)).isNotNull()
+    }
+
+    @Test
+    fun `reloads the config after it changes`(@TempDir dir: Path) {
+        val service = ProjectDefinitionService()
+        service.update(listOf(Uri(dir.toUri().toString())))
+        dir.resolve("jmlproject.json").toFile()
+            .writeText("""{"sourcePaths":[{"path":"src"}]}""")
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        var definition: ProjectDefinition? = null
+        while (System.nanoTime() < deadline) {
+            definition = service.get(dir.resolve("src/A.java"))
+            if (definition?.sourcePaths?.isNotEmpty() == true) break
+            Thread.sleep(100)
+        }
+        assertThat(definition?.sourcePaths.orEmpty()).isNotEmpty()
+    }
+}

@@ -332,6 +332,28 @@ class ReviewFixesVcgTest {
         }
     """.trimIndent()
 
+    /** Loop-merge fixture (M6): a store through an array element inside an
+     *  abstracted loop must reach the field map's continuation version. */
+    private val loopFieldStore = """
+        class LoopFieldStore {
+            static class Box {
+                int value;
+            }
+
+            //@ requires pts != null && pts.length >= 1 && pts[0] != null;
+            //@ ensures pts[0].value == \old(pts[0].value);
+            static void loopStore(Box[] pts) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= 1;
+                //@ decreasing 1 - i;
+                while (i < 1) {
+                    pts[0].value = 5;
+                    i = i + 1;
+                }
+            }
+        }
+    """.trimIndent()
+
     //region harness
     private fun newParser(root: Path): JavaParser =
         JavaParser(
@@ -436,14 +458,34 @@ class ReviewFixesVcgTest {
             1, fieldMapDeclarations(result, "value").size,
             "the field map must be declared exactly once:\n${result.query}"
         )
+        val query = result.query.toString()
+        val store = Regex(
+            "\\(= (fld\\\$[^\\s()]+) \\(store (fld\\\$[^\\s()]+) \\(select pts 0\\) [^\\s()]+\\)\\)"
+        ).find(query)
+        assertNotNull(store, "the store must target the field map with receiver `(select pts 0)`:\n$query")
         assertTrue(
-            result.query.toString().contains("(store "),
-            "the store must reach the field map:\n${result.query}"
+            store!!.groupValues[1].startsWith(store.groupValues[2] + "\$"),
+            "the store must advance the same field map: ${store.groupValues[1]} vs ${store.groupValues[2]}\n$query"
         )
         val post = postcondition(result)
         assertTrue(
             Regex("\\(= \\(select fld\\\$\\S+ \\(select pts 0\\)\\) 5\\)").containsMatchIn(post),
             "the postcondition must read the stored value through the same map:\n$post"
+        )
+    }
+
+    @Test
+    fun `a field store through an array element inside an abstracted loop is merged`() {
+        val result = vcgForSource(loopFieldStore, "loopStore", "LoopFieldStore.java")
+        val post = postcondition(result)
+        val reads = Regex("\\(select (\\S+) \\(select pts 0\\)\\)").findAll(post)
+            .map { it.groupValues[1] }.toSet()
+        assertEquals(2, reads.size, "the \\old and the post-loop read must not collapse:\n$post")
+        assertTrue("fld\$int.value" in reads, "one side must be the base field map:\n$post")
+        val current = reads.single { it != "fld\$int.value" }
+        assertTrue(
+            current.startsWith("\$havoc_") || version.containsMatchIn(current),
+            "the post-loop read must use the loop-havoced map version, not the base:\n$post"
         )
     }
 

@@ -73,7 +73,7 @@ class KeyCatchSymbolsTest {
             )
         }
 
-        val symbols = KeyCatchSymbols(Uri("file://${keyFile.toAbsolutePath()}")).run()
+        val symbols = KeyCatchSymbols(Uri(keyFile.toUri().toString())).run()
         assertThat(symbols.mapNotNull { it.right?.name }).contains("Preferences")
     }
 }

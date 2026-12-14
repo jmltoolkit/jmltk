@@ -25,7 +25,7 @@ class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceS
             ?: throw IllegalStateException("Command ${params.command} not found")
         val documentUri = params.arguments?.firstOrNull() as? String
         if (documentUri != null) {
-            val project = jmlLanguageServer.config.get(Uri(documentUri).path)
+            val project = runCatching { jmlLanguageServer.config.get(Uri(documentUri).path) }.getOrNull()
             if (action.id in (project?.disabledCodeActions ?: emptySet())) {
                 return CompletableFuture.completedFuture(
                     "Action ${action.id} is disabled by jmlproject.json"

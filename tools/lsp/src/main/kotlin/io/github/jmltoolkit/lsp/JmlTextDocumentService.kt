@@ -621,7 +621,10 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
             val text = repo.contentOf(doc) ?: doc.path.readText()
             when {
                 doc.isKeyFile -> keyDocumentHighlighter.analyzeToken(text)
-                doc.value.substringBefore('?').endsWith(".java") -> jmlDocumentHighlighter.analyzeToken(text)
+
+                doc.value.substringBefore('?').substringBefore('#').endsWith(".java") ->
+                    jmlDocumentHighlighter.analyzeToken(text)
+
                 else -> SemanticTokens()
             }
         }

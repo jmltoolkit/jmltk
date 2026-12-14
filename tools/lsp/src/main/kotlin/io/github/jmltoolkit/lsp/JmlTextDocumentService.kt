@@ -523,11 +523,8 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
 
     override fun selectionRange(params: SelectionRangeParams): CompletableFuture<MutableList<SelectionRange>> =
         repo[params.textDocument]
-            .thenApplyAsync { it ->
-                val nodes = params.positions.map { p -> findNode(p, it) }
-                nodes.mapNotNull { it.parentalSelectionRange }
-                    .toMutableList()
-            }.exceptionally {
+            .thenApplyAsync { selectionRanges(it, params.positions).toMutableList() }
+            .exceptionally {
                 if (it !is NullPointerException) {
                     server.client.logMessage(
                         MessageParams(
@@ -539,6 +536,13 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                 }
                 mutableListOf()
             }
+
+    /**
+     * The selection ranges for [positions], always one per requested position. A position outside
+     * every node gets an empty range at that position instead of being dropped.
+     */
+    internal fun selectionRanges(cu: CompilationUnit, positions: List<Position>): List<SelectionRange> =
+        positions.map { p -> findNode(p, cu)?.parentalSelectionRange ?: SelectionRange(Range(p, p), null) }
 
     override fun semanticTokensFull(params: SemanticTokensParams): CompletableFuture<SemanticTokens> =
         CompletableFuture.supplyAsync {
@@ -591,8 +595,9 @@ tailrec fun Node.narrowDownTo(range: com.github.javaparser.Range): Node? {
     return null
 }
 
-fun Position.toJavaParser() = JPosition(line + 1, character)
-fun JPosition.toLsp() = Position(line - 1, column)
+/** LSP positions are 0-based and their columns are 0-based; JavaParser positions are 1-based. */
+fun Position.toJavaParser() = JPosition(line + 1, character + 1)
+fun JPosition.toLsp() = Position(line - 1, column - 1)
 
 private fun <T> CompletableFuture<CompilationUnit>.applyOn(
     collector: ResultingVisitor<T>,

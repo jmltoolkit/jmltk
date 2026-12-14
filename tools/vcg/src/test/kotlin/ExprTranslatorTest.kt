@@ -75,13 +75,13 @@ class ExprTranslatorTest {
         translator: ArithmeticTranslator? = null,
         callHandler: (MethodCallExpr) -> SExpr = { term.symbol("call") },
         unknownHandler: (NameExpr) -> SExpr = { term.symbol("unk_" + it.nameAsString) },
-        fieldHandler: ((SExpr, String, String) -> SExpr?)? = null,
+        fieldHandler: ((Map<String, SExpr>, SExpr, String, String) -> SExpr?)? = null,
     ): SExpr {
         val q = SmtQuery()
         val t = translator ?: IntArithmeticTranslator(q)
         return ExprTranslator(
             q, t, env, oldEnv ?: emptyMap(), callHandler, unknownHandler,
-            fieldHandler ?: { _, _, _ -> null }
+            fieldHandler ?: { _, _, _, _ -> null }
         ).tr(parseExpr(src))
     }
 
@@ -373,18 +373,21 @@ class ExprTranslatorTest {
 
     @Test
     fun testFieldAccessHandlerIsConsultedFirst() {
+        var envSeen: Map<String, SExpr>? = null
         var receiverSeen: SExpr? = null
         var fieldSeen: String? = null
         var scopeSeen: String? = null
         val env = mapOf("o" to iVar("o"))
         val r = tr(
             "o.f", env,
-            fieldHandler = { recv, field, scope ->
+            fieldHandler = { activeEnv, recv, field, scope ->
+                envSeen = activeEnv
                 receiverSeen = recv; fieldSeen = field; scopeSeen = scope
                 term.symbol("handled")
             }
         )
         assertEquals("handled", r.toString())
+        assertSame(env, envSeen, "handler receives the translator's own environment")
         assertSame(env["o"], receiverSeen, "handler receives the receiver value")
         assertEquals("f", fieldSeen)
         assertEquals("o", scopeSeen)

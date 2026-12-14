@@ -79,14 +79,17 @@ class ExprTranslator(
     val callHandler: (MethodCallExpr) -> SExpr,
     /** declares an unknown location (field not tracked yet) */
     val unknownHandler: (NameExpr) -> SExpr,
-    /** resolves a field access `o.f` for an arbitrary receiver, given the receiver
-     *  value, the field name, and the receiver's source text; returns null to fall
-     *  back to the flat {@code this.field} constant handling. */
-    val fieldAccessHandler: (receiver: SExpr, field: String, scopeText: String) -> SExpr? = { _, _, _ -> null },
+    /** resolves a field access `o.f` for an arbitrary receiver, given the *current*
+     *  environment map (the translator's own [env], so a `\old(...)` sub-translator
+     *  resolves against the pre-state map), the receiver value, the field name, and
+     *  the receiver's source text; returns null to fall back to the flat
+     *  {@code this.field} constant handling. */
+    val fieldAccessHandler: (env: Map<String, SExpr>, receiver: SExpr, field: String, scopeText: String) -> SExpr? =
+        { _, _, _, _ -> null },
     /** resolves a read of a `this`-receiver field against an *explicit* environment
-     *  map. Unlike [fieldAccessHandler] the map is passed in so that `\old(...)`
-     *  (which translates against the pre-state map) resolves correctly; returns null
-     *  to fall back to the flat {@code this.field} constant handling. */
+     *  map, so that `\old(...)` (which translates against the pre-state map) resolves
+     *  correctly; returns null to fall back to the flat {@code this.field} constant
+     *  handling. */
     val thisFieldRead: (env: Map<String, SExpr>, thisVal: SExpr, field: String) -> SExpr? = { _, _, _ -> null },
     /** maps an array value to its reference identity (a `U` constant); `null` when
      *  the operand is not an array. Used by `==`/`!=` on arrays, which compare
@@ -1184,7 +1187,7 @@ class ExprTranslator(
             }
         }
         // arbitrary receiver `o.f`: delegate to the heap-selector model
-        fieldAccessHandler(scope, n.nameAsString, n.scope.toString())?.let { return it }
+        fieldAccessHandler(env, scope, n.nameAsString, n.scope.toString())?.let { return it }
         env[n.toString()]?.let { return it }
         if (n.scope is ThisExpr) {
             env["this.${n.nameAsString}"]?.let { return it }

@@ -150,6 +150,24 @@ public class VcgExamples {
         return b.value;
     }
 
+    // `\old(b.value)` must read the *pre*-state: the field map is declared lazily by
+    // the requires clause, every later version is created by the body write, so the
+    // pre-state is the base (un-versioned) map. Dropping it from the `\old` view made
+    // the postcondition a tautology and silently proved the false claim.
+    //@ requires b != null && b.value == 0;
+    //@ ensures b.value == \old(b.value);
+    public void oldReceiverFieldClaimUnchanged(Box b) {
+        b.value = 5;
+    }
+
+    // the genuine `\old` case: the body never writes the field, so both views read
+    // the same (base) map and the claim is satisfied
+    //@ requires b != null && b.value == 0;
+    //@ ensures b.value == 0 && b.value == \old(b.value);
+    public void readReceiverFieldUnchanged(Box b) {
+        int x = b.value;
+    }
+
     //@ requires a != null && a.length >= 3 && i >= 0 && i < a.length;
     public void fillFrom(int[] a, int i, int value) {
         while (i < a.length) {

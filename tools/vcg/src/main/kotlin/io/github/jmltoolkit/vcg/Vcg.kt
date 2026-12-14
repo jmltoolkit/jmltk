@@ -3406,7 +3406,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             oldOverride ?: oldEnv,
             callHandler = { call -> handleCall(call, term.makeTrue(), Mode.Real) },
             unknownHandler = { n -> declareUnknown(n.nameAsString) },
-            fieldAccessHandler = { receiver, field, scopeText -> fieldReadFor(e1, receiver, field, scopeText) },
+            fieldAccessHandler = { active, receiver, field, scopeText -> fieldReadFor(active, receiver, field, scopeText) },
             thisFieldRead = { m, thisVal, field -> fieldReadFor(m, thisVal, field, "this") },
             arrayRefHandler = { v -> arrayRef(v) },
             arrayMayBeNull = { e -> arrayMayBeNull(e) },
@@ -3777,6 +3777,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val t = fieldMapType(elem)
         env[mapKey] = term.variable(t, null, mapKey)
         envTypes[mapKey] = t
+        // The `\old` view is a snapshot taken at callable entry (see [setupContext]):
+        // a map first touched *after* that snapshot (a `requires` clause or a body
+        // write) is unknown to it. Its pre-state is exactly the base, un-versioned
+        // map — every later version is created by a write — so bind the base map in
+        // the `\old` view too. Without this, `\old(o.f)` fell through to the *live*
+        // map version and silently read the post-state.
+        if (!oldEnv.containsKey(mapKey)) oldEnv[mapKey] = env[mapKey]!!
         // Anchor the base map's entry at `this` to the flat `this.<field>` slot so a
         // field read on an alias of `this` that issued before the map became live
         // (requires clauses, entry values) keeps its value once reads switch to the

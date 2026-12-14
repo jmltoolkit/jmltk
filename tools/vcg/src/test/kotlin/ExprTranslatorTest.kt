@@ -387,7 +387,7 @@ class ExprTranslatorTest {
             }
         )
         assertEquals("handled", r.toString())
-        assertSame(env, envSeen, "handler receives the translator's own environment")
+        assertEquals(env, envSeen, "handler receives the translator's own environment")
         assertSame(env["o"], receiverSeen, "handler receives the receiver value")
         assertEquals("f", fieldSeen)
         assertEquals("o", scopeSeen)

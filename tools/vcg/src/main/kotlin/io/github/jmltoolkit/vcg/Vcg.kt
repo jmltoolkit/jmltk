@@ -42,6 +42,7 @@ import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.NullLiteralExpr
 import com.github.javaparser.ast.expr.ObjectCreationExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
+import com.github.javaparser.ast.expr.SuperExpr
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
@@ -4887,8 +4888,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // that resolve to an environment term (parameters, locals, or
                 // `this.<field>` objects). `this`-receiver writes update the map as
                 // well so object aliases of the enclosing instance (and inlined /
-                // contracted callee receivers) observe the write; array-typed fields
-                // and unresolvable receivers keep the flat per-path model below.
+                // contracted callee receivers) observe the write. An array-typed
+                // `this.<field>` write keeps the flat per-path model; a non-`this`
+                // array-typed field has no flat path, and a receiver that is not an
+                // object value is rejected below.
                 if (recvTerm != null && recvTerm.smtType === SmtType.JAVA_OBJECT) {
                     val sType = fieldSelectorType(recvTerm, if (t.receiver == "this") "this" else t.receiver, fieldName).second
                     if (sType !is SmtType.Array) {
@@ -4958,10 +4961,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } catch (e: Exception) {
             false
         }
-        if (!isValue) {
+        // `super` resolves to a type, so it would otherwise reach the translator and
+        // fail with an opaque "cannot be translated (null)"; name the qualifier.
+        if (!isValue || expr is SuperExpr) {
             throw UnsupportedFeatureException(
                 "assignment to `${t.key}`: the receiver `${t.receiver}` is not a value " +
-                    "(a static field through a type qualifier is not modeled)",
+                    "(${receiverShape(expr)})",
                 expr.range.orElse(null)
             )
         }
@@ -4977,6 +4982,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 e
             )
         }
+    }
+
+    /** A description of why a field-store [receiver] is not a value expression. */
+    private fun receiverShape(receiver: Expression): String = when (receiver) {
+        is SuperExpr -> "a `super` qualifier does not denote a value"
+
+        is NameExpr ->
+            "a static field through a type qualifier (`${receiver.nameAsString}.f`) is not modeled"
+
+        is ClassExpr -> "a class literal does not denote the instance to write"
+
+        else -> "`$receiver` (${receiver.javaClass.simpleName}) does not denote a value"
     }
 
     /** The historical flat per-path SSA write for locals and `this`-receiver fields. */

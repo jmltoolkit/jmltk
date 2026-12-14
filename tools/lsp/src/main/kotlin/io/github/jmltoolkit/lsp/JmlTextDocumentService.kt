@@ -29,7 +29,6 @@ import io.github.jmltoolkit.lsp.highlighting.KeyDocumentHighlighter
 import io.github.jmltoolkit.lsp.hover.JmlDocumentationIndex
 import io.github.jmltoolkit.lsp.symbols.JmlCatchSymbols
 import io.github.jmltoolkit.lsp.symbols.KeyCatchSymbols
-import jdk.jshell.UnresolvedReferenceException
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.TextDocumentService
@@ -307,17 +306,9 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                     if (symbol == null) {
                         findKeyword(params, it)
                     } else {
-                        val text = try {
-                            val r = symbol.resolve()
-                            getHoverMessage(r)
-                        } catch (e: UnresolvedReferenceException) {
-                            try {
-                                val type = symbol.calculateResolvedType()
-                                getHoverMessage(type)
-                            } catch (e: UnresolvedReferenceException) {
-                                """---\nType and name unresolved"""
-                            }
-                        }
+                        val text = runCatching { getHoverMessage(symbol.resolve()) }
+                            .recoverCatching { getHoverMessage(symbol.calculateResolvedType()) }
+                            .getOrElse { "---\nType and name unresolved" }
                         Hover(
                             MarkupContent(
                                 "markdown",
@@ -388,7 +379,11 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
 
     private fun resolveSymbolInDocument(nameExpr: NameExpr?): Either<MutableList<out Location>, MutableList<out LocationLink>> {
         if (nameExpr != null) {
-            val r = nameExpr.resolve()
+            val r = runCatching { nameExpr.resolve() }.getOrElse {
+                // An unresolved name is a normal answer for "go to declaration", not an error.
+                Logger.debug(it) { "cannot resolve ${nameExpr.nameAsString}" }
+                return Either.forLeft(arrayListOf())
+            }
             if (r is AssociableToAST && r.toAst().isPresent) {
                 val ast = r.toAst().get()
                 val targetUri = "file://${ast.findCompilationUnit().get().storage.get().path.toFile()}"

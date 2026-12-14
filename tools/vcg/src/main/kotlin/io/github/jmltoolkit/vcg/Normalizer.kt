@@ -506,7 +506,6 @@ class Normalizer {
     private fun normalizeAssignValue(e: AssignExpr): Expression {
         if (e.operator == AssignExpr.Operator.ASSIGN) return e.value
         val value = e.value.clone()
-        if (e.operator == AssignExpr.Operator.ASSIGN) return value
         val op = when (e.operator) {
             AssignExpr.Operator.PLUS -> BinaryExpr.Operator.PLUS
             AssignExpr.Operator.MINUS -> BinaryExpr.Operator.MINUS

@@ -8,6 +8,7 @@ import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -314,6 +316,81 @@ class ReviewFixesVcgTest {
         }
     """.trimIndent()
 
+    /** Varargs binding, white-box fixture (item 3): two same-arity varargs overloads
+     *  make the name+arity fallback in `findDeclarationInCu` ambiguous, so only the
+     *  varargs-aware parameter comparison can bind `one(7)` to the `int...` one. */
+    private val varargsOverload = """
+        class VarargsOverload {
+            //@ requires xs.length >= 1;
+            //@ assignable \nothing;
+            //@ ensures \result == 1;
+            static int one(int... xs) {
+                return 1;
+            }
+
+            //@ assignable \nothing;
+            //@ ensures \result == 2;
+            static int one(String... xs) {
+                return 2;
+            }
+
+            //@ ensures \result == 1;
+            static int caller() {
+                return one(7);
+            }
+        }
+    """.trimIndent()
+
+    /** Caller/receiver sort mismatch (item 1): the caller's `String value` and the
+     *  receiver's `int value` share a name but have different SMT sorts. The map is
+     *  declared from the receiver's type, so anchoring it at the caller's flat
+     *  `this.value` slot would be ill-sorted (and Z3 would reject the whole query). */
+    private val sortMismatchAnchor = """
+        class SortMismatchReceiver {
+            int value;
+
+            //@ assignable \everything;
+            //@ ensures true;
+            void havocAll() {
+            }
+        }
+
+        class SortMismatchCaller {
+            String value;
+
+            //@ requires d != null;
+            //@ ensures true;
+            void callHavocAll(SortMismatchReceiver d) {
+                this.value = "x";
+                d.havocAll();
+            }
+        }
+    """.trimIndent()
+
+    /** Constructor frame on an untouched receiver field (item 2): the frame `o.f`
+     *  must havoc the post-state map entry even though the caller never read the
+     *  field; otherwise `\old(o.f)` and `o.f` read the same base map version. */
+    private val ctorFrameEntry = """
+        class Obj {
+            int f;
+        }
+
+        class Made {
+            //@ assignable o.f;
+            //@ ensures true;
+            Made(Obj o) {
+            }
+        }
+
+        class Caller {
+            //@ requires o != null;
+            //@ ensures o.f == \old(o.f);
+            void m(Obj o) {
+                Made made = new Made(o);
+            }
+        }
+    """.trimIndent()
+
     /** Frame-havoc fixture (I2): a receiver field whose map the caller never read
      *  must still be havocked by the callee's `assignable this.score`. */
     private val frameHavocFixtures = """
@@ -552,6 +629,23 @@ class ReviewFixesVcgTest {
     }
 
     @Test
+    fun `findDeclarationInCu binds a varargs call to the in-CU declaration`() {
+        val cu = parseSource(varargsOverload, "VarargsOverload.java")
+        val caller = cu.findAll(MethodDeclaration::class.java).single { it.nameAsString == "caller" }
+        val callee = cu.findAll(MethodDeclaration::class.java).single {
+            it.nameAsString == "one" && it.parameters.single().isVarArgs &&
+                it.parameters.single().type.asString() == "int"
+        }
+        val call = caller.findFirst(MethodCallExpr::class.java) { it.nameAsString == "one" }.orElseThrow()
+        assertSame(
+            callee,
+            Vcg(VcgContext.of(caller), unbounded).findDeclarationInCu(call),
+            "the varargs call must bind the in-CU `int...` declaration (the arity " +
+                "fallback is ambiguous between `one(int...)` and `one(String...)`)"
+        )
+    }
+
+    @Test
     fun `a varargs callee keeps its contract`() {
         val result = vcgForSource(varargsContract, "caller", "VarargsContract.java")
         val query = result.query.toString()
@@ -710,9 +804,35 @@ class ReviewFixesVcgTest {
             "the callee's receiver-bound `\\everything` must store the receiver's BV32 `int` field:\n$query"
         )
         assertFalse(
-            Regex("\\(store fld\\\$t__BitVec64\\.value d ").containsMatchIn(query),
+            Regex("\\(store fld\\\$t_BitVec64\\.value d ").containsMatchIn(query),
             "the receiver-bound havoc must not use the enclosing class's BV64 `long` field map:\n$query"
         )
+    }
+
+    @Test
+    fun `a receiver-derived field map does not anchor an ill-sorted flat slot`() {
+        for (options in listOf(unbounded, bounded)) {
+            val query = vcgForSource(sortMismatchAnchor, "callHavocAll", "SortMismatchAnchor.java", options)
+                .query.toString()
+            // the receiver-derived map: `int` is `Int` in UNBOUNDED, `(_ BitVec 32)` in BOUNDED
+            val map = if (options.mode == VerificationMode.BOUNDED) "fld\$bv32.value" else "fld\$int.value"
+            // the scenario is exercised: the receiver's `int value` map is declared and
+            // its entry havocked, even though the caller's own `value` is a String
+            assertTrue(
+                query.lines().any { it.startsWith("(declare-const $map (Array U ") },
+                "the receiver's `value` map must be declared (${options.mode}):\n$query"
+            )
+            assertTrue(
+                query.contains("(store $map d "),
+                "the frame must havoc the receiver's `value` entry (${options.mode}):\n$query"
+            )
+            // `this.value` is a `U`-sorted String, not the receiver map's int element
+            // sort, so such an anchor would be ill-sorted and Z3 would reject the query
+            assertFalse(
+                query.lines().any { it.startsWith("(assert (= (select $map this) ") },
+                "the receiver-derived declaration must not anchor `this.value` (${options.mode}):\n$query"
+            )
+        }
     }
 
     @Test
@@ -743,6 +863,27 @@ class ReviewFixesVcgTest {
         assertTrue(
             result.query.toString().lines().any { it == "(assert (= (select $current this) 9))" },
             "the callee's ensures must constrain the receiver's field-map entry:\n${result.query}"
+        )
+    }
+
+    @Test
+    fun `a constructor frame havocs a receiver field the caller never touched`() {
+        val post = postcondition(vcgForSource(ctorFrameEntry, "m", "CtorFrameEntry.java"))
+        val eq = Regex("\\(= \\(select (fld\\\$\\S+) o\\) \\(select (fld\\\$\\S+) o\\)\\)").find(post)
+        assertNotNull(eq, "the postcondition must compare two field-map reads of `o.f`:\n$post")
+        val current = eq!!.groupValues[1]
+        val old = eq.groupValues[2]
+        assertNotEquals(
+            current, old,
+            "`\\old(o.f)` must not reuse the post-state map version:\n$post"
+        )
+        assertTrue(
+            version.containsMatchIn(current),
+            "the live side must be the havocked map version:\n$post"
+        )
+        assertFalse(
+            version.containsMatchIn(old),
+            "the `\\old` side must be the base (pre-state) map:\n$post"
         )
     }
 

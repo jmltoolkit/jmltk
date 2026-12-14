@@ -3844,10 +3844,20 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (requires clauses, entry values) keeps its value once reads switch to the
         // map: `select(base, this)` equals the flat entry until a write through a
         // provably aliasing receiver actually stores into `this`'s slot.
+        //
+        // The anchor is only meaningful for a map declared from the *caller's* own
+        // field: a receiver-derived declaration (a call through `o.m()` or a frame
+        // entry `o.f`) takes its element sort from `o`'s type, and the caller's
+        // same-named field may have a different sort (an `int` field of `o` next to
+        // a `long` field of `this`). Equating the two is then ill-sorted and Z3
+        // rejects the whole query, so skip the anchor unless the flat slot has
+        // exactly the map's element sort.
         val field = mapKey.substringAfterLast('.')
         val thisRepr = env["this"]
         val flat = env["this.$field"]
-        if (thisRepr != null && flat != null && thisRepr.smtType === SmtType.JAVA_OBJECT) {
+        if (thisRepr != null && flat != null && thisRepr.smtType === SmtType.JAVA_OBJECT &&
+            envTypes["this.$field"] == elem && flat.smtType == elem
+        ) {
             query.addAssert(equality(term.select(elem, null, env[mapKey]!!, thisRepr), flat))
         }
     }
@@ -6353,8 +6363,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * the resolution must name a CU declaration (declaring type, name and parameter
      * types all match); when it fails, the name+arity fallback is only sound for a
      * unique candidate — an ambiguous one is rejected instead of guessing.
+     *
+     * Visible to the test source set (white-box): the varargs binding is only
+     * provable here, since `call.resolve().toAst()` returns the same in-memory
+     * JML-carrying declaration and the generated query alone cannot tell the two
+     * paths apart.
      */
-    private fun findDeclarationInCu(call: MethodCallExpr): com.github.javaparser.ast.body.MethodDeclaration? {
+    internal fun findDeclarationInCu(call: MethodCallExpr): com.github.javaparser.ast.body.MethodDeclaration? {
         if (call.scope.isPresent) return null
         val cu = ctx.callable.findAncestor(com.github.javaparser.ast.CompilationUnit::class.java)
             .orElse(null) ?: return null
@@ -6639,12 +6654,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val target = callerKey(locKey)
             // a havoced array location may hold an allocation of any component type
             arrayComponentTypes.remove(target)
-            // `assignable this.f` on a field with a live identity map refreshes the
-            // map entry as well: for a receiver-bound call the callee's assignable
-            // clause acts on the receiver object, and for a plain `assignable this.f`
-            // / `assignable f` on the enclosing instance it refreshes `this`'s slot —
-            // so the callee's `ensures` clauses and the caller's post-call reads
-            // agree on the map value.
+            // `assignable this.f` on a scalar/object field refreshes the map entry
+            // as well (the map is declared on demand when the caller never touched
+            // it): for a receiver-bound call the callee's assignable clause acts on
+            // the receiver object, and for a plain `assignable this.f` / `assignable
+            // f` on the enclosing instance it refreshes `this`'s slot — so the
+            // callee's `ensures` clauses and the caller's post-call reads agree on
+            // the map value.
             if (locKey.startsWith("this.") && !isFieldMapKey(locKey)) {
                 val fieldName = target.substringAfterLast('.')
                 val recv = receiver ?: env["this"]
@@ -7089,10 +7105,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         "field selector `$key` has a non-object receiver `$recvName`"
                     )
                 }
-                if (env.containsKey(fieldMapKey(fieldName, sType))) {
-                    val fresh = freshTemp(sType, null)
-                    fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
-                }
+                // A frame entry havocs the receiver's field even when the caller
+                // never touched it: declare the base map first so it stays the
+                // pre-state (a later `\old(o.f)` read must not see this post-state
+                // version, and the base is what `oldEnv` snapshots).
+                if (!env.containsKey(fieldMapKey(fieldName, sType))) declareFieldMap(fieldMapKey(fieldName, sType), sType)
+                val fresh = freshTemp(sType, null)
+                fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
             }
 
             is ArrayAccessExpr -> {
@@ -7263,8 +7282,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         )
     }
 
-    /** `assignable this` on the callee: havoc every field of the receiver. A field
-     *  the caller never read or wrote has no live slot and needs nothing. */
+    /** `assignable this` on the callee: havoc every field of the receiver. Every
+     *  declared field is havocked, including one the caller never read or wrote —
+     *  its map base is declared on demand so the havocked version is the
+     *  post-state. */
     private fun havocCalleeThisFrame(
         loc: Expression,
         decl: MethodDeclaration,

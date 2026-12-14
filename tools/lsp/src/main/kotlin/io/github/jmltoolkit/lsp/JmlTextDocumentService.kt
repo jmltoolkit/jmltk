@@ -259,7 +259,7 @@ class AstRepository(val server: JmlLanguageServer) {
 @JvmInline
 value class Uri(val value: String) {
     val isKeyFile: Boolean
-        get() = path.fileName?.toString()?.endsWith(".key") == true
+        get() = value.substringBefore('?').substringBefore('#').endsWith(".key")
 
     /**
      * Decodes a `file:` URI with [java.net.URI] so percent-encoded characters (`%20`, UTF-8 names)
@@ -348,7 +348,10 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                             )
                         )
                     }
-                }.exceptionally { null }
+                }.exceptionally {
+                    Logger.debug(it) { "hover unavailable for ${params.textDocument.uri}" }
+                    null
+                }
         }
 
     private fun getHoverMessage(r: ResolvedDeclaration?): String = if (r is AssociableToAST && r.toAst().isPresent) {
@@ -401,11 +404,15 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         }
     }
 
-    override fun declaration(params: DeclarationParams): CompletableFuture<Either<MutableList<out Location>, MutableList<out LocationLink>>> =
-        repo[params.textDocument]
+    override fun declaration(params: DeclarationParams): CompletableFuture<Either<MutableList<out Location>, MutableList<out LocationLink>>> {
+        if (Uri(params.textDocument.uri).isKeyFile) {
+            return CompletableFuture.completedFuture(Either.forLeft(arrayListOf()))
+        }
+        return repo[params.textDocument]
             .thenApplyAsync { findSymbol(params.position, it) }
             .thenApplyAsync { resolveSymbolInDocument(it) }
             .exceptionally { resolveSymbolInDocument(null) }
+    }
 
     private fun resolveSymbolInDocument(nameExpr: NameExpr?): Either<MutableList<out Location>, MutableList<out LocationLink>> {
         if (nameExpr != null) {
@@ -587,7 +594,8 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         return repo[params.textDocument]
             .thenApplyAsync { selectionRanges(it, params.positions).toMutableList() }
             .exceptionally {
-                if (it !is NullPointerException) {
+                val cause = (it as? java.util.concurrent.CompletionException)?.cause ?: it
+                if (cause !is NullPointerException) {
                     server.client.logMessage(
                         MessageParams(
                             MessageType.Error,
@@ -596,7 +604,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                         )
                     )
                 }
-                mutableListOf()
+                params.positions.map { p -> SelectionRange(Range(p, p), null) }.toMutableList()
             }
     }
 
@@ -611,9 +619,9 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         CompletableFuture.supplyAsync {
             val doc = Uri(params.textDocument.uri)
             val text = repo.contentOf(doc) ?: doc.path.readText()
-            when (doc.file.extension) {
-                "java" -> jmlDocumentHighlighter.analyzeToken(text)
-                "key" -> keyDocumentHighlighter.analyzeToken(text)
+            when {
+                doc.isKeyFile -> keyDocumentHighlighter.analyzeToken(text)
+                doc.value.substringBefore('?').endsWith(".java") -> jmlDocumentHighlighter.analyzeToken(text)
                 else -> SemanticTokens()
             }
         }

@@ -40,7 +40,7 @@ class KeyCatchSymbols(private val uri: Uri, private val text: String? = null) {
     }
 
     private class Visitor : JavaKeYParserBaseVisitor<List<DocumentSymbol>>() {
-        override fun visitFile(ctx: JavaKeYParser.FileContext): List<DocumentSymbol> = acceptAll(ctx.children)
+        override fun visitFile(ctx: JavaKeYParser.FileContext): List<DocumentSymbol> = acceptAll(ctx.children.orEmpty())
 
         @JvmName("acceptAllPt")
         private fun acceptAll(children: List<ParseTree>): List<DocumentSymbol> =
@@ -50,7 +50,7 @@ class KeyCatchSymbols(private val uri: Uri, private val text: String? = null) {
         private fun acceptAll(children: List<ParserRuleContext>): MutableList<DocumentSymbol> =
             children.flatMap { it.accept(this) }.toMutableList()
 
-        override fun visitDecls(ctx: JavaKeYParser.DeclsContext): List<DocumentSymbol> = acceptAll(ctx.children)
+        override fun visitDecls(ctx: JavaKeYParser.DeclsContext): List<DocumentSymbol> = acceptAll(ctx.children.orEmpty())
 
         override fun visitSort_decls(ctx: JavaKeYParser.Sort_declsContext) = listOf(
             DocumentSymbol(

@@ -11,6 +11,7 @@ import io.github.jmltoolkit.lint.JmlLintingFacade
 import io.github.jmltoolkit.lint.LintRule
 import org.eclipse.lsp4j.ClientCapabilities
 import org.eclipse.lsp4j.DocumentDiagnosticParams
+import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.WorkspaceFolder
@@ -75,6 +76,23 @@ class ProjectConfigWiringTest : TestUtilities() {
         val actions = CodeActionCollector(testActions, disabled = setOf("jml.verify.liskov"))
             .collect("file:///A.java", contract)
         assertThat(actions.mapNotNull { it.left?.command }).doesNotContain("jml.verify.liskov")
+    }
+
+    @Test
+    fun `disabled actions are not dispatched`() {
+        val file = File(workspace, "Stack.java")
+        val cu = languageServer.jmlTextDocumentService.repo
+            .getParseResult(Uri(file.toUri)).get().result.get()
+        val contract = cu.findAll(JmlContract::class.java).first()
+        val client = RecordingClient()
+        languageServer.client = client
+
+        val result = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("jml.verify.liskov", listOf(file.toUri, contract.asRange))
+        ).get()
+
+        assertThat(result).isEqualTo("Action jml.verify.liskov is disabled by jmlproject.json")
+        assertThat(client.messages.map { it.message }).isEmpty()
     }
 
     @Test

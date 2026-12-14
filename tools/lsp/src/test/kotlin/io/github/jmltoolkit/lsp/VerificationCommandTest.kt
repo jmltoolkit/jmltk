@@ -34,6 +34,8 @@ class VerificationCommandTest : TestUtilities() {
 
         val client = RecordingClient()
         languageServer.client = client
+        // The workspace fixture disables the liskov action by default; this test is about the wire path.
+        languageServer.config.update(emptyList())
         languageServer.jmlWorkspaceService
             .executeCommand(ExecuteCommandParams(command.command, roundTripped(command.arguments))).get()
 

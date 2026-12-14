@@ -21,9 +21,18 @@ class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceS
 
     override fun executeCommand(params: ExecuteCommandParams): CompletableFuture<Any> {
         Logger.info("executeCommand {}", params)
-        return jmlLanguageServer.actions.find { it.id == params.command }
-            ?.execute(jmlLanguageServer, params.arguments)
+        val action = jmlLanguageServer.actions.find { it.id == params.command }
             ?: throw IllegalStateException("Command ${params.command} not found")
+        val documentUri = params.arguments?.firstOrNull() as? String
+        if (documentUri != null) {
+            val project = jmlLanguageServer.config.get(Uri(documentUri).path)
+            if (action.id in (project?.disabledCodeActions ?: emptySet())) {
+                return CompletableFuture.completedFuture(
+                    "Action ${action.id} is disabled by jmlproject.json"
+                )
+            }
+        }
+        return action.execute(jmlLanguageServer, params.arguments)
     }
 
     override fun textDocumentContent(params: TextDocumentContentParams?): CompletableFuture<TextDocumentContentResult?>? = super.textDocumentContent(params)

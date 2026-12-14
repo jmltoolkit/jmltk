@@ -28,11 +28,10 @@ class LspRequestRobustnessTest : TestUtilities() {
         assertThat(docService.declaration(params).get().left).isEmpty()
         assertThat(docService.codeAction(codeActionParams(uri)).get()).isNotNull()
         assertThat(docService.foldingRange(foldingParams(uri)).get()).isEmpty()
-        assertThat(
-            docService.selectionRange(
-                SelectionRangeParams(TextDocumentIdentifier(uri), listOf(Position(0, 6)))
-            ).get()
-        ).isNotNull()
+        val ranges = docService.selectionRange(
+            SelectionRangeParams(TextDocumentIdentifier(uri), listOf(Position(0, 6), Position(0, 10)))
+        ).get()
+        assertThat(ranges).hasSize(2)
     }
 
     @Test
@@ -45,6 +44,9 @@ class LspRequestRobustnessTest : TestUtilities() {
 
         assertThat(docService.diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).get().left.items)
             .isEmpty()
+        assertThat(
+            docService.declaration(DeclarationParams(TextDocumentIdentifier(uri), Position(0, 3))).get().left
+        ).isEmpty()
         assertThat(docService.codeLens(CodeLensParams(TextDocumentIdentifier(uri))).get()).isEmpty()
         assertThat(docService.codeAction(codeActionParams(uri)).get()).isEmpty()
         assertThat(client.diagnostics).isEmpty()

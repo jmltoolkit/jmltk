@@ -53,8 +53,6 @@ private val Node?.parentalSelectionRange: SelectionRange?
 class AstRepository(val server: JmlLanguageServer) {
     private val sourceFolders = Collections.synchronizedList(arrayListOf<Path>())
 
-    val config: ParserConfiguration = ParserConfiguration()
-
     val inParsing: MutableMap<Uri, CompletableFuture<ParseResult<CompilationUnit>>> =
         Collections.synchronizedMap(mutableMapOf<Uri, CompletableFuture<ParseResult<CompilationUnit>>>())
     val cached: MutableMap<Uri, ParseResult<CompilationUnit>> =
@@ -67,26 +65,25 @@ class AstRepository(val server: JmlLanguageServer) {
      */
     private val contents: MutableMap<Uri, String> = Collections.synchronizedMap(mutableMapOf<Uri, String>())
 
-    val typeSolver: TypeSolver
-        get() {
-            synchronized(sourceFolders) {
-                val elements: MutableList<TypeSolver> =
-                    sourceFolders.asSequence().map { JavaParserTypeSolver(it) }.toMutableList()
-                val classLoaderTypeSolver = ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader())
-                elements.add(0, classLoaderTypeSolver)
-                return CombinedTypeSolver(elements)
-            }
-        }
+    /**
+     * The solver attached to every parser this repository creates. It is rebuilt whenever a new
+     * source folder is registered, so a document parsed later can resolve the project classes.
+     */
+    @Volatile
+    private var solver: JavaSymbolSolver = JavaSymbolSolver(
+        CombinedTypeSolver(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader()))
+    )
 
-    val symbolSolver: JavaSymbolSolver
-        get() = JavaSymbolSolver(typeSolver)
+    /** Incremented on every solver rebuild; parses started before a rebuild must not be cached. */
+    @Volatile
+    private var solverGeneration: Int = 0
 
-    init {
-        config.setSymbolResolver(symbolSolver)
-        config.isProcessJml = true
+    fun createJavaParser(): JavaParser {
+        val configuration = ParserConfiguration()
+        configuration.isProcessJml = true
+        configuration.setSymbolResolver(solver)
+        return JavaParser(configuration)
     }
-
-    fun createJavaParser() = JavaParser(config)
 
     /** Records the current text of an open document, replacing any earlier buffer. */
     fun setContent(uri: Uri, text: String) {
@@ -112,6 +109,7 @@ class AstRepository(val server: JmlLanguageServer) {
 
     private fun parseSync(path: Uri): ParseResult<CompilationUnit> {
         val content = content(path)
+        val generation = solverGeneration
         cached[path]?.takeIf { version[path] == crc32(content) }?.let { return it }
         val jp = createJavaParser()
         val result = jp.parse(content)
@@ -121,22 +119,29 @@ class AstRepository(val server: JmlLanguageServer) {
                 .onSuccess { root -> addSourceFolder(root) }
                 .onFailure { e -> Logger.warn(e) { "cannot derive source root for $path" } }
         }
-        announceResult(path, content, result)
+        announceResult(path, content, generation, result)
         return result
     }
 
     private fun CompletableFuture<ParseResult<CompilationUnit>>.unpack() =
         thenApply { if (it.isSuccessful) it.result.get() else throw NullPointerException() }
 
-    private fun announceResult(path: Uri, content: String, result: ParseResult<CompilationUnit>) {
+    private fun announceResult(
+        path: Uri,
+        content: String,
+        generation: Int,
+        result: ParseResult<CompilationUnit>
+    ) {
+        if (!result.isSuccessful || !result.result.isPresent) {
+            reportOnParseError(path, result)
+            return
+        }
+        Logger.debug { "$path parsed" }
+        // A parse that started before a solver rebuild may hold unresolved nodes; never cache it.
+        if (generation != solverGeneration) return
         synchronized(cached) {
             cached[path] = result
             version[path] = crc32(content)
-            if (result.isSuccessful && result.result.isPresent) {
-                Logger.debug { "$path parsed" }
-            } else {
-                reportOnParseError(path, result)
-            }
         }
     }
 
@@ -144,17 +149,33 @@ class AstRepository(val server: JmlLanguageServer) {
         cu.storage.map { it.sourceRoot }.orElse(null)
 
     fun addSourceFolder(folder: Path) {
-        if (folder !in sourceFolders) {
-            sourceFolders.add(folder)
-            updateTypeSolver()
+        val added = synchronized(sourceFolders) {
+            folder !in sourceFolders && sourceFolders.add(folder)
+        }
+        if (added) {
+            rebuildSolver()
         }
     }
 
-    fun updateTypeSolver() {
-        val copy = synchronized(cached) { cached.toMap() }
-        val solver = symbolSolver
-        for (value in copy.values) {
-            value.result.ifPresent { it.setData(Node.SYMBOL_RESOLVER_KEY, solver) }
+    /**
+     * Rebuilds the symbol solver from the registered source folders and drops every cached parse,
+     * so the next request is analysed with the new solver.
+     *
+     * In-flight parses are forgotten rather than cancelled: the parse that discovered the folder is
+     * one of them, and cancelling its [CompletableFuture] would fail the request waiting for it.
+     * Results of a parse that started before the rebuild are not cached (see [solverGeneration]),
+     * so a stale AST never becomes the cached one.
+     */
+    private fun rebuildSolver() {
+        val folders = synchronized(sourceFolders) { sourceFolders.toList() }
+        val elements = mutableListOf<TypeSolver>(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader()))
+        elements.addAll(folders.map { JavaParserTypeSolver(it) })
+        solver = JavaSymbolSolver(CombinedTypeSolver(elements))
+        solverGeneration++
+        cached.clear()
+        version.clear()
+        synchronized(inParsing) {
+            inParsing.clear()
         }
     }
 

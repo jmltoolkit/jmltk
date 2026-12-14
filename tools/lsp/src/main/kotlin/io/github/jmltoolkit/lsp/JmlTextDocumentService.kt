@@ -61,6 +61,12 @@ class AstRepository(val server: JmlLanguageServer) {
         Collections.synchronizedMap(mutableMapOf<Uri, ParseResult<CompilationUnit>>())
     val version: MutableMap<Uri, Long> = Collections.synchronizedMap(mutableMapOf<Uri, Long>())
 
+    /**
+     * The text of the documents the client currently has open. The open buffer is the source of
+     * truth: the file on disk may not exist yet (a new unsaved document) or be stale.
+     */
+    private val contents: MutableMap<Uri, String> = Collections.synchronizedMap(mutableMapOf<Uri, String>())
+
     val typeSolver: TypeSolver
         get() {
             synchronized(sourceFolders) {
@@ -82,23 +88,38 @@ class AstRepository(val server: JmlLanguageServer) {
 
     fun createJavaParser() = JavaParser(config)
 
-    private fun isUpToDate(uri: Uri, content: String): Boolean =
-        uri in cached && uri in version && crc32(content) == version[uri]
+    /** Records the current text of an open document, replacing any earlier buffer. */
+    fun setContent(uri: Uri, text: String) {
+        contents[uri] = text
+        // A parse of the previous text must not be reused for the new text.
+        synchronized(inParsing) {
+            inParsing.remove(uri)?.cancel(true)
+        }
+    }
 
-    fun crc32(content: String) = crc32().hashBytes(content.toByteArray()).asLong()
+    /** Forgets the buffer of a document that was saved or closed. */
+    fun removeContent(uri: Uri) {
+        contents.remove(uri)
+    }
+
+    /** The buffered text of an open document, or `null` when the document is not open. */
+    fun contentOf(uri: Uri): String? = contents[uri]
+
+    /** The text to analyse: the open buffer if present, else the file on disk. */
+    fun content(uri: Uri): String = contents[uri] ?: uri.path.readText()
+
+    fun crc32(content: String) = crc32().hashBytes(content.toByteArray()).padToLong()
 
     private fun parseSync(path: Uri): ParseResult<CompilationUnit> {
+        val content = content(path)
+        cached[path]?.takeIf { version[path] == crc32(content) }?.let { return it }
         val jp = createJavaParser()
-        val content = path.path.readText()
-        if (isUpToDate(path, content)) {
-            return cached[path]!!
-        }
         val result = jp.parse(content)
         result.result.ifPresent {
             it.setStorage(path.path, jp.parserConfiguration.characterEncoding)
             addSourceFolder(it.storage.get().sourceRoot)
         }
-        announceResult(path, result)
+        announceResult(path, content, result)
         return result
     }
 
@@ -114,14 +135,15 @@ class AstRepository(val server: JmlLanguageServer) {
     private fun CompletableFuture<ParseResult<CompilationUnit>>.unpack() =
         thenApply { if (it.isSuccessful) it.result.get() else throw NullPointerException() }
 
-    private fun announceResult(path: Uri, result: ParseResult<CompilationUnit>) {
+    private fun announceResult(path: Uri, content: String, result: ParseResult<CompilationUnit>) {
         synchronized(cached) {
             synchronized(inParsing) {
                 inParsing.remove(path)
             }
             cached[path] = result
+            version[path] = crc32(content)
             if (result.isSuccessful && result.result.isPresent) {
-                server.client.showMessage(MessageParams(MessageType.Log, "$path parsed"))
+                Logger.debug { "$path parsed" }
             } else {
                 reportOnParseError(path, result)
             }
@@ -232,25 +254,38 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
 
     override fun didOpen(params: DidOpenTextDocumentParams) {
         Logger.info("didOpen: {}", params)
-        Logger.info(params.textDocument.languageId)
-        if (params.textDocument.languageId != "text/java" || params.textDocument.languageId != "java") {
-            // Already open and parse file. The next requests are coming.
-            repo[Uri(params.textDocument.uri)].get()
+        val uri = Uri(params.textDocument.uri)
+        if (uri.isKeyFile) {
+            return
+        }
+        val languageId = params.textDocument.languageId
+        if (languageId == "java" || languageId == "text/java") {
+            // Analyse the text the client just opened, not the (possibly absent) file on disk.
+            repo.setContent(uri, params.textDocument.text)
+            repo.getParseResult(uri)
         }
     }
 
     override fun didChange(params: DidChangeTextDocumentParams) {
         Logger.info("didChange: {}", params)
-        repo.invalidate(Uri(params.textDocument.uri))
+        val uri = Uri(params.textDocument.uri)
+        val change = params.contentChanges.lastOrNull() ?: return
+        // Full synchronization: the last change carries the complete document text.
+        repo.setContent(uri, change.text)
     }
 
     override fun didClose(params: DidCloseTextDocumentParams) {
         Logger.info("didClose: {}", params)
+        val uri = Uri(params.textDocument.uri)
+        repo.removeContent(uri)
+        repo.invalidate(uri)
     }
 
     override fun didSave(params: DidSaveTextDocumentParams) {
         Logger.info("didSave: {}", params)
-        repo.invalidate(Uri(params.textDocument.uri))
+        val uri = Uri(params.textDocument.uri)
+        repo.removeContent(uri)
+        repo.invalidate(uri)
     }
 
     override fun hover(params: HoverParams): CompletableFuture<Hover?> =
@@ -504,7 +539,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     override fun semanticTokensFull(params: SemanticTokensParams): CompletableFuture<SemanticTokens> =
         CompletableFuture.supplyAsync {
             val doc = Uri(params.textDocument.uri)
-            val text = doc.file.readText()
+            val text = repo.contentOf(doc) ?: doc.path.readText()
             when (doc.file.extension) {
                 "java" -> jmlDocumentHighlighter.analyzeToken(text)
                 "key" -> keyDocumentHighlighter.analyzeToken(text)

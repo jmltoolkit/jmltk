@@ -12,6 +12,8 @@ import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -150,5 +152,35 @@ class ReviewFixesSumAndCacheTest {
             Vcg(VcgContext.of(method(cu, "sumBoolean")), VcgOptions(mode = VerificationMode.BOUNDED)).verify()
         }
         assertTrue(ex.message!!.contains("not integer-valued"), ex.message)
+    }
+
+    @Test
+    fun `cache load skips an unparsable entry and keeps the valid ones`() {
+        val file = tempDir.resolve("vcg-cache.properties")
+        Files.writeString(
+            file,
+            """
+            good=PROVEN,FAILED
+            info=UNKNOWN
+            broken=PROVEN,BOGUS
+            """.trimIndent()
+        )
+        val cache = FileVcgCache(file)
+        // Status.valueOf threw here before the fix; file content must never abort the load
+        cache.load()
+        assertEquals(listOf(VcgResult.Status.PROVEN, VcgResult.Status.FAILED), cache.get("good"))
+        assertEquals(listOf(VcgResult.Status.UNKNOWN), cache.get("info"))
+        assertNull(cache.get("broken"))
+        assertEquals(2, cache.size)
+    }
+
+    @Test
+    fun `cache load survives malformed property text`() {
+        val file = tempDir.resolve("vcg-cache-bad-escape.properties")
+        // Properties.load rejects the malformed \uXXXX escape; load() must start fresh
+        Files.writeString(file, "key=\\uZZZZ\n")
+        val cache = FileVcgCache(file)
+        cache.load()
+        assertEquals(0, cache.size)
     }
 }

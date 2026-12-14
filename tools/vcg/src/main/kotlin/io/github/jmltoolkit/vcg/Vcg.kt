@@ -817,6 +817,32 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     //endregion
     //region entry point
+
+    /**
+     * Runs the condition generator on [VcgContext.callable] and returns the query and
+     * its verification conditions.
+     *
+     * **The callable's AST is rewritten in place.** [Normalizer] converts the live
+     * `MethodDeclaration`/`ConstructorDeclaration` body into its three-address normal
+     * form: single-statement branches become blocks, a `while`/`for`/`switch`
+     * condition is bound to a synthetic variable (`setCondition`), array initializers
+     * are replaced by the equivalent `new T[]{...}` creation, and `instanceof`
+     * pattern bindings are materialized as declarations
+     * (`if (o instanceof P p) { … }` becomes
+     * `if (o instanceof P) { P p = (P) o; … }`). Callers must not assume the
+     * declaration is unchanged after this call.
+     *
+     * The rewrite is deliberate: the normalizer keeps the nodes attached to their
+     * compilation unit because symbol resolution (`calculateResolvedType`,
+     * `resolve`) is what supplies field sorts, call targets and cast types. A
+     * clone-based variant (`normalize(body.clone())`) was measured against the whole
+     * `:tools:vcg:test` suite: every clone is detached, so resolution fails and the
+     * generated queries change (pattern switches, `instanceof` statements, array
+     * initializers, contract callees, field maps — dozens of tests and every loop
+     * golden drift). Making `verify()` non-destructive therefore needs a resolution
+     * side-table for the detached tree, not a clone; the limitation is documented
+     * here and in `tools/vcg/README.md` instead of being papered over.
+     */
     fun verify(): VcgResult {
         validateSupported()
         query.addCommand(term.command("set-logic", term.symbol("ALL")))

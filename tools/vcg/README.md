@@ -292,6 +292,24 @@ methods (`jml.verify.vcg`). Activating it runs the generator and reports the
 `proven / failed / unknown` counts (and failing condition descriptions) to the
 client.
 
+## Known tooling limitation: `verify()` rewrites the AST
+
+`Vcg.verify()` normalises the *live* `MethodDeclaration`/`ConstructorDeclaration`
+body in place: single-statement branches become blocks, a loop/switch condition is
+bound to a synthetic variable, array initializers become `new T[]{...}` creations,
+and `instanceof` pattern bindings are materialized as declarations
+(`if (o instanceof P p) { … }` becomes `if (o instanceof P) { P p = (P) o; … }`).
+A caller must re-parse (or clone before the call) if it needs the original tree.
+
+The rewrite is deliberate: the normalizer keeps nodes attached to their compilation
+unit because symbol resolution is what supplies field sorts, call targets and cast
+types. A clone-based variant (`normalize(body.clone())`) was measured against the
+whole `:tools:vcg:test` suite — every clone is detached, resolution fails, and the
+queries change (pattern switches, `instanceof` statements, array initializers,
+contract callees, field maps). A non-destructive `verify()` therefore needs a
+resolution side-table for the detached tree; until then the behaviour is documented
+rather than silently changing.
+
 ## Source layout
 
 | File | Purpose |

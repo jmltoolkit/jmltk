@@ -235,34 +235,23 @@ class AstRepository(val server: JmlLanguageServer) {
 /**
  * Represents URIs send from the client. These are different than Java URI class!
  * Incoming URIs have full protocol specifiers: `file://<path with root>`.
+ *
+ * `file:` URIs are decoded with [java.net.URI], so percent-encoded characters (`%20`, UTF-8
+ * names) and the Windows drive form `file:///D:/a/b` become the intended path. Values with
+ * another scheme (or otherwise not parseable as a URI) fall back to stripping the `file://`
+ * prefix.
  */
 @JvmInline
 value class Uri(val value: String) {
     val isKeyFile: Boolean
         get() = file.extension == "key"
 
-    /**
-     * Converts a `file://` URI into a local file system path.
-     *
-     * On Windows, well-formed file URIs for local files use the `file:///D:/a/b` form.
-     * Naively stripping the `file://` prefix leaves `/D:/a/b`, which `Paths.get` on
-     * Windows interprets relative to the current drive root, so the drive letter is
-     * dropped. Strip the leading slash when a drive letter follows.
-     */
-    val localFilePath: String
-        get() {
-            val p = value.removePrefix("file://")
-            return if (p.length >= 3 && p[0] == '/' && p[1].isLetter() && p[2] == ':') {
-                p.substring(1)
-            } else {
-                p
-            }
-        }
-
     val path: Path
-        get() = Paths.get(localFilePath)
+        get() = runCatching { Paths.get(java.net.URI(value)) }
+            .getOrElse { Paths.get(value.removePrefix("file://")) }
+
     val file: File
-        get() = File(localFilePath)
+        get() = path.toFile()
 }
 
 class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocumentService {

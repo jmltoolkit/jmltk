@@ -105,18 +105,20 @@ one variable and one expression and an `array[v]` access in the body, insert
 domains). No array access, an element domain, or an existing guard means no action. The universal KeY command is
 offered for non-`.key` Java documents only.
 
-## Review follow-ups (commits `025c30f93`, `9141e69ea`)
+## Review follow-ups (commits `025c30f93`, `9141e69ea`, `cde4bd178`)
 
-The whole-branch review found no critical defects but five important edges, all fixed and pinned by tests:
+The whole-branch review found no critical defects, only edges; all are fixed and pinned by tests:
 
 - **Broken buffers answer requests.** `codeAction`, `declaration`, `diagnostic` and `selectionRange` no longer turn a
   failed parse (or a cancelled in-flight parse) into a JSON-RPC error; `codeAction` still returns the universal
-  commands. `setContent` drops the in-flight entry without cancelling it, so joined requests cannot fail with
-  `CancellationException`. Test: `LspRequestRobustnessTest`.
-- **`.key` entry points do not parse as Java.** `diagnostic`, `codeAction`, `codeLens`, `selectionRange`,
-  `foldingRange` and `documentSymbol` treat `.key` documents as key documents; symbols come from the buffer via
-  `KeyCatchSymbols(uri, text)` (text-based `ParsingFacade.parseFile(CharStream)`), and a parse failure returns an
-  empty symbol list. Test: `LspRequestRobustnessTest`.
+  commands, and `selectionRange` returns one zero-width range per requested position. `setContent` drops the
+  in-flight entry without cancelling it, so joined requests cannot fail with `CancellationException`. Test:
+  `LspRequestRobustnessTest`.
+- **`.key` entry points do not parse as Java.** `declaration`, `diagnostic`, `codeAction`, `codeLens`,
+  `selectionRange`, `foldingRange` and `documentSymbol` treat `.key` documents as key documents; symbols come from
+  the buffer via `KeyCatchSymbols(uri, text)` (text-based `ParsingFacade.parseFile(CharStream)`), a parse failure
+  returns an empty symbol list, and a settings-only file still yields `Preferences`. Test:
+  `LspRequestRobustnessTest`, `KeyCatchSymbolsTest`.
 - **Folding is not advertised.** The capability is gone again; advertising an always-empty provider makes clients
   disable their own folding. Test: `ServerCapabilitiesTest`.
 - **UNC file URIs.** `file://server/share/a` maps to `//server/share/a` instead of falling back to the relative
@@ -125,8 +127,12 @@ The whole-branch review found no critical defects but five important edges, all 
   is not cached, and the next request resolves the project class (`AstRepositoryTypeSolverTest`).
 - **Config lifecycle.** The solver rebuild is atomic under one lock; `shutdown()` closes the watcher; the watcher
   sees create/modify/delete, resolves event paths, survives registration failures, and the config is also loaded
-  from `rootUri`/`rootPath` when no workspace folders are sent. Code lenses honor `disabledCodeActions`. Tests:
-  `ProjectDefinitionServiceTest`, `ProjectConfigWiringTest`, `ServerLifecycleTest`.
+  from `rootUri`/`rootPath` when no workspace folders are sent. Code lenses and direct `executeCommand` dispatch
+  honor `disabledCodeActions`. Tests: `ProjectDefinitionServiceTest`, `ProjectConfigWiringTest`,
+  `ServerLifecycleTest`.
+- **URI classification is string-based.** `isKeyFile` and the semantic-token selection no longer construct a `Path`,
+  so `untitled:` documents and non-default providers cannot throw there; `Uri.path` handles percent-encoding and
+  UNC authorities.
 - **Edit-only actions are harmless commands.** Their `execute` returns `""` instead of `TODO()`, so an
   `executeCommand` for an advertised id cannot throw.
 

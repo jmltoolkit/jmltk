@@ -90,7 +90,6 @@ class JmlLanguageServer :
             capabilities.setTextDocumentSync(TextDocumentSyncKind.Full)
             capabilities.diagnosticProvider = DiagnosticRegistrationOptions(true, false)
             capabilities.setDocumentSymbolProvider(true)
-            capabilities.setWorkspaceSymbolProvider(true)
 
             capabilities.setDeclarationProvider(DeclarationRegistrationOptions("JML"))
 
@@ -98,7 +97,7 @@ class JmlLanguageServer :
             capabilities.setHoverProvider(true)
 
             // capabilities.setDocumentFormattingProvider(true)
-            capabilities.foldingRangeProvider = null
+            capabilities.setFoldingRangeProvider(true)
 
             // Code lenses ("Verify method (VCG)", ...); resolveProvider=false since
             // resolveCodeLens is not implemented.

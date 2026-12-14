@@ -423,13 +423,16 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                 val node = it.narrowDownTo(params.range)
                 CodeActionCollector.collect(params.textDocument.uri, node)
                     .toMutableList().also {
-                        it.addAll(universalCommands())
+                        it.addAll(universalCommands(Uri(params.textDocument.uri)))
                     }
             }
 
-    internal fun universalCommands(): List<Either<Command, CodeAction>> = listOf(
-        Either.forLeft(CreateKeyProjectFile().command())
-    )
+    internal fun universalCommands(uri: Uri): List<Either<Command, CodeAction>> =
+        if (uri.isKeyFile) {
+            emptyList()
+        } else {
+            listOf(Either.forLeft(CreateKeyProjectFile().command()))
+        }
 
     override fun codeLens(params: CodeLensParams): CompletableFuture<MutableList<out CodeLens>> {
         Logger.info("codeLens: {}", params)

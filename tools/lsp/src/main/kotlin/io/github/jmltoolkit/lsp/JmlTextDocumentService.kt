@@ -117,19 +117,12 @@ class AstRepository(val server: JmlLanguageServer) {
         val result = jp.parse(content)
         result.result.ifPresent {
             it.setStorage(path.path, jp.parserConfiguration.characterEncoding)
-            addSourceFolder(it.storage.get().sourceRoot)
+            runCatching { it.storage.get().sourceRoot }
+                .onSuccess { root -> addSourceFolder(root) }
+                .onFailure { e -> Logger.warn(e) { "cannot derive source root for $path" } }
         }
         announceResult(path, content, result)
         return result
-    }
-
-    private fun parse(path: Uri): CompletableFuture<ParseResult<CompilationUnit>> {
-        val future = CompletableFuture
-            .supplyAsync { parseSync(path) }
-        synchronized(inParsing) {
-            inParsing[path] = future
-        }
-        return future
     }
 
     private fun CompletableFuture<ParseResult<CompilationUnit>>.unpack() =
@@ -137,9 +130,6 @@ class AstRepository(val server: JmlLanguageServer) {
 
     private fun announceResult(path: Uri, content: String, result: ParseResult<CompilationUnit>) {
         synchronized(cached) {
-            synchronized(inParsing) {
-                inParsing.remove(path)
-            }
             cached[path] = result
             version[path] = crc32(content)
             if (result.isSuccessful && result.result.isPresent) {
@@ -184,8 +174,16 @@ class AstRepository(val server: JmlLanguageServer) {
     fun getParseResult(path: Uri): CompletableFuture<ParseResult<CompilationUnit>> {
         synchronized(inParsing) {
             inParsing[path]?.let { return it }
+            val future = CompletableFuture.supplyAsync { parseSync(path) }
+            // The entry is transient: it never outlives the parse, success or failure.
+            future.whenComplete { _, _ ->
+                synchronized(inParsing) {
+                    inParsing.remove(path, future)
+                }
+            }
+            inParsing[path] = future
+            return future
         }
-        return parse(path)
     }
 
     operator fun get(path: Uri): CompletableFuture<CompilationUnit> = getParseResult(path).unpack()
@@ -206,8 +204,9 @@ class AstRepository(val server: JmlLanguageServer) {
 
     fun invalidate(uri: Uri) {
         synchronized(inParsing) {
-            inParsing[uri]?.cancel(true)
+            inParsing.remove(uri)?.cancel(true)
             cached.remove(uri)
+            version.remove(uri)
         }
     }
 }

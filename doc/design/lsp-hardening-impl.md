@@ -876,7 +876,7 @@ import java.util.ServiceLoader
 
 class ProjectConfigWiringTest : TestUtilities() {
     @Test
-    fun `all lint rules can be disabled through jmlproject.json`(@TempDir dir: Path) {
+    fun `all lint rules can be disabled through the project config`(@TempDir dir: Path) {
         val source = File(workspace, "Errors.java")
         Files.copy(source.toPath(), dir.resolve("Errors.java"))
         val ids = ServiceLoader.load(LintRule::class.java)

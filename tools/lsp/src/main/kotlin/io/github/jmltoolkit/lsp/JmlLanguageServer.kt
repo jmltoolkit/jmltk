@@ -73,13 +73,18 @@ class JmlLanguageServer :
     }
 
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
-        rootFolder = params.rootUri?.let { Uri(it) }?.path
+        rootFolder = params.rootUri?.let { Uri(it).path }
+            ?: params.rootPath?.let { Paths.get(it) }
             ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
 
-        workspaceFolders = params.workspaceFolders ?: emptyList()
+        val folders = params.workspaceFolders?.takeIf { it.isNotEmpty() }
+            ?: params.rootUri?.let { listOf(WorkspaceFolder(it, "root")) }
+            ?: params.rootPath?.let { listOf(WorkspaceFolder(Paths.get(it).toUri().toString(), "root")) }
+            ?: emptyList()
+        workspaceFolders = folders
         capabilities = params.capabilities
 
-        config.update(workspaceFolders.map { Uri(it.uri) })
+        config.update(folders.map { Uri(it.uri) })
 
         return CompletableFuture.supplyAsync {
             val capabilities = ServerCapabilities()
@@ -93,7 +98,8 @@ class JmlLanguageServer :
             capabilities.setHoverProvider(true)
 
             // capabilities.setDocumentFormattingProvider(true)
-            capabilities.setFoldingRangeProvider(true)
+            // Folding ranges are implemented as an empty list; do not advertise a provider that
+            // never folds a document, or clients stop applying their own indentation folding.
 
             // Code lenses ("Verify method (VCG)", ...); resolveProvider=false since
             // resolveCodeLens is not implemented.
@@ -119,7 +125,10 @@ class JmlLanguageServer :
         }
     }
 
-    override fun shutdown(): CompletableFuture<Any> = CompletableFuture.completedFuture("ok")
+    override fun shutdown(): CompletableFuture<Any> {
+        config.close()
+        return CompletableFuture.completedFuture("ok")
+    }
 
     override fun exit() {
         exitProcess(0)

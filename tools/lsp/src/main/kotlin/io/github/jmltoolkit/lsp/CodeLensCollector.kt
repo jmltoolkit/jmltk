@@ -16,6 +16,7 @@ import org.eclipse.lsp4j.CodeLens
 class CodeLensCollector(
     private val uri: String,
     private val actions: List<LspAction>,
+    private val disabled: Set<String> = emptySet(),
 ) : ResultingVisitor<MutableList<out CodeLens>>() {
     override val result = arrayListOf<CodeLens>()
 
@@ -27,7 +28,9 @@ class CodeLensCollector(
 
     override fun visit(n: MethodDeclaration, arg: Unit?) {
         if (n.contracts.isNotEmpty()) {
-            actions.forEach { action -> action.createCodeLens(uri, n)?.let { result.add(it) } }
+            actions.asSequence()
+                .filterNot { it.id in disabled }
+                .forEach { action -> action.createCodeLens(uri, n)?.let { result.add(it) } }
         }
     }
 }

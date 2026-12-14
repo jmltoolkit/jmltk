@@ -8,6 +8,7 @@ import de.uka.ilkd.key.nparser.JavaKeYParser
 import de.uka.ilkd.key.nparser.JavaKeYParserBaseVisitor
 import de.uka.ilkd.key.nparser.ParsingFacade
 import io.github.jmltoolkit.lsp.Uri
+import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.ParseTree
@@ -28,9 +29,10 @@ private val ParserRuleContext.asRange: Range
  * @author Alexander Weigl
  * @version 1 (04.02.24)
  */
-class KeyCatchSymbols(private val uri: Uri) {
+class KeyCatchSymbols(private val uri: Uri, private val text: String? = null) {
     fun run(): MutableList<Either<SymbolInformation, DocumentSymbol>> {
-        val file = ParsingFacade.parseFile(uri.path)
+        val file = text?.let { ParsingFacade.parseFile(CharStreams.fromString(it)) }
+            ?: ParsingFacade.parseFile(uri.path)
         val ctx = ParsingFacade.getParseRuleContext(file)
         val v = Visitor()
         val l = ctx.accept(v)

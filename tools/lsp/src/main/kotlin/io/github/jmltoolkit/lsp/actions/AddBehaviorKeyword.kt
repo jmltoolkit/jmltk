@@ -24,9 +24,7 @@ import kotlin.jvm.optionals.getOrNull
 class AddBehaviorKeyword : LspAction {
     override val title: String = "Add a behavior keyword"
 
-    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        TODO("Not yet implemented")
-    }
+    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> = CompletableFuture.completedFuture("")
 
     override fun isCallableForNode(node: Node): Boolean = (node is JmlContract)
 

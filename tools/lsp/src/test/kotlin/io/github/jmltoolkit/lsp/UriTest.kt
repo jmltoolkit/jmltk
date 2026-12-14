@@ -28,4 +28,10 @@ class UriTest {
         Assumptions.assumeTrue(File.separatorChar == '\\')
         assertThat(Uri("file:///D:/a/b/Foo.java").path).isEqualTo(Paths.get("D:/a/b/Foo.java"))
     }
+
+    @Test
+    fun `maps an authority to a UNC path`() {
+        assertThat(Uri("file://server/share/a.java").path)
+            .isEqualTo(Paths.get("//server/share/a.java"))
+    }
 }

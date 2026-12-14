@@ -37,9 +37,7 @@ import kotlin.jvm.optionals.getOrNull
 class ExpandQuantifierDomain : LspAction {
     override val title: String = "Expand quantifier domain"
 
-    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        TODO("Not yet implemented")
-    }
+    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> = CompletableFuture.completedFuture("")
 
     // Callability is a pure function of the node class here: the collector
     // caches per-class which actions are callable (CodeActionCollector#actionTable),

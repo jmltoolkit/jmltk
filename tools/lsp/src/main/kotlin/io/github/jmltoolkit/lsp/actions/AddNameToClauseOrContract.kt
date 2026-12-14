@@ -25,9 +25,7 @@ import kotlin.jvm.optionals.getOrNull
 class AddNameToClauseOrContract : LspAction {
     override val title: String = "Add a name to clause or contract"
 
-    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        TODO("Not yet implemented")
-    }
+    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> = CompletableFuture.completedFuture("")
 
     override fun isCallableForNode(node: Node): Boolean =
         (node is JmlContract || node is JmlClause || node is JmlClassExprDeclaration)

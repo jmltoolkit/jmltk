@@ -22,25 +22,33 @@ import java.nio.file.Path
 import java.util.ServiceLoader
 
 class ProjectConfigWiringTest : TestUtilities() {
-    @Test
-    fun `all lint rules can be disabled through the project config`(@TempDir dir: Path) {
-        val source = File(workspace, "Errors.java")
-        Files.copy(source.toPath(), dir.resolve("Errors.java"))
+    private fun disableAllRules(dir: Path) {
         val ids = ServiceLoader.load(LintRule::class.java)
             .joinToString(",") { "\"${it.javaClass.name}\"" }
         dir.resolve("jmlproject.json").toFile().writeText("""{"disabledLinter":[$ids]}""")
+    }
 
+    private fun serverOn(dir: Path, withWorkspaceFolders: Boolean): JmlLanguageServer {
         val server = JmlLanguageServer()
         server.connect(RecordingClient())
         server.initialize(
             InitializeParams().apply {
                 rootUri = dir.toUri().toString()
-                workspaceFolders = listOf(WorkspaceFolder(dir.toUri().toString(), "test"))
+                if (withWorkspaceFolders) {
+                    workspaceFolders = listOf(WorkspaceFolder(dir.toUri().toString(), "test"))
+                }
                 capabilities = ClientCapabilities()
             }
         ).get()
+        return server
+    }
 
+    private fun assertNoLintDiagnostics(dir: Path, withWorkspaceFolders: Boolean) {
+        Files.copy(File(workspace, "Errors.java").toPath(), dir.resolve("Errors.java"))
+        disableAllRules(dir)
+        val server = serverOn(dir, withWorkspaceFolders)
         val uri = dir.resolve("Errors.java").toUri().toString()
+
         val cu = server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.get()
         // Control: the fixture does produce findings when no rule is disabled.
         assertThat(JmlLintingFacade(JmlLintingConfig()).lint(listOf(cu))).isNotEmpty()
@@ -51,11 +59,35 @@ class ProjectConfigWiringTest : TestUtilities() {
     }
 
     @Test
+    fun `all lint rules can be disabled through the project config`(@TempDir dir: Path) {
+        assertNoLintDiagnostics(dir, withWorkspaceFolders = true)
+    }
+
+    @Test
+    fun `rootUri alone supplies the workspace config`(@TempDir dir: Path) {
+        assertNoLintDiagnostics(dir, withWorkspaceFolders = false)
+    }
+
+    @Test
     fun `disabled code actions are filtered`() {
         val cu = JmlTestSupport.parse("class A { /*@ requires true; @*/ void m() {} }")
         val contract = cu.findAll(JmlContract::class.java).first()
         val actions = CodeActionCollector(testActions, disabled = setOf("jml.verify.liskov"))
             .collect("file:///A.java", contract)
         assertThat(actions.mapNotNull { it.left?.command }).doesNotContain("jml.verify.liskov")
+    }
+
+    @Test
+    fun `disabled code lenses are filtered`() {
+        val cu = JmlTestSupport.parse("class A { /*@ requires true; @*/ void m() {} }")
+        val uri = "file:///A.java"
+
+        val enabled = CodeLensCollector(uri, testActions)
+        cu.accept(enabled, null)
+        assertThat(enabled.result).isNotEmpty()
+
+        val disabled = CodeLensCollector(uri, testActions, setOf("jml.verify.vcg"))
+        cu.accept(disabled, null)
+        assertThat(disabled.result).isEmpty()
     }
 }

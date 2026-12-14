@@ -28,4 +28,23 @@ class AstRepositoryTypeSolverTest : TestUtilities() {
         val extended = cu.findFirst(ClassOrInterfaceDeclaration::class.java).get().extendedTypes.first()
         assertThat(extended.resolve().describe()).isEqualTo("demo.Helper")
     }
+
+    @Test
+    fun `the parse that discovers the source folder is re-analysed with it`(@TempDir dir: Path) {
+        val pkg = dir.resolve("src/demo")
+        Files.createDirectories(pkg)
+        pkg.resolve("Helper.java").toFile().writeText("package demo; public class Helper { }")
+        val main = pkg.resolve("Main.java")
+            .also { it.toFile().writeText("package demo; class Main extends Helper { }") }
+
+        val repo = languageServer.jmlTextDocumentService.repo
+        val uri = Uri(main.toUri().toString())
+        // The first parse registers `src`; its AST predates the solver rebuild and is not cached.
+        repo.getParseResult(uri).get()
+        // The next request must be analysed by the rebuilt solver.
+        val cu = repo.getParseResult(uri).get().result.get()
+
+        val extended = cu.findFirst(ClassOrInterfaceDeclaration::class.java).get().extendedTypes.first()
+        assertThat(extended.resolve().describe()).isEqualTo("demo.Helper")
+    }
 }

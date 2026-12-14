@@ -77,19 +77,26 @@ class AstRepository(val server: JmlLanguageServer) {
     @Volatile
     private var solverGeneration: Int = 0
 
-    fun createJavaParser(): JavaParser {
+    /** Guards [solver], [solverGeneration], the cache clears and the generation check on insert. */
+    private val solverLock = Any()
+
+    fun createJavaParser(): JavaParser = createJavaParser(solver)
+
+    private fun createJavaParser(symbolSolver: JavaSymbolSolver): JavaParser {
         val configuration = ParserConfiguration()
         configuration.isProcessJml = true
-        configuration.setSymbolResolver(solver)
+        configuration.setSymbolResolver(symbolSolver)
         return JavaParser(configuration)
     }
 
     /** Records the current text of an open document, replacing any earlier buffer. */
     fun setContent(uri: Uri, text: String) {
         contents[uri] = text
-        // A parse of the previous text must not be reused for the new text.
+        // A parse of the previous text must not be reused for the new text. Drop the entry so the
+        // next request starts a fresh parse; the content hash already prevents a stale cache hit.
+        // Do not cancel it: requests that joined the future would fail with a CancellationException.
         synchronized(inParsing) {
-            inParsing.remove(uri)?.cancel(true)
+            inParsing.remove(uri)
         }
     }
 
@@ -108,9 +115,9 @@ class AstRepository(val server: JmlLanguageServer) {
 
     private fun parseSync(path: Uri): ParseResult<CompilationUnit> {
         val content = content(path)
-        val generation = solverGeneration
+        val (parserSolver, generation) = synchronized(solverLock) { solver to solverGeneration }
         cached[path]?.takeIf { version[path] == crc32(content) }?.let { return it }
-        val jp = createJavaParser()
+        val jp = createJavaParser(parserSolver)
         val result = jp.parse(content)
         result.result.ifPresent {
             it.setStorage(path.path, jp.parserConfiguration.characterEncoding)
@@ -137,10 +144,12 @@ class AstRepository(val server: JmlLanguageServer) {
             Logger.debug { "$path parsed" }
         }
         // A parse that started before a solver rebuild may hold unresolved nodes; never cache it.
-        if (generation != solverGeneration) return
-        synchronized(cached) {
-            cached[path] = result
-            version[path] = crc32(content)
+        synchronized(solverLock) {
+            if (generation != solverGeneration) return
+            synchronized(cached) {
+                cached[path] = result
+                version[path] = crc32(content)
+            }
         }
     }
 
@@ -166,15 +175,17 @@ class AstRepository(val server: JmlLanguageServer) {
      * so a stale AST never becomes the cached one.
      */
     private fun rebuildSolver() {
-        val folders = synchronized(sourceFolders) { sourceFolders.toList() }
-        val elements = mutableListOf<TypeSolver>(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader()))
-        elements.addAll(folders.map { JavaParserTypeSolver(it) })
-        solver = JavaSymbolSolver(CombinedTypeSolver(elements))
-        solverGeneration++
-        cached.clear()
-        version.clear()
-        synchronized(inParsing) {
-            inParsing.clear()
+        synchronized(solverLock) {
+            val folders = synchronized(sourceFolders) { sourceFolders.toList() }
+            val elements = mutableListOf<TypeSolver>(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader()))
+            elements.addAll(folders.map { JavaParserTypeSolver(it) })
+            solver = JavaSymbolSolver(CombinedTypeSolver(elements))
+            solverGeneration++
+            cached.clear()
+            version.clear()
+            synchronized(inParsing) {
+                inParsing.clear()
+            }
         }
     }
 
@@ -248,11 +259,23 @@ class AstRepository(val server: JmlLanguageServer) {
 @JvmInline
 value class Uri(val value: String) {
     val isKeyFile: Boolean
-        get() = file.extension == "key"
+        get() = path.fileName?.toString()?.endsWith(".key") == true
 
+    /**
+     * Decodes a `file:` URI with [java.net.URI] so percent-encoded characters (`%20`, UTF-8 names)
+     * and the Windows drive form `file:///D:/a/b` become the intended path. Authority-bearing file
+     * URIs (`file://server/share/a`) are UNC paths. Values with another scheme (or otherwise not
+     * parseable as a URI) fall back to stripping the `file://` prefix.
+     */
     val path: Path
-        get() = runCatching { Paths.get(java.net.URI(value)) }
-            .getOrElse { Paths.get(value.removePrefix("file://")) }
+        get() = runCatching {
+            val uri = java.net.URI(value)
+            if (uri.scheme == "file" && uri.host != null) {
+                Paths.get("//${uri.host}${uri.path}")
+            } else {
+                Paths.get(uri)
+            }
+        }.getOrElse { Paths.get(value.removePrefix("file://")) }
 
     val file: File
         get() = path.toFile()
@@ -382,6 +405,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         repo[params.textDocument]
             .thenApplyAsync { findSymbol(params.position, it) }
             .thenApplyAsync { resolveSymbolInDocument(it) }
+            .exceptionally { resolveSymbolInDocument(null) }
 
     private fun resolveSymbolInDocument(nameExpr: NameExpr?): Either<MutableList<out Location>, MutableList<out LocationLink>> {
         if (nameExpr != null) {
@@ -444,7 +468,14 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         Logger.info("params: {}", params)
         val uri = Uri(params.textDocument.uri)
         return if (uri.isKeyFile) {
-            CompletableFuture.supplyAsync { KeyCatchSymbols(uri).run() }
+            val text = repo.contentOf(uri)
+            CompletableFuture.supplyAsync {
+                runCatching { KeyCatchSymbols(uri, text).run() }
+                    .getOrElse {
+                        Logger.warn(it) { "cannot collect document symbols for $uri" }
+                        mutableListOf()
+                    }
+            }
         } else {
             repo[uri].thenApply {
                 Logger.info("Parse: {}", it)
@@ -462,18 +493,24 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         return b.toMutableList()
     }
 
-    override fun codeAction(params: CodeActionParams): CompletableFuture<MutableList<Either<Command, CodeAction>>> =
-        repo[Uri(params.textDocument.uri)]
+    override fun codeAction(params: CodeActionParams): CompletableFuture<MutableList<Either<Command, CodeAction>>> {
+        val uri = Uri(params.textDocument.uri)
+        if (uri.isKeyFile) {
+            return CompletableFuture.completedFuture(universalCommands(uri).toMutableList())
+        }
+        return repo[uri]
             .thenApplyAsync {
                 val node = it.narrowDownTo(params.range)
-                val uri = Uri(params.textDocument.uri)
                 val project = server.config.get(uri.path)
                 CodeActionCollector(server.actions, project?.disabledCodeActions ?: emptySet())
                     .collect(params.textDocument.uri, node)
-                    .toMutableList().also {
-                        it.addAll(universalCommands(uri))
-                    }
+                    .toMutableList().also { actions -> actions.addAll(universalCommands(uri)) }
             }
+            .exceptionally {
+                Logger.warn(it) { "code actions unavailable for $uri" }
+                universalCommands(uri).toMutableList()
+            }
+    }
 
     internal fun universalCommands(uri: Uri): List<Either<Command, CodeAction>> =
         if (uri.isKeyFile) {
@@ -484,8 +521,18 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
 
     override fun codeLens(params: CodeLensParams): CompletableFuture<MutableList<out CodeLens>> {
         Logger.info("codeLens: {}", params)
+        val uri = Uri(params.textDocument.uri)
+        if (uri.isKeyFile) {
+            return CompletableFuture.completedFuture(mutableListOf())
+        }
+        val project = server.config.get(uri.path)
         return repo[params.textDocument].applyOn(
-            CodeLensCollector(params.textDocument.uri, server.actions), arrayListOf()
+            CodeLensCollector(
+                params.textDocument.uri,
+                server.actions,
+                project?.disabledCodeActions ?: emptySet()
+            ),
+            arrayListOf()
         )
     }
 
@@ -530,8 +577,14 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         return null
     }
 
-    override fun selectionRange(params: SelectionRangeParams): CompletableFuture<MutableList<SelectionRange>> =
-        repo[params.textDocument]
+    override fun selectionRange(params: SelectionRangeParams): CompletableFuture<MutableList<SelectionRange>> {
+        val uri = Uri(params.textDocument.uri)
+        if (uri.isKeyFile) {
+            return CompletableFuture.completedFuture(
+                params.positions.map { SelectionRange(Range(it, it), null) }.toMutableList()
+            )
+        }
+        return repo[params.textDocument]
             .thenApplyAsync { selectionRanges(it, params.positions).toMutableList() }
             .exceptionally {
                 if (it !is NullPointerException) {
@@ -545,6 +598,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                 }
                 mutableListOf()
             }
+    }
 
     /**
      * The selection ranges for [positions], always one per requested position. A position outside
@@ -567,26 +621,39 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     override fun diagnostic(params: DocumentDiagnosticParams): CompletableFuture<DocumentDiagnosticReport> {
         Logger.info("diagnostic: {}", params)
         val path = Uri(params.textDocument.uri)
+        if (path.isKeyFile) {
+            return CompletableFuture.completedFuture(emptyDiagnosticReport())
+        }
         return repo.getDiagnostics(path).thenApply {
             Logger.info("Found errors: {}", it)
             DocumentDiagnosticReport(RelatedFullDocumentDiagnosticReport(it))
+        }.exceptionally {
+            Logger.warn(it) { "diagnostics unavailable for $path" }
+            emptyDiagnosticReport()
         }
     }
 
-    override fun foldingRange(params: FoldingRangeRequestParams): CompletableFuture<List<FoldingRange>> =
-        repo.getParseResult(Uri(params.textDocument.uri))
-            .thenApplyAsync {
-                listOf<FoldingRange>()
-            }.exceptionally {
-                server.client.logMessage(
-                    MessageParams(
-                        MessageType.Error,
-                        it.toString() + "\n" + it.stackTraceToString()
+    private fun emptyDiagnosticReport() =
+        DocumentDiagnosticReport(RelatedFullDocumentDiagnosticReport(mutableListOf()))
 
+    override fun foldingRange(params: FoldingRangeRequestParams): CompletableFuture<List<FoldingRange>> =
+        if (Uri(params.textDocument.uri).isKeyFile) {
+            CompletableFuture.completedFuture(listOf())
+        } else {
+            repo.getParseResult(Uri(params.textDocument.uri))
+                .thenApplyAsync {
+                    listOf<FoldingRange>()
+                }.exceptionally {
+                    server.client.logMessage(
+                        MessageParams(
+                            MessageType.Error,
+                            it.toString() + "\n" + it.stackTraceToString()
+
+                        )
                     )
-                )
-                listOf()
-            }
+                    listOf()
+                }
+        }
 }
 
 /* Returns the "smallest" parent node covering the range completely. */

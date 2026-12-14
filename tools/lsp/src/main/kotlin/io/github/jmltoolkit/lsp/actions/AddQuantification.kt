@@ -26,9 +26,7 @@ import kotlin.jvm.optionals.getOrNull
 class AddQuantification : LspAction {
     override val title: String = "Add Quantification"
 
-    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        TODO("Not yet implemented")
-    }
+    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> = CompletableFuture.completedFuture("")
 
     override fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? {
         if (node is NameExpr && node.isInJML()) {

@@ -22,7 +22,7 @@ class ServerCapabilitiesTest {
             }
         ).get().capabilities
 
-        assertThat(capabilities.foldingRangeProvider).isNotNull()
+        assertThat(capabilities.foldingRangeProvider).isNull()
         assertThat(capabilities.workspaceSymbolProvider).isNull()
     }
 

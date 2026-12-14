@@ -6,18 +6,21 @@ package io.github.jmltoolkit.lsp
 
 import io.github.jmltoolkit.lsp.project.Project
 import io.github.jmltoolkit.lsp.project.ProjectDefinition
+import org.tinylog.kotlin.Logger
 import java.io.IOException
 import java.nio.file.ClosedWatchServiceException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchService
 import java.util.concurrent.TimeUnit
 
 /**
- * Maps documents to the [ProjectDefinition] of the nearest enclosing `jmlproject.json`.
+ * Maps documents to the [ProjectDefinition] of the `jmlproject.json` of the workspace folder that
+ * contains them.
  *
  * The definitions are created (when missing) and loaded for every workspace folder passed to
- * [update]; a daemon watcher reloads a definition when its file changes.
+ * [update]; a daemon watcher reloads or resets a definition when its file changes or disappears.
  */
 class ProjectDefinitionService {
     private val lock = Any()
@@ -31,7 +34,7 @@ class ProjectDefinitionService {
     private var watchService: WatchService? = null
 
     /**
-     * Returns the definition of the nearest enclosing config of [document], or `null` when the
+     * Returns the definition of the workspace config that applies to [document], or `null` when the
      * document is outside every workspace folder.
      */
     fun get(document: Path): ProjectDefinition? {
@@ -48,13 +51,20 @@ class ProjectDefinitionService {
     }
 
     fun update(workspaceFolders: List<Uri>) {
-        removeWatchers()
         synchronized(lock) {
+            removeWatchers()
             rootFolders = workspaceFolders.map { it.path.toAbsolutePath().normalize() }
             configFiles = rootFolders.map { Project.create(it).toAbsolutePath().normalize() }.toSet()
             config = configFiles.associateWith { Project.read(it) }.toMutableMap()
+            newWatchers()
         }
-        newWatchers()
+    }
+
+    /** Stops the watcher thread and releases its watch service. */
+    fun close() {
+        synchronized(lock) {
+            removeWatchers()
+        }
     }
 
     private fun removeWatchers() {
@@ -69,12 +79,22 @@ class ProjectDefinitionService {
     }
 
     private fun newWatchers() {
-        val fs = synchronized(lock) { rootFolders.firstOrNull() }?.fileSystem ?: return
-        val ws = fs.newWatchService()
-        synchronized(lock) {
-            for (configFile in configFiles) {
-                configFile.parent?.register(ws, StandardWatchEventKinds.ENTRY_MODIFY)
-            }
+        val fs = rootFolders.firstOrNull()?.fileSystem ?: return
+        val ws = try {
+            fs.newWatchService()
+        } catch (e: IOException) {
+            Logger.warn(e) { "cannot watch the project config files" }
+            return
+        }
+        val kinds = arrayOf(
+            StandardWatchEventKinds.ENTRY_CREATE,
+            StandardWatchEventKinds.ENTRY_MODIFY,
+            StandardWatchEventKinds.ENTRY_DELETE
+        )
+        for (configFile in configFiles) {
+            val parent = configFile.parent ?: continue
+            runCatching { parent.register(ws, *kinds) }
+                .onFailure { Logger.warn(it) { "cannot watch $parent" } }
         }
         watchService = ws
         backgroundThread = Thread(Watcher(ws), "jmlproject-watcher").also {
@@ -87,7 +107,8 @@ class ProjectDefinitionService {
     private fun updateConfig(configPath: Path) {
         synchronized(lock) {
             if (configPath !in configFiles) return
-            config[configPath] = Project.read(configPath)
+            config[configPath] =
+                if (Files.exists(configPath)) Project.read(configPath) else ProjectDefinition()
         }
     }
 

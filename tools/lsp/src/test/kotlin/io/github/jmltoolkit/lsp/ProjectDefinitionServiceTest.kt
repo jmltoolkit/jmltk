@@ -24,6 +24,17 @@ class ProjectDefinitionServiceTest {
     }
 
     @Test
+    fun `returns null for a document outside every workspace`(@TempDir workspace: Path, @TempDir outside: Path) {
+        val service = ProjectDefinitionService()
+        service.update(listOf(Uri(workspace.toUri().toString())))
+        try {
+            assertThat(service.get(outside.resolve("A.java"))).isNull()
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun `reloads the config after it changes`(@TempDir dir: Path) {
         val service = ProjectDefinitionService()
         service.update(listOf(Uri(dir.toUri().toString())))

@@ -17,9 +17,9 @@ data class ProjectDefinition(
     var enabledKeys: Set<String> = setOf(),
     var usedKeys: Set<Set<String>> = setOf(),
     var sourcePaths: List<SourcePath> = listOf(),
-    /** Fully qualified [io.github.jmltoolkit.lint.LintRule] class names to disable (the SARIF `ruleId`). */
+    /** Fully qualified [io.github.jmltoolkit.lint.LintRule] class names to disable. */
     var disabledLinter: Set<String> = setOf(),
-    /** [io.github.jmltoolkit.lsp.actions.LspAction.id] values of the code actions that must not be offered. */
+    /** [io.github.jmltoolkit.lsp.actions.LspAction.id] values of the code actions and code lenses that must not be offered. */
     var disabledCodeActions: Set<String> = setOf(
         "jml.verify.liskov",
         "jml.welldefinedness-check",

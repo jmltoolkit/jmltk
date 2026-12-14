@@ -4,7 +4,6 @@
  */
 package io.github.jmltoolkit.lint.rules
 
-import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.clauses.JmlSignalsOnlyClause
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
@@ -44,10 +43,10 @@ import kotlin.jvm.optionals.getOrNull
  *
  * ### Known limitations
  *
- *  - The clause counter spans the whole contract tree, including the
- *    individual behavior cases of a heavyweight specification; a
- *    `signals_only` clause in each of two `also` cases is reported even
- *    though each case has only one.
+ *  - The clause counter spans the whole contract tree, including nested
+ *    sub-contracts (`{| ... |}`); a `signals_only` clause in each of two
+ *    nested sub-contracts is reported even though each sub-contract has
+ *    only one.
  *
  * ### Examples
  *
@@ -75,7 +74,7 @@ class ContextSensitiveForbiddenFunctionsValidator : LintRuleVisitor() {
 
             override fun visit(n: JmlSignalsOnlyClause, arg: LintProblemReporter) {
                 signalsOnlyCounter++
-                if (signalsOnlyCounter == 2) { // warn only once
+                if (signalsOnlyCounter > 1) {
                     arg.warn(n, "", "", MULTIPLE_SIGNALS_ONLY)
                 }
             }
@@ -83,19 +82,8 @@ class ContextSensitiveForbiddenFunctionsValidator : LintRuleVisitor() {
             override fun visit(n: JmlContract, arg: LintProblemReporter) {
                 if (n.parentNode.getOrNull() !is JmlContract) { // do not reset on nested contract
                     signalsOnlyCounter = 0
-                    reportMultipleSignalsOnlyClauses(n, arg)
                 }
-            }
-
-            private fun reportMultipleSignalsOnlyClauses(n: JmlContract, arg: LintProblemReporter) {
-                for (clause in n.clauses) {
-                    if (clause.kind.value === JmlClauseKeyword.SIGNALS_ONLY) signalsOnlyCounter++
-
-                    if (signalsOnlyCounter > 1) {
-                        arg.warn(clause, "", "", MULTIPLE_SIGNALS_ONLY)
-                    }
-                    super.visit(n, arg)
-                }
+                super.visit(n, arg)
             }
         }
 

@@ -29,10 +29,9 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
                     else -> listOf()
                 }
             }
-            .map { it }
-            .also {
-                for (i in children.indices) {
-                    children[i].posInParent = i
+            .also { builtChildren ->
+                for (i in builtChildren.indices) {
+                    builtChildren[i].posInParent = i
                 }
             }
     }
@@ -52,10 +51,8 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
 
     override fun getTagName(): String = meta.typeName
 
-    override fun getAttribute(name: String): String {
-        val prop = getProperty(name)
-        return prop.getValue(astNode).toString()
-    }
+    override fun getAttribute(name: String): String =
+        attributes.firstOrNull { it.name == name }?.value ?: ""
 
     fun getProperty(name: String): PropertyMetaModel = meta.allPropertyMetaModels.stream()
             .filter { it: PropertyMetaModel -> it.name == name }
@@ -97,7 +94,7 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
     @Throws(DOMException::class)
     override fun getElementsByTagNameNS(namespaceURI: String, localName: String): org.w3c.dom.NodeList = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
 
-    override fun hasAttribute(name: String): Boolean = !meta.allPropertyMetaModels.isEmpty()
+    override fun hasAttribute(name: String): Boolean = attributes.any { it.name == name }
 
     @Throws(DOMException::class)
     override fun hasAttributeNS(namespaceURI: String, localName: String): Boolean = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")

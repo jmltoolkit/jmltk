@@ -46,10 +46,10 @@
     (\exists int e : ary; e > 0)
   resultInt: |
     (declare-const ary (Array Int Int))
-    (forall ((_i Int)) (and (and (<= 0 _i) (< _i (int$length ary))) (> (select ary _i) 0)))
+    (exists ((_i Int)) (and (and (<= 0 _i) (< _i (int$length ary))) (> (select ary _i) 0)))
   resultBv: |
     (declare-const ary (Array (_ BitVec 32) (_ BitVec 32)))
-    (forall ((_i (_ BitVec 32))) (and (and (bvsle ((_ int2bv 32) 0) _i) (bvslt _i (bv$length ary))) (bvsgt (select ary _i) ((_ int2bv 32) 0))))
+    (exists ((_i (_ BitVec 32))) (and (and (bvsle ((_ int2bv 32) 0) _i) (bvslt _i (bv$length ary))) (bvsgt (select ary _i) ((_ int2bv 32) 0))))
 
 - expr: |
     (\forall int i : 0..ary.length; ary[i] > 0)

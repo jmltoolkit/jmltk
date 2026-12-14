@@ -166,7 +166,7 @@ private fun MethodDeclaration.addStubExceptionalBehaviorContract() {
         c.clauses.add(clauseSignals(it, "true"))
     }
 
-    c.clauses.add(clauseAssignable("true"))
+    c.clauses.add(clauseAssignable("\\everything"))
 
     addContract(c)
 }
@@ -179,7 +179,7 @@ private fun MethodDeclaration.addStubNormalBehaviorContract() {
 
     c.clauses.add(clauseRequires("true"))
     c.clauses.add(clauseEnsures("true"))
-    c.clauses.add(clauseAssignable("true"))
+    c.clauses.add(clauseAssignable("\\everything"))
 
     addContract(c)
 }
@@ -199,7 +199,7 @@ internal fun clauseEnsures(expr: String): JmlClause =
     JmlSimpleExprClause(JmlClauseKind(ENSURES), null, NodeList(), StaticJavaParser.parseJmlExpression(expr))
 
 internal fun clauseAssignable(expr: String): JmlClause = JmlMultiExprClause(
-    JmlClauseKind(ACCESSIBLE), null, NodeList(),
+    JmlClauseKind(ASSIGNABLE), null, NodeList(),
     NodeList(StaticJavaParser.parseJmlExpression<Expression>(expr))
 )
 

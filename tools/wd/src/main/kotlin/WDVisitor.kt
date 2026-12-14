@@ -14,14 +14,19 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.jml.expr.JmlTypeExpr
 import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
+import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.PrimitiveType
+import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import io.github.jmltoolkit.smt.ArithmeticTranslator
 import io.github.jmltoolkit.smt.JmlExpr2Smt
 import io.github.jmltoolkit.smt.SmtQuery
 import io.github.jmltoolkit.smt.SmtTermFactory
 import io.github.jmltoolkit.smt.model.SExpr
+import io.github.jmltoolkit.smt.model.SmtType
 import java.math.BigInteger
 
 /**
@@ -147,35 +152,51 @@ class WDVisitorExpr(smtLog: SmtQuery, private val translator: ArithmeticTranslat
             val domainWd: SExpr = binding.iterable.map { it.accept(this, arg) }.orElse(term.makeTrue())
             return term.and(domainWd, term.and(n.expressions.map { it.accept(this, arg) }))
         }
-        /*The quantified-expression is well-defined iff the two sub-expressions are well-defined. For a quantifier Q*/
-        val seq: List<SExpr> = n.expressions.map { it.accept(this, arg) }
-        val r: Expression = n.expressions[0]
-        val v: Expression = n.expressions[0]
+        // A classic generalized quantifier `(\binder T x; F1; ...; Fn)` treats
+        // F1..Fn-1 as conjunctive filters and Fn as the body/value.
+        val args: List<SExpr> = n.variables.map { term.binder(binderType(it.type), it.nameAsString) }
+        val body: Expression = n.expressions.last()
+        val filters: List<Expression> = n.expressions.dropLast(1)
+        val bodyWd: SExpr = body.accept(this, arg)
+        val bodyValue: SExpr = valueOf(body)
 
-        val args: List<SExpr> = ArrayList<SExpr>()
+        if (filters.isEmpty()) {
+            val wd = term.forall(args, bodyWd)
+            return if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
+                term.and(wd, term.exists(args, bodyValue))
+            } else {
+                wd
+            }
+        }
 
+        val filterWd: SExpr = term.and(filters.map { it.accept(this, arg) })
+        val filterValue: SExpr = term.and(filters.map { valueOf(it) })
+        val wd: SExpr = term.and(
+            term.forall(args, filterWd),
+            term.forall(args, term.impl(filterValue, bodyWd))
+        )
         if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
             return term.and(
-                term.forall(args, wd(r)),
-                term.forall(args, term.impl(valueOf(r), wd(v))),
-                term.exists(
-                    args,
-                        term.and(
-                        valueOf(r),
-                        valueOf(v)
-                    )
-                )
+                wd,
+                term.exists(args, term.and(filterValue, bodyValue))
             )
         }
-        return term.and(
-            term.forall(args, wd(r)),
-            term.forall(args, term.impl(valueOf(r), wd(v)))
-        )
+        return wd
     }
 
     private fun valueOf(e: Expression): SExpr = e.accept(smtFormula, null)
 
     private fun wd(e: Expression): SExpr = e.accept(this, null)
+
+    private fun binderType(t: Type): SmtType = try {
+        when (t) {
+            is PrimitiveType -> translator.getType(ResolvedPrimitiveType.byName(t.type.name))
+            is ArrayType -> SmtType.Array(SmtType.INT, binderType(t.elementType))
+            else -> SmtType.INT
+        }
+    } catch (e: Exception) {
+        SmtType.INT
+    }
 
     override fun visit(n: JmlExpressionStmt, arg: Any?): SExpr = wd(n.expression)
 
@@ -196,20 +217,25 @@ class WDVisitorExpr(smtLog: SmtQuery, private val translator: ArithmeticTranslat
         term.and(n.expressions.map { e: Expression -> this.wd(e) })
 
     override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
+        val scopeWd = n.scope.map { it.accept(this, arg) }
         val name = n.nameAsString
         when (name) {
             "\\old", "\\pre", "\\past" ->                 /* Well-definedness: The expression is well-defined if the first argument is well-defined
                    and any label argument names either a built-in label (§11.611.6) or an in-scope Java or
                    JML ghost label (S11.511.5).*/
-                return n.arguments[0].accept(this, arg)
+                return withScope(scopeWd, n.arguments[0].accept(this, arg))
 
             "\\fresh" ->                 /* Well-definedness: The argument must be well-defined and non-null. The second argument,
                    if present, must be the identifier corresponding to an in-scope label or a built-in label. */
-                return n.arguments[0].accept(this, arg)
+                return withScope(scopeWd, n.arguments[0].accept(this, arg))
         }
         val seq = n.arguments.map { it: Expression -> it.accept(this, arg) }
-        return term.and(seq)
+        val terms = if (scopeWd.isPresent) listOf(scopeWd.get()) + seq else seq
+        return term.and(terms)
     }
+
+    private fun withScope(scopeWd: java.util.Optional<SExpr>, callWd: SExpr): SExpr =
+        if (scopeWd.isPresent) term.and(scopeWd.get(), callWd) else callWd
 
     companion object {
         private val term: SmtTermFactory = SmtTermFactory

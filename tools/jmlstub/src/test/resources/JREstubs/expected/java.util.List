@@ -5,7 +5,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean add(E arg0);
@@ -13,7 +13,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract void add(int arg0, E arg1);
@@ -21,7 +21,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean addAll(java.util.Collection<? extends E> arg0);
@@ -29,7 +29,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean addAll(int arg0, java.util.Collection<? extends E> arg1);
@@ -37,7 +37,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public void addFirst(E arg0);
@@ -45,7 +45,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public void addLast(E arg0);
@@ -53,7 +53,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract void clear();
@@ -61,7 +61,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean contains(java.lang.Object arg0);
@@ -69,7 +69,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean containsAll(java.util.Collection<?> arg0);
@@ -77,7 +77,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> copyOf(java.util.Collection<? extends E> arg0);
@@ -85,7 +85,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean equals(java.lang.Object arg0);
@@ -93,7 +93,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract E get(int arg0);
@@ -101,7 +101,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public E getFirst();
@@ -109,7 +109,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public E getLast();
@@ -117,7 +117,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract int hashCode();
@@ -125,7 +125,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract int indexOf(java.lang.Object arg0);
@@ -133,7 +133,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean isEmpty();
@@ -141,7 +141,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract java.util.Iterator<E> iterator();
@@ -149,7 +149,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract int lastIndexOf(java.lang.Object arg0);
@@ -157,7 +157,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract java.util.ListIterator<E> listIterator();
@@ -165,7 +165,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract java.util.ListIterator<E> listIterator(int arg0);
@@ -173,7 +173,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of();
@@ -181,7 +181,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0);
@@ -189,7 +189,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static transient java.util.List<E> of(E[] arg0);
@@ -197,7 +197,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1);
@@ -205,7 +205,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2);
@@ -213,7 +213,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3);
@@ -221,7 +221,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4);
@@ -229,7 +229,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5);
@@ -237,7 +237,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6);
@@ -245,7 +245,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7);
@@ -253,7 +253,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7, E arg8);
@@ -261,7 +261,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7, E arg8, E arg9);
@@ -269,7 +269,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract E remove(int arg0);
@@ -277,7 +277,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean remove(java.lang.Object arg0);
@@ -285,7 +285,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean removeAll(java.util.Collection<?> arg0);
@@ -293,7 +293,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public E removeFirst();
@@ -301,7 +301,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public E removeLast();
@@ -309,7 +309,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public void replaceAll(java.util.function.UnaryOperator<E> arg0);
@@ -317,7 +317,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract boolean retainAll(java.util.Collection<?> arg0);
@@ -325,7 +325,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.util.List<E> reversed();
@@ -333,7 +333,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract E set(int arg0, E arg1);
@@ -341,7 +341,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract int size();
@@ -349,7 +349,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public void sort(java.util.Comparator<? super E> arg0);
@@ -357,7 +357,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.util.Spliterator<E> spliterator();
@@ -365,7 +365,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract java.util.List<E> subList(int arg0, int arg1);
@@ -373,7 +373,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract java.lang.Object[] toArray();
@@ -381,7 +381,7 @@ public abstract interface List extends java.util.SequencedCollection {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public abstract T[] toArray(T[] arg0);

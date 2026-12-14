@@ -5,6 +5,7 @@
 package com.github.jmlparser.lint.rules
 
 import com.github.javaparser.ast.NodeList
+import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.jml.NodeWithContracts
 import com.github.javaparser.ast.jml.clauses.*
@@ -237,10 +238,13 @@ class AllowedJmlClauses : LintRuleVisitor() {
                         }
                     } else if (owner is MethodDeclaration) {
                         checkClauses(arg, n.clauses, METHOD_CONTRACT_CLAUSES, "method")
+                    } else if (owner is ConstructorDeclaration) {
+                        checkClauses(arg, n.clauses, METHOD_CONTRACT_CLAUSES, "constructor")
                     } else if (owner is BlockStmt) {
                         checkClauses(arg, n.clauses, BLOCK_CONTRACT_CLAUSES, "block")
                     }
                 }
+                super.visit(n, arg)
             }
         }
 
@@ -250,7 +254,7 @@ class AllowedJmlClauses : LintRuleVisitor() {
     ) {
         for (clause in clauses) {
             if (!allowed.contains(clause.kind.value)) {
-                arg.warn(clause, "", "", "%s clause not allowed in a %s contract", clause.kind, type)
+                arg.warn(clause, "", "", "${clause.kind} clause not allowed in a $type contract")
             }
         }
     }

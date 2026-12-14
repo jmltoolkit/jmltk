@@ -71,13 +71,13 @@ class Jml2JavaTranslator {
             if (e.expressions.size == 3 &&
                 (e.expressions[1] as? NameExpr)?.nameAsString == variable
             ) {
-                if (e.operators[0] == BinaryExpr.Operator.LESS_EQUALS) return e.expressions[0]
-                if (e.operators[0] == BinaryExpr.Operator.LESS) {
+                if (e.operators[1] == BinaryExpr.Operator.LESS) return e.expressions[2]
+                if (e.operators[1] == BinaryExpr.Operator.LESS_EQUALS) {
                     return BinaryExpr(
-                    e.expressions[0],
-                    IntegerLiteralExpr("1"),
-                    BinaryExpr.Operator.PLUS
-                )
+                        e.expressions[2],
+                        IntegerLiteralExpr("1"),
+                        BinaryExpr.Operator.PLUS
+                    )
                 }
                 throw IllegalStateException()
             }
@@ -85,46 +85,46 @@ class Jml2JavaTranslator {
 
         val ph: Expression = NameExpr("_")
         run {
-            val be = BinaryExpr(NameExpr(variable), ph, BinaryExpr.Operator.GREATER_EQUALS)
+            val be = BinaryExpr(NameExpr(variable), ph, BinaryExpr.Operator.LESS)
             val pattern = Pattern(be)
-            pattern.addPlaceholder(ph, "min")
-            val result = pattern.find(n)
-            if (result != null) return result["min"] as Expression?
+            pattern.addPlaceholder(ph, "max")
+            val result = pattern.find(e)
+            if (result != null) return result["max"] as Expression?
         }
 
         run {
-            val be = BinaryExpr(NameExpr(variable), ph, BinaryExpr.Operator.GREATER)
+            val be = BinaryExpr(NameExpr(variable), ph, BinaryExpr.Operator.LESS_EQUALS)
             val pattern = Pattern(be)
-            pattern.addPlaceholder(ph, "min")
-            val result = pattern.find(n)
+            pattern.addPlaceholder(ph, "max")
+            val result = pattern.find(e)
             if (result != null) {
                 return BinaryExpr(
-                result["min"] as Expression?,
-                IntegerLiteralExpr("1"),
-                BinaryExpr.Operator.PLUS
-            )
+                    result["max"] as Expression?,
+                    IntegerLiteralExpr("1"),
+                    BinaryExpr.Operator.PLUS
+                )
             }
         }
 
         run {
-            val be = BinaryExpr(ph, NameExpr(variable), BinaryExpr.Operator.LESS_EQUALS)
+            val be = BinaryExpr(ph, NameExpr(variable), BinaryExpr.Operator.GREATER)
             val pattern = Pattern(be)
-            pattern.addPlaceholder(ph, "min")
-            val result = pattern.find(n)
-            if (result != null) return result["min"] as Expression?
+            pattern.addPlaceholder(ph, "max")
+            val result = pattern.find(e)
+            if (result != null) return result["max"] as Expression?
         }
 
         run {
-            val be = BinaryExpr(ph, NameExpr(variable), BinaryExpr.Operator.LESS)
+            val be = BinaryExpr(ph, NameExpr(variable), BinaryExpr.Operator.GREATER_EQUALS)
             val pattern = Pattern(be)
-            pattern.addPlaceholder(ph, "min")
-            val result = pattern.find(n)
+            pattern.addPlaceholder(ph, "max")
+            val result = pattern.find(e)
             if (result != null) {
                 return BinaryExpr(
-                result["min"] as Expression?,
-                IntegerLiteralExpr("1"),
-                BinaryExpr.Operator.PLUS
-            )
+                    result["max"] as Expression?,
+                    IntegerLiteralExpr("1"),
+                    BinaryExpr.Operator.PLUS
+                )
             }
         }
 
@@ -173,8 +173,7 @@ class Jml2JavaTranslator {
             when (n.binder) {
                 JmlQuantifiedExpr.JmlDefaultBinder.FORALL -> visitElementForall(n, arg)
 
-                JmlQuantifiedExpr.JmlDefaultBinder.EXISTS ->
-                    UnaryExpr(visitElementForall(n, arg), UnaryExpr.Operator.LOGICAL_COMPLEMENT)
+                JmlQuantifiedExpr.JmlDefaultBinder.EXISTS -> visitElementExists(n, arg)
 
                 JmlQuantifiedExpr.JmlDefaultBinder.SUM ->
                     visitElementAccumulate(n, arg, "0", AssignExpr.Operator.PLUS)
@@ -217,6 +216,44 @@ class Jml2JavaTranslator {
                     AssignExpr(
                         NameExpr(rvalue),
                         BinaryExpr(NameExpr(rvalue), NameExpr(predVar), BinaryExpr.Operator.AND),
+                        AssignExpr.Operator.ASSIGN
+                    )
+                )
+            )
+            emitElementLoop(n, arg, loopBody)
+            return NameExpr(rvalue)
+        }
+
+        private fun visitElementExists(n: JmlQuantifiedExpr, arg: BlockStmt): Expression {
+            val rvalue = newSymbol("result_")
+            arg.addAndGetStatement(
+                ExpressionStmt(
+                    VariableDeclarationExpr(
+                        VariableDeclarator(
+                            PrimitiveType(PrimitiveType.Primitive.BOOLEAN), rvalue, BooleanLiteralExpr(false)
+                        )
+                    )
+                )
+            )
+            val pred = Jml2JavaFacade.translate(predicatesOf(n))
+            val predVar = newSymbol("pred_")
+            val loopBody = BlockStmt()
+            loopBody.addAndGetStatement(
+                ExpressionStmt(
+                    VariableDeclarationExpr(
+                        VariableDeclarator(PrimitiveType(PrimitiveType.Primitive.BOOLEAN), predVar)
+                    )
+                )
+            )
+            pred.a!!.addAndGetStatement(
+                ExpressionStmt(AssignExpr(NameExpr(predVar), pred.b!!, AssignExpr.Operator.ASSIGN))
+            )
+            loopBody.addAndGetStatement(pred.a)
+            loopBody.addAndGetStatement(
+                ExpressionStmt(
+                    AssignExpr(
+                        NameExpr(rvalue),
+                        BinaryExpr(NameExpr(rvalue), NameExpr(predVar), BinaryExpr.Operator.OR),
                         AssignExpr.Operator.ASSIGN
                     )
                 )
@@ -429,16 +466,16 @@ class Jml2JavaTranslator {
             )
             body.addAndGetStatement(predCode.a)
 
-            val assignPred = ExpressionStmt(
-                AssignExpr(
-                    NameExpr(rvalue),
-                    BooleanLiteralExpr(true), AssignExpr.Operator.ASSIGN
+            body.addAndGetStatement(
+                ExpressionStmt(
+                    AssignExpr(
+                        NameExpr(rvalue),
+                        BinaryExpr(NameExpr(rvalue), NameExpr(predVar), BinaryExpr.Operator.AND),
+                        AssignExpr.Operator.ASSIGN
+                    )
                 )
             )
-            body.addAndGetStatement(
-                IfStmt(NameExpr(predVar), assignPred, null)
-            )
-            body.addAndGetStatement(highCode.a!!.clone())
+            body.addAndGetStatement(increment(variable.nameAsString))
 
             whileStmt.setBody(body)
             return NameExpr(rvalue)
@@ -446,7 +483,114 @@ class Jml2JavaTranslator {
 
         private fun newSymbol(prefix: String): String = prefix + counter.getAndIncrement()
 
-        private fun visitExists(n: JmlQuantifiedExpr, arg: BlockStmt): Expression = UnaryExpr(visitForall(n, arg), UnaryExpr.Operator.LOGICAL_COMPLEMENT)
+        private fun increment(variable: String): ExpressionStmt =
+            ExpressionStmt(UnaryExpr(NameExpr(variable), UnaryExpr.Operator.POSTFIX_INCREMENT))
+
+        private fun visitExists(n: JmlQuantifiedExpr, arg: BlockStmt): Expression {
+            assert(n.variables.size == 1)
+            val rvalue = newSymbol("result_")
+            val highVar = newSymbol("high_")
+            val predVar = newSymbol("pred_")
+
+            arg.addAndGetStatement(
+                ExpressionStmt(
+                    VariableDeclarationExpr(
+                        VariableDeclarator(
+                            PrimitiveType(PrimitiveType.Primitive.BOOLEAN),
+                            rvalue, BooleanLiteralExpr(false)
+                        )
+                    )
+                )
+            )
+
+            val variable = n.variables[0]
+            val lowCode = Jml2JavaFacade.translate(findLowerBound(n, variable.nameAsString))
+            arg.addAndGetStatement(
+                ExpressionStmt(
+                    VariableDeclarationExpr(
+                        VariableDeclarator(
+                            variable.type.clone(), variable.nameAsString
+                        )
+                    )
+                )
+            )
+            lowCode.a!!.addAndGetStatement(
+                ExpressionStmt(
+                    AssignExpr(
+                        NameExpr(variable.nameAsString), lowCode.b,
+                        AssignExpr.Operator.ASSIGN
+                    )
+                )
+            )
+            arg.addAndGetStatement(lowCode.a)
+
+            val highCode = Jml2JavaFacade.translate(findUpperBound(n, variable.nameAsString))
+            arg.addAndGetStatement(
+                ExpressionStmt(
+                    VariableDeclarationExpr(
+                        VariableDeclarator(
+                            variable.type.clone(), highVar
+                        )
+                    )
+                )
+            )
+            highCode.a!!.addAndGetStatement(
+                ExpressionStmt(
+                    AssignExpr(
+                        NameExpr(highVar), highCode.b,
+                        AssignExpr.Operator.ASSIGN
+                    )
+                )
+            )
+            arg.addAndGetStatement(highCode.a!!.clone())
+
+            val predCode = Jml2JavaFacade.translate(findPredicate(n))
+
+            val whileStmt = arg.addAndGetStatement(WhileStmt())
+            val lessThanExpr = BinaryExpr(
+                NameExpr(variable.nameAsString),
+                NameExpr(highVar), BinaryExpr.Operator.LESS
+            )
+            whileStmt.setCondition(
+                BinaryExpr(
+                    lessThanExpr,
+                    UnaryExpr(NameExpr(rvalue), UnaryExpr.Operator.LOGICAL_COMPLEMENT),
+                    BinaryExpr.Operator.AND
+                )
+            )
+            val body = BlockStmt()
+
+            body.addAndGetStatement(
+                ExpressionStmt(
+                    VariableDeclarationExpr(
+                        VariableDeclarator(PrimitiveType(PrimitiveType.Primitive.BOOLEAN), predVar)
+                    )
+                )
+            )
+            predCode.a!!.addAndGetStatement(
+                ExpressionStmt(
+                    AssignExpr(
+                        NameExpr(predVar), predCode.b,
+                        AssignExpr.Operator.ASSIGN
+                    )
+                )
+            )
+            body.addAndGetStatement(predCode.a)
+
+            body.addAndGetStatement(
+                ExpressionStmt(
+                    AssignExpr(
+                        NameExpr(rvalue),
+                        BinaryExpr(NameExpr(rvalue), NameExpr(predVar), BinaryExpr.Operator.OR),
+                        AssignExpr.Operator.ASSIGN
+                    )
+                )
+            )
+            body.addAndGetStatement(increment(variable.nameAsString))
+
+            whileStmt.setBody(body)
+            return NameExpr(rvalue)
+        }
 
         /**
          * Classic `(\sum int x; lo <= x && x < hi; v)` — accumulates over the
@@ -490,6 +634,7 @@ class Jml2JavaTranslator {
             val loopBody = BlockStmt()
             loopBody.addAndGetStatement(value.a)
             loopBody.addAndGetStatement(ExpressionStmt(AssignExpr(NameExpr(acc), value.b!!, op)))
+            loopBody.addAndGetStatement(increment(variable.nameAsString))
 
             val whileStmt = arg.addAndGetStatement(WhileStmt())
             whileStmt.setCondition(
@@ -534,7 +679,7 @@ class Jml2JavaTranslator {
             )
             arg.addAndGetStatement(high.a!!.clone())
 
-            val pred = Jml2JavaFacade.translate(predicatesOf(n))
+            val pred = Jml2JavaFacade.translate(findPredicate(n))
             val predVar = newSymbol("pred_")
             val loopBody = BlockStmt()
             loopBody.addAndGetStatement(
@@ -555,6 +700,7 @@ class Jml2JavaTranslator {
                     null
                 )
             )
+            loopBody.addAndGetStatement(increment(variable.nameAsString))
 
             val whileStmt = arg.addAndGetStatement(WhileStmt())
             whileStmt.setCondition(

@@ -29,4 +29,15 @@ public class SpecVisibility {
     //@ requires hidden() >= 0;
     public void caller() {
     }
+
+    private SpecVisibility privateHolder;
+    public int publicValue;
+
+    private SpecVisibility hiddenScope() {
+        return this;
+    }
+
+    //@ public invariant privateHolder.publicValue >= 0;
+
+    //@ public invariant hiddenScope().publicValue >= 0;
 }

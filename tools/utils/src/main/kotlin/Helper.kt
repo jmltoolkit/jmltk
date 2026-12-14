@@ -31,14 +31,17 @@ object Helper {
 
         while (!queue.isEmpty()) {
             val n: Node = queue.poll()
-            if (clazz.isAssignableFrom(node.javaClass)) {
+            if (clazz.isAssignableFrom(n.javaClass)) {
                 val other: Node = fn.apply(n as T)
                 if (other !== n) {
-                    n.replace(n, other)
+                    n.replace(other)
+                    queue.addAll(other.childNodes)
+                } else {
+                    queue.addAll(n.childNodes)
                 }
             } else {
                 // traverse
-                queue.addAll(node.childNodes)
+                queue.addAll(n.childNodes)
             }
         }
 

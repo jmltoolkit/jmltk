@@ -217,8 +217,7 @@ class JmlExpr2Smt(
         return `var`
     }
 
-    override fun visit(n: StringLiteralExpr, arg: Any?): SExpr =
-        SAtom(SmtType.STRING, null, ("\"" + n.asString()) + "\"")
+    override fun visit(n: StringLiteralExpr, arg: Any?): SExpr = makeString(n.asString())
 
     override fun visit(n: UnaryExpr, arg: Any?): SExpr = translator.unary(n.operator, n.expression.accept(this, arg))
 
@@ -228,8 +227,30 @@ class JmlExpr2Smt(
 
     override fun visit(n: SwitchExpr?, arg: Any?): SExpr = super.visit(n, arg)
 
-    override fun visit(n: TextBlockLiteralExpr, arg: Any?): SExpr =
-        SAtom(SmtType.STRING, null, ("\"" + n.asString()) + "\"")
+    override fun visit(n: TextBlockLiteralExpr, arg: Any?): SExpr = makeString(n.asString())
+
+    /**
+     * Encodes [value] as an SMT-LIB 2 string literal: quotes are doubled, and
+     * backslashes/control characters use the standard `\u{...}` escapes.
+     */
+    private fun makeString(value: String): SExpr {
+        val sb = StringBuilder(value.length + 2)
+        sb.append('"')
+        for (ch in value) {
+            when {
+                ch == '"' -> sb.append("\"\"")
+
+                ch == '\\' -> sb.append("\\u{5c}")
+
+                ch.code < 0x20 || ch.code == 0x7f ->
+                    sb.append("\\u{").append(Integer.toHexString(ch.code)).append('}')
+
+                else -> sb.append(ch)
+            }
+        }
+        sb.append('"')
+        return SAtom(SmtType.STRING, null, sb.toString())
+    }
 
     override fun visit(n: RecordPatternExpr, arg: Any?): SExpr = super.visit(n, arg)
 
@@ -280,7 +301,7 @@ class JmlExpr2Smt(
                             n.expressions[0]
                         }
                     e1.setParentNode(n)
-                    return@bind termFactory.forall(
+                    return@bind termFactory.exists(
                         translator.getVariable(n.variables),
                         e1.accept(this, arg)
                     )

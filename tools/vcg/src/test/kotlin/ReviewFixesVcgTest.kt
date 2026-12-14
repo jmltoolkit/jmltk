@@ -99,6 +99,41 @@ class ReviewFixesVcgTest {
 
     private val fixtureCu: CompilationUnit by lazy { parseSource(fixtures, "ReviewFixtures.java") }
 
+    /**
+     * Overload fixtures (item 5): two same-arity overloads of `f` with different
+     * postconditions, an unambiguous and an unresolvable call site.
+     */
+    private val overloads = """
+        class Overloads {
+            //@ ensures \result == 1;
+            static int f(int x) {
+                return 1;
+            }
+
+            //@ ensures \result == 2;
+            static int f(String s) {
+                return 2;
+            }
+
+            //@ ensures \result == 2;
+            static int usesString(String s) {
+                return f(s);
+            }
+
+            static void g(String s) {
+            }
+
+            static void g(Integer i) {
+            }
+
+            // the symbol solver cannot decide `g(null)`: two same-arity candidates
+            //@ ensures true;
+            static void ambiguous() {
+                g(null);
+            }
+        }
+    """.trimIndent()
+
     //region harness
     private fun newParser(root: Path): JavaParser =
         JavaParser(
@@ -245,6 +280,35 @@ class ReviewFixesVcgTest {
             Regex("\\(= \\(select fld\\\$\\S+ b\\$?\\d*\\) 5\\)").containsMatchIn(valuePost),
             "the catch write must be visible after the try:\n$valuePost"
         )
+    }
+
+    //endregion
+
+    //region 5. the callee contract binds the resolved overload
+
+    @Test
+    fun `a contract call binds the overload Java selects`() {
+        val result = vcgForSource(overloads, "usesString", "Overloads.java")
+        val query = result.query.toString()
+        // `f(String)` guarantees result == 2; `f(int)` (the first same-arity
+        // declaration in the CU) guarantees 1 and must not be assumed
+        assertTrue(
+            Regex("\\(assert \\(= \\\$\\S+ 2\\)\\)").containsMatchIn(query),
+            "the string overload's ensures must be assumed:\n$query"
+        )
+        assertFalse(
+            Regex("\\(assert \\(= \\\$\\S+ 1\\)\\)").containsMatchIn(query),
+            "the int overload's ensures must not be assumed:\n$query"
+        )
+    }
+
+    @Test
+    fun `an unresolvable call with several same-arity candidates is rejected`() {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            vcgForSource(overloads, "ambiguous", "Overloads.java")
+        }
+        assertTrue(ex.message!!.contains("ambiguous"), ex.message)
+        assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
     }
 
     //endregion

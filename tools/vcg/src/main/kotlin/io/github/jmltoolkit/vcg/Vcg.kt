@@ -6279,17 +6279,74 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
-    /** Finds a method declaration with matching name and arity in the same CU. */
+    /**
+     * Finds the in-CU declaration a call binds to.
+     *
+     * The verified callable's compilation unit carries the JML contracts (the symbol
+     * solver may re-parse the file without JML processing), so an in-CU callee is
+     * preferred — but only the *resolved* overload may be used: matching by name and
+     * arity alone bound `f(String)` to `f(int)`'s contract. When the resolver works,
+     * the resolution must name a CU declaration (declaring type, name and parameter
+     * types all match); when it fails, the name+arity fallback is only sound for a
+     * unique candidate — an ambiguous one is rejected instead of guessing.
+     */
     private fun findDeclarationInCu(call: MethodCallExpr): com.github.javaparser.ast.body.MethodDeclaration? {
         if (call.scope.isPresent) return null
         val cu = ctx.callable.findAncestor(com.github.javaparser.ast.CompilationUnit::class.java)
             .orElse(null) ?: return null
-        return cu.findAll(com.github.javaparser.ast.body.MethodDeclaration::class.java)
-            .firstOrNull {
-                it.nameAsString == call.nameAsString &&
-                    it.parameters.size == call.arguments.size &&
-                    it !== ctx.callable
+        val candidates = cu.findAll(com.github.javaparser.ast.body.MethodDeclaration::class.java)
+            .filter { it.nameAsString == call.nameAsString && it !== ctx.callable }
+        if (candidates.isEmpty()) return null
+        val resolved = try {
+            call.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved != null) {
+            // a resolved call whose declaration is not in this CU (a library or
+            // inherited method) has no in-CU contract to bind
+            return candidates.filter { sameDeclaration(it, resolved) }.singleOrNull()
+        }
+        val byArity = candidates.filter { it.parameters.size == call.arguments.size }
+        if (byArity.size > 1) {
+            throw UnsupportedFeatureException(
+                "ambiguous call `${describe(call)}`: the symbol solver cannot resolve it and " +
+                    "${byArity.size} in-CU declarations named `${call.nameAsString}` have " +
+                    "${call.arguments.size} parameter(s), so the callee's contract cannot be bound",
+                call.range.orElse(null)
+            )
+        }
+        return byArity.singleOrNull()
+    }
+
+    /** Whether [m] is the declaration [resolved] names: declaring type, name and
+     *  parameter types (each compared by its resolved `describe()` text). */
+    private fun sameDeclaration(
+        m: com.github.javaparser.ast.body.MethodDeclaration,
+        resolved: com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration,
+    ): Boolean {
+        if (m.nameAsString != resolved.name || m.parameters.size != resolved.numberOfParams) return false
+        val declaringType = try {
+            m.findAncestor(com.github.javaparser.ast.body.TypeDeclaration::class.java)
+                .orElse(null)?.resolve()?.qualifiedName
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        if (declaringType != resolved.declaringType().qualifiedName) return false
+        for (i in m.parameters.indices) {
+            val declared = try {
+                m.parameters[i].type.resolve().describe()
+            } catch (e: Exception) {
+                return false
             }
+            val expected = try {
+                resolved.getParam(i).type.describe()
+            } catch (e: Exception) {
+                return false
+            }
+            if (declared != expected) return false
+        }
+        return true
     }
 
     /** True if the receiver expression denotes a `java.lang.String`-like reference

@@ -1341,7 +1341,7 @@ Merge notes: W1 and W5 both edit `JmlTextDocumentService.kt`; W3 and W4 both edi
 are in distinct functions. Resolve import-block conflicts by taking the union, then run `spotlessApply` and the full
 module suite before continuing.
 
-## Review follow-ups (commit `025c30f93`)
+## Review follow-ups (commits `025c30f93`, `9141e69ea`)
 
 The whole-branch review of the merged streams found no critical defects but five important edges; they and the cheap
 minors were fixed in one follow-up commit and pinned by tests:

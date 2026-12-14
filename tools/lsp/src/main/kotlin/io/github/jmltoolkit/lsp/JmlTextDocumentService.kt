@@ -133,9 +133,9 @@ class AstRepository(val server: JmlLanguageServer) {
     ) {
         if (!result.isSuccessful || !result.result.isPresent) {
             reportOnParseError(path, result)
-            return
+        } else {
+            Logger.debug { "$path parsed" }
         }
-        Logger.debug { "$path parsed" }
         // A parse that started before a solver rebuild may hold unresolved nodes; never cache it.
         if (generation != solverGeneration) return
         synchronized(cached) {
@@ -181,7 +181,10 @@ class AstRepository(val server: JmlLanguageServer) {
     fun getDiagnostics(path: Uri): CompletableFuture<MutableList<Diagnostic>> =
         getParseResult(path).thenApply { result ->
             if (result.isSuccessful) {
-                JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get())).map {
+                val project = server.config.get(path.path)
+                JmlLintingFacade(
+                    JmlLintingConfig(disabledRules = project?.disabledLinter ?: emptySet())
+                ).lint(listOf(result.result.get())).map {
                     Diagnostic(it.location.asRange, it.message, DiagnosticSeverity.Error, "jmltk-lint")
                 }.toMutableList()
             } else {
@@ -195,13 +198,15 @@ class AstRepository(val server: JmlLanguageServer) {
         synchronized(inParsing) {
             inParsing[path]?.let { return it }
             val future = CompletableFuture.supplyAsync { parseSync(path) }
+            // Publish the future before attaching the cleanup, so a parse that completes on
+            // another thread can never be re-inserted into the map after its removal.
+            inParsing[path] = future
             // The entry is transient: it never outlives the parse, success or failure.
             future.whenComplete { _, _ ->
                 synchronized(inParsing) {
                     inParsing.remove(path, future)
                 }
             }
-            inParsing[path] = future
             return future
         }
     }
@@ -263,13 +268,14 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     override fun didOpen(params: DidOpenTextDocumentParams) {
         Logger.info("didOpen: {}", params)
         val uri = Uri(params.textDocument.uri)
+        // Semantic tokens for .key documents also read the buffer, so record it for every kind.
+        repo.setContent(uri, params.textDocument.text)
         if (uri.isKeyFile) {
             return
         }
         val languageId = params.textDocument.languageId
         if (languageId == "java" || languageId == "text/java") {
             // Analyse the text the client just opened, not the (possibly absent) file on disk.
-            repo.setContent(uri, params.textDocument.text)
             repo.getParseResult(uri)
         }
     }
@@ -460,9 +466,12 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         repo[Uri(params.textDocument.uri)]
             .thenApplyAsync {
                 val node = it.narrowDownTo(params.range)
-                CodeActionCollector(server.actions).collect(params.textDocument.uri, node)
+                val uri = Uri(params.textDocument.uri)
+                val project = server.config.get(uri.path)
+                CodeActionCollector(server.actions, project?.disabledCodeActions ?: emptySet())
+                    .collect(params.textDocument.uri, node)
                     .toMutableList().also {
-                        it.addAll(universalCommands(Uri(params.textDocument.uri)))
+                        it.addAll(universalCommands(uri))
                     }
             }
 

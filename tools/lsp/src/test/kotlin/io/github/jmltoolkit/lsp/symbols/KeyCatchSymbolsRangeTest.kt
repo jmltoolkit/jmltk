@@ -21,6 +21,17 @@ private const val KEY_FILE = """
 \sorts {
     Nat;
 }
+
+\schemaVariables {
+    \term Nat n;
+}
+
+\rules (testChoice:testValue) {
+    test_rule {
+        \find(n)
+        \closegoal
+    }
+}
 """
 
 class KeyCatchSymbolsRangeTest {
@@ -30,12 +41,18 @@ class KeyCatchSymbolsRangeTest {
             it.toFile().writeText(KEY_FILE.trimIndent())
         }
         val symbols = KeyCatchSymbols(Uri(keyFile.toUri().toString())).run().mapNotNull { it.right }
+        val rulesLine = KEY_FILE.trimIndent().lines().indexOfFirst { it.startsWith("\\rules") }
 
         val nat = symbols.flatMap { it.children.orEmpty() }.first { it.name == "Nat" }
         assertThat(nat.range).isEqualTo(Range(Position(5, 4), Position(5, 7)))
 
         val sorts = symbols.first { it.name == "Sorts" }
         assertThat(sorts.range.start).isEqualTo(Position(4, 0))
+
+        val rules = symbols.first { it.name.startsWith("Rules") }
+        assertThat(rules.range.start.line).isEqualTo(rulesLine)
+        assertThat(rules.selectionRange.start).isEqualTo(rules.range.start)
+        assertThat(rules.children.orEmpty().map { it.name }).contains("test_rule")
 
         symbols.forEach(::assertValidRanges)
     }

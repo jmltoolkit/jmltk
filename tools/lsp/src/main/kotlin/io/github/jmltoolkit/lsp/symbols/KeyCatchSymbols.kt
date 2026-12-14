@@ -101,7 +101,7 @@ class KeyCatchSymbols(private val uri: Uri) {
 
         override fun visitRulesOrAxioms(ctx: JavaKeYParser.RulesOrAxiomsContext) = symbol(
             (if (ctx.RULES() != null) "Rules" else "Axioms") + " ${ctx.choices.text}",
-            SymbolKind.Namespace, ctx.start.asRange, ctx.asRange, ctx.doc?.text,
+            SymbolKind.Namespace, ctx.asRange, ctx.asRange, ctx.doc?.text,
             acceptAll(ctx.taclet())
         )
 

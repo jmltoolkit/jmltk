@@ -824,13 +824,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *
      * **The callable's AST is rewritten in place.** [Normalizer] converts the live
      * `MethodDeclaration`/`ConstructorDeclaration` body into its three-address normal
-     * form: single-statement branches become blocks, a `while`/`for`/`switch`
-     * condition is bound to a synthetic variable (`setCondition`), array initializers
-     * are replaced by the equivalent `new T[]{...}` creation, and `instanceof`
-     * pattern bindings are materialized as declarations
-     * (`if (o instanceof P p) { … }` becomes
-     * `if (o instanceof P) { P p = (P) o; … }`). Callers must not assume the
-     * declaration is unchanged after this call.
+     * form: single-statement branches become blocks, `instanceof` pattern conditions
+     * are replaced by the equivalent test (`setCondition`) and their bindings are
+     * materialized as declarations (`if (o instanceof P p) { … }` becomes
+     * `if (o instanceof P) { P p = (P) o; … }`), and array initializers are replaced
+     * by the equivalent `new T[]{...}` creation. A loop or switch condition is
+     * otherwise left in place; its selectors are atomized when the statement is
+     * executed. Callers must not assume the declaration is unchanged after this call.
      *
      * The rewrite is deliberate: the normalizer keeps the nodes attached to their
      * compilation unit because symbol resolution (`calculateResolvedType`,

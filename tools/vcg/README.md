@@ -295,10 +295,12 @@ client.
 ## Known tooling limitation: `verify()` rewrites the AST
 
 `Vcg.verify()` normalises the *live* `MethodDeclaration`/`ConstructorDeclaration`
-body in place: single-statement branches become blocks, a loop/switch condition is
-bound to a synthetic variable, array initializers become `new T[]{...}` creations,
-and `instanceof` pattern bindings are materialized as declarations
-(`if (o instanceof P p) { … }` becomes `if (o instanceof P) { P p = (P) o; … }`).
+body in place: single-statement branches become blocks, `instanceof` pattern
+conditions are replaced by the equivalent test and the pattern bindings are
+materialized as declarations (`if (o instanceof P p) { … }` becomes
+`if (o instanceof P) { P p = (P) o; … }`), and array initializers become
+`new T[]{...}` creations. Other loop/switch conditions are left in place; their
+selectors are atomized when the statement is executed.
 A caller must re-parse (or clone before the call) if it needs the original tree.
 
 The rewrite is deliberate: the normalizer keeps nodes attached to their compilation

@@ -356,6 +356,16 @@ class Normalizer {
         return listOf(NfTryCatch(tryBody, catches, finallyBody)).withOrigin(stmt)
     }
 
+    /**
+     * Lowers the JML statements the engine models (`assert*`/`assume*`) and rejects
+     * the remaining kinds.
+     *
+     * `set` is a *state assignment* in JML (§12.2), so dropping it would let every
+     * later assertion be proved about the pre-`set` state; `hence_by` is a proof
+     * obligation the engine has no model for. Returning an empty list for either —
+     * as this function used to — silently drops the statement, so both are rejected
+     * with the statement's own source range instead.
+     */
     private fun normalizeJmlStmt(stmt: JmlExpressionStmt): List<NfStmt> =
         when (stmt.kind) {
             JmlExpressionStmt.JmlStmtKind.ASSERT,
@@ -366,7 +376,25 @@ class Normalizer {
             JmlExpressionStmt.JmlStmtKind.ASSUME_REDUNDANTLY,
             -> listOf(NfAssume(stmt.expression))
 
-            else -> emptyList()
+            JmlExpressionStmt.JmlStmtKind.SET -> throw UnsupportedFeatureException(
+                "unsupported: JML `set` statements (`//@ set x = e;`) are state " +
+                    "assignments and are not modeled; use a plain Java assignment or a " +
+                    "JML `assume` statement instead",
+                stmt.range.orElse(null)
+            )
+
+            JmlExpressionStmt.JmlStmtKind.HENCE_BY,
+            JmlExpressionStmt.JmlStmtKind.HENCE_BY_REDUNDANTLY,
+            -> throw UnsupportedFeatureException(
+                "unsupported: JML `hence_by` statements (`//@ hence_by e;`) are not " +
+                    "modeled; the engine verifies pre/postconditions, not proof obligations",
+                stmt.range.orElse(null)
+            )
+
+            null -> throw UnsupportedFeatureException(
+                "unsupported: JML statement without a recognized keyword",
+                stmt.range.orElse(null)
+            )
         }.withOrigin(stmt)
 
     /**

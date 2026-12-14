@@ -7924,7 +7924,11 @@ void JmlClassLevelInner(ModifierHolder modifiers,  NodeList<Node> ret):
 }
 {
 	  LOOKAHEAD(1) element = JmlClassExpr(modifiers)         { ret.add(element); }
-	| LOOKAHEAD(1) element = JmlClassAccessible(modifiers)   { ret.add(element); }
+	// The class-level `accessible variable : locations;` form is only complete with its
+	// colon. A full lookahead keeps a leading `accessible locations;` method-contract clause
+	// from being committed to this production and failing on the missing colon (#185).
+	| LOOKAHEAD(JmlClassAccessible(modifiers))
+	  element = JmlClassAccessible(modifiers)                 { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlClassRepresents(modifiers)   { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlDatatypeDeclaration(modifiers) { ret.add(element); }
 	| LOOKAHEAD(1) element = JmlLemmaDeclaration(modifiers)  { ret.add(element); }

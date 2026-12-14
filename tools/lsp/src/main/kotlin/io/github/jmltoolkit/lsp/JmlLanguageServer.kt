@@ -14,9 +14,6 @@ import java.nio.file.Paths
 import java.util.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.ForkJoinPool
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
@@ -38,7 +35,6 @@ internal class VerificationHandle(val token: String) {
 class JmlLanguageServer :
     LanguageServer,
     LanguageClientAware {
-    internal val executorService: ExecutorService = ForkJoinPool.commonPool()
     internal val jmlTextDocumentService by lazy { JmlTextDocumentService(this) }
     internal val jmlWorkspaceService by lazy { JmlWorkspaceService(this) }
 
@@ -123,15 +119,9 @@ class JmlLanguageServer :
         }
     }
 
-    override fun shutdown(): CompletableFuture<Any> {
-        executorService.shutdown()
-        val c = executorService.awaitTermination(5, TimeUnit.SECONDS)
-        val i = executorService.shutdownNow()
-        return CompletableFuture.completedFuture("Finish: Waited 5 seconds. $c, ${i.size} jobs killed.")
-    }
+    override fun shutdown(): CompletableFuture<Any> = CompletableFuture.completedFuture("ok")
 
     override fun exit() {
-        shutdown()
         exitProcess(0)
     }
 

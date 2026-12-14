@@ -221,6 +221,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Added] `tools/prettyprinting`: new `jmltk-pp` CLI (also `jmltk pp`, `jmltk format`) that pretty-prints Java/JML from files or stdin and highlights it for terminals (256-color ANSI), HTML (Pygments class names), and LaTeX (minted `\PYG` body or semantic `\jml` macros); snippets are auto-detected and JML comments are highlighted (`f4365af91`, feature branch `weigl/prettyprint-cli`, PR #101).
 
 * Area `docs`
+  * [Added] docs: Emacs + Eglot screenshot capture script and five captured LSP screenshots (editor, hover, diagnostics, code actions, document symbols) for the language server (`scripts/lsp-screenshots.sh`, `doc/design/lsp-screenshots/`, PR #188).
   * [Added] docs: JML algebraic data types design and implementation plan (`doc/design/datatypes.md`, `doc/design/datatypes-impl.md`) and a user-facing docs page (feature branch `weigl/jml-datatypes`, `44bc5b33e`, `690b7ffdb`, PR #123).
   * [Added] Design & implementation plan: `doc/design/lemmata-impl.md` (`96d4bd0b6`, Phase 0).
   * [Changed] docs: define changelog editing rules in `CONTRIBUTING.md` and `AGENTS.md` — one single-line bullet per change, nested under the `* Area ...` sub-list of the module it touches, never reordering existing bullets — so concurrent pull requests resolve changelog conflicts by keeping both bullets (`56593f27f`, PR #117).

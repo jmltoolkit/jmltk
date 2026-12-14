@@ -164,6 +164,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private val envJavaTypes = HashMap<String, ResolvedType?>()
     private val oldEnv = HashMap<String, SExpr>()
     private val versions = HashMap<String, Int>()
+    /** The declared base (un-versioned) constant per identity-keyed field map, so a
+     *  map first touched inside a branch environment (a catch body) can be
+     *  re-registered later without declaring a duplicate SMT constant. */
+    private val fieldMapBase = HashMap<String, SExpr>()
     private val obligations = mutableListOf<VerificationCondition>()
     private var uid = 0
     private var inlineDepth = 0
@@ -3773,9 +3777,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** Declares the base (unconstrained) version of a field map into the current env. */
     private fun declareFieldMap(mapKey: String, elem: SmtType) {
+        // A map first touched inside a branch environment (e.g. a catch body) is
+        // registered in that environment only; the enclosing environment then
+        // re-declares it on its next read. Re-register the already declared base
+        // constant instead of emitting a duplicate `declare-const` (which makes the
+        // solver reject every condition of the query).
+        fieldMapBase[mapKey]?.let { base ->
+            env[mapKey] = base
+            envTypes[mapKey] = fieldMapType(elem)
+            return
+        }
         query.addCommand(term.command("declare-const", term.symbol(mapKey), fieldMapSort(elem)))
         val t = fieldMapType(elem)
-        env[mapKey] = term.variable(t, null, mapKey)
+        val base = term.variable(t, null, mapKey)
+        fieldMapBase[mapKey] = base
+        env[mapKey] = base
         envTypes[mapKey] = t
         // The `\old` view is a snapshot taken at callable entry (see [setupContext]):
         // a map first touched *after* that snapshot (a `requires` clause or a body
@@ -3783,7 +3799,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // map — every later version is created by a write — so bind the base map in
         // the `\old` view too. Without this, `\old(o.f)` fell through to the *live*
         // map version and silently read the post-state.
-        if (!oldEnv.containsKey(mapKey)) oldEnv[mapKey] = env[mapKey]!!
+        if (!oldEnv.containsKey(mapKey)) oldEnv[mapKey] = base
         // Anchor the base map's entry at `this` to the flat `this.<field>` slot so a
         // field read on an alias of `this` that issued before the map became live
         // (requires clauses, entry values) keeps its value once reads switch to the
@@ -4279,8 +4295,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // `$exc` is not a value: [resumeExc] carries the merged exception
                 // state so an *unhandled* exception stays visible after the try
                 if (key == ExprTranslator.EXC) continue
-                val normalV = afterTry[key]
                 val handledV = continueEnv[key]
+                var normalV = afterTry[key] ?: preTry[key]
+                if (normalV == null && handledV != null) {
+                    // A key that only a catch body introduced (its heap write must not
+                    // be dropped). A field map's pre-state is its base constant, which
+                    // may not exist yet when the first touch happened inside the catch:
+                    // declare it (once — [declareFieldMap] is idempotent) and merge
+                    // against it, so the write survives the merge and a later read
+                    // reuses the same constant instead of declaring a duplicate.
+                    val type = envTypes[key]
+                    normalV = if (isFieldMapKey(key) && type is SmtType.Array) {
+                        if (env[key] == null) declareFieldMap(key, type.to)
+                        env[key]
+                    } else {
+                        // no pre-try value exists and nothing outside the catch can read
+                        // the key: keep the handled value (no merge needed)
+                        handledV
+                    }
+                }
                 if (normalV != handledV && normalV != null && handledV != null) {
                     val type = envTypes[key] ?: continue
                     val phi = freshVersion(key, type)
@@ -4802,8 +4835,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             is NfField -> {
                 val fieldName = t.key.substringAfterLast('.')
                 recordHeapWrite(t.key, isArray = false, index = null, s = s, guard = g, mode = mode)
+                // The receiver of a store must be resolved exactly like the receiver
+                // of the matching read (which goes through the expression translator):
+                // a receiver that is not an environment key (`pts[0]`, `a.b`) is
+                // translated here instead of dropping the write. Translating it also
+                // emits the receiver's own obligations (e.g. the nullcheck on `a.b`).
                 val recvTerm = if (t.receiver != "this") {
-                    env[t.receiver] ?: env["this.${t.receiver}"]
+                    env[t.receiver] ?: env["this.${t.receiver}"] ?: translateReceiver(s, t, g, mode)
                 } else {
                     env["this"]
                 }
@@ -4818,6 +4856,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     if (sType !is SmtType.Array) {
                         fieldMapStore(fieldName, sType, recvTerm, convertTo(v, sType), g, mode)
                     }
+                } else if (t.receiver != "this") {
+                    // a receiver that cannot be translated to an object term would
+                    // silently lose the write: fail loudly instead
+                    throw UnsupportedFeatureException(
+                        "assignment to `${t.key}`: the receiver `${t.receiver}` is not an object value " +
+                            "(the heap write cannot be modeled)",
+                        s.origin?.range?.orElse(null)
+                    )
                 }
                 if (t.receiver != "this") {
                     // only the map keeps the write; the flat slot would go stale
@@ -4847,6 +4893,51 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
                 flatWrite(s, t, g, mode, v)
             }
+        }
+    }
+
+    /**
+     * Translates the receiver expression of a field store whose textual receiver is
+     * not an environment key (`pts[0].x = v`, `a.b.c = v`) exactly like the matching
+     * read does, so the store lands in the identity-keyed field map the read selects
+     * from. Evaluating the receiver emits its own obligations (e.g. the nullcheck on
+     * `a.b`) under the current guard, which is correct: Java evaluates the receiver.
+     *
+     * A receiver that cannot be translated aborts generation instead of silently
+     * dropping the write; a receiver that is not a value at all (`C.f = v`, a static
+     * field through a class qualifier, or `super.f = v`) is rejected as unmodeled.
+     */
+    private fun translateReceiver(s: NfAssign, t: NfField, guard: SExpr, mode: Mode): SExpr {
+        val expr = t.receiverExpr
+            ?: throw UnsupportedFeatureException(
+                "assignment to `${t.key}`: the receiver `${t.receiver}` has no expression " +
+                    "(the heap write cannot be modeled)",
+                s.origin?.range?.orElse(null)
+            )
+        val isValue = try {
+            expr.calculateResolvedType()
+            true
+        } catch (e: Exception) {
+            false
+        }
+        if (!isValue) {
+            throw UnsupportedFeatureException(
+                "assignment to `${t.key}`: the receiver `${t.receiver}` is not a value " +
+                    "(a static field through a type qualifier is not modeled)",
+                expr.range.orElse(null)
+            )
+        }
+        return try {
+            atom(expr, guard, mode)
+        } catch (e: UnsupportedFeatureException) {
+            throw e
+        } catch (e: Exception) {
+            throw UnsupportedFeatureException(
+                "assignment to `${t.key}`: the receiver `${t.receiver}` cannot be translated " +
+                    "(${e.message})",
+                expr.range.orElse(null),
+                e
+            )
         }
     }
 
@@ -5337,6 +5428,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (recvTerm != null && recvTerm.smtType === SmtType.JAVA_OBJECT) {
                     val sType = fieldSelectorType(recvTerm, scopeText, key.substringAfterLast('.')).second
                     if (sType !is SmtType.Array) res.add(fieldMapKey(key.substringAfterLast('.'), sType))
+                } else if (l is NfField && l.receiver != "this") {
+                    // receiver text without an environment term (`pts[0].x`): derive
+                    // the map key from the resolved receiver type, or the loop merge
+                    // would keep the pre-loop map and silently drop the write
+                    fieldMapKeyOfStore(l)?.let { res.add(it) }
                 }
             }
         }
@@ -5368,6 +5464,26 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         go(stmts)
         return res
+    }
+
+    /**
+     * The identity-keyed field map a store to [l] updates, derived from the
+     * *resolved* receiver type when the receiver is not an environment term
+     * (`pts[0].x = v`, `a.b.c = v`). `null` for an array-typed field (whole-array
+     * SSA, no map) or an unresolvable receiver.
+     */
+    private fun fieldMapKeyOfStore(l: NfField): String? {
+        val field = l.key.substringAfterLast('.')
+        val resolved = try {
+            l.receiverExpr?.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        val receiverType =
+            resolved as? com.github.javaparser.resolution.types.ResolvedReferenceType ?: return null
+        val fieldJType = receiverType.getFieldType(field).orElse(null) ?: return null
+        val sType = safeType(fieldJType)
+        return if (sType is SmtType.Array) null else fieldMapKey(field, sType)
     }
     //endregion
 

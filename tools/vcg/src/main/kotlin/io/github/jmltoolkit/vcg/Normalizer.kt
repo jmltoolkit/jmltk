@@ -496,7 +496,7 @@ class Normalizer {
     private fun target(t: Expression): NfLocation = when (t) {
         is NameExpr -> NfLocal(t.nameAsString, null)
 
-        is FieldAccessExpr -> NfField(t.scope.toString(), key(t))
+        is FieldAccessExpr -> NfField(t.scope.toString(), key(t), t.scope)
 
         is ArrayAccessExpr -> NfArray(key(t.name), t.index.clone())
 

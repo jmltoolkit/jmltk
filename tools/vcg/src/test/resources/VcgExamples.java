@@ -168,6 +168,42 @@ public class VcgExamples {
         int x = b.value;
     }
 
+    // a field write through a receiver that is not an environment key: the store
+    // must land in the same identity-keyed field map the read selects from
+    //@ requires pts != null && pts.length >= 1 && pts[0] != null;
+    //@ ensures pts[0].value == 5;
+    public void storeThroughArrayElement(Box[] pts) {
+        pts[0].value = 5;
+    }
+
+    // ... and the postcondition must not degenerate into a tautology
+    //@ requires pts != null && pts.length >= 1 && pts[0] != null && pts[0].value == 0;
+    //@ ensures pts[0].value == \old(pts[0].value);
+    public void storeThroughArrayElementClaimUnchanged(Box[] pts) {
+        pts[0].value = 5;
+    }
+
+    // a heap write that only a catch body performs must survive the post-try merge
+    //@ requires b != null;
+    //@ ensures b.value == \old(b.value);
+    public void writeInCatch(Box b) {
+        try {
+            throw new IllegalStateException();
+        } catch (IllegalStateException e) {
+            b.value = 5;
+        }
+    }
+
+    //@ requires b != null;
+    //@ ensures b.value == 5;
+    public void writeInCatchValue(Box b) {
+        try {
+            throw new IllegalStateException();
+        } catch (IllegalStateException e) {
+            b.value = 5;
+        }
+    }
+
     //@ requires a != null && a.length >= 3 && i >= 0 && i < a.length;
     public void fillFrom(int[] a, int i, int value) {
         while (i < a.length) {

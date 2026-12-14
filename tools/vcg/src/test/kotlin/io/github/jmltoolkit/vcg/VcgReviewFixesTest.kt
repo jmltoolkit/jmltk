@@ -127,4 +127,62 @@ class VcgReviewFixesTest {
     }
 
     //endregion
+
+    //region 2. heap writes are never dropped
+    /** The `declare-const` commands of every field map of [field]. */
+    private fun fieldMapDeclarations(result: VcgResult, field: String): List<String> =
+        result.query.toString().lines().filter {
+            it.startsWith("(declare-const fld\$") && it.contains(".$field ")
+        }
+
+    @Test
+    fun `a field store through an array element reaches the field map`() {
+        val result = vcgFor("storeThroughArrayElement")
+        assertEquals(
+            1, fieldMapDeclarations(result, "value").size,
+            "the field map must be declared exactly once:\n${result.query}"
+        )
+        val post = postcondition(result)
+        assertTrue(
+            result.query.toString().contains("(store "),
+            "the store must reach the field map:\n${result.query}"
+        )
+        assertTrue(
+            Regex("\\(= \\(select fld\\\$\\S+ \\(select pts 0\\)\\) 5\\)").containsMatchIn(post),
+            "the postcondition must read the stored value through the same map:\n$post"
+        )
+    }
+
+    @Test
+    fun `a field store through an array element is not a tautology`() {
+        val post = postcondition(vcgFor("storeThroughArrayElementClaimUnchanged"))
+        val reads = Regex("\\(select (fld\\\$[^\\s()]+) \\(select pts 0\\)\\)").findAll(post)
+            .map { it.groupValues[1] }
+            .toSet()
+        assertEquals(2, reads.size, "the \\old and the current read must differ:\n$post")
+        assertTrue(reads.any { mapVersion.containsMatchIn(it) }, "one side must be a map version:\n$post")
+        assertTrue(reads.any { !mapVersion.containsMatchIn(it) }, "one side must be the base map:\n$post")
+    }
+
+    @Test
+    fun `a heap write performed only by a catch body survives the merge`() {
+        val result = vcgFor("writeInCatch")
+        assertEquals(
+            1, fieldMapDeclarations(result, "value").size,
+            "the field map must not be declared twice:\n${result.query}"
+        )
+        val post = postcondition(result)
+        val reads = Regex("\\(select (fld\\\$[^\\s()]+) b\\$?\\d*\\)").findAll(post).map { it.groupValues[1] }.toSet()
+        assertEquals(2, reads.size, "the \\old and the current read must differ:\n$post\n${result.query}")
+        assertTrue(reads.any { mapVersion.containsMatchIn(it) }, "the catch write must version the map:\n$post")
+
+        val valueResult = vcgFor("writeInCatchValue")
+        val valuePost = postcondition(valueResult)
+        assertTrue(
+            Regex("\\(= \\(select fld\\\$\\S+ b\\$?\\d*\\) 5\\)").containsMatchIn(valuePost),
+            "the catch write must be visible after the try:\n$valuePost\n${valueResult.query}"
+        )
+    }
+
+    //endregion
 }

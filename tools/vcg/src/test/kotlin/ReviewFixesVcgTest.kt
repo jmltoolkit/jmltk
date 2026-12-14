@@ -297,6 +297,23 @@ class ReviewFixesVcgTest {
         }
     """.trimIndent()
 
+    /** Varargs fixture (I1): a call to a varargs callee must bind its contract. */
+    private val varargsContract = """
+        class VarargsContract {
+            //@ requires xs.length >= 1;
+            //@ assignable \nothing;
+            //@ ensures \result == 1;
+            static int one(int... xs) {
+                return 1;
+            }
+
+            //@ ensures \result == 1;
+            static int caller() {
+                return one(7);
+            }
+        }
+    """.trimIndent()
+
     //region harness
     private fun newParser(root: Path): JavaParser =
         JavaParser(
@@ -472,6 +489,27 @@ class ReviewFixesVcgTest {
         }
         assertTrue(ex.message!!.contains("ambiguous"), ex.message)
         assertNotNull(ex.range, "diagnostic must carry the source range: ${ex.message}")
+    }
+
+    @Test
+    fun `a varargs callee keeps its contract`() {
+        val result = vcgForSource(varargsContract, "caller", "VarargsContract.java")
+        val query = result.query.toString()
+        assertTrue(
+            result.conditions.any { it.kind == "precondition" && it.description == "precondition of one" },
+            "the varargs callee's precondition must be discharged at the call:\n" +
+                result.conditions.joinToString("\n") { "${it.kind}: ${it.description} -> ${it.obligation}" }
+        )
+        // the contract's `ensures \result == 1` is assumed at the call (an unrefined
+        // call would havoc instead, and the JML-less re-parse has no clause to assume)
+        val calleeEnsuresAssumed = query.lines().any {
+            it.startsWith("(assert (=> (>= (int\$length 7) 1) (= \$t") && it.endsWith(" 1)))")
+        }
+        assertTrue(
+            calleeEnsuresAssumed,
+            "the varargs callee's ensures must be assumed:\n$query"
+        )
+        assertFalse(query.contains("${'$'}havoc_"), "the call must not be unrefined:\n$query")
     }
 
     //endregion

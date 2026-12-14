@@ -6352,7 +6352,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         if (resolved != null) {
             // a resolved call whose declaration is not in this CU (a library or
             // inherited method) has no in-CU contract to bind
-            return candidates.filter { sameDeclaration(it, resolved) }.singleOrNull()
+            candidates.filter { sameDeclaration(it, resolved) }.singleOrNull()?.let { return it }
+            // The AST parameter types are not always identical to the resolved ones
+            // (a `int... xs` parameter is declared `int` but resolved as `int[]`), so
+            // an exact type comparison can miss the declaration the resolver names.
+            // The declaring type, name and arity still identify it when unique.
+            return candidates.filter {
+                sameDeclaringMethod(it, resolved) && it.parameters.size == call.arguments.size
+            }.singleOrNull()
         }
         val byArity = candidates.filter { it.parameters.size == call.arguments.size }
         if (byArity.size > 1) {
@@ -6372,14 +6379,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         m: com.github.javaparser.ast.body.MethodDeclaration,
         resolved: com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration,
     ): Boolean {
-        if (m.nameAsString != resolved.name || m.parameters.size != resolved.numberOfParams) return false
-        val declaringType = try {
-            m.findAncestor(com.github.javaparser.ast.body.TypeDeclaration::class.java)
-                .orElse(null)?.resolve()?.qualifiedName
-        } catch (e: Exception) {
-            null
-        } ?: return false
-        if (declaringType != resolved.declaringType().qualifiedName) return false
+        if (!sameDeclaringMethod(m, resolved)) return false
         for (i in m.parameters.indices) {
             val declared = try {
                 m.parameters[i].type.resolve().describe()
@@ -6391,9 +6391,26 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             } catch (e: Exception) {
                 return false
             }
-            if (declared != expected) return false
+            // a varargs parameter is declared at its element type (`int... xs` is an
+            // `int` parameter) but resolved as the array type (`int[]`)
+            if (declared != expected && !(m.parameters[i].isVarArgs && "$declared[]" == expected)) return false
         }
         return true
+    }
+
+    /** Whether [m] and [resolved] agree on declaring type and name. */
+    private fun sameDeclaringMethod(
+        m: com.github.javaparser.ast.body.MethodDeclaration,
+        resolved: com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration,
+    ): Boolean {
+        if (m.nameAsString != resolved.name || m.parameters.size != resolved.numberOfParams) return false
+        val declaringType = try {
+            m.findAncestor(com.github.javaparser.ast.body.TypeDeclaration::class.java)
+                .orElse(null)?.resolve()?.qualifiedName
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        return declaringType == resolved.declaringType().qualifiedName
     }
 
     /** True if the receiver expression denotes a `java.lang.String`-like reference

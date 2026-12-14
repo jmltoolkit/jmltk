@@ -676,13 +676,39 @@ class Normalizer {
      * pattern variables (JLS 21 §14.11.1), so such a group has no bindings; a body or
      * guard that mentions one of the syntactically declared (but definitively
      * unmatched) variables is rejected instead of being left unbound.
+     *
+     * The `default` group is modeled as the chain's final `else`, which is exact only
+     * when it is the *last* group: Java evaluates `default` when no label matched and
+     * then falls through into the groups that follow it. Any other position would
+     * silently drop those groups, so it is rejected.
      */
     private fun normalizePatternSwitch(s: SwitchStmt): List<NfStmt> {
-        val defaultEntry = s.entries.firstOrNull { it.labels.isEmpty() }
-        var otherwise =
-            defaultEntry?.let { entry ->
-                entry.statements.filterNot { it is BreakStmt }.flatMap { normalizeStmt(it) }
-            } ?: emptyList()
+        val defaultEntries = s.entries.filter { it.labels.isEmpty() }
+        if (defaultEntries.size > 1) {
+            throw UnsupportedFeatureException(
+                "unsupported: pattern switch with ${defaultEntries.size} `default` groups",
+                defaultEntries[1].range.orElse(null)
+            )
+        }
+        val defaultEntry = defaultEntries.firstOrNull()
+        var otherwise = emptyList<NfStmt>()
+        if (defaultEntry != null) {
+            if (s.entries.last() !== defaultEntry) {
+                throw UnsupportedFeatureException(
+                    "unsupported: pattern switch whose `default` group is not the last group; " +
+                        "the if/else lowering cannot model the fall-through out of `default` " +
+                        "(move `default` to the end of the switch)",
+                    defaultEntry.range.orElse(null)
+                )
+            }
+            if (defaultEntry.guard.isPresent) {
+                throw UnsupportedFeatureException(
+                    "unsupported: `when` guard on a `default` group of a pattern switch",
+                    defaultEntry.range.orElse(null)
+                )
+            }
+            otherwise = defaultEntry.statements.filterNot { it is BreakStmt }.flatMap { normalizeStmt(it) }
+        }
         for (entry in s.entries.reversed()) {
             if (entry.labels.isEmpty()) continue
             val arrow = entry.type != SwitchEntry.Type.STATEMENT_GROUP

@@ -19,8 +19,10 @@ import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
+import io.github.jmltoolkit.vcg.ir.NfAssign
 import io.github.jmltoolkit.vcg.ir.NfBreak
 import io.github.jmltoolkit.vcg.ir.NfIf
+import io.github.jmltoolkit.vcg.ir.NfLocal
 import io.github.jmltoolkit.vcg.ir.NfSwitch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -44,6 +46,8 @@ import java.nio.file.Path
  *  * A multi-pattern case group (`case P p, Q q:`) used to keep only its first pattern
  *    label, so a `Q` selector never reached the arm. Every label now contributes its
  *    own match condition (disjunction).
+ *  * The `default` group of a pattern switch was exempt from the fall-through check:
+ *    a `default` that is not the last group was silently truncated. It is rejected.
  *
  * The assertions inspect the generated query (`VcgResult.query`) and the normal-form
  * IR, never a solver verdict: Z3 is not required to run these tests.
@@ -283,6 +287,79 @@ class ReviewFixesNormalizerTest {
         val e = assertThrows(UnsupportedFeatureException::class.java) { verify(method) }
         assertTrue(e.message!!.contains("multi-pattern"), "unexpected message: ${e.message}")
         assertNotNull(e.range, "diagnostic must carry the source range: ${e.message}")
+    }
+    //endregion
+
+    //region item 11: the `default` group of a pattern switch
+    @Test
+    fun testPatternSwitchDefaultNotLastIsRejected() {
+        val method = methodFrom(
+            """
+            class DefaultNotLastProbe {
+                /*@ requires true;
+                  @*/
+                void m(Object o) {
+                    int r = 0;
+                    switch (o) {
+                        default: r = 2;
+                        case String p: r = 1; break;
+                    }
+                    //@ assert true;
+                }
+            }
+            """.trimIndent()
+        )
+        val defaultEntry = method.findAll(SwitchEntry::class.java).single { it.isDefault }
+        val e = assertThrows(UnsupportedFeatureException::class.java) { verify(method) }
+        assertTrue(e.message!!.contains("`default`"), "unexpected message: ${e.message}")
+        assertTrue(e.message!!.contains("not the last"), "unexpected message: ${e.message}")
+        assertEquals(defaultEntry.range.orElse(null), e.range, "diagnostic must point at the `default` group")
+    }
+
+    @Test
+    fun testPatternSwitchDefaultLastIsLowered() {
+        // a trailing `default` without `break` is exact: nothing follows it
+        val colonForm = methodFrom(
+            """
+            class DefaultLastColonProbe {
+                /*@ requires true;
+                  @*/
+                void m(Object o) {
+                    int r = 0;
+                    switch (o) {
+                        case String p: r = 1; break;
+                        default: r = 0;
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+        val chain = Normalizer().normalize(colonForm.body.get()).filterIsInstance<NfIf>().single()
+        assertTrue(
+            chain.elseStmts.any { it is NfAssign && (it.target as? NfLocal)?.key == "r" },
+            "the `default` group must lower into the else branch, got ${chain.elseStmts}"
+        )
+        // an arrow-form pattern switch needs no trailing `break` and must not be
+        // rejected as fall-through
+        val arrowForm = methodFrom(
+            """
+            class DefaultLastArrowProbe {
+                /*@ requires true;
+                  @*/
+                void m(Object o) {
+                    int r = 0;
+                    switch (o) {
+                        case String p -> r = 1;
+                        default -> r = 2;
+                    }
+                    //@ assert true;
+                }
+            }
+            """.trimIndent()
+        )
+        val query = verify(arrowForm).query.toString()
+        val stores = query.lines().filter { Regex("""^\(assert \(= r\$\d+ \(ite """).containsMatchIn(it) }
+        assertTrue(stores.size >= 2, "both arms must store into `r`:\n$query")
     }
     //endregion
 }

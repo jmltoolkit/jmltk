@@ -99,6 +99,49 @@ class ReviewFixesVcgTest {
 
     private val fixtureCu: CompilationUnit by lazy { parseSource(fixtures, "ReviewFixtures.java") }
 
+    /** Callee-binding fixtures (item 8): the callee's parameter name differs from the
+     *  caller's argument, and a same-named unrelated caller variable exists. */
+    private val calleeBinding = """
+        class CalleeBinding {
+            static class Box {
+                int value;
+            }
+
+            //@ assignable q.value;
+            //@ ensures q.value == 7;
+            static void setSeven(Box q) {
+                q.value = 7;
+            }
+
+            //@ assignable q[*];
+            //@ ensures q[0] == 7;
+            static void fillSeven(int[] q) {
+                q[0] = 7;
+            }
+
+            // the argument variable is `b`, the parameter is `q`
+            //@ requires b != null;
+            //@ ensures b.value == 7;
+            static void objectDifferentName(Box b) {
+                setSeven(b);
+            }
+
+            // the caller has a local `q` that is not the argument
+            //@ requires b != null && q != null;
+            //@ ensures b.value == 7;
+            static void objectNameCollision(Box b, Box q) {
+                setSeven(b);
+            }
+
+            // the argument variable is `a`, the parameter is `q`
+            //@ requires a != null && a.length >= 1;
+            //@ ensures a[0] == 7;
+            static void arrayDifferentName(int[] a) {
+                fillSeven(a);
+            }
+        }
+    """.trimIndent()
+
     /** Void-postcondition fixtures (item 7): a void method that can throw, and one
      *  that cannot. */
     private val postFixtures = """
@@ -386,6 +429,48 @@ class ReviewFixesVcgTest {
         assertTrue(
             post.contains("(= x${dollar}1 1)") || post.contains("(= x 1)"),
             "the ensures must stay the consequent:\n$post"
+        )
+    }
+
+    //endregion
+
+    //region 8. callee parameters bind the argument's location
+
+    @Test
+    fun `a callee reference parameter binds the caller's argument, not its own name`() {
+        // the array parameter `q` is the argument `a`: after the `q[*]` assignable
+        // havoc, the callee's `ensures q[0] == 7` must be assumed about the caller's
+        // (havoced) array, not about the pre-call value of `a`
+        val query = vcgForSource(calleeBinding, "arrayDifferentName", "CalleeBinding.java").query.toString()
+        assertTrue(
+            Regex("\\(assert \\(= \\(select \\\$havoc_\\d+ 0\\) 7\\)\\)").containsMatchIn(query),
+            "the callee's ensures must be assumed about the caller's (havoced) argument:\n$query"
+        )
+        assertFalse(
+            Regex("\\(assert \\(= \\(select a 0\\) 7\\)\\)").containsMatchIn(query),
+            "the callee's ensures must not use the pre-call argument value:\n$query"
+        )
+    }
+
+    @Test
+    fun `a callee parameter does not capture a same-named caller variable`() {
+        val query = vcgForSource(calleeBinding, "objectNameCollision", "CalleeBinding.java").query.toString()
+        assertTrue(
+            Regex("\\(assert \\(= \\(select fld\\\$\\S+ b\\) 7\\)\\)").containsMatchIn(query),
+            "the callee's ensures must be about the argument `b`:\n$query"
+        )
+        assertFalse(
+            Regex("\\(assert \\(= \\(select fld\\\$\\S+ q\\) 7\\)\\)").containsMatchIn(query),
+            "the callee's ensures must not be about the caller's unrelated `q`:\n$query"
+        )
+    }
+
+    @Test
+    fun `a callee reference parameter binds a differently named argument`() {
+        val query = vcgForSource(calleeBinding, "objectDifferentName", "CalleeBinding.java").query.toString()
+        assertTrue(
+            Regex("\\(assert \\(= \\(select fld\\\$\\S+ b\\) 7\\)\\)").containsMatchIn(query),
+            "the callee's ensures must be about the argument `b`:\n$query"
         )
     }
 

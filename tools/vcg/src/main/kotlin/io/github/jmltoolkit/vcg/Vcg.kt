@@ -6636,14 +6636,28 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (i < args.size) {
                     // Reference-typed parameters (arrays/objects) are passed by
                     // reference and may alias an `assignable` location that was
-                    // havoced in (b): bind them to the *post-havoc* env value so the
-                    // callee's `ensures` is assumed against the state the caller will
-                    // observe after the call. Scalar parameters stay by value.
+                    // havoced in (b): bind them to the *post-havoc* value of the
+                    // argument's own caller location so the callee's `ensures` is
+                    // assumed against the state the caller will observe after the
+                    // call. Scalar parameters stay by value.
+                    //
+                    // The lookup must go through the *argument*, never through the
+                    // callee's parameter name: the name only coincides with the
+                    // caller's variable when the two happen to be spelled alike, and
+                    // a same-named but unrelated caller variable would otherwise be
+                    // substituted for the argument (the clause would be about the
+                    // wrong object).
                     val pj = try { p.type.resolve() } catch (e: Exception) { null }
-                    val byRef = pj?.isArray == true ||
-                        (pj?.isReferenceType == true && envTypes[p.nameAsString] !== SmtType.INT)
-                    val post = if (byRef) env[p.nameAsString] else null
-                    m[p.nameAsString] = post ?: convertArgument(args[i], pj)
+                    val byRef = pj?.isArray == true || pj?.isReferenceType == true
+                    val callerValue =
+                        if (byRef) callerKeyOf(call.arguments[i])?.let { env[it] } else null
+                    val usable = callerValue?.takeIf {
+                        // a reference-sorted value of the parameter's own sort (the
+                        // array element sort must not be crossed, or the term is
+                        // ill-sorted)
+                        pj == null || it.smtType?.toString() == safeType(pj).toString()
+                    }
+                    m[p.nameAsString] = usable ?: convertArgument(args[i], pj)
                 }
             }
             m[ExprTranslator.RESULT] = result

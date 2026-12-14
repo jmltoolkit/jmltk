@@ -14,6 +14,7 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeS
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -310,6 +311,24 @@ class ReviewFixesVcgTest {
             //@ ensures \result == 1;
             static int caller() {
                 return one(7);
+            }
+        }
+    """.trimIndent()
+
+    /** Frame-havoc fixture (I2): a receiver field whose map the caller never read
+     *  must still be havocked by the callee's `assignable this.score`. */
+    private val frameHavocFixtures = """
+        class Board {
+            int score;
+
+            //@ assignable this.score;
+            //@ ensures this.score == 9;
+            private native void boost(Board other);
+
+            //@ requires b != null;
+            //@ ensures b.score == \old(b.score);
+            void m(Board b) {
+                boost(b);
             }
         }
     """.trimIndent()
@@ -648,6 +667,37 @@ class ReviewFixesVcgTest {
         assertFalse(
             Regex("\\(store fld\\\$bv64\\.value").containsMatchIn(query),
             "the callee's `this.value` must not havoc the enclosing class's `long value`:\n$query"
+        )
+    }
+
+    @Test
+    fun `a callee frame havocs a receiver field the caller never read`() {
+        val result = vcgForSource(frameHavocFixtures, "m", "FrameHavoc.java")
+        val post = postcondition(result)
+        val eq = Regex("\\(= \\(select (fld\\\$\\S+) b\\) \\(select (fld\\\$\\S+) b\\)\\)").find(post)
+        assertNotNull(
+            eq,
+            "the postcondition must compare two field-map reads of `b.score`:\n$post"
+        )
+        val current = eq!!.groupValues[1]
+        val old = eq.groupValues[2]
+        assertNotEquals(
+            current, old,
+            "`\\old(b.score)` must not reuse the post-state map version:\n$post"
+        )
+        assertTrue(
+            version.containsMatchIn(current),
+            "the live side must be the havocked map version:\n$post"
+        )
+        assertFalse(
+            version.containsMatchIn(old),
+            "the `\\old` side must be the base (pre-state) map:\n$post"
+        )
+        // the callee's `ensures this.score == 9` must constrain the receiver's
+        // (havocked) map entry, not a stale flat slot
+        assertTrue(
+            result.query.toString().lines().any { it == "(assert (= (select $current this) 9))" },
+            "the callee's ensures must constrain the receiver's field-map entry:\n${result.query}"
         )
     }
 

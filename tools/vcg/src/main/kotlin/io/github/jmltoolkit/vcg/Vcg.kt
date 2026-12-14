@@ -6638,7 +6638,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val scopeText = receiverPrefix?.removeSuffix(".") ?: "this"
                 if (recv != null && recv.smtType === SmtType.JAVA_OBJECT) {
                     val sType = fieldSelectorType(recv, scopeText, fieldName).second
-                    if (sType !is SmtType.Array && env.containsKey(fieldMapKey(fieldName, sType))) {
+                    if (sType !is SmtType.Array) {
+                        val mapKey = fieldMapKey(fieldName, sType)
+                        // A frame entry havocs the receiver's field even when the
+                        // caller never touched it: declare the base map first so it
+                        // stays the pre-state (a later `\old(o.f)` read must not see
+                        // this post-state version).
+                        if (!env.containsKey(mapKey)) declareFieldMap(mapKey, sType)
                         val fresh = freshTemp(sType, null)
                         fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
                     }
@@ -7353,14 +7359,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             return
         }
         val mapKey = fieldMapKey(fieldName, sType)
-        if (env.containsKey(mapKey)) {
+        if (recv === env["this"]) {
+            // the argument aliases the caller instance: refresh both its map entry
+            // and the flat slot through the `this`-keyed path
+            havocCallerFieldKey("this.$fieldName", env["this"], null, mode)
+        } else {
+            // Declare the base map even if the caller never touched the field: the
+            // base is the pre-state, so a later `\old(arg.f)` read stays correct
+            // while the frame entry havocs the post-state entry.
+            if (!env.containsKey(mapKey)) declareFieldMap(mapKey, sType)
             val fresh = freshTemp(sType, jType)
             fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
-        } else if (recv === env["this"]) {
-            havocCallerFieldKey("this.$fieldName", env["this"], null, mode)
         }
-        // otherwise the caller never tracks this object's field: no slot to havoc,
-        // and a later read of it is unconstrained (sound).
     }
 
     /** The caller array key an element frame `a[i]`/`a[*]` denotes. `null` means
@@ -7494,10 +7504,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val (jType, sType) = fieldSelectorType(recv, scopeText, fieldName)
                 if (sType !is SmtType.Array) {
                     val mapKey = fieldMapKey(fieldName, sType)
-                    if (env.containsKey(mapKey)) {
-                        val fresh = freshTemp(sType, jType)
-                        fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
-                    }
+                    // A frame entry havocs the receiver's field even when the caller
+                    // never touched it: declare the base map first so it stays the
+                    // pre-state (a later `\old(o.f)` read must not see this
+                    // post-state version).
+                    if (!env.containsKey(mapKey)) declareFieldMap(mapKey, sType)
+                    val fresh = freshTemp(sType, jType)
+                    fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
                 }
             }
         }

@@ -24,8 +24,6 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Paths
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.ForkJoinPool
 
 /**
  * @author Alexander Weigl
@@ -39,8 +37,6 @@ object Main {
 }
 
 class JmlLspCommand : CliktCommand() {
-    private val executorService: ExecutorService = ForkJoinPool.commonPool()
-
     private val traceEnabled by option("--trace")
 
     private val stdioMode by option("--stdio").flag()
@@ -112,7 +108,6 @@ class JmlLspCommand : CliktCommand() {
             .setRemoteInterface(LanguageClient::class.java)
             .setInput(input)
             .setOutput(output)
-            .setExecutorService(executorService)
             .validateMessages(true)
             // .wrapMessages(wrapper)
             .configureGson(JmlLspCommand::configureJson)

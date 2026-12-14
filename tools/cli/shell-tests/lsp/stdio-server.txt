@@ -1,0 +1,5 @@
+---
+run: python3 tools/cli/shell-tests/lsp/stdio_server_probe.py
+ignoreStderr: true
+---
+lsp stdio server: ok

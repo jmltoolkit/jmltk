@@ -1341,7 +1341,7 @@ Merge notes: W1 and W5 both edit `JmlTextDocumentService.kt`; W3 and W4 both edi
 are in distinct functions. Resolve import-block conflicts by taking the union, then run `spotlessApply` and the full
 module suite before continuing.
 
-## Review follow-ups (commits `025c30f93`, `9141e69ea`, `cde4bd178`)
+## Review follow-ups (commits `025c30f93`, `9141e69ea`, `cde4bd178`, `1d8c5e47b`)
 
 The whole-branch review of the merged streams found no critical defects, only edges; they and the cheap
 minors were fixed in the follow-up commits and pinned by tests:
@@ -1358,6 +1358,9 @@ minors were fixed in the follow-up commits and pinned by tests:
   (`ProjectDefinitionServiceTest`, `ProjectConfigWiringTest`, `ServerLifecycleTest`).
 - URI classification (`isKeyFile`, semantic tokens) is string-based, so `untitled:` documents no longer construct a
   `Path`; edit-only actions return `""` from `execute` instead of `TODO()`.
+- The stdio launcher no longer uses `ForkJoinPool.commonPool()` (daemon threads), which made the process exit after
+  `initialize`; `tools/cli/shell-tests/lsp/stdio-server.txt` starts the installed binary and requires it to answer
+  `initialize`/`shutdown` and stay up.
 
 ## Notes for the implementer
 

@@ -105,7 +105,7 @@ one variable and one expression and an `array[v]` access in the body, insert
 domains). No array access, an element domain, or an existing guard means no action. The universal KeY command is
 offered for non-`.key` Java documents only.
 
-## Review follow-ups (commits `025c30f93`, `9141e69ea`, `cde4bd178`)
+## Review follow-ups (commits `025c30f93`, `9141e69ea`, `cde4bd178`, `1d8c5e47b`)
 
 The whole-branch review found no critical defects, only edges; all are fixed and pinned by tests:
 
@@ -133,6 +133,10 @@ The whole-branch review found no critical defects, only edges; all are fixed and
 - **URI classification is string-based.** `isKeyFile` and the semantic-token selection no longer construct a `Path`,
   so `untitled:` documents and non-default providers cannot throw there; `Uri.path` handles percent-encoding and
   UNC authorities.
+- **The stdio server stays alive.** The launcher no longer reads the protocol on the daemon threads of
+  `ForkJoinPool.commonPool()`, which made the process exit immediately after `initialize`; the new
+  `tools/cli/shell-tests/lsp/stdio-server.txt` starts the installed binary, performs `initialize`/`shutdown`, and
+  requires it to answer and stay up.
 - **Edit-only actions are harmless commands.** Their `execute` returns `""` instead of `TODO()`, so an
   `executeCommand` for an advertised id cannot throw.
 

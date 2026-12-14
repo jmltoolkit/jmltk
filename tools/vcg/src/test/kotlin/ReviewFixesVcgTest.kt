@@ -1,0 +1,251 @@
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+ */
+package io.github.jmltoolkit.vcg
+
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.symbolsolver.JavaSymbolSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Regression tests for the VCG defects found in the `tools/vcg` code review (the
+ * `Vcg.kt` share of them). Every case inspects the *generated* query — `VcgResult.query`
+ * text or `VcgResult.conditions` — so Z3 is not needed and a verdict is never asserted.
+ *
+ * The fixtures are inline sources parsed from a temp directory instead of additions to
+ * `src/test/resources/VcgExamples.java`: the review fixes must not perturb the shared
+ * fixture file (other reviews touch it) and the golden snapshots are keyed off it.
+ */
+@Timeout(180)
+class ReviewFixesVcgTest {
+    private val unbounded = VcgOptions(mode = VerificationMode.UNBOUNDED)
+    private val bounded = VcgOptions(mode = VerificationMode.BOUNDED)
+
+    /**
+     * Field-map fixtures (items 1 and 2): reads/writes of `Box.value` through `this`,
+     * a parameter, an array element, and a catch body.
+     */
+    private val fixtures = """
+        class ReviewFixtures {
+            static class Box {
+                int value;
+            }
+
+            // `\old(b.value)` must read the pre-state: the field map is declared by the
+            // requires clause, every later version is created by the body write
+            //@ requires b != null && b.value == 0;
+            //@ ensures b.value == \old(b.value);
+            static void oldClaimUnchanged(Box b) {
+                b.value = 5;
+            }
+
+            // the genuine `\old` case: the body never writes the field
+            //@ requires b != null && b.value == 0;
+            //@ ensures b.value == 0 && b.value == \old(b.value);
+            static void readUnchanged(Box b) {
+                int x = b.value;
+            }
+
+            // a store through a receiver that is not an environment key
+            //@ requires pts != null && pts.length >= 1 && pts[0] != null;
+            //@ ensures pts[0].value == 5;
+            static void storeThroughElement(Box[] pts) {
+                pts[0].value = 5;
+            }
+
+            //@ requires pts != null && pts.length >= 1 && pts[0] != null && pts[0].value == 0;
+            //@ ensures pts[0].value == \old(pts[0].value);
+            static void storeThroughElementClaimUnchanged(Box[] pts) {
+                pts[0].value = 5;
+            }
+
+            // a heap write that only a catch body performs
+            //@ requires b != null;
+            //@ ensures b.value == \old(b.value);
+            static void catchWrite(Box b) {
+                try {
+                    throw new IllegalStateException();
+                } catch (IllegalStateException e) {
+                    b.value = 5;
+                }
+            }
+
+            //@ requires b != null;
+            //@ ensures b.value == 5;
+            static void catchWriteValue(Box b) {
+                try {
+                    throw new IllegalStateException();
+                } catch (IllegalStateException e) {
+                    b.value = 5;
+                }
+            }
+        }
+    """.trimIndent()
+
+    private val fixtureCu: CompilationUnit by lazy { parseSource(fixtures, "ReviewFixtures.java") }
+
+    //region harness
+    private fun newParser(root: Path): JavaParser =
+        JavaParser(
+            ParserConfiguration()
+                .setProcessJml(true)
+                .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+                .setSymbolResolver(
+                    JavaSymbolSolver(
+                        CombinedTypeSolver(
+                            JavaParserTypeSolver(root),
+                            ReflectionTypeSolver()
+                        )
+                    )
+                )
+        )
+
+    /** Parses [source] as `dir/<fileName>`, with a type solver rooted at the temp dir. */
+    private fun parseSource(source: String, fileName: String): CompilationUnit {
+        val dir = Files.createTempDirectory("vcg-review-fixes")
+        val file = dir.resolve(fileName)
+        Files.writeString(file, source)
+        val result = newParser(dir).parse(file)
+        assertTrue(result.isSuccessful, "$fileName: ${result.problems}")
+        return result.result.orElseThrow()
+    }
+
+    private fun verify(cu: CompilationUnit, methodName: String, options: VcgOptions): VcgResult {
+        val found = cu.findAll(MethodDeclaration::class.java).filter { it.nameAsString == methodName }
+        assertEquals(1, found.size, "expected exactly one method $methodName in the fixture")
+        val res = Vcg(VcgContext.of(found[0]), options).verify()
+        assertTrue(res.conditions.isNotEmpty(), "no VCs generated for $methodName")
+        return res
+    }
+
+    private fun vcgFor(name: String, options: VcgOptions = unbounded): VcgResult =
+        verify(fixtureCu, name, options)
+
+    private fun vcgForSource(
+        source: String,
+        methodName: String,
+        fileName: String,
+        options: VcgOptions = unbounded,
+    ): VcgResult = verify(parseSource(source, fileName), methodName, options)
+
+    private fun postcondition(result: VcgResult): String =
+        result.conditions.single { it.kind == "postcondition" }.obligation.toString()
+
+    /** A `$<n>` SSA version suffix on a symbol name. */
+    private val version = Regex("\\\$\\d+$")
+
+    /** The `declare-const` commands of every identity-keyed field map for [field]. */
+    private fun fieldMapDeclarations(result: VcgResult, field: String): List<String> =
+        result.query.toString().lines().filter {
+            it.startsWith("(declare-const fld\$") && it.contains(".$field ")
+        }
+    //endregion
+
+    //region 1. `\old(o.f)` on a receiver field reads the pre-state
+
+    @Test
+    fun `old of a written receiver field reads the pre state map`() {
+        for (options in listOf(unbounded, bounded)) {
+            val post = postcondition(vcgFor("oldClaimUnchanged", options))
+            val eq = Regex("\\(= \\(select (fld\\\$\\S+) b\\) \\(select (fld\\\$\\S+) b\\)\\)").find(post)
+            assertNotNull(eq, "expected the postcondition to compare two field-map reads (${options.mode}):\n$post")
+            val current = eq!!.groupValues[1]
+            val old = eq.groupValues[2]
+            assertTrue(
+                version.containsMatchIn(current),
+                "the live side must be a `\$n` map version (${options.mode}):\n$post"
+            )
+            assertFalse(
+                version.containsMatchIn(old),
+                "the \\old side must be the base (un-versioned) map (${options.mode}):\n$post"
+            )
+        }
+    }
+
+    @Test
+    fun `old of an unwritten receiver field keeps reading the base map`() {
+        val result = vcgFor("readUnchanged")
+        val post = postcondition(result)
+        val reads = Regex("\\(select (fld\\\$[^\\s()]+) b\\)").findAll(post)
+            .map { it.groupValues[1] }
+            .toSet()
+        assertEquals(1, reads.size, "both views must read the same (base) map:\n$post")
+        assertFalse(version.containsMatchIn(reads.single()), "no write, so no version may exist:\n$post")
+        assertEquals(
+            1, fieldMapDeclarations(result, "value").size,
+            "the field map must be declared exactly once:\n${result.query}"
+        )
+    }
+
+    //endregion
+
+    //region 2. heap writes are never dropped
+
+    @Test
+    fun `a field store through an array element reaches the field map`() {
+        val result = vcgFor("storeThroughElement")
+        assertEquals(
+            1, fieldMapDeclarations(result, "value").size,
+            "the field map must be declared exactly once:\n${result.query}"
+        )
+        assertTrue(
+            result.query.toString().contains("(store "),
+            "the store must reach the field map:\n${result.query}"
+        )
+        val post = postcondition(result)
+        assertTrue(
+            Regex("\\(= \\(select fld\\\$\\S+ \\(select pts 0\\)\\) 5\\)").containsMatchIn(post),
+            "the postcondition must read the stored value through the same map:\n$post"
+        )
+    }
+
+    @Test
+    fun `a field store through an array element is not a tautology`() {
+        val post = postcondition(vcgFor("storeThroughElementClaimUnchanged"))
+        val reads = Regex("\\(select (fld\\\$[^\\s()]+) \\(select pts 0\\)\\)").findAll(post)
+            .map { it.groupValues[1] }
+            .toSet()
+        assertEquals(2, reads.size, "the \\old and the current read must differ:\n$post")
+        assertTrue(reads.any { version.containsMatchIn(it) }, "one side must be a map version:\n$post")
+        assertTrue(reads.any { !version.containsMatchIn(it) }, "one side must be the base map:\n$post")
+    }
+
+    @Test
+    fun `a heap write performed only by a catch body survives the merge`() {
+        val result = vcgFor("catchWrite")
+        assertEquals(
+            1, fieldMapDeclarations(result, "value").size,
+            "the field map must not be declared twice:\n${result.query}"
+        )
+        val post = postcondition(result)
+        val reads = Regex("\\(select (fld\\\$[^\\s()]+) b\\$?\\d*\\)").findAll(post)
+            .map { it.groupValues[1] }
+            .toSet()
+        assertEquals(2, reads.size, "the \\old and the current read must differ:\n$post")
+        assertTrue(reads.any { version.containsMatchIn(it) }, "the catch write must version the map:\n$post")
+
+        val valueResult = vcgFor("catchWriteValue")
+        val valuePost = postcondition(valueResult)
+        assertTrue(
+            Regex("\\(= \\(select fld\\\$\\S+ b\\$?\\d*\\) 5\\)").containsMatchIn(valuePost),
+            "the catch write must be visible after the try:\n$valuePost"
+        )
+    }
+
+    //endregion
+}

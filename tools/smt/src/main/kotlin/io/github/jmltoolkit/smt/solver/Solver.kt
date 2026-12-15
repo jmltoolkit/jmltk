@@ -119,11 +119,8 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
             failure.get()?.let { t ->
                 when (t) {
                     is IOException -> throw t
-
                     is RuntimeException -> throw t
-
                     is Error -> throw t
-
                     else -> throw RuntimeException(t)
                 }
             }

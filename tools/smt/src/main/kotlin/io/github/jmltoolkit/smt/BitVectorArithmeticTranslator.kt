@@ -189,7 +189,25 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
         return BigInteger(digits, radix)
     }
 
-    override fun makeInt(n: IntegerLiteralExpr) = term.makeBitvector(32, n.asNumber().toLong())
+    override fun makeInt(n: IntegerLiteralExpr) = term.makeBitvector(32, integerLiteralValue(n))
+
+    /**
+     * JLS 3.10.1 `int` literal → exact value: strips `_` and resolves the radix
+     * (decimal/hex/octal/binary). Unlike `asInt()`/`asNumber()` this also accepts
+     * decimal values at/above 2^31 such as `2147483648` that appear in JML math
+     * expressions, and keeps hex/octal/binary values as their bit-pattern
+     * magnitude (matching `longLiteralValue` for `long`).
+     */
+    protected fun integerLiteralValue(n: IntegerLiteralExpr): BigInteger {
+        val text = n.value.replace("_", "")
+        val (radix, digits) = when {
+            text.startsWith("0x", ignoreCase = true) -> 16 to text.substring(2)
+            text.startsWith("0b", ignoreCase = true) -> 2 to text.substring(2)
+            text.length > 1 && text.startsWith("0") -> 8 to text.substring(1)
+            else -> 10 to text
+        }
+        return BigInteger(digits, radix)
+    }
 
     override fun makeInt(i: BigInteger) = term.makeBitvector(32, i)
 

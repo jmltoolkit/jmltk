@@ -139,7 +139,7 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     ): ParserConfiguration {
         val config = ParserConfiguration()
         config.jmlKeys.add(activeJmlKeys)
-        config.setProcessJml(disableJml)
+        config.setProcessJml(!disableJml)
         return config
     }
 

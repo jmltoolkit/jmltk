@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
@@ -27,7 +28,5 @@ class J2JCommand : CliktCommand("jml2java") {
 
     private val jjbmcMode by option("--jjbmc", help = "JBMC mode")
     private val files by argument("FILES").file().multiple()
-    override fun run() {
-        TODO("Not yet implemented")
-    }
+    override fun run(): Unit = throw CliktError("The jml2java command is not yet implemented.")
 }

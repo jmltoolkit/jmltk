@@ -48,7 +48,7 @@ class RecordClassBuilder(
         val clazz = ClassOrInterfaceDeclaration()
         clazz.setModifiers(recordDeclaration.modifiers)
         clazz.addModifier(DefaultKeyword.FINAL)
-        if (clazz.isNestedType || clazz.isLocalClassDeclaration) {
+        if ((recordDeclaration.isNestedType || recordDeclaration.isLocalRecordDeclaration) && !clazz.isStatic) {
             clazz.addModifier(STATIC) // do not have a pointer to the outer this.
         }
         clazz.setName(recordDeclaration.name)
@@ -143,7 +143,7 @@ class RecordClassBuilder(
                 q.addVariable(typeName, "c")
                 val aequalsb = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b")))
                 val bequalsc = MethodCallExpr(NameExpr("b"), SimpleName("equals"), NodeList(NameExpr("c")))
-                val aequalsc = MethodCallExpr(NameExpr("b"), SimpleName("equals"), NodeList(NameExpr("c")))
+                val aequalsc = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("c")))
                 q.expressions.add(BinaryExpr(aequalsb, bequalsc, AND))
                 q.expressions.add(aequalsc)
                 invariant = q
@@ -183,11 +183,14 @@ class RecordClassBuilder(
         clazz: ClassOrInterfaceDeclaration,
         fn: JmlClassExprDeclaration.() -> JmlClassExprDeclaration?
     ): JmlClassExprDeclaration? {
-        val jml = JmlClassExprDeclaration().let { it.fn() }
-        if (jml != null) {
-            clazz.addMember(jml)
+        val jml = JmlClassExprDeclaration()
+        jml.setJmlTags(NodeList<SimpleName>())
+        jml.setModifiers(NodeList<Modifier>())
+        val result = jml.fn()
+        if (result != null) {
+            clazz.addMember(result)
         }
-        return jml
+        return result
     }
 
     private fun createConstructor(
@@ -304,7 +307,6 @@ class RecordClassBuilder(
             val tObject = parseType("java.lang.Object")
             val mods = NodeList<Modifier?>()
             equals.parameters.add(Parameter(mods, tObject, SimpleName("o")))
-            equals.setBody(null)
 
             val typeName = recordDeclaration.nameAsString
             val idParams = recordDeclaration.parameters
@@ -337,16 +339,20 @@ class RecordClassBuilder(
                     """
             )
 
-            val body = equals.body.get()
-            body.addStatement(parseStatement("if(this == o) return true;"))
-            body.addStatement(parseStatement("if(!(o instanceof ${clazz.nameAsString})) return false;"))
-            body.addStatement(parseStatement("final ${clazz.nameAsString} that = (${clazz.nameAsString}) o;"))
+            if (addBodies) {
+                val body = equals.body.get()
+                body.addStatement(parseStatement("if(this == o) return true;"))
+                body.addStatement(parseStatement("if(!(o instanceof ${clazz.nameAsString})) return false;"))
+                body.addStatement(parseStatement("final ${clazz.nameAsString} that = (${clazz.nameAsString}) o;"))
 
-            val equalFields = recordDeclaration.parameters
-                .map { callObjects("equals", it.nameAsExpression, FieldAccessExpr(NameExpr("that"), it.nameAsString)) }
-                .reduceOrNull { a, b -> BinaryExpr(a, b, AND) }
+                val equalFields = recordDeclaration.parameters
+                    .map { callObjects("equals", it.nameAsExpression, FieldAccessExpr(NameExpr("that"), it.nameAsString)) }
+                    .reduceOrNull { a, b -> BinaryExpr(a, b, AND) }
 
-            body.addStatement(ReturnStmt(equalFields ?: BooleanLiteralExpr(true)))
+                body.addStatement(ReturnStmt(equalFields ?: BooleanLiteralExpr(true)))
+            } else {
+                equals.setBody(null)
+            }
             addGenerated(equals, javaClass.simpleName)
         }
         return hasNoEquals

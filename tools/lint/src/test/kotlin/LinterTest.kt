@@ -116,11 +116,110 @@ internal class LinterTest : TestWithJavaParser() {
             messages.any { it.contains("less visible than the spec_public") },
             "Expected private names in public specs to be reported, got: $messages"
         )
+        // error: a private name used as the scope of a longer field-access chain
+        org.junit.jupiter.api.Assertions.assertTrue(
+            messages.any { it.contains("'privateHolder'") },
+            "Expected private field in a chain to be reported, got: $messages"
+        )
+        // error: a private name used as the scope of a method-call chain
+        org.junit.jupiter.api.Assertions.assertTrue(
+            messages.any { it.contains("'hiddenScope'") },
+            "Expected private method call in a chain to be reported, got: $messages"
+        )
         // ok: spec_private invariant may mention a private field; private method's spec too;
         // spec_public widens a private field/method
         org.junit.jupiter.api.Assertions.assertTrue(
             !messages.any { it.contains("'widened'") || it.contains("'hidden'") },
             "spec_public widened names must not be reported, got: $messages"
+        )
+    }
+
+    @Test
+    fun signalsOnly() {
+        val result = parser.parse(javaClass.getResourceAsStream("SignalsOnly.java"))
+        result.problems.forEach { System.err.println(it) }
+        Assumptions.assumeTrue(result.isSuccessful)
+        val actual = JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get()))
+        val warnings = actual.filter { it.message.contains("single signals_only") }
+
+        val lines = warnings.map { warning ->
+            warning.location?.begin?.range?.map { range -> range.begin.line }?.orElse(-1) ?: -1
+        }.filter { it >= 0 }.sorted()
+        assertEquals(
+            listOf(7, 12, 13),
+            lines,
+            "Expected one warning on the second clause only for the two-clause contract " +
+                "and one per extra clause for the three-clause contract, got: $warnings"
+        )
+    }
+
+    @Test
+    fun allowedJmlClauses() {
+        val result = parser.parse(javaClass.getResourceAsStream("AllowedJmlClauses.java"))
+        result.problems.forEach { System.err.println(it) }
+        Assumptions.assumeTrue(result.isSuccessful)
+        val actual = JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get()))
+        val messages = actual.map { it.message }.filter { it.contains("not allowed in a") }
+        messages.forEach { println("CLAUSE: $it") }
+
+        assertTrue(
+            messages.any { it.contains("constructor contract") },
+            "Expected misplaced clause on constructor contract to be reported, got: $messages"
+        )
+        assertTrue(
+            messages.any { it.contains("method contract") },
+            "Expected misplaced clause on nested contract to be reported, got: $messages"
+        )
+    }
+
+    @Test
+    fun longPrecisionFormulas() {
+        val result = parser.parse(javaClass.getResourceAsStream("LongPrecision.java"))
+        result.problems.forEach { System.err.println(it) }
+        Assumptions.assumeTrue(result.isSuccessful)
+        val actual = JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get()))
+        val findings = actual.filter { it.ruleId == "trivial-formula" }
+        findings.forEach { println("PRECISION: ${it.message} @ ${it.location}") }
+
+        assertEquals(2, findings.size, "Expected two formula findings, got: $findings")
+        assertTrue(
+            findings[0].message.contains("trivially true"),
+            "Expected max long comparison to be trivially true, got: ${findings[0]}"
+        )
+        assertTrue(
+            findings[1].message.contains("trivially false"),
+            "Expected unequal max long comparison to be trivially false, got: ${findings[1]}"
+        )
+    }
+
+    @Test
+    fun nanFormula() {
+        val result = parser.parse(javaClass.getResourceAsStream("NaNFormula.java"))
+        result.problems.forEach { System.err.println(it) }
+        Assumptions.assumeTrue(result.isSuccessful)
+        val actual = JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get()))
+        val findings = actual.filter { it.ruleId == "trivial-formula" }
+        findings.forEach { println("NAN: ${it.message} @ ${it.location}") }
+
+        assertEquals(
+            listOf(8),
+            findings.map { finding ->
+                finding.location?.begin?.range?.map { range -> range.begin.line }?.orElse(-1) ?: -1
+            },
+            "Only the integral reflexive equality should be reported, got: $findings"
+        )
+        assertTrue(
+            findings.single().message.contains("trivially true"),
+            "Integral reflexive equality should be reported as trivially true, got: $findings"
+        )
+
+        val unresolved = FormulaEvaluator().eval(
+            StaticJavaParser.parseExpression<Expression>("x == x")
+        )
+        assertEquals(
+            BoolAbsValue.UNKNOWN,
+            unresolved,
+            "Unresolved reflexive equality must not be assumed true"
         )
     }
 

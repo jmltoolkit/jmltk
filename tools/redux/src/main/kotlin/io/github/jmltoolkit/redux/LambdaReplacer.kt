@@ -5,17 +5,27 @@
 package io.github.jmltoolkit.redux
 
 import com.github.javaparser.Position
+import com.github.javaparser.StaticJavaParser.parseType
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.expr.BooleanLiteralExpr
+import com.github.javaparser.ast.expr.CharLiteralExpr
+import com.github.javaparser.ast.expr.DoubleLiteralExpr
+import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.ast.expr.IntegerLiteralExpr
 import com.github.javaparser.ast.expr.LambdaExpr
+import com.github.javaparser.ast.expr.LongLiteralExpr
 import com.github.javaparser.ast.expr.ObjectCreationExpr
+import com.github.javaparser.ast.expr.StringLiteralExpr
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.ExpressionStmt
-import com.github.javaparser.ast.stmt.Statement
+import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.ast.type.ClassOrInterfaceType
+import com.github.javaparser.ast.type.VoidType
 import com.github.javaparser.utils.Pair
 import io.github.jmltoolkit.utils.Helper
 
@@ -67,69 +77,95 @@ class LambdaReplacer(private val nameGenerator: NameGenerator) : Transformer {
     }
 
     private fun inferDefaultAbstractInterface(lambdaExpr: LambdaExpr): Pair<String, MethodDeclaration> {
-        var interfaze = ""
+        val interfaze: String
         val md = MethodDeclaration()
-
-        val body = lambdaExpr.body
-        var returnType: String? = null
-
-        if (body is BlockStmt) {
-            val last: Statement? = body.statements.lastOrNull()
-            returnType = last?.let { it: Statement -> it.asReturnStmt().expression() }
-                ?.calculateResolvedType()?.toString()
-        }
-
-        if (body is ExpressionStmt) {
-            returnType = body.expression.calculateResolvedType().toString()
-        }
+        val returnType = inferReturnType(lambdaExpr)
 
         when (lambdaExpr.parameters.size) {
             0 -> {
                 if (returnType == null) {
                     interfaze = "Runnable"
                     md.setName("run")
+                    md.setType(VoidType())
                 } else {
-                    interfaze = "java.util.function.Supplier<\$returnType>"
-                    md.setName("accept")
+                    interfaze = "java.util.function.Supplier<$returnType>"
+                    md.setName("get")
+                    md.setType(parseType(returnType))
                 }
             }
 
             1 -> {
-                val firstParam = lambdaExpr.parameters.firstOrNull()?.typeAsString
+                val firstParam = parameterTypeName(lambdaExpr.parameters.first())
                 if (returnType == null) {
                     interfaze = "java.util.function.Consumer<$firstParam>"
-                    md.setName("get")
+                    md.setName("accept")
+                    md.setType(VoidType())
                 } else {
                     interfaze = "java.util.function.Function<$firstParam, $returnType>"
-                    md.setName("invoke")
+                    md.setName("apply")
+                    md.setType(parseType(returnType))
                 }
             }
 
             2 -> {
-                val firstParam = lambdaExpr.parameters.first()?.typeAsString
-                val secondParam = lambdaExpr.parameters[1].typeAsString
+                val firstParam = parameterTypeName(lambdaExpr.parameters.first())
+                val secondParam = parameterTypeName(lambdaExpr.parameters[1])
                 if (returnType == null) {
                     interfaze = "java.util.function.BiConsumer<$firstParam,$secondParam>"
-                    md.setName("get")
+                    md.setName("accept")
+                    md.setType(VoidType())
                 } else {
                     interfaze = "java.util.function.BiFunction<$firstParam, $secondParam, $returnType>"
-                    md.setName("invoke")
+                    md.setName("apply")
+                    md.setType(parseType(returnType))
                 }
             }
 
             else -> throw IllegalStateException("ASM could not be infered")
         }
-        // TODO md.type = returnType
         for (parameter in lambdaExpr.parameters) {
             md.addParameter(parameter.clone())
         }
         return Pair(interfaze, md)
     }
 
+    private fun inferReturnType(lambdaExpr: LambdaExpr): String? {
+        val body = lambdaExpr.body
+        if (body is BlockStmt) {
+            val last = body.statements.lastOrNull()
+            val expression = (last as? ReturnStmt)?.expression?.orElse(null) ?: return null
+            return inferExpressionType(expression)
+        }
+
+        val expression = lambdaExpr.expressionBody.orElse(null)
+            ?: (body as? ExpressionStmt)?.expression
+            ?: return null
+        return inferExpressionType(expression)
+    }
+
+    private fun inferExpressionType(expression: Expression): String? = try {
+        val type = expression.calculateResolvedType()
+        if (type.isVoid) null else type.describe()
+    } catch (ignored: RuntimeException) {
+        inferLiteralType(expression)
+    }
+
+    private fun inferLiteralType(expression: Expression): String? = when (expression) {
+        is IntegerLiteralExpr -> "int"
+        is LongLiteralExpr -> "long"
+        is BooleanLiteralExpr -> "boolean"
+        is CharLiteralExpr -> "char"
+        is StringLiteralExpr -> "java.lang.String"
+        is DoubleLiteralExpr -> if (expression.value.lowercase().endsWith("f")) "float" else "double"
+        else -> null
+    }
+
+    private fun parameterTypeName(parameter: Parameter): String =
+        parameter.typeAsString.takeIf { it.isNotBlank() } ?: "Object"
+
     private fun assignToType(lambdaExpr: LambdaExpr): ClassOrInterfaceType? {
-        val type = lambdaExpr.calculateResolvedType()
-        println("TEST: \$type")
-        return null // TODO
+        // TODO infer the functional interface from the lambda's resolved target type.
+        return null
     }
 }
 

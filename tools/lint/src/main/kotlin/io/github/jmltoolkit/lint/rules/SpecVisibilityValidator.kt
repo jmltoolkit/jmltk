@@ -13,6 +13,7 @@ import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.nodeTypes.NodeWithTokenRange
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
@@ -24,7 +25,6 @@ import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParse
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserMethodDeclaration
 import io.github.jmltoolkit.lint.LintProblemReporter
 import io.github.jmltoolkit.lint.LintRuleVisitor
-import kotlin.jvm.optionals.getOrNull
 
 /**
  * Validates the visibility of names referenced in JML specifications
@@ -66,6 +66,12 @@ class SpecVisibilityValidator : LintRuleVisitor() {
                 checkClauses(n, level, arg)
                 super.visit(n, arg)
             }
+
+            override fun visit(n: JmlClassExprDeclaration, arg: LintProblemReporter) {
+                val level = privacyLevel(n.modifiers, n)
+                checkExpression(n.invariant, level, arg)
+                super.visit(n, arg)
+            }
         }
 
     /**
@@ -74,29 +80,23 @@ class SpecVisibilityValidator : LintRuleVisitor() {
      */
     private fun checkClauses(contract: JmlContract, level: Int, arg: LintProblemReporter) {
         for (clause in contract.clauses) {
-            for (expr in clause.findAll(Expression::class.java)) {
-                if (!isReference(expr)) continue
-                // Skip the scope of a field access or method call: the outermost
-                // reference is checked as a whole (e.g. `a.b.c` is checked as one
-                // field access, not also as the name `a`).
-                if (isScopeOfBiggerReference(expr)) continue
-                checkReference(expr, level, arg)
-            }
+            checkExpression(clause, level, arg)
+        }
+    }
+
+    private fun checkExpression(root: Node, level: Int, arg: LintProblemReporter) {
+        for (expr in root.findAll(Expression::class.java)) {
+            if (!isReference(expr)) continue
+            // Check every reference in a chain individually: for `a.b.c`
+            // this checks `a`, `a.b` and `a.b.c` against their respective
+            // declarations, so a private prefix is not hidden by a public
+            // suffix.
+            checkReference(expr, level, arg)
         }
     }
 
     private fun isReference(expr: Expression): Boolean =
         expr is NameExpr || expr is FieldAccessExpr || expr is MethodCallExpr
-
-    private fun isScopeOfBiggerReference(expr: Expression): Boolean {
-        val parent = expr.parentNode.orElse(null) ?: return false
-        val scope = when (parent) {
-            is FieldAccessExpr -> parent.scope as Expression
-            is MethodCallExpr -> parent.scope.getOrNull()
-            else -> return false
-        }
-        return scope == expr
-    }
 
     private fun checkReference(expr: Expression, level: Int, arg: LintProblemReporter) {
         val name = when (expr) {
@@ -133,8 +133,10 @@ class SpecVisibilityValidator : LintRuleVisitor() {
      * The privacy level of the given contract: the explicit privacy modifier of the
      * contract, or the level of the annotated member, or `spec_public` (the default).
      */
-    private fun contractPrivacyLevel(n: JmlContract): Int {
-        modifierLevel(n.modifiers)?.let { return it }
+    private fun contractPrivacyLevel(n: JmlContract): Int = privacyLevel(n.modifiers, n)
+
+    private fun privacyLevel(modifiers: Iterable<Modifier>, n: Node): Int {
+        modifierLevel(modifiers)?.let { return it }
         val callable = n.findAncestor(CallableDeclaration::class.java)
         if (callable.isPresent) {
             // default: the privacy of the annotated member (its Java access level)

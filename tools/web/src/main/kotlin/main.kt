@@ -99,10 +99,10 @@ private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
                     config.jmlKeys.add(arrayListOf("key"))
                 }
                 if (keyESC != null) {
-                    config.jmlKeys.add(arrayListOf("openjml"))
+                    config.jmlKeys.add(arrayListOf("ESC"))
                 }
                 if (keyOpenJml != null) {
-                    config.jmlKeys.add(arrayListOf("ESC"))
+                    config.jmlKeys.add(arrayListOf("openjml"))
                 }
                 if (keyRAC != null) {
                     config.jmlKeys.add(arrayListOf("RAC"))

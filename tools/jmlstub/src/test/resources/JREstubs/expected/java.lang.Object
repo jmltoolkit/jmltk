@@ -7,14 +7,14 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (CloneNotSupportedException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     protected native java.lang.Object clone() throws CloneNotSupportedException;
@@ -22,7 +22,7 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean equals(java.lang.Object arg0);
@@ -30,14 +30,14 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (Throwable e) true;
-        accessible true;
+        assignable \everything;
         
     */
     protected void finalize() throws Throwable;
@@ -45,7 +45,7 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public final native java.lang.Class<?> getClass();
@@ -53,7 +53,7 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public native int hashCode();
@@ -61,7 +61,7 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public final native void notify();
@@ -69,7 +69,7 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public final native void notifyAll();
@@ -77,7 +77,7 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String toString();
@@ -85,14 +85,14 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (InterruptedException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     public final void wait() throws InterruptedException;
@@ -100,14 +100,14 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (InterruptedException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     public final void wait(long arg0) throws InterruptedException;
@@ -115,14 +115,14 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (InterruptedException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     public final void wait(long arg0, int arg1) throws InterruptedException;
@@ -130,14 +130,14 @@ public class Object {
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (InterruptedException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     private final native void wait0(long arg0) throws InterruptedException;

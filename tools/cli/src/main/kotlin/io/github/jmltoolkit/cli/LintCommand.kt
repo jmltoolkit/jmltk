@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 
 /**
@@ -15,7 +16,5 @@ class LintCommand : CliktCommand(name = "lint") {
     override fun help(context: Context): String =
         "Submit usage for a given customer and subscription, accepts one usage item"
 
-    override fun run() {
-        TODO("Not yet implemented")
-    }
+    override fun run(): Unit = throw CliktError("The lint command is not yet implemented.")
 }

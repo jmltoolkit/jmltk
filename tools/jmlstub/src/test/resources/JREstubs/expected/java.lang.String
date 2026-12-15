@@ -64,7 +64,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public char charAt(int arg0);
@@ -72,7 +72,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.util.stream.IntStream chars();
@@ -80,7 +80,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static void checkBoundsBeginEnd(int arg0, int arg1, int arg2);
@@ -88,7 +88,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static int checkBoundsOffCount(int arg0, int arg1, int arg2);
@@ -96,7 +96,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static void checkIndex(int arg0, int arg1);
@@ -104,7 +104,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static void checkOffset(int arg0, int arg1);
@@ -112,7 +112,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int codePointAt(int arg0);
@@ -120,7 +120,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int codePointBefore(int arg0);
@@ -128,7 +128,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int codePointCount(int arg0, int arg1);
@@ -136,7 +136,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.util.stream.IntStream codePoints();
@@ -144,7 +144,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     byte coder();
@@ -152,7 +152,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int compareTo(java.lang.String arg0);
@@ -160,7 +160,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int compareToIgnoreCase(java.lang.String arg0);
@@ -168,7 +168,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String concat(java.lang.String arg0);
@@ -176,7 +176,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean contains(java.lang.CharSequence arg0);
@@ -184,7 +184,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean contentEquals(java.lang.CharSequence arg0);
@@ -192,7 +192,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean contentEquals(java.lang.StringBuffer arg0);
@@ -200,7 +200,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String copyValueOf(char[] arg0);
@@ -208,7 +208,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String copyValueOf(char[] arg0, int arg1, int arg2);
@@ -216,7 +216,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static char decode2(int arg0, int arg1);
@@ -224,7 +224,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static char decode3(int arg0, int arg1, int arg2);
@@ -232,7 +232,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static int decode4(int arg0, int arg1, int arg2, int arg3);
@@ -240,7 +240,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static int decodeASCII(byte[] arg0, int arg1, char[] arg2, int arg3, int arg4);
@@ -248,7 +248,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static int decodeUTF8_UTF16(byte[] arg0, int arg1, int arg2, byte[] arg3, int arg4, boolean arg5);
@@ -256,14 +256,14 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (CharacterCodingException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     private static int decodeWithDecoder(java.nio.charset.CharsetDecoder arg0, char[] arg1, byte[] arg2, int arg3, int arg4) throws CharacterCodingException;
@@ -271,7 +271,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.util.Optional<java.lang.String> describeConstable();
@@ -279,7 +279,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] encode(java.nio.charset.Charset arg0, byte arg1, byte[] arg2);
@@ -287,7 +287,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] encode8859_1(byte arg0, byte[] arg1);
@@ -295,7 +295,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] encode8859_1(byte arg0, byte[] arg1, boolean arg2);
@@ -303,7 +303,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] encodeASCII(byte arg0, byte[] arg1);
@@ -311,7 +311,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] encodeUTF8(byte arg0, byte[] arg1, boolean arg2);
@@ -319,7 +319,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] encodeUTF8_UTF16(byte[] arg0, boolean arg1);
@@ -327,7 +327,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] encodeWithEncoder(java.nio.charset.Charset arg0, byte arg1, byte[] arg2, boolean arg3);
@@ -335,7 +335,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean endsWith(java.lang.String arg0);
@@ -343,7 +343,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean equals(java.lang.Object arg0);
@@ -351,7 +351,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean equalsIgnoreCase(java.lang.String arg0);
@@ -359,7 +359,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static transient java.lang.String format(java.lang.String arg0, java.lang.Object[] arg1);
@@ -367,7 +367,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static transient java.lang.String format(java.util.Locale arg0, java.lang.String arg1, java.lang.Object[] arg2);
@@ -375,7 +375,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public transient java.lang.String formatted(java.lang.Object[] arg0);
@@ -383,7 +383,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public byte[] getBytes();
@@ -391,14 +391,14 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (UnsupportedEncodingException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     public byte[] getBytes(java.lang.String arg0) throws UnsupportedEncodingException;
@@ -406,7 +406,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public byte[] getBytes(java.nio.charset.Charset arg0);
@@ -414,7 +414,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     void getBytes(byte[] arg0, int arg1, byte arg2);
@@ -422,7 +422,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public void getBytes(int arg0, int arg1, byte[] arg2, int arg3);
@@ -430,7 +430,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     void getBytes(byte[] arg0, int arg1, int arg2, byte arg3, int arg4);
@@ -438,14 +438,14 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (CharacterCodingException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     static byte[] getBytesNoRepl(java.lang.String arg0, java.nio.charset.Charset arg1) throws CharacterCodingException;
@@ -453,7 +453,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] getBytesNoRepl1(java.lang.String arg0, java.nio.charset.Charset arg1);
@@ -461,7 +461,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static byte[] getBytesUTF8NoRepl(java.lang.String arg0);
@@ -469,7 +469,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public void getChars(int arg0, int arg1, char[] arg2, int arg3);
@@ -477,7 +477,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int hashCode();
@@ -485,7 +485,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String indent(int arg0);
@@ -493,7 +493,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int indexOf(int arg0);
@@ -501,7 +501,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int indexOf(java.lang.String arg0);
@@ -509,7 +509,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int indexOf(int arg0, int arg1);
@@ -517,7 +517,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int indexOf(java.lang.String arg0, int arg1);
@@ -525,7 +525,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int indexOf(int arg0, int arg1, int arg2);
@@ -533,7 +533,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int indexOf(java.lang.String arg0, int arg1, int arg2);
@@ -541,7 +541,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static int indexOf(byte[] arg0, byte arg1, int arg2, java.lang.String arg3, int arg4);
@@ -549,7 +549,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private int indexOfNonWhitespace();
@@ -557,7 +557,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public native java.lang.String intern();
@@ -565,7 +565,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static boolean isASCII(byte[] arg0);
@@ -573,7 +573,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean isBlank();
@@ -581,7 +581,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean isEmpty();
@@ -589,7 +589,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     boolean isLatin1();
@@ -597,7 +597,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static boolean isMalformed3(int arg0, int arg1, int arg2);
@@ -605,7 +605,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static boolean isMalformed3_2(int arg0, int arg1);
@@ -613,7 +613,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static boolean isMalformed4(int arg0, int arg1, int arg2);
@@ -621,7 +621,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static boolean isMalformed4_2(int arg0, int arg1);
@@ -629,7 +629,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static boolean isMalformed4_3(int arg0);
@@ -637,7 +637,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static boolean isNotContinuation(int arg0);
@@ -645,7 +645,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static transient java.lang.String join(java.lang.CharSequence arg0, java.lang.CharSequence[] arg1);
@@ -653,7 +653,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String join(java.lang.CharSequence arg0, java.lang.Iterable<? extends java.lang.CharSequence> arg1);
@@ -661,7 +661,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static java.lang.String join(java.lang.String arg0, java.lang.String arg1, java.lang.String arg2, java.lang.String[] arg3, int arg4);
@@ -669,7 +669,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int lastIndexOf(int arg0);
@@ -677,7 +677,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int lastIndexOf(java.lang.String arg0);
@@ -685,7 +685,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int lastIndexOf(int arg0, int arg1);
@@ -693,7 +693,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int lastIndexOf(java.lang.String arg0, int arg1);
@@ -701,7 +701,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static int lastIndexOf(byte[] arg0, byte arg1, int arg2, java.lang.String arg3, int arg4);
@@ -709,7 +709,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private int lastIndexOfNonWhitespace();
@@ -717,7 +717,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int length();
@@ -725,7 +725,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.util.stream.Stream<java.lang.String> lines();
@@ -733,14 +733,14 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (UnsupportedEncodingException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     private static java.nio.charset.Charset lookupCharset(java.lang.String arg0) throws UnsupportedEncodingException;
@@ -748,7 +748,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static int malformed3(byte[] arg0, int arg1);
@@ -756,7 +756,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static int malformed4(byte[] arg0, int arg1);
@@ -764,7 +764,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean matches(java.lang.String arg0);
@@ -772,14 +772,14 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     also
         public exceptional_behavior
         requires true;
         ensures true;
         signals (CharacterCodingException e) true;
-        accessible true;
+        assignable \everything;
         
     */
     static java.lang.String newStringNoRepl(byte[] arg0, java.nio.charset.Charset arg1) throws CharacterCodingException;
@@ -787,7 +787,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static java.lang.String newStringNoRepl1(byte[] arg0, java.nio.charset.Charset arg1);
@@ -795,7 +795,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static java.lang.String newStringUTF8NoRepl(byte[] arg0, int arg1, int arg2, boolean arg3);
@@ -803,7 +803,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private boolean nonSyncContentEquals(java.lang.AbstractStringBuilder arg0);
@@ -811,7 +811,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public int offsetByCodePoints(int arg0, int arg1);
@@ -819,7 +819,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static int outdent(java.util.List<java.lang.String> arg0);
@@ -827,7 +827,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static java.lang.Void rangeCheck(char[] arg0, int arg1, int arg2);
@@ -835,7 +835,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean regionMatches(int arg0, java.lang.String arg1, int arg2, int arg3);
@@ -843,7 +843,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean regionMatches(boolean arg0, int arg1, java.lang.String arg2, int arg3, int arg4);
@@ -851,7 +851,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String repeat(int arg0);
@@ -859,7 +859,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static void repeatCopyRest(byte[] arg0, int arg1, int arg2, int arg3);
@@ -867,7 +867,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String replace(char arg0, char arg1);
@@ -875,7 +875,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String replace(java.lang.CharSequence arg0, java.lang.CharSequence arg1);
@@ -883,7 +883,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String replaceAll(java.lang.String arg0, java.lang.String arg1);
@@ -891,7 +891,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String replaceFirst(java.lang.String arg0, java.lang.String arg1);
@@ -899,7 +899,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static void replaceNegatives(byte[] arg0, int arg1);
@@ -907,7 +907,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String resolveConstantDesc(java.lang.invoke.MethodHandles$Lookup arg0);
@@ -915,7 +915,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static byte[] safeTrim(byte[] arg0, int arg1, boolean arg2);
@@ -923,7 +923,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static int scale(int arg0, float arg1);
@@ -931,7 +931,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String[] split(java.lang.String arg0);
@@ -939,7 +939,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String[] split(java.lang.String arg0, int arg1);
@@ -947,7 +947,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private java.lang.String[] split(char arg0, int arg1, boolean arg2);
@@ -955,7 +955,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private java.lang.String[] split(java.lang.String arg0, int arg1, boolean arg2);
@@ -963,7 +963,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String[] splitWithDelimiters(java.lang.String arg0, int arg1);
@@ -971,7 +971,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean startsWith(java.lang.String arg0);
@@ -979,7 +979,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public boolean startsWith(java.lang.String arg0, int arg1);
@@ -987,7 +987,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String strip();
@@ -995,7 +995,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String stripIndent();
@@ -1003,7 +1003,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String stripLeading();
@@ -1011,7 +1011,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String stripTrailing();
@@ -1019,7 +1019,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.CharSequence subSequence(int arg0, int arg1);
@@ -1027,7 +1027,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String substring(int arg0);
@@ -1035,7 +1035,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String substring(int arg0, int arg1);
@@ -1043,7 +1043,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static void throwMalformed(byte[] arg0);
@@ -1051,7 +1051,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static void throwMalformed(int arg0, int arg1);
@@ -1059,7 +1059,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static void throwUnmappable(byte[] arg0);
@@ -1067,7 +1067,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     private static void throwUnmappable(int arg0);
@@ -1075,7 +1075,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public char[] toCharArray();
@@ -1083,7 +1083,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String toLowerCase();
@@ -1091,7 +1091,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String toLowerCase(java.util.Locale arg0);
@@ -1099,7 +1099,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String toString();
@@ -1107,7 +1107,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String toUpperCase();
@@ -1115,7 +1115,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String toUpperCase(java.util.Locale arg0);
@@ -1123,7 +1123,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public R transform(java.util.function.Function<? super java.lang.String, ? extends R> arg0);
@@ -1131,7 +1131,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String translateEscapes();
@@ -1139,7 +1139,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public java.lang.String trim();
@@ -1147,7 +1147,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     byte[] value();
@@ -1155,7 +1155,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(boolean arg0);
@@ -1163,7 +1163,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(char arg0);
@@ -1171,7 +1171,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(char[] arg0);
@@ -1179,7 +1179,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(double arg0);
@@ -1187,7 +1187,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(float arg0);
@@ -1195,7 +1195,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(int arg0);
@@ -1203,7 +1203,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(java.lang.Object arg0);
@@ -1211,7 +1211,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(long arg0);
@@ -1219,7 +1219,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     public static java.lang.String valueOf(char[] arg0, int arg1, int arg2);
@@ -1227,7 +1227,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
     /*@ public normal_behavior
         requires true;
         ensures true;
-        accessible true;
+        assignable \everything;
         
     */
     static java.lang.String valueOfCodePoint(int arg0);

@@ -27,11 +27,11 @@
   result: |
     { boolean result_0 = true; 
       int i; { i = 0; } 
-      int high_1; { high_1 = 0; } 
+      int high_1; { high_1 = ary.length; } 
       while (i < high_1 && result_0) { 
         boolean pred_2; { pred_2 = ary[i] == i; } 
-        if (pred_2) result_0 = true; 
-        { high_1 = 0; } 
+        result_0 = result_0 && pred_2; 
+        i++; 
       } 
     } 
     result_0
@@ -101,7 +101,7 @@
     (\exists String s : words; s.length() > 3)
   result: |
     {
-        boolean result_0 = true;
+        boolean result_0 = false;
         {
         }
         for (String s : words) {
@@ -109,9 +109,9 @@
             {
                 pred_1 = s.length() > 3;
             }
-            result_0 = result_0 && pred_1;
+            result_0 = result_0 || pred_1;
         }
-    } !result_0
+    } result_0
 
 - expr: |
     (\sum int e : a; e * e)
@@ -236,11 +236,12 @@
         }
         int high_1;
         {
-            high_1 = 0;
+            high_1 = n;
         }
         while (x < high_1) {
             {
             }
             sum_0 += x * x;
+            x++;
         }
     } sum_0

@@ -6,6 +6,9 @@ package io.github.jmltoolkit.lint.rules
 
 import com.github.javaparser.ast.expr.*
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
+import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType
+import java.math.BigInteger
 
 /**
  * Abstract values of the boolean lattice used for the simple abstract interpretation.
@@ -134,16 +137,19 @@ class FormulaEvaluator {
 
             BinaryExpr.Operator.EQUALS, BinaryExpr.Operator.NOT_EQUALS -> {
                 val cmp = compareLiterals(left, right)
-                    ?: return if (expr.operator == BinaryExpr.Operator.EQUALS &&
-                        isSyntacticallyEqual(left, right)
-                    ) {
-                        BoolAbsValue.VALID
-                    } else {
-                        BoolAbsValue.UNKNOWN
-                    }
-                BoolAbsValue.of(
-                    if (expr.operator == BinaryExpr.Operator.EQUALS) cmp == 0 else cmp != 0
-                )
+                if (cmp != null) {
+                    return BoolAbsValue.of(
+                        if (expr.operator == BinaryExpr.Operator.EQUALS) cmp == 0 else cmp != 0
+                    )
+                }
+                return if (expr.operator == BinaryExpr.Operator.EQUALS &&
+                    isSyntacticallyEqual(left, right) &&
+                    isDefinitelyNonFloating(left)
+                ) {
+                    BoolAbsValue.VALID
+                } else {
+                    BoolAbsValue.UNKNOWN
+                }
             }
 
             BinaryExpr.Operator.LESS, BinaryExpr.Operator.GREATER,
@@ -174,19 +180,59 @@ class FormulaEvaluator {
             a.nameAsString == b.nameAsString
 
     /**
+     * Whether `x == x` is known to be true for this name. This only holds if
+     * the name's type is known not to be floating-point, because `NaN == NaN`
+     * is false in Java. When the type cannot be resolved or is floating-point,
+     * equality remains undecided.
+     */
+    private fun isDefinitelyNonFloating(expr: Expression): Boolean {
+        if (expr !is NameExpr) return false
+        return try {
+            val resolved = expr.symbolResolver.resolveDeclaration(expr, ResolvedValueDeclaration::class.java)
+            val type = resolved.type
+            when {
+                type.isPrimitive -> {
+                    val primitive = type.asPrimitive()
+                    primitive != ResolvedPrimitiveType.FLOAT && primitive != ResolvedPrimitiveType.DOUBLE
+                }
+
+                type.isReferenceType -> {
+                    val qualifiedName = type.asReferenceType().qualifiedName
+                    qualifiedName != "java.lang.Float" && qualifiedName != "java.lang.Double"
+                }
+
+                else -> false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
      * Compares two primitive literals. Returns a negative/zero/positive integer,
      * or `null` if either side is not a comparable literal.
      */
     private fun compareLiterals(a: Expression, b: Expression): Int? {
         val left = literalValue(a) ?: return null
         val right = literalValue(b) ?: return null
-        return if (left is String && right is String) {
-            left.compareTo(right)
-        } else if (left !is String && right !is String) {
-            java.lang.Double.compare((left as Number).toDouble(), (right as Number).toDouble())
-        } else {
-            null
+        return when {
+            left is String && right is String -> left.compareTo(right)
+
+            left is String || right is String -> null
+
+            // Follow Java's numeric promotion when an operand is floating-point.
+            left is Double || right is Double ->
+                java.lang.Double.compare((left as Number).toDouble(), (right as Number).toDouble())
+
+            // Integral operands compare exactly, without a detour through Double.
+            else -> toBigInteger(left).compareTo(toBigInteger(right))
         }
+    }
+
+    private fun toBigInteger(value: Any): BigInteger = when (value) {
+        is Int -> BigInteger.valueOf(value.toLong())
+        is Long -> BigInteger.valueOf(value)
+        else -> BigInteger.valueOf((value as Number).toLong())
     }
 
     private fun literalValue(expr: Expression): Any? = when (expr) {

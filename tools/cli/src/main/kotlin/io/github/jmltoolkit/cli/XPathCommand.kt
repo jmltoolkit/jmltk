@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 
 /**
@@ -15,7 +16,5 @@ import com.github.ajalt.clikt.core.Context
 class XPathCommand : CliktCommand(name = "xpath") {
     override fun help(context: Context): String = "Evaluate XPath queries on a set of Java/JML files."
 
-    override fun run() {
-        TODO("Not yet implemented")
-    }
+    override fun run(): Unit = throw CliktError("The xpath command is not yet implemented.")
 }

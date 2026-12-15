@@ -42,6 +42,7 @@ import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.NullLiteralExpr
 import com.github.javaparser.ast.expr.ObjectCreationExpr
 import com.github.javaparser.ast.expr.StringLiteralExpr
+import com.github.javaparser.ast.expr.SuperExpr
 import com.github.javaparser.ast.expr.TextBlockLiteralExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.UnaryExpr
@@ -164,6 +165,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private val envJavaTypes = HashMap<String, ResolvedType?>()
     private val oldEnv = HashMap<String, SExpr>()
     private val versions = HashMap<String, Int>()
+    /** The declared base (un-versioned) constant per identity-keyed field map, so a
+     *  map first touched inside a branch environment (a catch body) can be
+     *  re-registered later without declaring a duplicate SMT constant. */
+    private val fieldMapBase = HashMap<String, SExpr>()
     private val obligations = mutableListOf<VerificationCondition>()
     private var uid = 0
     private var inlineDepth = 0
@@ -813,6 +818,32 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     //endregion
     //region entry point
+
+    /**
+     * Runs the condition generator on [VcgContext.callable] and returns the query and
+     * its verification conditions.
+     *
+     * **The callable's AST is rewritten in place.** [Normalizer] converts the live
+     * `MethodDeclaration`/`ConstructorDeclaration` body into its three-address normal
+     * form: single-statement branches become blocks, `instanceof` pattern conditions
+     * are replaced by the equivalent test (`setCondition`) and their bindings are
+     * materialized as declarations (`if (o instanceof P p) { … }` becomes
+     * `if (o instanceof P) { P p = (P) o; … }`), and array initializers are replaced
+     * by the equivalent `new T[]{...}` creation. A loop or switch condition is
+     * otherwise left in place; its selectors are atomized when the statement is
+     * executed. Callers must not assume the declaration is unchanged after this call.
+     *
+     * The rewrite is deliberate: the normalizer keeps the nodes attached to their
+     * compilation unit because symbol resolution (`calculateResolvedType`,
+     * `resolve`) is what supplies field sorts, call targets and cast types. A
+     * clone-based variant (`normalize(body.clone())`) was measured against the whole
+     * `:tools:vcg:test` suite: every clone is detached, so resolution fails and the
+     * generated queries change (pattern switches, `instanceof` statements, array
+     * initializers, contract callees, field maps — dozens of tests and every loop
+     * golden drift). Making `verify()` non-destructive therefore needs a resolution
+     * side-table for the detached tree, not a clone; the limitation is documented
+     * here and in `tools/vcg/README.md` instead of being papered over.
+     */
     fun verify(): VcgResult {
         validateSupported()
         query.addCommand(term.command("set-logic", term.symbol("ALL")))
@@ -2866,6 +2897,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val m = callable as? MethodDeclaration
         val isVoid = m == null || m.type.toString() == "void"
         val ret = flag(ExprTranslator.RET)
+        // A JML `ensures` is a *normal-completion* postcondition: it constrains only
+        // executions that return normally. `$exc` is the abrupt exceptional exit, so
+        // the obligation is guarded by `!$exc` in addition to `$ret` (a non-void
+        // callable falls off its end only through `return`; a void one never sets
+        // `$ret`, and without the `!$exc` conjunct a throwing path asserted its
+        // postcondition unconditionally).
+        val exc = flag(ExprTranslator.EXC)
         // Multiple spec cases are verified *separately*: for case i the obligation is
         // `guard /\ requires_i (/\ ret) ==> ensures_i`, i.e. the callee must satisfy
         // every case whenever that case's own requires held at entry. A case without
@@ -2886,6 +2924,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (r in entryCaseRequires.getOrElse(i) { emptyList() }) {
                 ante = term.and(ante, r)
             }
+            // `!$exc` is a real conjunct only when an exceptional exit is possible;
+            // the literal `false` flag is the straight-line case, where adding
+            // `(not false)` would only churn every postcondition obligation
+            val normal = term.not(exc)
+            if (!triviallyTrue(normal)) ante = term.and(ante, normal)
             if (!isVoid) ante = term.and(ante, ret)
             addObligation("postcondition", "postcondition", term.impl(ante, post), Mode.Real, callable)
         }
@@ -3406,7 +3449,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             oldOverride ?: oldEnv,
             callHandler = { call -> handleCall(call, term.makeTrue(), Mode.Real) },
             unknownHandler = { n -> declareUnknown(n.nameAsString) },
-            fieldAccessHandler = { receiver, field, scopeText -> fieldReadFor(e1, receiver, field, scopeText) },
+            fieldAccessHandler = { active, receiver, field, scopeText -> fieldReadFor(active, receiver, field, scopeText) },
             thisFieldRead = { m, thisVal, field -> fieldReadFor(m, thisVal, field, "this") },
             arrayRefHandler = { v -> arrayRef(v) },
             arrayMayBeNull = { e -> arrayMayBeNull(e) },
@@ -3773,19 +3816,48 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** Declares the base (unconstrained) version of a field map into the current env. */
     private fun declareFieldMap(mapKey: String, elem: SmtType) {
+        // A map first touched inside a branch environment (e.g. a catch body) is
+        // registered in that environment only; the enclosing environment then
+        // re-declares it on its next read. Re-register the already declared base
+        // constant instead of emitting a duplicate `declare-const` (which makes the
+        // solver reject every condition of the query).
+        fieldMapBase[mapKey]?.let { base ->
+            env[mapKey] = base
+            envTypes[mapKey] = fieldMapType(elem)
+            return
+        }
         query.addCommand(term.command("declare-const", term.symbol(mapKey), fieldMapSort(elem)))
         val t = fieldMapType(elem)
-        env[mapKey] = term.variable(t, null, mapKey)
+        val base = term.variable(t, null, mapKey)
+        fieldMapBase[mapKey] = base
+        env[mapKey] = base
         envTypes[mapKey] = t
+        // The `\old` view is a snapshot taken at callable entry (see [setupContext]):
+        // a map first touched *after* that snapshot (a `requires` clause or a body
+        // write) is unknown to it. Its pre-state is exactly the base, un-versioned
+        // map — every later version is created by a write — so bind the base map in
+        // the `\old` view too. Without this, `\old(o.f)` fell through to the *live*
+        // map version and silently read the post-state.
+        if (!oldEnv.containsKey(mapKey)) oldEnv[mapKey] = base
         // Anchor the base map's entry at `this` to the flat `this.<field>` slot so a
         // field read on an alias of `this` that issued before the map became live
         // (requires clauses, entry values) keeps its value once reads switch to the
         // map: `select(base, this)` equals the flat entry until a write through a
         // provably aliasing receiver actually stores into `this`'s slot.
+        //
+        // The anchor is only meaningful for a map declared from the *caller's* own
+        // field: a receiver-derived declaration (a call through `o.m()` or a frame
+        // entry `o.f`) takes its element sort from `o`'s type, and the caller's
+        // same-named field may have a different sort (an `int` field of `o` next to
+        // a `long` field of `this`). Equating the two is then ill-sorted and Z3
+        // rejects the whole query, so skip the anchor unless the flat slot has
+        // exactly the map's element sort.
         val field = mapKey.substringAfterLast('.')
         val thisRepr = env["this"]
         val flat = env["this.$field"]
-        if (thisRepr != null && flat != null && thisRepr.smtType === SmtType.JAVA_OBJECT) {
+        if (thisRepr != null && flat != null && thisRepr.smtType === SmtType.JAVA_OBJECT &&
+            envTypes["this.$field"] == elem && flat.smtType == elem
+        ) {
             query.addAssert(equality(term.select(elem, null, env[mapKey]!!, thisRepr), flat))
         }
     }
@@ -4272,8 +4344,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // `$exc` is not a value: [resumeExc] carries the merged exception
                 // state so an *unhandled* exception stays visible after the try
                 if (key == ExprTranslator.EXC) continue
-                val normalV = afterTry[key]
                 val handledV = continueEnv[key]
+                var normalV = afterTry[key] ?: preTry[key]
+                if (normalV == null && handledV != null) {
+                    // A key that only a catch body introduced (its heap write must not
+                    // be dropped). A field map's pre-state is its base constant, which
+                    // may not exist yet when the first touch happened inside the catch:
+                    // declare it (once — [declareFieldMap] is idempotent) and merge
+                    // against it, so the write survives the merge and a later read
+                    // reuses the same constant instead of declaring a duplicate.
+                    val type = envTypes[key]
+                    normalV = if (isFieldMapKey(key) && type is SmtType.Array) {
+                        if (env[key] == null) declareFieldMap(key, type.to)
+                        env[key]
+                    } else {
+                        // no pre-try value exists and nothing outside the catch can read
+                        // the key: keep the handled value (no merge needed)
+                        handledV
+                    }
+                }
                 if (normalV != handledV && normalV != null && handledV != null) {
                     val type = envTypes[key] ?: continue
                     val phi = freshVersion(key, type)
@@ -4795,8 +4884,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             is NfField -> {
                 val fieldName = t.key.substringAfterLast('.')
                 recordHeapWrite(t.key, isArray = false, index = null, s = s, guard = g, mode = mode)
+                // The receiver of a store must be resolved exactly like the receiver
+                // of the matching read (which goes through the expression translator):
+                // a receiver that is not an environment key (`pts[0]`, `a.b`) is
+                // translated here instead of dropping the write. Translating it also
+                // emits the receiver's own obligations (e.g. the nullcheck on `a.b`).
                 val recvTerm = if (t.receiver != "this") {
-                    env[t.receiver] ?: env["this.${t.receiver}"]
+                    env[t.receiver] ?: env["this.${t.receiver}"] ?: translateReceiver(s, t, g, mode)
                 } else {
                     env["this"]
                 }
@@ -4804,13 +4898,23 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // that resolve to an environment term (parameters, locals, or
                 // `this.<field>` objects). `this`-receiver writes update the map as
                 // well so object aliases of the enclosing instance (and inlined /
-                // contracted callee receivers) observe the write; array-typed fields
-                // and unresolvable receivers keep the flat per-path model below.
+                // contracted callee receivers) observe the write. An array-typed
+                // `this.<field>` write keeps the flat per-path model; a non-`this`
+                // array-typed field has no flat path, and a receiver that is not an
+                // object value is rejected below.
                 if (recvTerm != null && recvTerm.smtType === SmtType.JAVA_OBJECT) {
                     val sType = fieldSelectorType(recvTerm, if (t.receiver == "this") "this" else t.receiver, fieldName).second
                     if (sType !is SmtType.Array) {
                         fieldMapStore(fieldName, sType, recvTerm, convertTo(v, sType), g, mode)
                     }
+                } else if (t.receiver != "this") {
+                    // a receiver that cannot be translated to an object term would
+                    // silently lose the write: fail loudly instead
+                    throw UnsupportedFeatureException(
+                        "assignment to `${t.key}`: the receiver `${t.receiver}` is not an object value " +
+                            "(the heap write cannot be modeled)",
+                        s.origin?.range?.orElse(null)
+                    )
                 }
                 if (t.receiver != "this") {
                     // only the map keeps the write; the flat slot would go stale
@@ -4841,6 +4945,65 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 flatWrite(s, t, g, mode, v)
             }
         }
+    }
+
+    /**
+     * Translates the receiver expression of a field store whose textual receiver is
+     * not an environment key (`pts[0].x = v`, `a.b.c = v`) exactly like the matching
+     * read does, so the store lands in the identity-keyed field map the read selects
+     * from. Evaluating the receiver emits its own obligations (e.g. the nullcheck on
+     * `a.b`) under the current guard, which is correct: Java evaluates the receiver.
+     *
+     * A receiver that cannot be translated aborts generation instead of silently
+     * dropping the write; a receiver that is not a value at all (`C.f = v`, a static
+     * field through a class qualifier, or `super.f = v`) is rejected as unmodeled.
+     */
+    private fun translateReceiver(s: NfAssign, t: NfField, guard: SExpr, mode: Mode): SExpr {
+        val expr = t.receiverExpr
+            ?: throw UnsupportedFeatureException(
+                "assignment to `${t.key}`: the receiver `${t.receiver}` has no expression " +
+                    "(the heap write cannot be modeled)",
+                s.origin?.range?.orElse(null)
+            )
+        val isValue = try {
+            expr.calculateResolvedType()
+            true
+        } catch (e: Exception) {
+            false
+        }
+        // `super` resolves to a type, so it would otherwise reach the translator and
+        // fail with an opaque "cannot be translated (null)"; name the qualifier.
+        if (!isValue || expr is SuperExpr) {
+            throw UnsupportedFeatureException(
+                "assignment to `${t.key}`: the receiver `${t.receiver}` is not a value " +
+                    "(${receiverShape(expr)})",
+                expr.range.orElse(null)
+            )
+        }
+        return try {
+            atom(expr, guard, mode)
+        } catch (e: UnsupportedFeatureException) {
+            throw e
+        } catch (e: Exception) {
+            throw UnsupportedFeatureException(
+                "assignment to `${t.key}`: the receiver `${t.receiver}` cannot be translated " +
+                    "(${e.message})",
+                expr.range.orElse(null),
+                e
+            )
+        }
+    }
+
+    /** A description of why a field-store [receiver] is not a value expression. */
+    private fun receiverShape(receiver: Expression): String = when (receiver) {
+        is SuperExpr -> "a `super` qualifier does not denote a value"
+
+        is NameExpr ->
+            "a static field through a type qualifier (`${receiver.nameAsString}.f`) is not modeled"
+
+        is ClassExpr -> "a class literal does not denote the instance to write"
+
+        else -> "`$receiver` (${receiver.javaClass.simpleName}) does not denote a value"
     }
 
     /** The historical flat per-path SSA write for locals and `this`-receiver fields. */
@@ -5149,6 +5312,19 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val havocEnv = LinkedHashMap(env)
         val modified = modifiedLocations(s.body) + ExprTranslator.RET +
             (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId)
+        // An abstracted loop whose body *may throw* (`throw`, or a call that can raise)
+        // can exit exceptionally, so its exceptional exit must survive the loop:
+        // `$exc`/`$excval` are then modified slots of the *continuation* state. A loop
+        // whose body cannot throw keeps the unchanged continuation state: an
+        // unconditional havoc would add a free `$exc` boolean to every abstracted
+        // loop's continuation (every later obligation's guard and the postcondition
+        // antecedent), which hardens the query's quantified preamble for the solver
+        // without any semantic gain. They are never havocked for the abstract
+        // iteration entry: that iteration starts on a path that has not thrown, and an
+        // arbitrary entry flag would make every body statement conditional for nothing.
+        val mayThrow = bodyMayThrow(s.body)
+        val continued =
+            if (mayThrow) modified + ExprTranslator.EXC + ExprTranslator.EXCVAL else modified
         // the arbitrary iteration starts from havoced array locations: any component
         // type known before the loop no longer applies to them
         for (key in modified) arrayComponentTypes.remove(key)
@@ -5219,11 +5395,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (e in invariants) a = term.and(a, tr.tr(e))
             a
         }
-        val normalRaw = term.and(
+        var normalRaw = term.and(
             term.not(flagIn(envAfter, ExprTranslator.RET)),
             term.not(flagIn(envAfter, ExprTranslator.BREAK + loopId)),
             term.not(flagIn(envAfter, ExprTranslator.CONTINUE + loopId))
         )
+        // A body that may throw can leave the iteration exceptionally: the invariant
+        // and variant are owed only for an iteration that completes normally, exactly
+        // as for `return`/`break`/`continue` above.
+        if (mayThrow) normalRaw = term.and(normalRaw, term.not(flagIn(envAfter, ExprTranslator.EXC)))
         // all abrupt-completion flags are literal `false` on the plain iteration path:
         // the preserved-check implication is unconditional (same rationale as the
         // effectiveGuard normalization — residual `=> (and (not false) …)` forms
@@ -5253,7 +5433,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (key in modified) arrayComponentTypes.remove(key)
 
         // (3) continue on the main path with a havoced, invariant-constrained state
-        for (key in modified) {
+        for (key in continued) {
             if (envTypes.containsKey(key)) {
                 val type = envTypes[key]!!
                 val name = "\$havoc_${++uid}"
@@ -5308,6 +5488,31 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     private fun flagIn(e: Map<String, SExpr>, key: String): SExpr = e[key] ?: term.makeFalse()
 
+    /**
+     * Whether a normal-form loop body can complete abruptly with an exception: it
+     * contains a `throw`, or a call (a callee with `signals` clauses — or an inlined
+     * body containing a `throw` — can raise; any call is treated conservatively as
+     * possibly throwing). [invariantLoop] uses this to havoc `$exc`/`$excval` only for
+     * the continuation of a loop that can actually throw.
+     */
+    private fun bodyMayThrow(stmts: List<NfStmt>): Boolean = stmts.any { s ->
+        when (s) {
+            is NfThrow, is NfCall -> true
+
+            is NfIf -> bodyMayThrow(s.thenStmts) || bodyMayThrow(s.elseStmts)
+
+            is NfLoop -> bodyMayThrow(s.body)
+
+            is NfTryCatch ->
+                bodyMayThrow(s.tryBody) || s.catches.any { bodyMayThrow(it.body) } ||
+                    bodyMayThrow(s.finallyBody)
+
+            is NfSwitch -> s.cases.any { bodyMayThrow(it.body) }
+
+            else -> false
+        }
+    }
+
     /** Statically collected locations assigned in a statement list. */
     private fun modifiedLocations(stmts: List<NfStmt>): Set<String> {
         val res = HashSet<String>()
@@ -5330,6 +5535,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (recvTerm != null && recvTerm.smtType === SmtType.JAVA_OBJECT) {
                     val sType = fieldSelectorType(recvTerm, scopeText, key.substringAfterLast('.')).second
                     if (sType !is SmtType.Array) res.add(fieldMapKey(key.substringAfterLast('.'), sType))
+                } else if (l is NfField && l.receiver != "this") {
+                    // receiver text without an environment term (`pts[0].x`): derive
+                    // the map key from the resolved receiver type, or the loop merge
+                    // would keep the pre-loop map and silently drop the write
+                    fieldMapKeyOfStore(l)?.let { res.add(it) }
                 }
             }
         }
@@ -5361,6 +5571,26 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         go(stmts)
         return res
+    }
+
+    /**
+     * The identity-keyed field map a store to [l] updates, derived from the
+     * *resolved* receiver type when the receiver is not an environment term
+     * (`pts[0].x = v`, `a.b.c = v`). `null` for an array-typed field (whole-array
+     * SSA, no map) or an unresolvable receiver.
+     */
+    private fun fieldMapKeyOfStore(l: NfField): String? {
+        val field = l.key.substringAfterLast('.')
+        val resolved = try {
+            l.receiverExpr?.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        val receiverType =
+            resolved as? com.github.javaparser.resolution.types.ResolvedReferenceType ?: return null
+        val fieldJType = receiverType.getFieldType(field).orElse(null) ?: return null
+        val sType = safeType(fieldJType)
+        return if (sType is SmtType.Array) null else fieldMapKey(field, sType)
     }
     //endregion
 
@@ -6137,11 +6367,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val strategy = options.callStrategy(call)
         // Prefer the declaration in the same compilation unit: it carries the JML
         // contracts. (The symbol solver may re-parse the file without JML processing.)
+        // An unresolvable call is not an error of its own: the strategies below turn a
+        // missing declaration into the documented unrefined-call behaviour (fail
+        // loudly, or havoc when allowed), so the failure stays silent here.
         val decl = findDeclarationInCu(call)
             ?: try {
                 call.resolve().toAst().orElse(null) as? com.github.javaparser.ast.body.MethodDeclaration
             } catch (e: Exception) {
-                System.err.println("VCG: could not resolve call $call: ${e.javaClass.simpleName}: ${e.message}")
                 null
             }
         if (decl == null || decl.body.isEmpty) {
@@ -6156,17 +6388,96 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
-    /** Finds a method declaration with matching name and arity in the same CU. */
-    private fun findDeclarationInCu(call: MethodCallExpr): com.github.javaparser.ast.body.MethodDeclaration? {
+    /**
+     * Finds the in-CU declaration a call binds to.
+     *
+     * The verified callable's compilation unit carries the JML contracts (the symbol
+     * solver may re-parse the file without JML processing), so an in-CU callee is
+     * preferred — but only the *resolved* overload may be used: matching by name and
+     * arity alone bound `f(String)` to `f(int)`'s contract. When the resolver works,
+     * the resolution must name a CU declaration (declaring type, name and parameter
+     * types all match); when it fails, the name+arity fallback is only sound for a
+     * unique candidate — an ambiguous one is rejected instead of guessing.
+     *
+     * Visible to the test source set (white-box): the varargs binding is only
+     * provable here, since `call.resolve().toAst()` returns the same in-memory
+     * JML-carrying declaration and the generated query alone cannot tell the two
+     * paths apart.
+     */
+    internal fun findDeclarationInCu(call: MethodCallExpr): com.github.javaparser.ast.body.MethodDeclaration? {
         if (call.scope.isPresent) return null
         val cu = ctx.callable.findAncestor(com.github.javaparser.ast.CompilationUnit::class.java)
             .orElse(null) ?: return null
-        return cu.findAll(com.github.javaparser.ast.body.MethodDeclaration::class.java)
-            .firstOrNull {
-                it.nameAsString == call.nameAsString &&
-                    it.parameters.size == call.arguments.size &&
-                    it !== ctx.callable
+        val candidates = cu.findAll(com.github.javaparser.ast.body.MethodDeclaration::class.java)
+            .filter { it.nameAsString == call.nameAsString && it !== ctx.callable }
+        if (candidates.isEmpty()) return null
+        val resolved = try {
+            call.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved != null) {
+            // a resolved call whose declaration is not in this CU (a library or
+            // inherited method) has no in-CU contract to bind
+            candidates.filter { sameDeclaration(it, resolved) }.singleOrNull()?.let { return it }
+            // The AST parameter types are not always identical to the resolved ones
+            // (a `int... xs` parameter is declared `int` but resolved as `int[]`), so
+            // an exact type comparison can miss the declaration the resolver names.
+            // The declaring type, name and arity still identify it when unique.
+            return candidates.filter {
+                sameDeclaringMethod(it, resolved) && it.parameters.size == call.arguments.size
+            }.singleOrNull()
+        }
+        val byArity = candidates.filter { it.parameters.size == call.arguments.size }
+        if (byArity.size > 1) {
+            throw UnsupportedFeatureException(
+                "ambiguous call `${describe(call)}`: the symbol solver cannot resolve it and " +
+                    "${byArity.size} in-CU declarations named `${call.nameAsString}` have " +
+                    "${call.arguments.size} parameter(s), so the callee's contract cannot be bound",
+                call.range.orElse(null)
+            )
+        }
+        return byArity.singleOrNull()
+    }
+
+    /** Whether [m] is the declaration [resolved] names: declaring type, name and
+     *  parameter types (each compared by its resolved `describe()` text). */
+    private fun sameDeclaration(
+        m: com.github.javaparser.ast.body.MethodDeclaration,
+        resolved: com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration,
+    ): Boolean {
+        if (!sameDeclaringMethod(m, resolved)) return false
+        for (i in m.parameters.indices) {
+            val declared = try {
+                m.parameters[i].type.resolve().describe()
+            } catch (e: Exception) {
+                return false
             }
+            val expected = try {
+                resolved.getParam(i).type.describe()
+            } catch (e: Exception) {
+                return false
+            }
+            // a varargs parameter is declared at its element type (`int... xs` is an
+            // `int` parameter) but resolved as the array type (`int[]`)
+            if (declared != expected && !(m.parameters[i].isVarArgs && "$declared[]" == expected)) return false
+        }
+        return true
+    }
+
+    /** Whether [m] and [resolved] agree on declaring type and name. */
+    private fun sameDeclaringMethod(
+        m: com.github.javaparser.ast.body.MethodDeclaration,
+        resolved: com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration,
+    ): Boolean {
+        if (m.nameAsString != resolved.name || m.parameters.size != resolved.numberOfParams) return false
+        val declaringType = try {
+            m.findAncestor(com.github.javaparser.ast.body.TypeDeclaration::class.java)
+                .orElse(null)?.resolve()?.qualifiedName
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        return declaringType == resolved.declaringType().qualifiedName
     }
 
     /** True if the receiver expression denotes a `java.lang.String`-like reference
@@ -6378,18 +6689,30 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val target = callerKey(locKey)
             // a havoced array location may hold an allocation of any component type
             arrayComponentTypes.remove(target)
-            // `assignable this.f` on a field with a live identity map refreshes the
-            // map entry as well: for a receiver-bound call the callee's assignable
-            // clause acts on the receiver object, and for a plain `assignable this.f`
-            // / `assignable f` on the enclosing instance it refreshes `this`'s slot —
-            // so the callee's `ensures` clauses and the caller's post-call reads
-            // agree on the map value.
+            // `assignable this.f` on a scalar/object field refreshes the map entry
+            // as well (the map is declared on demand when the caller never touched
+            // it): for a receiver-bound call the callee's assignable clause acts on
+            // the receiver object, and for a plain `assignable this.f` / `assignable
+            // f` on the enclosing instance it refreshes `this`'s slot — so the
+            // callee's `ensures` clauses and the caller's post-call reads agree on
+            // the map value.
             if (locKey.startsWith("this.") && !isFieldMapKey(locKey)) {
                 val fieldName = target.substringAfterLast('.')
                 val recv = receiver ?: env["this"]
+                // the field's sort comes from the *receiver's* type: for a
+                // receiver-bound call (`o.m()`) the callee's `this.f` denotes `o.f`,
+                // not the enclosing instance's field of the same name (a field name
+                // can exist in both classes with different sorts)
+                val scopeText = receiverPrefix?.removeSuffix(".") ?: "this"
                 if (recv != null && recv.smtType === SmtType.JAVA_OBJECT) {
-                    val sType = fieldSelectorType(recv, "this", fieldName).second
-                    if (sType !is SmtType.Array && env.containsKey(fieldMapKey(fieldName, sType))) {
+                    val sType = fieldSelectorType(recv, scopeText, fieldName).second
+                    if (sType !is SmtType.Array) {
+                        val mapKey = fieldMapKey(fieldName, sType)
+                        // A frame entry havocs the receiver's field even when the
+                        // caller never touched it: declare the base map first so it
+                        // stays the pre-state (a later `\old(o.f)` read must not see
+                        // this post-state version).
+                        if (!env.containsKey(mapKey)) declareFieldMap(mapKey, sType)
                         val fresh = freshTemp(sType, null)
                         fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
                     }
@@ -6444,14 +6767,28 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (i < args.size) {
                     // Reference-typed parameters (arrays/objects) are passed by
                     // reference and may alias an `assignable` location that was
-                    // havoced in (b): bind them to the *post-havoc* env value so the
-                    // callee's `ensures` is assumed against the state the caller will
-                    // observe after the call. Scalar parameters stay by value.
+                    // havoced in (b): bind them to the *post-havoc* value of the
+                    // argument's own caller location so the callee's `ensures` is
+                    // assumed against the state the caller will observe after the
+                    // call. Scalar parameters stay by value.
+                    //
+                    // The lookup must go through the *argument*, never through the
+                    // callee's parameter name: the name only coincides with the
+                    // caller's variable when the two happen to be spelled alike, and
+                    // a same-named but unrelated caller variable would otherwise be
+                    // substituted for the argument (the clause would be about the
+                    // wrong object).
                     val pj = try { p.type.resolve() } catch (e: Exception) { null }
-                    val byRef = pj?.isArray == true ||
-                        (pj?.isReferenceType == true && envTypes[p.nameAsString] !== SmtType.INT)
-                    val post = if (byRef) env[p.nameAsString] else null
-                    m[p.nameAsString] = post ?: convertArgument(args[i], pj)
+                    val byRef = pj?.isArray == true || pj?.isReferenceType == true
+                    val callerValue =
+                        if (byRef) callerKeyOf(call.arguments[i])?.let { env[it] } else null
+                    val usable = callerValue?.takeIf {
+                        // a reference-sorted value of the parameter's own sort (the
+                        // array element sort must not be crossed, or the term is
+                        // ill-sorted)
+                        pj == null || it.smtType?.toString() == safeType(pj).toString()
+                    }
+                    m[p.nameAsString] = usable ?: convertArgument(args[i], pj)
                 }
             }
             m[ExprTranslator.RESULT] = result
@@ -6712,7 +7049,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // refreshed. No assignable clause / `\everything` (the JML default) means the
         // constructor may touch anything reachable — mirror contractCall.
         val assignable = cases.flatMap { clauseExprs(it, ASSIGNABLE) }
-        if (assignable.isEmpty() || assignable.any { it.toString().contains("everything") }) {
+        if (assignable.isEmpty() || assignable.any { isEverythingFrame(it) }) {
             for (key in env.keys.toList()) {
                 if (key.startsWith("this.") || envTypes[key] is SmtType.Array || isFieldMapKey(key)) {
                     havocCallerKey(key, mode = mode)
@@ -6720,7 +7057,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         } else {
             for (loc in assignable) {
-                if (loc.toString().contains("nothing")) continue
+                if (isNothingFrame(loc)) continue
                 havocCtorLocation(loc, ctor, mode)
             }
         }
@@ -6749,9 +7086,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * are already unconstrained; only aliasable caller-visible state is refreshed —
      * a named receiver field (`o.f`) through its map entry, an array slot through a
      * fresh version, a scalar parameter through a fresh constant.
+     *
+     * A frame shape that cannot be mapped to caller-visible storage is rejected with
+     * a source-anchored [UnsupportedFeatureException] (mirroring
+     * [havocCalleeAssignable]); it is never silently ignored.
      */
     private fun havocCtorLocation(loc: Expression, ctor: ConstructorDeclaration, mode: Mode) {
         when (loc) {
+            is EnclosedExpr -> havocCtorLocation(loc.inner, ctor, mode)
+
+            // a cast does not change the denoted storage
+            is CastExpr -> havocCtorLocation(loc.expression, ctor, mode)
+
             is NameExpr -> {
                 // a bare field of the constructed class is fresh-object state; a
                 // parameter name is the caller's argument (by-reference for objects)
@@ -6764,47 +7110,58 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
 
             is FieldAccessExpr -> {
-                val key = try {
-                    Normalizer().key(loc)
-                } catch (ex: Exception) {
-                    return
-                }
+                val key = Normalizer().key(loc)
                 // `this.f` and bare fields of the constructed class are fresh state
                 if (key.startsWith("this.")) return
                 val recvName = key.substringBeforeLast('.')
                 val fieldName = key.substringAfterLast('.')
+                // a `C.f` static of another class is not tracked by the query; the
+                // constructed class's own statics belong to the fresh object's class
                 val recv = env[recvName]
-                val sType = if (recv != null) {
-                    try {
-                        fieldSelectorType(recv, recvName, fieldName).second
-                    } catch (ex: Exception) {
-                        null
-                    }
-                } else {
-                    null
+                    ?: throw unsupportedFrame(
+                        loc,
+                        "field selector `$key` does not denote a caller-visible location"
+                    )
+                val sType = try {
+                    fieldSelectorType(recv, recvName, fieldName).second
+                } catch (e: Exception) {
+                    throw unsupportedFrame(
+                        loc,
+                        "field selector `$key` cannot be resolved (${e.message})"
+                    )
                 }
                 if (sType is SmtType.Array) {
                     havocCallerKey(key, mode = mode)
                     return
                 }
-                if (recv != null && recv.smtType === SmtType.JAVA_OBJECT &&
-                    sType != null && env.containsKey(fieldMapKey(fieldName, sType))
-                ) {
-                    val fresh = freshTemp(sType, null)
-                    fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
+                if (recv.smtType !== SmtType.JAVA_OBJECT) {
+                    throw unsupportedFrame(
+                        loc,
+                        "field selector `$key` has a non-object receiver `$recvName`"
+                    )
                 }
+                // A frame entry havocs the receiver's field even when the caller
+                // never touched it: declare the base map first so it stays the
+                // pre-state (a later `\old(o.f)` read must not see this post-state
+                // version, and the base is what `oldEnv` snapshots).
+                if (!env.containsKey(fieldMapKey(fieldName, sType))) declareFieldMap(fieldMapKey(fieldName, sType), sType)
+                val fresh = freshTemp(sType, null)
+                fieldMapStore(fieldName, sType, recv, fresh, term.makeTrue(), mode)
             }
 
             is ArrayAccessExpr -> {
-                val key = try {
-                    localKey(Normalizer().key(loc.name))
-                } catch (ex: Exception) {
-                    return
+                // an element of a caller array: the whole array value is refreshed
+                val key = localKey(Normalizer().key(loc.name))
+                if (!envTypes.containsKey(key) || envTypes[key] !is SmtType.Array) {
+                    throw unsupportedFrame(
+                        loc,
+                        "array location `${loc.name}` does not denote a caller array"
+                    )
                 }
                 havocCallerKey(key, mode = mode)
             }
 
-            else -> {}
+            else -> throw unsupportedFrame(loc, frameShape(loc))
         }
     }
 
@@ -6960,8 +7317,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         )
     }
 
-    /** `assignable this` on the callee: havoc every field of the receiver. A field
-     *  the caller never read or wrote has no live slot and needs nothing. */
+    /** `assignable this` on the callee: havoc every field of the receiver. Every
+     *  declared field is havocked, including one the caller never read or wrote —
+     *  its map base is declared on demand so the havocked version is the
+     *  post-state. */
     private fun havocCalleeThisFrame(
         loc: Expression,
         decl: MethodDeclaration,
@@ -7073,14 +7432,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             return
         }
         val mapKey = fieldMapKey(fieldName, sType)
-        if (env.containsKey(mapKey)) {
+        if (recv === env["this"]) {
+            // the argument aliases the caller instance: refresh both its map entry
+            // and the flat slot through the `this`-keyed path
+            havocCallerFieldKey("this.$fieldName", env["this"], null, mode)
+        } else {
+            // Declare the base map even if the caller never touched the field: the
+            // base is the pre-state, so a later `\old(arg.f)` read stays correct
+            // while the frame entry havocs the post-state entry.
+            if (!env.containsKey(mapKey)) declareFieldMap(mapKey, sType)
             val fresh = freshTemp(sType, jType)
             fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
-        } else if (recv === env["this"]) {
-            havocCallerFieldKey("this.$fieldName", env["this"], null, mode)
         }
-        // otherwise the caller never tracks this object's field: no slot to havoc,
-        // and a later read of it is unconstrained (sound).
     }
 
     /** The caller array key an element frame `a[i]`/`a[*]` denotes. `null` means
@@ -7214,10 +7577,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val (jType, sType) = fieldSelectorType(recv, scopeText, fieldName)
                 if (sType !is SmtType.Array) {
                     val mapKey = fieldMapKey(fieldName, sType)
-                    if (env.containsKey(mapKey)) {
-                        val fresh = freshTemp(sType, jType)
-                        fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
-                    }
+                    // A frame entry havocs the receiver's field even when the caller
+                    // never touched it: declare the base map first so it stays the
+                    // pre-state (a later `\old(o.f)` read must not see this
+                    // post-state version).
+                    if (!env.containsKey(mapKey)) declareFieldMap(mapKey, sType)
+                    val fresh = freshTemp(sType, jType)
+                    fieldMapStore(fieldName, sType, recv, convertTo(fresh, sType), term.makeTrue(), mode)
                 }
             }
         }

@@ -6,6 +6,7 @@ package io.github.jmltoolkit.vcg
 
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.ArrayCreationLevel
+import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.ArrayAccessExpr
@@ -22,6 +23,7 @@ import com.github.javaparser.ast.expr.IntegerLiteralExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.ThisExpr
+import com.github.javaparser.ast.expr.TypePatternExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
@@ -43,6 +45,7 @@ import com.github.javaparser.ast.stmt.IfStmt
 import com.github.javaparser.ast.stmt.LabeledStmt
 import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.ast.stmt.Statement
+import com.github.javaparser.ast.stmt.SwitchEntry
 import com.github.javaparser.ast.stmt.SwitchStmt
 import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.TryStmt
@@ -356,6 +359,16 @@ class Normalizer {
         return listOf(NfTryCatch(tryBody, catches, finallyBody)).withOrigin(stmt)
     }
 
+    /**
+     * Lowers the JML statements the engine models (`assert*`/`assume*`) and rejects
+     * the remaining kinds.
+     *
+     * `set` is a *state assignment* in JML (§12.2), so dropping it would let every
+     * later assertion be proved about the pre-`set` state; `hence_by` is a proof
+     * obligation the engine has no model for. Returning an empty list for either —
+     * as this function used to — silently drops the statement, so both are rejected
+     * with the statement's own source range instead.
+     */
     private fun normalizeJmlStmt(stmt: JmlExpressionStmt): List<NfStmt> =
         when (stmt.kind) {
             JmlExpressionStmt.JmlStmtKind.ASSERT,
@@ -366,7 +379,25 @@ class Normalizer {
             JmlExpressionStmt.JmlStmtKind.ASSUME_REDUNDANTLY,
             -> listOf(NfAssume(stmt.expression))
 
-            else -> emptyList()
+            JmlExpressionStmt.JmlStmtKind.SET -> throw UnsupportedFeatureException(
+                "unsupported: JML `set` statements (`//@ set x = e;`) are state " +
+                    "assignments and are not modeled; use a plain Java assignment or a " +
+                    "JML `assume` statement instead",
+                stmt.range.orElse(null)
+            )
+
+            JmlExpressionStmt.JmlStmtKind.HENCE_BY,
+            JmlExpressionStmt.JmlStmtKind.HENCE_BY_REDUNDANTLY,
+            -> throw UnsupportedFeatureException(
+                "unsupported: JML `hence_by` statements (`//@ hence_by e;`) are not " +
+                    "modeled; the engine verifies pre/postconditions, not proof obligations",
+                stmt.range.orElse(null)
+            )
+
+            null -> throw UnsupportedFeatureException(
+                "unsupported: JML statement without a recognized keyword",
+                stmt.range.orElse(null)
+            )
         }.withOrigin(stmt)
 
     /**
@@ -475,7 +506,6 @@ class Normalizer {
     private fun normalizeAssignValue(e: AssignExpr): Expression {
         if (e.operator == AssignExpr.Operator.ASSIGN) return e.value
         val value = e.value.clone()
-        if (e.operator == AssignExpr.Operator.ASSIGN) return value
         val op = when (e.operator) {
             AssignExpr.Operator.PLUS -> BinaryExpr.Operator.PLUS
             AssignExpr.Operator.MINUS -> BinaryExpr.Operator.MINUS
@@ -496,7 +526,7 @@ class Normalizer {
     private fun target(t: Expression): NfLocation = when (t) {
         is NameExpr -> NfLocal(t.nameAsString, null)
 
-        is FieldAccessExpr -> NfField(t.scope.toString(), key(t))
+        is FieldAccessExpr -> NfField(t.scope.toString(), key(t), t.scope)
 
         is ArrayAccessExpr -> NfArray(key(t.name), t.index.clone())
 
@@ -615,7 +645,20 @@ class Normalizer {
             breakStack.addLast(switchId) // so case `break` targets the switch
             val body = entry.statements.flatMap { normalizeStmt(it) }
             breakStack.removeLast()
-            cases.add(NfSwitchCase(entry.labels.toList(), body))
+            // An arrow entry (`case 1 -> stmt`, `case 1 -> { ... }`, `case 1 -> throw ...`)
+            // never falls through into the next group (JLS 14.11.2): the arm completes
+            // the switch. Without the implicit break the `started` flag would let every
+            // later group run, so store `b` of `case 2 -> b = 2;` under `s == 1` too.
+            cases.add(
+                NfSwitchCase(
+                    entry.labels.toList(),
+                    if (entry.type == SwitchEntry.Type.STATEMENT_GROUP) {
+                        body
+                    } else {
+                        body + NfBreak(switchId).apply { origin = entry }
+                    }
+                )
+            )
         }
         return listOf(NfSwitch(s.selector.clone(), cases, switchId)).withOrigin(s)
     }
@@ -624,31 +667,73 @@ class Normalizer {
      * Pattern switches are lowered to an if/else chain: each case tests the selector
      * against its pattern, binds the pattern variables, optionally checks the `when`
      * guard, and runs the (break-terminated) case body. Pattern switch fall-through is
-     * rejected; the corpus cases all use `break`.
+     * rejected; the corpus cases all use `break`. An arrow entry has no fall-through
+     * of its own (JLS 14.11.2), so it needs no trailing `break`.
+     *
+     * Every label of a multi-pattern case contributes its own match condition; the
+     * group matches on their disjunction. A multi-pattern label may not declare
+     * pattern variables (JLS 21 §14.11.1), so such a group has no bindings; a body or
+     * guard that mentions one of the syntactically declared (but definitively
+     * unmatched) variables is rejected instead of being left unbound.
+     *
+     * The `default` group is modeled as the chain's final `else`, which is exact only
+     * when it is the *last* group: Java evaluates `default` when no label matched and
+     * then falls through into the groups that follow it. Any other position would
+     * silently drop those groups, so it is rejected.
      */
     private fun normalizePatternSwitch(s: SwitchStmt): List<NfStmt> {
-        val defaultEntry = s.entries.firstOrNull { it.labels.isEmpty() }
-        var otherwise =
-            defaultEntry?.let { entry ->
-                entry.statements.filterNot { it is BreakStmt }.flatMap { normalizeStmt(it) }
-            } ?: emptyList()
+        val defaultEntries = s.entries.filter { it.labels.isEmpty() }
+        if (defaultEntries.size > 1) {
+            throw UnsupportedFeatureException(
+                "unsupported: pattern switch with ${defaultEntries.size} `default` groups",
+                defaultEntries[1].range.orElse(null)
+            )
+        }
+        val defaultEntry = defaultEntries.firstOrNull()
+        var otherwise = emptyList<NfStmt>()
+        if (defaultEntry != null) {
+            if (s.entries.last() !== defaultEntry) {
+                throw UnsupportedFeatureException(
+                    "unsupported: pattern switch whose `default` group is not the last group; " +
+                        "the if/else lowering cannot model the fall-through out of `default` " +
+                        "(move `default` to the end of the switch)",
+                    defaultEntry.range.orElse(null)
+                )
+            }
+            if (defaultEntry.guard.isPresent) {
+                throw UnsupportedFeatureException(
+                    "unsupported: `when` guard on a `default` group of a pattern switch",
+                    defaultEntry.range.orElse(null)
+                )
+            }
+            otherwise = defaultEntry.statements.filterNot { it is BreakStmt }.flatMap { normalizeStmt(it) }
+        }
         for (entry in s.entries.reversed()) {
             if (entry.labels.isEmpty()) continue
-            if (entry.statements.isNotEmpty() && entry.statements.last() !is BreakStmt) {
+            val arrow = entry.type != SwitchEntry.Type.STATEMENT_GROUP
+            if (!arrow && entry.statements.isNotEmpty() && entry.statements.last() !is BreakStmt) {
                 throw UnsupportedFeatureException(
                     "unsupported: pattern switch fall-through is not modeled",
                     entry.range.orElse(null)
                 )
             }
-            val pattern =
-                entry.labels.firstNotNullOfOrNull { label ->
-                    if (PatternSupport.isPattern(label)) label as PatternExpr else null
-                } ?: throw UnsupportedFeatureException(
-                    "unsupported: pattern switch labels must be patterns",
+            val patterns = entry.labels.map { label ->
+                label as? PatternExpr ?: throw UnsupportedFeatureException(
+                    "unsupported: pattern switch labels must be patterns: $label",
                     entry.range.orElse(null)
                 )
-            val bindings = PatternSupport.bindings(pattern, s.selector)
-            var condition = PatternSupport.condition(pattern, s.selector)
+            }
+            val bindings =
+                if (patterns.size == 1) {
+                    PatternSupport.bindings(patterns[0], s.selector)
+                } else {
+                    rejectMultiPatternBindings(entry, patterns)
+                    emptyList()
+                }
+            var condition = PatternSupport.condition(patterns[0], s.selector)
+            for (pattern in patterns.drop(1)) {
+                condition = BinaryExpr(condition, PatternSupport.condition(pattern, s.selector), BinaryExpr.Operator.OR)
+            }
             entry.guard.orElse(null)?.let { guard ->
                 PatternSupport.replaceNamesInPlace(guard, bindings)
                 condition = BinaryExpr(condition, guard, BinaryExpr.Operator.AND)
@@ -664,5 +749,28 @@ class Normalizer {
             otherwise = listOf(NfIf(condition, body, otherwise)).withOrigin(entry)
         }
         return otherwise
+    }
+
+    /**
+     * Rejects a multi-pattern case group that mentions a variable declared by one of
+     * its patterns. Such a variable is not definitely matched (another alternative may
+     * have matched), so Java forbids its use in the group and no single binding exists;
+     * leaving the name unbound would make the engine read an unrelated location.
+     */
+    private fun rejectMultiPatternBindings(entry: SwitchEntry, patterns: List<PatternExpr>) {
+        val names = patterns
+            .flatMap { pattern -> pattern.findAll(TypePatternExpr::class.java).mapNotNull { it.name?.identifier } }
+            .toSet()
+        if (names.isEmpty()) return
+        val nodes: List<Node> = listOfNotNull(entry.guard.orElse(null)) + entry.statements
+        val mentioned = nodes.any { node -> node.findAll(NameExpr::class.java).any { it.nameAsString in names } }
+        if (mentioned) {
+            throw UnsupportedFeatureException(
+                "unsupported: multi-pattern switch case uses the pattern variable(s) " +
+                    "${names.joinToString(", ")}; a multi-pattern label does not bind its " +
+                    "variables, so split the labels into separate `case` groups",
+                entry.range.orElse(null)
+            )
+        }
     }
 }

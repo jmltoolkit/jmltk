@@ -79,14 +79,17 @@ class ExprTranslator(
     val callHandler: (MethodCallExpr) -> SExpr,
     /** declares an unknown location (field not tracked yet) */
     val unknownHandler: (NameExpr) -> SExpr,
-    /** resolves a field access `o.f` for an arbitrary receiver, given the receiver
-     *  value, the field name, and the receiver's source text; returns null to fall
-     *  back to the flat {@code this.field} constant handling. */
-    val fieldAccessHandler: (receiver: SExpr, field: String, scopeText: String) -> SExpr? = { _, _, _ -> null },
+    /** resolves a field access `o.f` for an arbitrary receiver, given the *current*
+     *  environment map (the translator's own [env], so a `\old(...)` sub-translator
+     *  resolves against the pre-state map), the receiver value, the field name, and
+     *  the receiver's source text; returns null to fall back to the flat
+     *  {@code this.field} constant handling. */
+    val fieldAccessHandler: (env: Map<String, SExpr>, receiver: SExpr, field: String, scopeText: String) -> SExpr? =
+        { _, _, _, _ -> null },
     /** resolves a read of a `this`-receiver field against an *explicit* environment
-     *  map. Unlike [fieldAccessHandler] the map is passed in so that `\old(...)`
-     *  (which translates against the pre-state map) resolves correctly; returns null
-     *  to fall back to the flat {@code this.field} constant handling. */
+     *  map, so that `\old(...)` (which translates against the pre-state map) resolves
+     *  correctly; returns null to fall back to the flat {@code this.field} constant
+     *  handling. */
     val thisFieldRead: (env: Map<String, SExpr>, thisVal: SExpr, field: String) -> SExpr? = { _, _, _ -> null },
     /** maps an array value to its reference identity (a `U` constant); `null` when
      *  the operand is not an array. Used by `==`/`!=` on arrays, which compare
@@ -724,10 +727,19 @@ class ExprTranslator(
                 // The recursive summation is an integer recurrence (`0`/`+` on the
                 // element sort); a floating-point element would need an FP zero and
                 // FP addition, which the model does not have, so reject instead of
-                // emitting an ill-sorted query.
-                if (term.isFp(arrSort.to)) {
+                // emitting an ill-sorted query. The same holds for every other
+                // non-integer element sort (references, booleans, nested arrays).
+                val elemSort = arrSort.to
+                if (term.isFp(elemSort)) {
                     throw UnsupportedFeatureException(
                         "unsupported: \\sum over a floating-point array (the summation model is integer-only)",
+                        n.range.orElse(null)
+                    )
+                }
+                if (elemSort !== SmtType.INT && elemSort !is SmtType.BitVec) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: \\sum over an array whose element sort ($elemSort) is not integer-valued" +
+                            " (only Int and bit-vector elements are modeled)",
                         n.range.orElse(null)
                     )
                 }
@@ -945,8 +957,13 @@ class ExprTranslator(
      * ```
      *
      * with `I`/`E` the mode's index/element sorts (`Int` in UNBOUNDED, `(_ BitVec 32)`
-     * in BOUNDED), so `\sum` works over symbolic ranges (`a.length`, the KeY
-     * `\index`) in both modes. The `+1` E-matching trigger lets Z3 drive the
+     * for the index in BOUNDED), so `\sum` works over symbolic ranges (`a.length`,
+     * the KeY `\index`) in both modes. The zero of the base case is typed at the
+     * **element** sort — the result sort of the definition — not at the mode's
+     * integer sort: a `long[]` sum (element `(_ BitVec 64)`) needs a 64-bit zero,
+     * otherwise the `ite` branches disagree and Z3 rejects the definition. The
+     * index arithmetic (`0`/`1`, `hi ± 1`) stays at the index sort. The `+1`
+     * E-matching trigger lets Z3 drive the
      * SMT induction that discharges the invariant-preservation obligations;
      * without the trigger the recurrence is inert (the model-based prover would
      * not instantiate it). The step is guarded by [recurrenceGuard] exactly like
@@ -960,7 +977,7 @@ class ExprTranslator(
         sumState.declare(fnName)
         val idxSort = arrSort.from
         val elemSort = arrSort.to
-        val zero = translator.makeInt(java.math.BigInteger.ZERO)
+        val zero = sumZero(elemSort)
         val one = translator.makeInt(java.math.BigInteger.ONE)
         val a = term.binder(arrSort, "a")
         val loB = term.binder(idxSort, "lo")
@@ -999,6 +1016,22 @@ class ExprTranslator(
             withPattern(term.impl(recurrenceGuard(loR, hiR, idxSort), step), listOf(sumPlus))
         )
         smtLog.addAssert(axiom)
+    }
+
+    /** The additive identity of a sum's **element** sort. The base case of the
+     *  `jmlSum` recurrence must have the same sort as the recursive branch (the
+     *  declared result sort), so a `long[]` sum needs a 64-bit zero and a `byte[]`
+     *  sum an 8-bit one. A sort the integer recurrence cannot express is rejected
+     *  with a structured diagnostic instead of emitting an ill-sorted `ite`. */
+    private fun sumZero(elemSort: SmtType): SExpr = when (elemSort) {
+        is SmtType.BitVec -> term.makeBitvector(elemSort.width, java.math.BigInteger.ZERO)
+
+        SmtType.INT -> translator.makeInt(java.math.BigInteger.ZERO)
+
+        else -> throw UnsupportedFeatureException(
+            "unsupported: \\sum over an array whose element sort ($elemSort) is not integer-valued" +
+                " (only Int and bit-vector elements are modeled)"
+        )
     }
 
     /** The `jmlCount` function name for an array sort: the plain name for the
@@ -1184,7 +1217,7 @@ class ExprTranslator(
             }
         }
         // arbitrary receiver `o.f`: delegate to the heap-selector model
-        fieldAccessHandler(scope, n.nameAsString, n.scope.toString())?.let { return it }
+        fieldAccessHandler(env, scope, n.nameAsString, n.scope.toString())?.let { return it }
         env[n.toString()]?.let { return it }
         if (n.scope is ThisExpr) {
             env["this.${n.nameAsString}"]?.let { return it }

@@ -200,6 +200,6 @@
 (declare-const $exc$1 Bool)
 (assert (= $exc$1 false))
 (push)
-(assert (! (not (=> (and (and true true) $ret$1) (and true (= $result$1 ((_ int2bv 32) 5))))) :named v1))
+(assert (! (not (=> (and (and (and true true) (not $exc$1)) $ret$1) (and true (= $result$1 ((_ int2bv 32) 5))))) :named v1))
 (check-sat)
 (pop)

@@ -449,7 +449,6 @@ class NormalizerTest {
             Arguments.of("jml assume", "//@ assume y == 1;", "assume(y == 1)"),
             Arguments.of("jml assert conj", "//@ assert x >= 0 && x < 10;", "assert(x >= 0 && x < 10)"),
             Arguments.of("jml assert complex", "//@ assert a == b || b == c;", "assert(a == b || b == c)"),
-            Arguments.of("jml set skipped", "//@ set x = 1;", ""),
             Arguments.of(
                 "jml assert between statements", "x = 1;\n//@ assert x == 1;\ny = 2;",
                 "assign(local:x, 1);\nassert(x == 1);\nassign(local:y, 2)"
@@ -776,21 +775,25 @@ class NormalizerTest {
     }
 
     @Test
-    fun testJmlSetConstructedIsSkipped() {
+    fun testJmlSetConstructedIsRejected() {
         val stmt = JmlExpressionStmt(
             NodeList<com.github.javaparser.ast.expr.SimpleName>(), JmlExpressionStmt.JmlStmtKind.SET,
             com.github.javaparser.StaticJavaParser.parseExpression("x = 1")
         )
-        assertTrue(Normalizer().normalizeStmt(stmt).isEmpty(), "set statements produce no IR")
+        // `set` is a state assignment; dropping it (as this normalizer used to) proves
+        // later assertions about the pre-`set` state, so it is rejected loudly
+        val e = assertThrows(UnsupportedFeatureException::class.java) { Normalizer().normalizeStmt(stmt) }
+        assertTrue(e.message!!.contains("set"), "unexpected message: ${e.message}")
     }
 
     @Test
-    fun testJmlHenceByConstructedIsSkipped() {
+    fun testJmlHenceByConstructedIsRejected() {
         val stmt = JmlExpressionStmt(
             NodeList<com.github.javaparser.ast.expr.SimpleName>(), JmlExpressionStmt.JmlStmtKind.HENCE_BY,
             com.github.javaparser.StaticJavaParser.parseExpression("x > 0")
         )
-        assertTrue(Normalizer().normalizeStmt(stmt).isEmpty(), "hence_by statements produce no IR")
+        val e = assertThrows(UnsupportedFeatureException::class.java) { Normalizer().normalizeStmt(stmt) }
+        assertTrue(e.message!!.contains("hence_by"), "unexpected message: ${e.message}")
     }
     //endregion
 

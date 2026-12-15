@@ -3483,8 +3483,9 @@ public class VcgExamples {
     }
 
     // The callee's `ensures` holds only on normal exit: `setOrThrowSignals(false)`
-    // throws. Assuming the ensures on the exceptional path would wrongly prove the
-    // caller's postcondition; a discriminating caller must stay falsifiable.
+    // throws. Assuming the ensures on the exceptional path would wrongly prove an
+    // obligation checked *on* that path (see `callSignalsCatchEnsuresNotAssumed`,
+    // which asserts the callee's postcondition inside the catch block).
     //@ assignable this.fieldV;
     //@ ensures fieldV == 123;
     //@ signals_only ArithmeticException;
@@ -3497,10 +3498,29 @@ public class VcgExamples {
         }
     }
 
+    // The caller's own `ensures` is a normal-completion postcondition: it is checked
+    // only on the path where the call returned normally (and the callee's ensures
+    // then gives `fieldV == 123`), not on the exceptional path.
     //@ requires true;
     //@ ensures fieldV == 123;
     public void callSignalsEnsuresNotOnThrow() {
         setOrThrowSignals(false);
+    }
+
+    // Discriminating observer on the exceptional path: the assertion inside the catch
+    // block is falsifiable exactly because the callee's `ensures` is not assumed on
+    // the exceptional path. If it were assumed unconditionally (`fieldV == 123`), the
+    // assertion would be proven. The rethrow keeps the caller's own `ensures` out of
+    // the exceptional path: the method never completes normally after the throw.
+    //@ requires true;
+    //@ ensures fieldV == 123;
+    public void callSignalsCatchEnsuresNotAssumed() {
+        try {
+            setOrThrowSignals(false);
+        } catch (ArithmeticException e) {
+            //@ assert fieldV == 123;
+            throw e;
+        }
     }
 
     // Per spec case: case 1 permits normal completion only, case 2 the exceptional

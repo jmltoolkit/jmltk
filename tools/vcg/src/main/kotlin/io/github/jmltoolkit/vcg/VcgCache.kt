@@ -57,6 +57,8 @@ class InMemoryVcgCache : VcgCache {
  *
  * [load] is invoked by the caller (e.g. before starting a verification run) and
  * [save] afterwards; both are no-ops when the file does not exist / is unreadable.
+ * An unparsable entry (a corrupt or older-format value) is skipped while the
+ * remaining entries are kept: file content never aborts a load.
  */
 class FileVcgCache(private val file: Path) : VcgCache {
     private val entries = ConcurrentHashMap<String, List<VcgResult.Status>>()
@@ -72,15 +74,20 @@ class FileVcgCache(private val file: Path) : VcgCache {
 
     override fun load() {
         if (!Files.exists(file)) return
+        val props = Properties()
         try {
-            val props = Properties()
             Files.newInputStream(file).use { props.load(it) }
-            entries.clear()
-            for ((key, value) in props) {
-                entries[key.toString()] = parse(value.toString())
-            }
         } catch (e: IOException) {
             // a corrupt or half-written cache is not an error: start fresh
+            return
+        } catch (e: IllegalArgumentException) {
+            // malformed property text (e.g. a bad \uXXXX escape): start fresh
+            return
+        }
+        entries.clear()
+        for ((key, value) in props) {
+            val statuses = parse(value.toString()) ?: continue
+            entries[key.toString()] = statuses
         }
     }
 
@@ -97,10 +104,16 @@ class FileVcgCache(private val file: Path) : VcgCache {
         }
     }
 
-    private fun parse(value: String): List<VcgResult.Status> =
+    /** Parses one comma-separated status list, or `null` for an unparsable value
+     *  (a corrupt or older-format entry is skipped, not an error). */
+    private fun parse(value: String): List<VcgResult.Status>? =
         if (value.isEmpty() || value == ",") {
             emptyList()
         } else {
-            value.split(',').map { VcgResult.Status.valueOf(it) }
+            try {
+                value.split(',').map { VcgResult.Status.valueOf(it) }
+            } catch (e: IllegalArgumentException) {
+                null
+            }
         }
 }

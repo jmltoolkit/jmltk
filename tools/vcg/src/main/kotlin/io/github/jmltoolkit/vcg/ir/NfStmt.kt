@@ -31,7 +31,18 @@ sealed class NfLocation {
 
 data class NfLocal(override val key: String, val declaredType: com.github.javaparser.ast.type.Type?) : NfLocation()
 
-data class NfField(val receiver: String, override val key: String) : NfLocation()
+/**
+ * A field of a receiver, e.g. `o.f` ([receiver] is the receiver's source text,
+ * `this` for the enclosing instance). [receiverExpr] is the receiver *expression*
+ * so a write whose receiver text is not an environment key (`pts[0].x = v`,
+ * `a.b.c = v`) can still be translated into the identity-keyed field map instead
+ * of being dropped; it is `null` for synthetic targets (instance initializers).
+ */
+data class NfField(
+    val receiver: String,
+    override val key: String,
+    val receiverExpr: Expression? = null,
+) : NfLocation()
 
 data class NfArray(override val key: String, val index: Expression) : NfLocation()
 

@@ -63,6 +63,7 @@ class SmtLiteralAndQuantifierTest {
         Truth.assertThat(smt("010")).isEqualTo("8")
         Truth.assertThat(smt("0b1010")).isEqualTo("10")
         Truth.assertThat(smt("1_000_000")).isEqualTo("1000000")
+        Truth.assertThat(smt("2147483648")).isEqualTo("2147483648")
     }
 
     @Test

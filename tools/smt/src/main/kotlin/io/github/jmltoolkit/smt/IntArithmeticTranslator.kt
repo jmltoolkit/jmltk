@@ -38,9 +38,10 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
         term.makeInt(longLiteralValue(n).toString())
 
     override fun makeInt(n: IntegerLiteralExpr): SExpr =
-        // `value` keeps radix prefixes and `_` separators; asNumber resolves the
-        // literal to its decimal Java int value.
-        term.makeInt(n.asNumber().toString())
+        // `value` keeps radix prefixes and `_` separators; parse it into an exact
+        // decimal value (also covering out-of-int-range decimal literals such as
+        // 2147483648 in JML math expressions).
+        term.makeInt(integerLiteralValue(n).toString())
 
     override fun makeInt(i: BigInteger): SExpr = term.makeInt(i.toString())
 

@@ -53,14 +53,17 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
      * happens on a daemon reader thread, and the calling thread waits for it at most
      * until the deadline. A watchdog thread terminates the solver process tree when
      * [isCancelled] becomes true or the deadline elapses (woken on each parsed answer
-     * rather than polling, so the deadline is hit exactly); if the process does not die
-     * or its stream does not close, the call still returns at the deadline with the
-     * answers parsed so far, leaving the daemon reader behind.
+     * rather than polling, so the deadline is hit exactly); the caller polls
+     * cancellation/deadline in short slices, so it returns promptly when either fires —
+     * even if the process does not die or its stream does not close — with the answers
+     * parsed so far, leaving the daemon reader behind.
      *
      * @param onForm invoked for every top-level S-expression the solver emits (usually
      *   one `sat`/`unsat`/`unknown` verdict per checked condition). Since the stream is
      *   parsed on the reader thread, `onForm` is invoked on that thread, before the
-     *   parsed answer is readable through the returned [SolverAnswer].
+     *   parsed answer is readable through the returned [SolverAnswer]. No `onForm`
+     *   invocation starts after `run` returns (an in-flight one finishes before the
+     *   return); the abandoned reader of an aborted run stops delivering callbacks.
      * @param isCancelled polled by the watchdog; must return `true` to abort the run.
      * @param timeoutMillis hard deadline for the whole run (0 = use the configured default).
      */
@@ -77,6 +80,11 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
         watchdog.start()
         val answers = ArrayList<SExpr>(1024)
         val lock = Any()
+        // Guards onForm delivery: once `run` returns, no callback may fire any more
+        // (the abandoned reader may still be alive); an in-flight callback finishes
+        // under the lock before `run` returns.
+        val callbackLock = Any()
+        val active = AtomicBoolean(true)
         val failure = AtomicReference<Throwable?>(null)
         val reader = Thread({
             try {
@@ -93,7 +101,7 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
                     }
                     if (sexpr == null) break
                     synchronized(lock) { answers.add(sexpr) }
-                    onForm?.invoke(sexpr)
+                    synchronized(callbackLock) { if (active.get()) onForm?.invoke(sexpr) }
                     watchdog.onProgress()
                 }
             } catch (t: Throwable) {
@@ -103,19 +111,42 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
         }, "smt-solver-reader")
         reader.isDaemon = true
         reader.start()
-        var timedOut = false
+        val deadlineNanos = if (deadlineMillis > 0) {
+            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMillis)
+        } else {
+            Long.MAX_VALUE
+        }
+        var aborted = false
         try {
-            if (deadlineMillis > 0) reader.join(deadlineMillis) else reader.join()
-            timedOut = reader.isAlive
-            if (timedOut) {
+            // wait in short slices so cancellation does not have to wait for the
+            // deadline when the process does not die / close its streams
+            while (reader.isAlive) {
+                if (isCancelled() || watchdog.triggered.get()) {
+                    aborted = true
+                    break
+                }
+                val sliceMs = if (deadlineNanos == Long.MAX_VALUE) {
+                    CANCEL_POLL_MILLIS
+                } else {
+                    val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000
+                    if (remainingMs <= 0) {
+                        aborted = true
+                        break
+                    }
+                    minOf(remainingMs, CANCEL_POLL_MILLIS)
+                }
+                reader.join(sliceMs + 1)
+            }
+            if (aborted) {
                 killTree(p)
                 reader.join(200)
             }
         } finally {
+            synchronized(callbackLock) { active.set(false) }
             watchdog.shutdown()
             killTree(p)
         }
-        if (!timedOut && !watchdog.triggered.get() && !isCancelled()) {
+        if (!aborted && !watchdog.triggered.get() && !isCancelled()) {
             failure.get()?.let { t ->
                 when (t) {
                     is IOException -> throw t
@@ -126,6 +157,11 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
             }
         }
         return SolverAnswer(synchronized(lock) { answers.toList() })
+    }
+
+    private companion object {
+        /** Wait-slice of the caller loop: bounds the cancellation latency. */
+        const val CANCEL_POLL_MILLIS = 50L
     }
 
     /**

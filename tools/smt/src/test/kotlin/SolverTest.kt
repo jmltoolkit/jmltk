@@ -92,16 +92,25 @@ class SolverTest {
     }
 
     /**
-     * A solver process that cannot be killed and never closes its stdout: `read()`
-     * blocks forever (ignoring interrupts) and `destroyForcibly()` has no effect.
-     * Models the platform failure mode where the deadline kills the process but the
-     * caller thread stays blocked in the read.
+     * A stream that may emit [bytes] once (optionally waiting for [release]) and then
+     * blocks forever, ignoring interrupts: it hands out the available chunk in one
+     * `read(byte[], off, len)` call (as a pipe does) so an `InputStreamReader` does not
+     * wait to fill its buffer.
      */
-    private class StubProcess : Process() {
-        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+    private class ChunkStream(
+        private val bytes: ByteArray,
+        private val release: java.util.concurrent.CountDownLatch? = null,
+    ) : InputStream() {
+        private var pos = 0
 
-        override fun getInputStream(): InputStream = object : InputStream() {
-            override fun read(): Int {
+        override fun read(): Int {
+            val one = ByteArray(1)
+            val n = read(one, 0, 1)
+            return if (n < 0) -1 else (one[0].toInt() and 0xff)
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (pos >= bytes.size) {
                 while (true) {
                     try {
                         Thread.sleep(60_000)
@@ -110,7 +119,38 @@ class SolverTest {
                     }
                 }
             }
+            if (release != null) {
+                while (true) {
+                    try {
+                        release.await()
+                        break
+                    } catch (e: InterruptedException) {
+                        // ignore
+                    }
+                }
+            }
+            val n = minOf(len, bytes.size - pos)
+            System.arraycopy(bytes, pos, b, off, n)
+            pos += n
+            return n
         }
+    }
+
+    /**
+     * A solver process that cannot be killed and never closes its stdout: `read()`
+     * emits [initial] (if any) and then blocks forever (ignoring interrupts), and
+     * `destroyForcibly()` has no effect. Models the platform failure mode where the
+     * deadline kills the process but the caller thread stays blocked in the read.
+     */
+    private class StubProcess(
+        private val initial: String = "",
+        private val release: java.util.concurrent.CountDownLatch? = null,
+    ) : Process() {
+        private val bytes = initial.toByteArray()
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = ChunkStream(bytes, release)
 
         override fun getErrorStream(): InputStream = InputStream.nullInputStream()
 
@@ -177,5 +217,85 @@ class SolverTest {
         assertTrue(finished, "run() with timeoutMillis=0 did not use the configured default (${elapsedMs}ms)")
         assertTrue(elapsedMs >= 200, "a default-timed run must not return before the deadline (${elapsedMs}ms)")
         assertTrue(answer!!.toString().isBlank(), "no answer should be read from a timed-out run")
+    }
+
+    @Test
+    fun timeoutReturnsTheAnswersParsedSoFar() {
+        val solver = object : Solver() {
+            override fun startSmtSolver(): Process = StubProcess("unsat\n")
+        }
+        var answer: SolverAnswer? = null
+        val started = System.nanoTime()
+        val finished = joined(5_000) {
+            answer = solver.run(
+                { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+                onForm = null,
+                isCancelled = { false },
+                timeoutMillis = 300L,
+            )
+        }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue(finished, "run() did not return by its deadline (${elapsedMs}ms)")
+        assertTrue(answer!!.isSymbol("unsat"), "the answer parsed before the deadline must be returned: $answer")
+    }
+
+    @Test
+    fun partialFormCutAtTheDeadlineDoesNotFail() {
+        val solver = object : Solver() {
+            override fun startSmtSolver(): Process = StubProcess("(assert")
+        }
+        var answer: SolverAnswer? = null
+        val finished = joined(5_000) {
+            answer = solver.run(
+                { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+                onForm = null,
+                isCancelled = { false },
+                timeoutMillis = 300L,
+            )
+        }
+        assertTrue(finished, "run() did not return by its deadline")
+        assertTrue(answer!!.toString().isBlank(), "an incomplete form must not surface as an answer: $answer")
+    }
+
+    @Test
+    fun cancellationReturnsPromptlyForAStubbornProcess() {
+        val solver = object : Solver(60_000L) {
+            override fun startSmtSolver(): Process = StubProcess()
+        }
+        var answer: SolverAnswer? = null
+        val started = System.nanoTime()
+        val finished = joined(5_000) {
+            answer = solver.run(
+                { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+                onForm = null,
+                isCancelled = { true },
+                timeoutMillis = 0L,
+            )
+        }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue(finished, "cancelled run returned after ${elapsedMs}ms; cancellation must not wait for the deadline")
+        assertTrue(answer!!.toString().isBlank(), "no answer should be read from a cancelled run")
+    }
+
+    @Test
+    fun noCallbackFiresAfterRunReturns() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val process = StubProcess("unsat\n", release)
+        val solver = object : Solver() {
+            override fun startSmtSolver(): Process = process
+        }
+        val callbacks = java.util.concurrent.atomic.AtomicInteger()
+        val finished = joined(5_000) {
+            solver.run(
+                { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+                onForm = { callbacks.incrementAndGet() },
+                isCancelled = { false },
+                timeoutMillis = 200L,
+            )
+        }
+        assertTrue(finished, "run() did not return by its deadline")
+        release.countDown()
+        Thread.sleep(500)
+        assertTrue(callbacks.get() == 0, "onForm must not fire after run() returned (fired ${callbacks.get()} times)")
     }
 }

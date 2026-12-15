@@ -5312,13 +5312,19 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val havocEnv = LinkedHashMap(env)
         val modified = modifiedLocations(s.body) + ExprTranslator.RET +
             (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId)
-        // An abstracted loop may throw (`throw` in the body, or a callee that can
-        // raise), so its exceptional exit survives the loop: `$exc`/`$excval` are
-        // modified slots of the *continuation* state. They are not havocked for the
-        // abstract iteration entry: that iteration starts on a path that has not
-        // thrown, and an arbitrary entry flag would make every body statement
-        // conditional (a residual `ite`/`=>` per assignment) for no gain.
-        val continued = modified + ExprTranslator.EXC + ExprTranslator.EXCVAL
+        // An abstracted loop whose body *may throw* (`throw`, or a call that can raise)
+        // can exit exceptionally, so its exceptional exit must survive the loop:
+        // `$exc`/`$excval` are then modified slots of the *continuation* state. A loop
+        // whose body cannot throw keeps the unchanged continuation state: an
+        // unconditional havoc would add a free `$exc` boolean to every abstracted
+        // loop's continuation (every later obligation's guard and the postcondition
+        // antecedent), which hardens the query's quantified preamble for the solver
+        // without any semantic gain. They are never havocked for the abstract
+        // iteration entry: that iteration starts on a path that has not thrown, and an
+        // arbitrary entry flag would make every body statement conditional for nothing.
+        val mayThrow = bodyMayThrow(s.body)
+        val continued =
+            if (mayThrow) modified + ExprTranslator.EXC + ExprTranslator.EXCVAL else modified
         // the arbitrary iteration starts from havoced array locations: any component
         // type known before the loop no longer applies to them
         for (key in modified) arrayComponentTypes.remove(key)
@@ -5389,11 +5395,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (e in invariants) a = term.and(a, tr.tr(e))
             a
         }
-        val normalRaw = term.and(
+        var normalRaw = term.and(
             term.not(flagIn(envAfter, ExprTranslator.RET)),
             term.not(flagIn(envAfter, ExprTranslator.BREAK + loopId)),
             term.not(flagIn(envAfter, ExprTranslator.CONTINUE + loopId))
         )
+        // A body that may throw can leave the iteration exceptionally: the invariant
+        // and variant are owed only for an iteration that completes normally, exactly
+        // as for `return`/`break`/`continue` above.
+        if (mayThrow) normalRaw = term.and(normalRaw, term.not(flagIn(envAfter, ExprTranslator.EXC)))
         // all abrupt-completion flags are literal `false` on the plain iteration path:
         // the preserved-check implication is unconditional (same rationale as the
         // effectiveGuard normalization — residual `=> (and (not false) …)` forms
@@ -5477,6 +5487,31 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     private fun flagIn(e: Map<String, SExpr>, key: String): SExpr = e[key] ?: term.makeFalse()
+
+    /**
+     * Whether a normal-form loop body can complete abruptly with an exception: it
+     * contains a `throw`, or a call (a callee with `signals` clauses — or an inlined
+     * body containing a `throw` — can raise; any call is treated conservatively as
+     * possibly throwing). [invariantLoop] uses this to havoc `$exc`/`$excval` only for
+     * the continuation of a loop that can actually throw.
+     */
+    private fun bodyMayThrow(stmts: List<NfStmt>): Boolean = stmts.any { s ->
+        when (s) {
+            is NfThrow, is NfCall -> true
+
+            is NfIf -> bodyMayThrow(s.thenStmts) || bodyMayThrow(s.elseStmts)
+
+            is NfLoop -> bodyMayThrow(s.body)
+
+            is NfTryCatch ->
+                bodyMayThrow(s.tryBody) || s.catches.any { bodyMayThrow(it.body) } ||
+                    bodyMayThrow(s.finallyBody)
+
+            is NfSwitch -> s.cases.any { bodyMayThrow(it.body) }
+
+            else -> false
+        }
+    }
 
     /** Statically collected locations assigned in a statement list. */
     private fun modifiedLocations(stmts: List<NfStmt>): Set<String> {

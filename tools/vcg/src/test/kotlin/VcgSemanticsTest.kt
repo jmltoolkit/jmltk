@@ -3646,15 +3646,25 @@ class VcgSemanticsTest {
 
     @Test
     fun testCallSignalsDoesNotAssumeEnsuresOnExceptionalPath() {
-        // The callee's `ensures` is a normal-exit postcondition. `setOrThrowSignals`
-        // may throw without establishing `fieldV == 123`, so the caller's
-        // postcondition must remain falsifiable on the exceptional path; the old
-        // unconditional-ensures behavior would wrongly prove it.
+        // The callee's `ensures` is a normal-exit postcondition and the caller's own
+        // `ensures` is a normal-completion postcondition, so both directions are
+        // pinned: the caller's ensures is proven (the only normal path has the
+        // callee's `fieldV == 123`), and an assertion checked *on* the exceptional
+        // path (inside the catch) stays falsifiable — an unconditionally assumed
+        // callee ensures would prove it.
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         for (opts in listOf(uContract, bContract)) {
-            val failed = vcgFor("callSignalsEnsuresNotOnThrow", opts).failedConditions()
+            val normal = vcgFor("callSignalsEnsuresNotOnThrow", opts).failedConditions()
             assertEquals(
-                listOf("postcondition"),
+                emptyList<String>(),
+                normal.map { it.kind },
+                "the caller's ensures is a normal-completion postcondition and follows " +
+                    "from the callee's ensures on the only normal path: " +
+                    normal.map { "${it.kind}: ${it.description}" }
+            )
+            val failed = vcgFor("callSignalsCatchEnsuresNotAssumed", opts).failedConditions()
+            assertEquals(
+                listOf("assert"),
                 failed.map { it.kind },
                 "the exceptional call path must not assume the callee's ensures: " +
                     failed.map { "${it.kind}: ${it.description}" }

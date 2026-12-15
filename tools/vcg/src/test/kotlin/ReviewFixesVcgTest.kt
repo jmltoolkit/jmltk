@@ -181,12 +181,25 @@ class ReviewFixesVcgTest {
         }
     """.trimIndent()
 
-    /** Abstracted-loop exception fixture (item 11). */
+    /** Abstracted-loop exception fixtures (item 11): a body that can throw and one that cannot. */
     private val loopExc = """
         class LoopExc {
             //@ requires n >= 0;
             //@ ensures \result >= 0;
             static int sum(int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n;
+                //@ decreasing n - i;
+                while (i < n) {
+                    if (i == 5) throw new RuntimeException();
+                    i = i + 1;
+                }
+                return i;
+            }
+
+            //@ requires n >= 0;
+            //@ ensures \result >= 0;
+            static int sumNoThrow(int n) {
                 int i = 0;
                 //@ maintaining 0 <= i && i <= n;
                 //@ decreasing n - i;
@@ -895,11 +908,20 @@ class ReviewFixesVcgTest {
         val notHavoc = Regex("\\(not (\\\$havoc_\\d+)\\)").find(antecedent)?.groupValues?.get(1)
         assertNotNull(
             notHavoc,
-            "the continuation after an abstracted loop must guard on the loop's exceptional exit:\n$post"
+            "the continuation after an abstracted loop whose body may throw must guard on " +
+                "the loop's exceptional exit:\n$post"
         )
         assertTrue(
             result.query.toString().lines().any { it.startsWith("(declare-const $notHavoc Bool)") },
             "the loop-exit exception flag must be a havocked Bool:\n${result.query}"
+        )
+        // A loop whose body cannot throw keeps the continuation's `$exc` unchanged: no
+        // free exception flag is introduced into every later obligation's guard.
+        val plain = vcgForSource(loopExc, "sumNoThrow", "LoopExc.java")
+        val plainAntecedent = sExprAt(postcondition(plain), "(=> ".length)
+        assertFalse(
+            Regex("\\(not (\\\$havoc_\\d+)\\)").containsMatchIn(plainAntecedent),
+            "a loop whose body cannot throw must not havoc the exception state:\n$plainAntecedent"
         )
     }
 

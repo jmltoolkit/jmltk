@@ -204,4 +204,17 @@ class VcgCommandE2eTest {
             res.output,
         )
     }
+
+    @Test
+    fun vcgTimeoutOptionIsAcceptedAndKeepsTheResult() {
+        assumeTrue(Z3.z3Installed(), "z3 not installed")
+        // the explicit per-callable budget (60 s, the default) is accepted and does
+        // not change the verdicts of a fixture that solves well within it
+        val res = runCli(
+            fixture("06-BinarySearch", "BinarySearch.java").toString(),
+            "--vcg-timeout", "60",
+        )
+        assertEquals(0, res.exitCode, res.output)
+        assertEquals("20 conditions, 0 failing", res.summary())
+    }
 }

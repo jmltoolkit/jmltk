@@ -616,7 +616,10 @@ class VcgResultTest {
     fun testProvenFixtureEndToEndProgressive() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val res = vcgFor("countUp", u)
-        val statuses = res.checkProgressive(onCondition = { _, _, _ -> })
+        val statuses = res.checkProgressive(
+            onCondition = { _, _, _ -> },
+            timeoutMillis = SolverTimeouts.perInstanceMillis,
+        )
         statuses.values.forEach { assertEquals(VcgResult.Status.PROVEN, it) }
     }
 

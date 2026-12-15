@@ -100,7 +100,10 @@ class VcgFacadeTest {
     @Test
     fun asyncCheckReturnsSameStatusesAsSyncCheck() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val facade = VcgFacade(options = VcgOptions(mode = VerificationMode.UNBOUNDED))
+        val facade = VcgFacade(
+            options = VcgOptions(mode = VerificationMode.UNBOUNDED),
+            timeoutMillis = SolverTimeouts.perInstanceMillis,
+        )
         val result = facade.verify(method("setThisField"))
         val sync = facade.check(result)
         val async = facade.checkAsync(result).get()

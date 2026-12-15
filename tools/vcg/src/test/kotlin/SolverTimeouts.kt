@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.vcg
 
+import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.solver.Solver
 import io.github.jmltoolkit.smt.solver.SolverAnswer
 import java.util.concurrent.atomic.AtomicInteger
@@ -26,9 +27,14 @@ internal object SolverTimeouts {
 
     fun solver(): Solver = Solver(perInstanceMillis)
 
+    /** The verdict symbols a condition's answer can be; Z3 also emits `(error …)` forms. */
+    private val VERDICTS = setOf("sat", "unsat", "unknown")
+
     /**
      * Runs [result.query] with the per-instance budget; fails naming the fixture,
      * the budget and the answered/condition counts when the stream is truncated.
+     * Only verdict forms count as answers: Z3 interleaves `(error …)` warnings with
+     * the verdicts, and counting those would hide a truncated verdict stream.
      * [solver] is injectable so the truncation failure can be tested with a stub.
      */
     fun runQuery(result: VcgResult, solver: Solver = solver()): SolverAnswer {
@@ -37,7 +43,7 @@ internal object SolverTimeouts {
         val started = System.nanoTime()
         val answer = solver.run(
             result.query,
-            onForm = { answered.incrementAndGet() },
+            onForm = { form -> if (form is SAtom && form.value in VERDICTS) answered.incrementAndGet() },
             isCancelled = { false },
             timeoutMillis = timeout,
         )

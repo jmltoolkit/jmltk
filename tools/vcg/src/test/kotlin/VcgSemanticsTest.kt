@@ -4426,7 +4426,10 @@ class VcgSemanticsTest {
     }
 
     /** The per-condition status map of a bounded solver run (whole-query deadline). */
-    private fun boundedStatus(result: VcgResult, timeoutMillis: Long = 60_000): Map<String, VcgResult.Status> {
+    private fun boundedStatus(
+        result: VcgResult,
+        timeoutMillis: Long = SolverTimeouts.perInstanceMillis,
+    ): Map<String, VcgResult.Status> {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
     }

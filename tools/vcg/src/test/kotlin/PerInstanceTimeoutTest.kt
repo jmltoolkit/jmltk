@@ -110,6 +110,16 @@ class PerInstanceTimeoutTest {
     }
 
     @Test
+    fun errorFormsDoNotCountAsAnsweredConditions() {
+        val errorForm = SExprParser.parse("(error \"boom\")")!!
+        val solver = CapturingSolver(listOf(errorForm, errorForm, unsat()))
+        val error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError::class.java) {
+            SolverTimeouts.runQuery(result(listOf("a", "b", "c")), solver)
+        }
+        assertTrue(error.message!!.contains("1 of 3"), error.message)
+    }
+
+    @Test
     fun aMemoizedResultIgnoresALaterTimeout() {
         val first = CapturingSolver(listOf(unsat()))
         val res = result(listOf("assert"))

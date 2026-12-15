@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeUnit
  * generation, parallel solving and the report format. Condition lines arrive in
  * completion order, so the assertions never depend on line order.
  */
-@Timeout(300)
+@Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgCommandE2eTest {
     private val isWindows: Boolean =
         System.getProperty("os.name", "").lowercase(Locale.ROOT).contains("win")

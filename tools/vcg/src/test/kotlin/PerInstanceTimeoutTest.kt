@@ -12,6 +12,7 @@ import io.github.jmltoolkit.smt.solver.SExprParser
 import io.github.jmltoolkit.smt.solver.Solver
 import io.github.jmltoolkit.smt.solver.SolverAnswer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
@@ -92,6 +93,20 @@ class PerInstanceTimeoutTest {
         assertEquals(VcgResult.Status.PROVEN, statuses[res.conditions[0].id])
         assertEquals(VcgResult.Status.UNKNOWN, statuses[res.conditions[1].id])
         assertEquals(VcgResult.Status.UNKNOWN, statuses[res.conditions[2].id])
+    }
+
+    @Test
+    fun aTruncatedStreamNamesTheFixtureBudgetAndCounts() {
+        val error = org.junit.jupiter.api.Assertions.assertThrows(AssertionError::class.java) {
+            SolverTimeouts.runQuery(
+                result(listOf("a", "b", "c")),
+                CapturingSolver(listOf(unsat())),
+            )
+        }
+        val message = error.message!!
+        assertTrue(message.contains("VCG instance `t#m()`"), message)
+        assertTrue(message.contains("1 of 3"), message)
+        assertTrue(message.contains("vcg.solverTimeoutMillis"), message)
     }
 
     @Test

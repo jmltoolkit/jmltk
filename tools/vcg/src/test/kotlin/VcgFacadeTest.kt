@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -33,7 +34,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * Tests for the [VcgFacade]: selection of verification targets, parallel
  * generation/checking, sync/async solving and the content-based [VcgCache].
  */
-@Timeout(180)
+@Timeout(value = 180, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgFacadeTest {
     private val parser: JavaParser
     private val cu by lazy {

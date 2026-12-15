@@ -13,6 +13,7 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.ForkJoinTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.Condition
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -46,17 +47,20 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
     /**
      * Runs [query] on the SMT solver and parses the answer stream incrementally.
      *
-     * A watchdog thread terminates the solver process tree as soon as [isCancelled]
-     * becomes true, or once the deadline elapses. The deadline is [timeoutMillis]
-     * when positive, otherwise this solver's [defaultTimeoutMillis]. The watchdog
-     * waits on a condition (woken on each parsed answer rather than polling), so a
-     * cancellation is picked up at the latest when the next answer arrives and the
-     * deadline is hit exactly. A short-circuited (cancelled/timed-out) run returns
-     * the answers parsed so far; the reader unblocks because the terminating process
-     * closes its streams.
+     * The deadline — [timeoutMillis] when positive, otherwise this solver's
+     * [defaultTimeoutMillis] — is a **wall-clock bound on this call**: the blocking
+     * part of the run (writing the query to the solver's stdin and parsing its stdout)
+     * happens on a daemon reader thread, and the calling thread waits for it at most
+     * until the deadline. A watchdog thread terminates the solver process tree when
+     * [isCancelled] becomes true or the deadline elapses (woken on each parsed answer
+     * rather than polling, so the deadline is hit exactly); if the process does not die
+     * or its stream does not close, the call still returns at the deadline with the
+     * answers parsed so far, leaving the daemon reader behind.
      *
      * @param onForm invoked for every top-level S-expression the solver emits (usually
-     *   one `sat`/`unsat`/`unknown` verdict per checked condition).
+     *   one `sat`/`unsat`/`unknown` verdict per checked condition). Since the stream is
+     *   parsed on the reader thread, `onForm` is invoked on that thread, before the
+     *   parsed answer is readable through the returned [SolverAnswer].
      * @param isCancelled polled by the watchdog; must return `true` to abort the run.
      * @param timeoutMillis hard deadline for the whole run (0 = use the configured default).
      */
@@ -68,33 +72,63 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
         timeoutMillis: Long,
     ): SolverAnswer {
         val p = startSmtSolver()
-        val deadline = if (timeoutMillis > 0) timeoutMillis else defaultTimeoutMillis
-        val watchdog = Watchdog(p, isCancelled, deadline)
+        val deadlineMillis = if (timeoutMillis > 0) timeoutMillis else defaultTimeoutMillis
+        val watchdog = Watchdog(p, isCancelled, deadlineMillis)
         watchdog.start()
-        try {
-            PrintWriter(p.outputStream).use { out ->
+        val answers = ArrayList<SExpr>(1024)
+        val lock = Any()
+        val failure = AtomicReference<Throwable?>(null)
+        val reader = Thread({
+            try {
+                val out = PrintWriter(p.outputStream)
                 query.appendTo(out)
                 out.close()
-                val reader = PushbackReader(InputStreamReader(p.inputStream))
-                val answers = ArrayList<SExpr>(1024)
+                val input = PushbackReader(InputStreamReader(p.inputStream))
                 while (true) {
                     val sexpr = try {
-                        SExprParser.parse(reader)
+                        SExprParser.parse(input)
                     } catch (e: Exception) {
                         // a cancelled/timed-out run may cut the stream mid-form
                         if (watchdog.triggered.get() || isCancelled()) null else throw e
                     }
                     if (sexpr == null) break
-                    answers.add(sexpr)
+                    synchronized(lock) { answers.add(sexpr) }
                     onForm?.invoke(sexpr)
                     watchdog.onProgress()
                 }
-                return SolverAnswer(answers)
+            } catch (t: Throwable) {
+                // a killed process closes its streams: that is not a failure
+                if (!watchdog.triggered.get() && !isCancelled()) failure.set(t)
+            }
+        }, "smt-solver-reader")
+        reader.isDaemon = true
+        reader.start()
+        var timedOut = false
+        try {
+            if (deadlineMillis > 0) reader.join(deadlineMillis) else reader.join()
+            timedOut = reader.isAlive
+            if (timedOut) {
+                killTree(p)
+                reader.join(200)
             }
         } finally {
             watchdog.shutdown()
             killTree(p)
         }
+        if (!timedOut && !watchdog.triggered.get() && !isCancelled()) {
+            failure.get()?.let { t ->
+                when (t) {
+                    is IOException -> throw t
+
+                    is RuntimeException -> throw t
+
+                    is Error -> throw t
+
+                    else -> throw RuntimeException(t)
+                }
+            }
+        }
+        return SolverAnswer(synchronized(lock) { answers.toList() })
     }
 
     /**

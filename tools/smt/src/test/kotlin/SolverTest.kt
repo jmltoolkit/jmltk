@@ -9,7 +9,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 
 /**
@@ -86,5 +89,93 @@ class SolverTest {
         assertTrue(elapsedMs >= 400, "timed out run must not return before the deadline (${elapsedMs}ms)")
         assertTrue(elapsedMs < 5000, "timed out run returned after ${elapsedMs}ms; watchdog missed the deadline")
         assertTrue(answer.toString().isBlank(), "no answer should be read from a timed-out run")
+    }
+
+    /**
+     * A solver process that cannot be killed and never closes its stdout: `read()`
+     * blocks forever (ignoring interrupts) and `destroyForcibly()` has no effect.
+     * Models the platform failure mode where the deadline kills the process but the
+     * caller thread stays blocked in the read.
+     */
+    private class StubProcess : Process() {
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = object : InputStream() {
+            override fun read(): Int {
+                while (true) {
+                    try {
+                        Thread.sleep(60_000)
+                    } catch (e: InterruptedException) {
+                        // ignore: the stream never closes
+                    }
+                }
+            }
+        }
+
+        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+
+        override fun waitFor(): Int {
+            Thread.sleep(60_000)
+            return 0
+        }
+
+        override fun exitValue(): Int = throw IllegalThreadStateException()
+
+        override fun destroy() {}
+
+        override fun destroyForcibly(): Process = this
+
+        override fun isAlive(): Boolean = true
+    }
+
+    /** Runs [block] on a daemon thread and returns false when it did not finish in [joinMillis]. */
+    private fun joined(joinMillis: Long, block: () -> Unit): Boolean {
+        val worker = Thread(block)
+        worker.isDaemon = true
+        worker.start()
+        worker.join(joinMillis)
+        return !worker.isAlive
+    }
+
+    @Test
+    fun deadlineBoundsRunEvenWhenTheStreamNeverCloses() {
+        val solver = object : Solver() {
+            override fun startSmtSolver(): Process = StubProcess()
+        }
+        var answer: SolverAnswer? = null
+        val started = System.nanoTime()
+        val finished = joined(5_000) {
+            answer = solver.run(
+                { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+                onForm = null,
+                isCancelled = { false },
+                timeoutMillis = 300L,
+            )
+        }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue(finished, "run() did not return by its deadline (${elapsedMs}ms)")
+        assertTrue(elapsedMs >= 200, "timed out run must not return before the deadline (${elapsedMs}ms)")
+        assertTrue(answer!!.toString().isBlank(), "no answer should be read from a timed-out run")
+    }
+
+    @Test
+    fun zeroTimeoutUsesTheConfiguredDefault() {
+        val solver = object : Solver(300L) {
+            override fun startSmtSolver(): Process = StubProcess()
+        }
+        var answer: SolverAnswer? = null
+        val started = System.nanoTime()
+        val finished = joined(5_000) {
+            answer = solver.run(
+                { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+                onForm = null,
+                isCancelled = { false },
+                timeoutMillis = 0L,
+            )
+        }
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue(finished, "run() with timeoutMillis=0 did not use the configured default (${elapsedMs}ms)")
+        assertTrue(elapsedMs >= 200, "a default-timed run must not return before the deadline (${elapsedMs}ms)")
+        assertTrue(answer!!.toString().isBlank(), "no answer should be read from a timed-out run")
     }
 }

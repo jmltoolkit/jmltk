@@ -21,7 +21,13 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 * Bounded (`VerificationMode.BOUNDED`, Java overflow via bit-vectors) and unbounded
   (`VerificationMode.UNBOUNDED`, mathematical integers) data types.
 * Loops: unrolling (with a global default depth and per-loop overrides) or abstraction
-  by invariant / loop contract (including `decreases`, `breaks`, `continues`).
+  by invariant / loop contract (including `decreases`, `breaks`, `continues`). An
+  unrolled loop gets a `loop-unwinding` condition asserting that it has exited after
+  its depth, so an execution that iterates longer fails that check instead of being
+  silently dropped (`VcgOptions.checkUnwinding`, on by default). A `continue` in a
+  `for`/`foreach` loop still runs the update part, and a `break`/`continue` in the
+  first iteration of a `do` loop targets that loop. A `foreach` operand is evaluated
+  once, before the first iteration.
 * Method calls: inlining or replacement by the callee's JML contract (assert
   precondition, havoc assignable locations, assume postcondition). The
   supported-construct gate is applied to inlined callee bodies and enum-member
@@ -80,7 +86,9 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   environment is merged into the post-try state as a first-match-guarded `ite`
   over the clause guards, so the matching clause’s values resume and `finally`
   sees them; the last catch’s handled path resumes after the try, and
-  catch/`finally` rethrows are preserved. A
+  catch/`finally` rethrows are preserved. `finally` runs on every path that entered
+  the `try`, including `return`, `break`/`continue` and an uncaught exception; the
+  pending completion resumes afterwards unless `finally` itself completes abruptly. A
   callable's *own* JML `signals`/`signals_only` clauses are checked as exit
   obligations (guarded by `$exc`, with the `signals` exception parameter bound
   to the thrown value; `signals_only` takes the union of all listed types in a

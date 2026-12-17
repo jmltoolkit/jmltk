@@ -69,7 +69,9 @@ internal object JavaConstants {
         } catch (ex: Exception) {
             null
         }
-        if (resolved != null && resolved in OWNERS) return resolved
+        // a resolved owner outside java.lang (a user type named `Integer`) is not a
+        // wrapper constant: never fall back to the syntactic name then
+        if (resolved != null) return resolved.takeIf { it in OWNERS }
         return when (e.scope.toString()) {
             "Integer", "java.lang.Integer" -> "java.lang.Integer"
             "Long", "java.lang.Long" -> "java.lang.Long"

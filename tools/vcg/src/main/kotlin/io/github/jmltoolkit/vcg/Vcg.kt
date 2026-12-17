@@ -3465,7 +3465,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             },
             matchHandler = { match, tr -> encoder?.matchTerm(match, tr) },
             stringPlusHandler = { n, tr -> stringConcatTerm(n, tr) },
-            overlayKeys = patternOverlayKeys
+            overlayKeys = patternOverlayKeys,
+            typeQualifier = { name ->
+                val q = qualifyType(name)
+                ensureTypeSort(q)
+                q
+            }
         )
     }
 
@@ -4079,7 +4084,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         addObligation("continue-clause", "loop continues clause ${describe(s.origin!!)}", term.impl(g, clause), mode)
                     }
                     // a continue reaches the loop head, so the invariant must hold here
-                    if (f.invariants.isNotEmpty()) {
+                    // (after an update part it is owed after the update instead, which
+                    // the preserved check covers: the update clears the continue flag)
+                    if (f.invariants.isNotEmpty() && !f.hasUpdate) {
                         var inv = term.makeTrue()
                         for (e in f.invariants) inv = term.and(inv, contT.tr(e))
                         addObligation("loop-invariant-continue", "loop invariant at continue ${describe(s.origin!!)}", term.impl(g, inv), mode)
@@ -4186,6 +4193,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         /** desugared `$idxN` variable of a `foreach` loop; KeY's `\index` keyword
          *  in the loop's clauses resolves to it. `null` for ordinary loops. */
         val indexVar: String? = null,
+        /** the loop has a `for`/`foreach` update part: a `continue` reaches the
+         *  loop head only after it, where the preserved check covers the invariant */
+        val hasUpdate: Boolean = false,
     )
 
     private val loopFrames = ArrayDeque<LoopFrame>()
@@ -4366,12 +4376,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (normalV != handledV && normalV != null && handledV != null) {
                     val type = envTypes[key] ?: continue
                     val phi = freshVersion(key, type)
-                    // phi-style merge: `phi = ite(resumeGuard, ite(handled, handledV, normalV), preTry)`
-                    // so a dead/unresumed path (unhandled exception, or a try that is
-                    // itself under a false guard) keeps the pre-try value instead of
-                    // leaving `phi` as an unconstrained constant.
+                    // phi-style merge: `phi = ite(g, ite(handled, handledV, normalV), preTry)`
+                    // so a try that is itself under a false guard keeps the pre-try
+                    // value instead of leaving `phi` as an unconstrained constant. An
+                    // unhandled exception keeps the state at the throw (`normalV`):
+                    // `finally` and the caller's `signals` clauses observe it.
                     val pre = preTry[key] ?: normalV
-                    emitPhi(mode, equality(phi, iteTerm(resumeGuard, iteTerm(handled, handledV, normalV), pre)))
+                    emitPhi(mode, equality(phi, iteTerm(g, iteTerm(handled, handledV, normalV), pre)))
                     env[key] = phi
                 }
             }
@@ -4381,9 +4392,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // the caught exception is cleared on a handled path, so `finally` sees a
         // resumable state; an unhandled exception remains pending for the caller
         env[ExprTranslator.EXC] = resumeExc
-        if (s.finallyBody.isNotEmpty()) {
-            exec(s.finallyBody, resumeGuard, mode)
-        }
+        if (s.finallyBody.isNotEmpty()) execFinally(s.finallyBody, g, mode)
         // `$exc` is already cleared by the per-clause `bodyExc`/`resumeExc`
         // bookkeeping on a handled path, so it stays set only when the catch body
         // or the `finally` block raised a new exception. Forcing it false under the
@@ -4395,6 +4404,44 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // an unhandled exception keeps the path unreachable for the caller level
         return resumeGuard
     }
+    /**
+     * Runs a `finally` block on *every* path that entered the `try` (JLS 14.20.2):
+     * normal completion, a handled exception, and the abrupt ones — `return`,
+     * `break`/`continue`, and an exception no clause caught. The pending abrupt
+     * completion is suspended (its flags cleared) while the block runs, so the
+     * block's statements are live; afterwards it resumes unless the block itself
+     * completed abruptly, which then replaces it.
+     */
+    private fun execFinally(body: List<NfStmt>, g: SExpr, mode: Mode) {
+        val keys = LinkedHashSet<String>()
+        keys += ExprTranslator.RET
+        keys += ExprTranslator.EXC
+        for ((id, isSwitch) in loopContext) {
+            keys += ExprTranslator.BREAK + id
+            if (!isSwitch) keys += ExprTranslator.CONTINUE + id
+        }
+        val saved = LinkedHashMap<String, SExpr>()
+        for (k in keys) env[k]?.let { saved[k] = it }
+        val savedExcVal = env[ExprTranslator.EXCVAL]
+        for (k in saved.keys) resetFlag(k, g, mode)
+        exec(body, g, mode)
+        // the block completed abruptly iff it set one of the (cleared) flags
+        var abrupt: SExpr = term.makeFalse()
+        for (k in keys) env[k]?.let { abrupt = term.or(abrupt, it) }
+        for (k in keys) {
+            val before = saved[k] ?: term.makeFalse()
+            val now = env[k] ?: term.makeFalse()
+            if (before == now) continue
+            val f = freshVersion(k, SmtType.BOOL)
+            emitPhi(mode, equality(f, iteTerm(abrupt, now, before)))
+        }
+        val excValNow = env[ExprTranslator.EXCVAL]
+        if (savedExcVal != null && excValNow != null && excValNow != savedExcVal) {
+            val ev = freshVersion(ExprTranslator.EXCVAL, SmtType.JAVA_OBJECT)
+            emitPhi(mode, equality(ev, iteTerm(abrupt, excValNow, savedExcVal)))
+        }
+    }
+
     /** Builds an `instanceof`-style type match term for the reference encoding:
      *  `(instanceof value sort_C)` models the runtime type test “`value` is a `C`”.
      *  The predicate is uninterpreted — no axiom links it to `typeof`/`subtype` —
@@ -4464,7 +4511,26 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             "String",
             -> "java.lang.$name"
 
-            else -> name
+            else -> declaredTypeQualifiedName(name) ?: name
+        }
+    }
+
+    /**
+     * The qualified name of the type the compilation unit declares under the simple
+     * [name], when exactly one such (possibly nested) type exists. A detached type
+     * node — e.g. the cast a pattern binding synthesizes, `(A) o` for
+     * `o instanceof A a` — cannot be resolved, and its bare name must still meet the
+     * sort constant of the resolved `Outer.A` used by the contract and allocations.
+     */
+    private fun declaredTypeQualifiedName(name: String): String? {
+        val cu = ctx.callable.findAncestor(CompilationUnit::class.java).orElse(null) ?: return null
+        val candidates = cu.findAll(com.github.javaparser.ast.body.TypeDeclaration::class.java)
+            .filter { it.nameAsString == name }
+        val single = candidates.singleOrNull() ?: return null
+        return try {
+            single.resolve().qualifiedName
+        } catch (e: Exception) {
+            single.fullyQualifiedName.orElse(null)
         }
     }
 
@@ -5009,7 +5075,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** The historical flat per-path SSA write for locals and `this`-receiver fields. */
     private fun flatWrite(s: NfAssign, t: NfLocation, g: SExpr, mode: Mode, v: SExpr) {
         val key = locationKey(t)
-        val declaredJType = (t as? NfLocal)?.declaredType?.let { dt -> tryResolve(dt) }
+        // A synthetic typeless local that captures an array (the `foreach` operand
+        // `$arrN`) takes the array's sort and Java type from the captured value.
+        val capturesArray =
+            t is NfLocal && t.declaredType == null && !envTypes.containsKey(key) &&
+                !key.startsWith("this.") && v.smtType is SmtType.Array
+        val declaredJType =
+            (t as? NfLocal)?.declaredType?.let { dt -> tryResolve(dt) } ?: (if (capturesArray) v.javaType else null)
         val type = when (t) {
             // A bare write of an inherited field normalizes to an `NfLocal` without a
             // declared type; the hierarchy supplies the sort (it is not in envTypes,
@@ -5017,6 +5089,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             is NfLocal ->
                 t.declaredType?.let { dt -> safeType(tryResolve(dt)) }
                     ?: (if (key.startsWith("this.")) enclosingFieldSmtType(key.removePrefix("this.")) else null)
+                    ?: (if (capturesArray) v.smtType else null)
                     ?: locType(t)
 
             is NfField -> fieldWriteType(t, key)
@@ -5147,16 +5220,83 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (strategy == LoopStrategy.LOOP_CONTRACT) loopClauses(s.loopNode, BREAKS) else emptyList(),
             if (strategy == LoopStrategy.LOOP_CONTRACT) loopClauses(s.loopNode, CONTINUES) else emptyList(),
             if (strategy == LoopStrategy.LOOP_CONTRACT) loopClauses(s.loopNode, RETURNS) else emptyList(),
-            indexVar = s.indexVar
+            indexVar = s.indexVar,
+            hasUpdate = s.updateCount > 0
         )
         loopFrames.addLast(frame)
+        val g0 = effectiveGuard(guard, s)
+        // A loop statement re-executed by an enclosing unrolled loop (or a second
+        // inlining of the same body) must not inherit the break/continue flags of its
+        // previous execution: a stale `$break` would make the loop dead on entry.
+        resetFlag(ExprTranslator.BREAK + loopId, g0, mode)
+        resetFlag(ExprTranslator.CONTINUE + loopId, g0, mode)
+        var loopGuard = guard
+        var prologueBreak: SExpr? = null
+        var afterPrologue: Map<String, SExpr> = emptyMap()
+        if (s.prologue.isNotEmpty()) {
+            // first iteration of a `do` loop: `break`/`continue` target this loop
+            loopContext.addLast(loopId to false)
+            exec(s.prologue, g0, mode)
+            loopContext.removeLast()
+            // `continue` in the first iteration proceeds to the condition
+            resetFlag(ExprTranslator.CONTINUE + loopId, g0, mode)
+            val brk = flag(ExprTranslator.BREAK + loopId)
+            if (!(brk is SAtom && brk.value == "false")) {
+                // `break` in the first iteration skips the loop entirely
+                prologueBreak = brk
+                afterPrologue = LinkedHashMap(env)
+                loopGuard = term.and(guard, term.not(brk))
+            }
+        }
         when (strategy) {
-            LoopStrategy.UNROLL -> unrollLoop(s, guard, mode, options.unrollDepth(s.loopNode), loopId)
+            LoopStrategy.UNROLL -> unrollLoop(s, loopGuard, mode, options.unrollDepth(s.loopNode), loopId)
 
             LoopStrategy.INVARIANT, LoopStrategy.LOOP_CONTRACT ->
-                invariantLoop(s, guard, mode, loopId, strategy)
+                invariantLoop(s, loopGuard, mode, loopId, strategy)
         }
         loopFrames.removeLast()
+        if (prologueBreak != null) {
+            // merge the "left by a break in the first iteration" state
+            val broke = term.and(g0, prologueBreak)
+            for (key in afterPrologue.keys.union(env.keys)) {
+                val bv = afterPrologue[key] ?: continue
+                val lv = env[key] ?: continue
+                if (bv == lv) continue
+                val type = envTypes[key] ?: continue
+                val phi = freshVersionFor(key, type)
+                emitPhi(mode, equality(phi, iteTerm(broke, bv, lv)))
+                val rp = arrayRef(phi)
+                val rb = arrayRef(bv)
+                val rl = arrayRef(lv)
+                if (rp != null && rb != null && rl != null) emitPhi(mode, equality(rp, iteTerm(broke, rb, rl)))
+            }
+            exitGuards[loopId] = term.or(exitGuards[loopId] ?: loopGuard, broke)
+        }
+    }
+
+    /** Clears the completion flag [key] on live paths ([guard]); no-op while unset. */
+    private fun resetFlag(key: String, guard: SExpr, mode: Mode) {
+        val prev = env[key] ?: return
+        if (prev is SAtom && prev.value == "false") return
+        val f = freshVersion(key, SmtType.BOOL)
+        emitPhi(mode, equality(f, phiIt(guard, term.makeFalse(), prev)))
+    }
+
+    /**
+     * Executes one iteration of [s]'s body. A `continue` skips the rest of the
+     * body but not the update part of a `for`/`foreach` loop (JLS 14.14.1.2), so
+     * the loop's continue flag is cleared before the [NfLoop.updateCount] trailing
+     * update statements run.
+     */
+    private fun execLoopBody(s: NfLoop, guard: SExpr, mode: Mode) {
+        if (s.updateCount == 0) {
+            exec(s.body, guard, mode)
+            return
+        }
+        val split = s.body.size - s.updateCount
+        exec(s.body.subList(0, split), guard, mode)
+        resetFlag(ExprTranslator.CONTINUE + s.loopId, guard, mode)
+        exec(s.body.subList(split, s.body.size), guard, mode)
     }
 
     private fun unrollLoop(s: NfLoop, guard: SExpr, mode: Mode, depth: Int, loopId: Int) {
@@ -5171,7 +5311,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (i in 0 until depth) {
             val c = atom(s.cond, prefix, mode)
             val snapshot = LinkedHashMap(env)
-            exec(s.body, term.and(prefix, c), mode)
+            execLoopBody(s, term.and(prefix, c), mode)
             val postBody = LinkedHashMap(env)
             val brkInBody = env[ExprTranslator.BREAK + loopId]
             // leave the loop: condition false (values = pre-iteration), or break (post-body values)
@@ -5216,6 +5356,19 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         // bounded semantics: the loop left after `depth` iterations
         val cN = atom(s.cond, prefix, mode)
+        if (options.checkUnwinding) {
+            // Unwinding assertion: a path still inside the loop after `depth`
+            // iterations is not modelled. Without this obligation such paths simply
+            // vanish (their continuation guard is false), and every later check —
+            // the postcondition included — holds vacuously on them.
+            addObligation(
+                "loop-unwinding",
+                "loop fully unrolled after $depth iterations ${describe(s.loopNode)}",
+                term.impl(term.and(prefix, term.not(flag(ExprTranslator.EXC))), term.not(cN)),
+                mode,
+                s.loopNode
+            )
+        }
         val afterLoop = LinkedHashMap(env)
         exits.add(Exit(term.and(prefix, term.not(cN)), afterLoop))
         val brkFinal = env[ExprTranslator.BREAK + loopId]
@@ -5373,7 +5526,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         val writesBeforeLoopFrame = heapWrites.size
         loopContext.addLast(loopId to false)
-        exec(s.body, term.makeTrue(), Mode.Record(rec))
+        execLoopBody(s, term.makeTrue(), Mode.Record(rec))
         loopContext.removeLast()
         if (loopFrameEntries != null) {
             val from = writesBeforeLoopFrame.coerceAtMost(heapWrites.size)
@@ -5501,7 +5654,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is NfIf -> bodyMayThrow(s.thenStmts) || bodyMayThrow(s.elseStmts)
 
-            is NfLoop -> bodyMayThrow(s.body)
+            is NfLoop -> bodyMayThrow(s.prologue) || bodyMayThrow(s.body)
 
             is NfTryCatch ->
                 bodyMayThrow(s.tryBody) || s.catches.any { bodyMayThrow(it.body) } ||
@@ -5555,7 +5708,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         go(s.thenStmts); go(s.elseStmts)
                     }
 
-                    is NfLoop -> go(s.body)
+                    is NfLoop -> {
+                        go(s.prologue); go(s.body)
+                    }
 
                     is NfTryCatch -> {
                         go(s.tryBody)
@@ -7805,7 +7960,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     collectCalleeDeclaredKeys(s.elseStmts, out)
                 }
 
-                is NfLoop -> collectCalleeDeclaredKeys(s.body, out)
+                is NfLoop -> {
+                    collectCalleeDeclaredKeys(s.prologue, out)
+                    collectCalleeDeclaredKeys(s.body, out)
+                }
 
                 is NfTryCatch -> {
                     collectCalleeDeclaredKeys(s.tryBody, out)

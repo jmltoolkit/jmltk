@@ -69,6 +69,16 @@ data class NfIf(val cond: Expression, val thenStmts: List<NfStmt>, val elseStmts
  * [io.github.jmltoolkit.vcg.Normalizer.normalizeForEach]); the KeY `\index` keyword in the
  * loop's contract clauses resolves to this variable. `null` for ordinary `while`/`for`/
  * `do` loops.
+ *
+ * [updateCount] is the number of trailing statements of [body] that form the loop's
+ * *update* part (the `for` update expressions, the `foreach` index increment). A
+ * `continue` skips the rest of the iteration body but not the update (JLS 14.14.1.2),
+ * so the engine clears this loop's continue flag before executing them.
+ *
+ * [prologue] is the first, unconditional execution of a `do` loop's body
+ * (`do B while (c)` is `B; while (c) B`). It is part of the loop so a `break` or
+ * `continue` in it targets this loop: `break` skips the loop, `continue` proceeds
+ * to the condition (JLS 14.13).
  */
 data class NfLoop(
     val loopNode: Node,
@@ -76,6 +86,8 @@ data class NfLoop(
     val body: List<NfStmt>,
     val loopId: Int,
     val indexVar: String? = null,
+    val updateCount: Int = 0,
+    val prologue: List<NfStmt> = emptyList(),
 ) : NfStmt()
 
 data class NfReturn(val value: Expression?) : NfStmt()

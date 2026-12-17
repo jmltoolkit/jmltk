@@ -178,7 +178,8 @@ class VcgSemanticsTest {
             Arguments.of("bumpStatic", u),
             Arguments.of("bumpStatic", b),
             // statements: havoc, nested loops, break/continue loop contracts
-            Arguments.of("havocAndNestedLoops", u.copy(defaultUnrollDepth = 3)),
+            // `n` is unbounded: proven only within the unrolling depth (no unwinding check)
+            Arguments.of("havocAndNestedLoops", u.copy(defaultUnrollDepth = 3, checkUnwinding = false)),
             Arguments.of("breakAndContinue", u),
             Arguments.of("tryFinallyOnly", u),
             Arguments.of("tryFinallyOnly", b),
@@ -404,10 +405,12 @@ class VcgSemanticsTest {
             Arguments.of("switchFallThrough", b),
             Arguments.of("switchBreakStops", u),
             Arguments.of("switchBreakStops", b),
-            Arguments.of("switchBreakStaysInLoop", u),
-            Arguments.of("switchBreakStaysInLoop", b),
-            Arguments.of("switchContinueInLoop", u),
-            Arguments.of("switchContinueInLoop", b),
+            // `n` is unbounded: these pin the break/continue targets within the
+            // unrolling depth, so the unwinding check is off
+            Arguments.of("switchBreakStaysInLoop", u.copy(checkUnwinding = false)),
+            Arguments.of("switchBreakStaysInLoop", b.copy(checkUnwinding = false)),
+            Arguments.of("switchContinueInLoop", u.copy(checkUnwinding = false)),
+            Arguments.of("switchContinueInLoop", b.copy(checkUnwinding = false)),
             Arguments.of("callInlineSwitch", uInline),
             // inlined calls: nested bodies, aliased array params, fresh receivers, static
             Arguments.of("callStaticInline", uInline),
@@ -942,7 +945,8 @@ class VcgSemanticsTest {
     fun testSwitchContinueTargetsLoopNotSwitch() {
         // a `continue` inside a switch case must jump to the enclosing loop head; the
         // loop contract/invariant machinery and the unroll merge must both be sound
-        expectAllProven(vcgFor("switchContinueInLoop", u))
+        // `n` is unbounded: checked within the unrolling depth (no unwinding check)
+        expectAllProven(vcgFor("switchContinueInLoop", u.copy(checkUnwinding = false)))
     }
 
     @Test
@@ -3576,6 +3580,8 @@ class VcgSemanticsTest {
             defaultLoopStrategy = LoopStrategy.UNROLL,
             loopStrategies = mapOf<Node, LoopStrategy>(loop to LoopStrategy.UNROLL),
             loopUnrollDepth = mapOf<Node, Int>(loop to 5),
+            // `n` is unbounded: the override is checked within the unrolling depth
+            checkUnwinding = false,
         )
         expectAllProven(vcgFor("sumInvariant", opts))
     }
@@ -3588,6 +3594,7 @@ class VcgSemanticsTest {
             mode = VerificationMode.UNBOUNDED,
             loopStrategies = mapOf<Node, LoopStrategy>(loop to LoopStrategy.UNROLL),
             loopUnrollDepth = mapOf<Node, Int>(loop to 3),
+            checkUnwinding = false,
         )
         val res = vcgFor("loopWithoutInvariant", opts)
         assertEquals(1, res.conditions.size, "only the postcondition obligation")
@@ -4335,9 +4342,14 @@ class VcgSemanticsTest {
         // loop exits after the unrolling depth), which is the bounded-model-checking
         // issue the fixture documents. No loop-invariant VCs are generated here.
         for (options in listOf(u, b)) {
-            val res = challengeVcg("echo", options)
+            val res = challengeVcg("echo", options.copy(checkUnwinding = false))
             assertTrue(res.conditions.none { it.kind.startsWith("loop-invariant") }, "unexpected loop contract")
             expectAllProven(res)
+            // by default the cut is reported: the unwinding condition is generated
+            // (and is falsifiable, since `x` may exceed the depth)
+            val checked = challengeVcg("echo", options)
+            assertTrue(checked.conditions.any { it.kind == "loop-unwinding" }, "missing unwinding check")
+            expectSomeFalsifiable(checked)
         }
     }
 

@@ -3174,8 +3174,8 @@ public class VcgExamples {
         int r = ~x;
     }
 
-    // shift operators at the body level: BOUNDED mode only (UNBOUNDED rejects
-    // them with a structured diagnostic, see unsupportedConstructs). The distance
+    // shift operators at the body level: in UNBOUNDED mode a literal distance is
+    // integer arithmetic (a variable one is rejected, see variableShift). The distance
     // is masked to the low 5 bits exactly like Java (JLS 15.19) and `>>>` is the
     // logical shift.
     //@ requires x >= 0 && x <= 100;
@@ -3188,6 +3188,12 @@ public class VcgExamples {
         int slm = x << 34;   // 34 & 31 = 2
         int srm = x >> 34;
         int urm = x >>> 34;
+    }
+
+    // a shift by a variable distance has no UNBOUNDED encoding: rejected
+    //@ ensures true;
+    public int variableShift(int x, int d) {
+        return x << d;
     }
 
     // regression: `-8 >>> 2` must be the logical shift result 1073741822,

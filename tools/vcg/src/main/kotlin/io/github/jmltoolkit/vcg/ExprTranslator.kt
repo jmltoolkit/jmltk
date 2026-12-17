@@ -146,8 +146,30 @@ class ExprTranslator(
      *  resolve, e.g. the detached `(A) o` a pattern binding synthesizes; returns the
      *  qualified name, or `null` to keep the whitelist fallback. */
     val typeQualifier: ((String) -> String?)? = null,
+    /** Quantifier variables bound by enclosing `\forall`/`\exists` binders. They
+     *  are overlaid on the pre-state map of a nested `\old(...)`, so `\old(a[q])`
+     *  under `(\forall int q; ...)` still reads the binder `q`. */
+    val localBinders: Map<String, SExpr> = emptyMap(),
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
+
+    /** A translator over [newEnv]/[newOldEnv] that shares every handler and the
+     *  per-query state of this one (the quantifier body and `\old` translators). */
+    private fun derive(
+        newEnv: Map<String, SExpr>,
+        newOldEnv: Map<String, SExpr>,
+        newBinders: Map<String, SExpr>,
+    ): ExprTranslator =
+        ExprTranslator(
+            smtLog, translator, newEnv, newOldEnv, callHandler, unknownHandler,
+            fieldAccessHandler = fieldAccessHandler, thisFieldRead = thisFieldRead,
+            arrayRefHandler = arrayRefHandler, arrayMayBeNull = arrayMayBeNull,
+            arrayNullTerm = arrayNullTerm, arrayLengthHandler = arrayLengthHandler,
+            invariantForHandler = invariantForHandler, anonArrayCounter = anonArrayCounter,
+            sumState = sumState, datatypeHandler = datatypeHandler, matchHandler = matchHandler,
+            stringPlusHandler = stringPlusHandler, overlayKeys = overlayKeys,
+            typeQualifier = typeQualifier, localBinders = newBinders,
+        )
 
     /** Pattern binders installed for the current arm/function body. */
     private val bindings = HashMap<String, SExpr>()
@@ -649,13 +671,8 @@ class ExprTranslator(
             val sType = binderType(v.type)
             bound[v.nameAsString] = term.variable(sType, null, v.nameAsString)
         }
-        val inner = ExprTranslator(
-            smtLog, translator, bound, oldEnv, callHandler, unknownHandler,
-            fieldAccessHandler = fieldAccessHandler, arrayRefHandler = arrayRefHandler,
-            arrayMayBeNull = arrayMayBeNull, arrayNullTerm = arrayNullTerm,
-            arrayLengthHandler = arrayLengthHandler, invariantForHandler = invariantForHandler,
-            anonArrayCounter = anonArrayCounter, sumState = sumState, overlayKeys = overlayKeys
-        )
+        val binderTerms = n.variables.associate { v -> v.nameAsString to bound[v.nameAsString]!! }
+        val inner = derive(bound, oldEnv, localBinders + binderTerms)
         val conjuncts = { exprs: List<Expression> ->
             exprs.fold(term.makeTrue() as SExpr) { acc, e -> term.and(acc, e.accept(inner, arg)!!) }
         }
@@ -1295,14 +1312,10 @@ class ExprTranslator(
         // The JML keyword `\old` is lexed as the method name `\old`, whereas a literal
         // `old(...)` source call keeps the bare name; both must be recognized.
         if ((n.nameAsString == "old" || n.nameAsString == "\\old") && n.arguments.size == 1) {
-            val inner = ExprTranslator(
-                smtLog, translator, oldEnv, oldEnv, callHandler, unknownHandler,
-                fieldAccessHandler = fieldAccessHandler, thisFieldRead = thisFieldRead,
-                arrayRefHandler = arrayRefHandler, arrayMayBeNull = arrayMayBeNull,
-                arrayNullTerm = arrayNullTerm, arrayLengthHandler = arrayLengthHandler,
-                invariantForHandler = invariantForHandler, anonArrayCounter = anonArrayCounter,
-                overlayKeys = overlayKeys
-            )
+            // Enclosing quantifier variables and pattern binders are not state: they
+            // keep their binding inside `\old`, so they are overlaid on the pre-state.
+            val scoped = localBinders + bindings
+            val inner = derive(oldEnv + scoped, oldEnv + scoped, localBinders)
             return n.arguments[0].accept(inner, arg)!!
         }
         // \invariant_for(this) / \static_invariant_for(T.class): fold the class

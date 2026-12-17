@@ -149,7 +149,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val index: SExpr?,
         val guard: SExpr,
         val node: Node?,
+        /** The written array was allocated by the verified body itself: JML frames
+         *  never restrict writes to fresh objects. */
+        val fresh: SExpr? = null,
     )
+
+    /** Reference identities of the arrays the verified body allocated so far. */
+    private val allocatedArrayRefs = mutableListOf<SExpr>()
 
     /** Direct heap writes collected by [execAssign] while [trackHeapWrites] is
      *  on (i.e. while the verified method's *body* runs, not its instance
@@ -3067,7 +3073,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (entries.any { it is FrameEntry.Everything }) continue
             val requires = entryCaseRequires.getOrElse(i) { emptyList() }
             for (write in heapWrites) {
-                var covered: SExpr = term.makeFalse()
+                var covered: SExpr = write.fresh ?: term.makeFalse()
                 for (entry in entries) covered = term.or(covered, covers(entry, write))
                 var ante = write.guard
                 for (r in requires) ante = term.and(ante, r)
@@ -3829,6 +3835,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         fieldMapBase[mapKey]?.let { base ->
             env[mapKey] = base
             envTypes[mapKey] = fieldMapType(elem)
+            continueFromCurrentValue(mapKey, elem, base)
             return
         }
         query.addCommand(term.command("declare-const", term.symbol(mapKey), fieldMapSort(elem)))
@@ -3863,8 +3870,29 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         if (thisRepr != null && flat != null && thisRepr.smtType === SmtType.JAVA_OBJECT &&
             envTypes["this.$field"] == elem && flat.smtType == elem
         ) {
-            query.addAssert(equality(term.select(elem, null, env[mapKey]!!, thisRepr), flat))
+            // The base map is the *entry* state (it is also the `\old` view), so its
+            // `this` entry is the entry value of the flat slot. A map first touched
+            // after the field changed (a loop havoc, an earlier write) continues as a
+            // version that stores the current value; anchoring the base at the
+            // current value made `\old(f)` read the changed field.
+            val entry = oldEnv["this.$field"]?.takeIf { it.smtType == elem } ?: flat
+            query.addAssert(equality(term.select(elem, null, base, thisRepr), entry))
+            continueFromCurrentValue(mapKey, elem, base)
         }
+    }
+
+    /** When the flat `this.<field>` slot no longer holds its entry value, the map
+     *  [base] just (re-)registered for it continues as a version storing the current
+     *  value at `this` (see [declareFieldMap]). */
+    private fun continueFromCurrentValue(mapKey: String, elem: SmtType, base: SExpr) {
+        val field = mapKey.substringAfterLast('.')
+        val thisRepr = env["this"] ?: return
+        val flat = env["this.$field"] ?: return
+        if (thisRepr.smtType !== SmtType.JAVA_OBJECT || envTypes["this.$field"] != elem || flat.smtType != elem) return
+        val entry = oldEnv["this.$field"]?.takeIf { it.smtType == elem } ?: flat
+        if (entry === flat || entry.toString() == flat.toString()) return
+        val next = freshFieldMapVersion(mapKey, elem)
+        query.addAssert(equality(next, term.store(base, thisRepr, flat)))
     }
 
     /** Next SSA version of a field map, declared with the printable `(Array U …)` sort. */
@@ -4685,7 +4713,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     ) {
         if (!trackHeapWrites || inlineDepth > 0) return
         val g = if (mode is Mode.Record) term.and(mode.rec.premise, guard) else guard
-        heapWrites.add(HeapWrite(key, isArray, index, g, s.origin))
+        val fresh = if (isArray) {
+            env[key]?.let { arrayRef(it) }?.let { ref ->
+                allocatedArrayRefs.map { equality(ref, it) }.reduceOrNull { a, b -> term.or(a, b) }
+            }
+        } else {
+            null
+        }
+        heapWrites.add(HeapWrite(key, isArray, index, g, s.origin, fresh))
     }
 
     /** The heap-location key of a bare `NfLocal` write, or `null` when the local
@@ -5163,8 +5198,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         exec(s.elseStmts, term.and(g, term.not(c)), mode)
         // merge with ite-phis
         for (key in thenEnv.keys.union(env.keys)) {
-            val tv = thenEnv[key]
-            val ev = env[key]
+            // A field map first touched inside one branch (e.g. by a call-site havoc)
+            // holds its base, un-versioned map on the other path: adopting the
+            // branch's written version unguarded would leak the write to that path.
+            val base = fieldMapBase[key]
+            val tv = thenEnv[key] ?: base
+            val ev = env[key] ?: base
             if (tv != ev && tv != null && ev != null) {
                 val type = envTypes[key] ?: SmtType.INT
                 // read the pre-if value *before* freshVersion: when the else-branch is
@@ -5172,7 +5211,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // would otherwise write the new phi into snapshot and make the fallback
                 // self-referential (`phi = ite(g, ..., phi)`), leaving `phi` unconstrained
                 // on paths where the if-guard is false.
-                val pre = snapshot[key] ?: ev
+                val pre = snapshot[key] ?: base ?: ev
                 val phi = freshVersionFor(key, type)
                 // phi-style merge: `phi = ite(g, ite(c, tv, ev), pre)`. The if-guard
                 // `g` is folded into the binding so a dead branch (guard false — e.g.
@@ -5388,7 +5427,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             var undef: SExpr? = null
             for (j in exits.indices.reversed()) {
                 val e = exits[j]
-                val v = e.values[key] ?: preLoop[key] ?: undef ?: run {
+                val v = e.values[key] ?: preLoop[key] ?: fieldMapBase[key] ?: undef ?: run {
                     val name = "\$undef_${++uid}"
                     if (isFieldMapKey(key) && type is SmtType.Array) {
                         query.addCommand(term.command("declare-const", term.symbol(name), fieldMapSort(type.to)))
@@ -5476,6 +5515,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // iteration entry: that iteration starts on a path that has not thrown, and an
         // arbitrary entry flag would make every body statement conditional for nothing.
         val mayThrow = bodyMayThrow(s.body)
+        val elementOnly = elementOnlyArrayKeys(s.body)
         val continued =
             if (mayThrow) modified + ExprTranslator.EXC + ExprTranslator.EXCVAL else modified
         // the arbitrary iteration starts from havoced array locations: any component
@@ -5493,6 +5533,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     query.declareConst(name, type)
                 }
                 havocEnv[key] = term.variable(type, envJavaTypes[key], name)
+                if (key in elementOnly) env[key]?.let { preserveArrayShape(it, havocEnv[key]!!, mode) }
             }
         }
         // snapshot of the havoced state; needed because executing the body mutates havocEnv
@@ -5504,7 +5545,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (e in invariants) a = term.and(a, tr.tr(e))
             a
         }
-        val condHavoc = atom(s.cond, term.makeTrue(), mode)
+        // the condition is evaluated in a state satisfying the invariant: its
+        // runtime checks (array bounds, null, division) may rely on it
+        val condHavoc = atom(s.cond, term.and(g, invHavoc), mode)
         val rec = Recording(term.and(invHavoc, condHavoc))
         // Loop frame (LOOP_CONTRACT only): every heap write in the abstract
         // iteration must be covered by the loop's assignable/modifies clause.
@@ -5597,7 +5640,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 } else {
                     query.declareConst(name, type)
                 }
+                val pre = env[key]
                 env[key] = term.variable(type, envJavaTypes[key], name)
+                if (key in elementOnly && pre != null) preserveArrayShape(pre, env[key]!!, mode)
+                // a path that never reaches the loop (an earlier `return`/`throw`)
+                // keeps its state: an exception thrown before the loop must survive
+                if (pre != null && !isTrueTerm(g) && pre.smtType.toString() == env[key]!!.smtType.toString()) {
+                    emitPhi(mode, term.impl(term.not(g), equality(env[key]!!, pre)))
+                }
             }
         }
         val invMain = translatorOf(envOverride = loopClauseEnv(env, s)).let { tr ->
@@ -5605,7 +5655,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (e in invariants) a = term.and(a, tr.tr(e))
             a
         }
-        val condMain = atom(s.cond, term.makeTrue(), mode)
+        val condMain = atom(s.cond, term.and(g, invMain), mode)
         val brkMain = flag(ExprTranslator.BREAK + loopId)
         emit(mode, g, invMain)
         emit(mode, g, term.not(condMain))
@@ -5666,8 +5716,301 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
-    /** Statically collected locations assigned in a statement list. */
-    private fun modifiedLocations(stmts: List<NfStmt>): Set<String> {
+    /** Statically collected locations assigned in a statement list, including the
+     *  caller-visible locations a method call in it may rebind (see
+     *  [callModifiedLocations]). */
+    private fun modifiedLocations(stmts: List<NfStmt>): Set<String> =
+        directlyModifiedLocations(stmts) + callModifiedLocations(stmts, HashSet(), HashSet())
+
+    /**
+     * The array locations [stmts] change only element-wise: element stores
+     * (`a[i] = v`) and callee frame entries `a[i]`/`a[*]`, but never the reference
+     * itself (`a = b`, `assignable a`, a widened call). Their havoc keeps the
+     * reference identity, length and non-nullness (see [preserveArrayShape]).
+     */
+    private fun elementOnlyArrayKeys(stmts: List<NfStmt>): Set<String> {
+        val elem = HashSet<String>()
+        val ref = HashSet<String>()
+        fun go(l: List<NfStmt>) {
+            for (st in l) {
+                when (st) {
+                    is NfAssign -> if (st.target is NfArray) elem.add(locationKey(st.target)) else ref.add(locationKey(st.target))
+
+                    is NfHavoc -> ref.add(locationKey(st.location))
+
+                    is NfIf -> {
+                        go(st.thenStmts); go(st.elseStmts)
+                    }
+
+                    is NfLoop -> {
+                        go(st.prologue); go(st.body)
+                    }
+
+                    is NfTryCatch -> {
+                        go(st.tryBody); st.catches.forEach { go(it.body) }; go(st.finallyBody)
+                    }
+
+                    is NfSwitch -> st.cases.forEach { go(it.body) }
+
+                    else -> {}
+                }
+            }
+        }
+        go(stmts)
+        callModifiedLocations(stmts, elem, ref)
+        return elem.filterTo(HashSet()) { it !in ref && envTypes[it] is SmtType.Array && !isFieldMapKey(it) }
+    }
+
+    /**
+     * A shift by a constant distance in UNBOUNDED mode, as integer arithmetic
+     * (JLS 15.19, distance masked to the promoted width `w`): `x << c` is
+     * `x * 2^c`, `x >> c` is `floor(x / 2^c)` (SMT `div` by a positive divisor
+     * floors, which is the arithmetic shift), and `x >>> c` (`c > 0`) shifts the
+     * two's-complement value `x + 2^w` of a negative `x`. Exact for operands in the
+     * `int`/`long` range; overflow is ignored like for every other UNBOUNDED
+     * operator. `null` for a non-shift or a non-literal distance (still rejected).
+     */
+    private fun unboundedConstantShift(e: BinaryExpr, left: SExpr): SExpr? {
+        val op = e.operator
+        if (op != BinaryExpr.Operator.LEFT_SHIFT && op != BinaryExpr.Operator.SIGNED_RIGHT_SHIFT &&
+            op != BinaryExpr.Operator.UNSIGNED_RIGHT_SHIFT
+        ) {
+            return null
+        }
+        if (left.smtType !== SmtType.INT) return null
+        val distance = when (val r = e.right) {
+            is com.github.javaparser.ast.expr.IntegerLiteralExpr -> r.asNumber().toLong()
+            is com.github.javaparser.ast.expr.LongLiteralExpr -> r.asNumber().toLong()
+            else -> return null
+        }
+        val isLong = try {
+            e.left.calculateResolvedType().let { it.isPrimitive && it.asPrimitive() == ResolvedPrimitiveType.LONG }
+        } catch (ex: Exception) {
+            return null
+        }
+        val width = if (isLong) 64 else 32
+        val c = (distance and (width - 1).toLong()).toInt()
+        val zero = java.math.BigInteger.ZERO
+        val pow = translator.makeInt(java.math.BigInteger.TWO.pow(c))
+        return when (op) {
+            BinaryExpr.Operator.LEFT_SHIFT -> term.multiply(left, pow)
+
+            BinaryExpr.Operator.SIGNED_RIGHT_SHIFT -> term.idivide(left, pow)
+
+            else -> if (c == 0) {
+                left
+            } else {
+                val wrapped = term.add(left, translator.makeInt(java.math.BigInteger.TWO.pow(width)))
+                iteTerm(
+                    term.greaterOrEquals(left, translator.makeInt(zero), true),
+                    term.idivide(left, pow),
+                    term.idivide(wrapped, pow)
+                )
+            }
+        }
+    }
+
+    /** Whether [t] is the literal `true` (a guard that excludes no path). */
+    private fun isTrueTerm(t: SExpr): Boolean = (t as? SAtom)?.value == "true"
+
+    /**
+     * `new T[...]` allocates a fresh object (JLS 15.10.2): its reference differs
+     * from every array and object reference the current state holds. Assuming
+     * distinctness only from the tracked references is weaker than the Java fact,
+     * hence sound.
+     */
+    private fun assumeFreshArray(arr: SExpr) {
+        val ref = arrayRef(arr) ?: return
+        if (inlineDepth == 0) allocatedArrayRefs.add(ref)
+        val seen = HashSet<String>()
+        for ((key, v) in env) {
+            if (isFieldMapKey(key) || v === arr) continue
+            val other = when {
+                v.smtType is SmtType.Array -> arrayRef(v)
+                v.smtType === SmtType.JAVA_OBJECT -> v
+                else -> null
+            } ?: continue
+            if (!seen.add(other.toString())) continue
+            val distinct = term.not(equality(ref, other))
+            // an object slot may hold `null`; the fresh array never does
+            query.addAssert(if (v.smtType === SmtType.JAVA_OBJECT) term.impl(term.nonNull(v), distinct) else distinct)
+        }
+    }
+
+    /**
+     * Assumes that the havocked array value [new] denotes the same array object as
+     * [old] with fresh elements: equal length and reference identity, and non-null
+     * exactly when [old] is (a `null` array stays the same value). Sound for an
+     * element-only havoc, which never rebinds the reference.
+     */
+    private fun preserveArrayShape(old: SExpr, new: SExpr, mode: Mode) {
+        val type = old.smtType as? SmtType.Array ?: return
+        if (new === old || new.smtType.toString() != old.smtType.toString()) return
+        if (old.toString().startsWith("fld$")) return
+        emitPhi(mode, equality(arrayLengthOf(new), arrayLengthOf(old)))
+        val ro = arrayRef(old)
+        val rn = arrayRef(new)
+        if (ro != null && rn != null) emitPhi(mode, equality(rn, ro))
+        val nul = nullArrayValue(type)
+        emitPhi(mode, term.impl(equality(old, nul), equality(new, old)))
+        emitPhi(mode, term.impl(term.not(equality(old, nul)), term.not(equality(new, nul))))
+    }
+
+    /** The heap keys a call may rebind when nothing narrower is known: every field,
+     *  array and field map, exactly as an `\everything` call-site havoc does. */
+    private fun everyHeapKey(): Set<String> =
+        env.keys.filterTo(HashSet()) { key ->
+            key.startsWith("this.") || envTypes[key] is SmtType.Array || isFieldMapKey(key)
+        }
+
+    /**
+     * Over-approximates the caller locations that the method calls in [stmts]
+     * rebind, so that a loop abstraction havocs state a loop changes only through
+     * a call (`pos = step(pos)` with `assignable a[*]`). Without it an invariant loop
+     * started every iteration from the pre-loop heap. A contract call contributes its
+     * mapped `assignable` entries; every shape not mapped here (another receiver,
+     * `\everything`, no frame clause, a parameter field, an inlined body, an
+     * unresolved callee) contributes [everyHeapKey], a sound widening.
+     */
+    private fun callModifiedLocations(
+        stmts: List<NfStmt>,
+        elemOut: MutableSet<String>,
+        refOut: MutableSet<String>,
+    ): Set<String> {
+        val calls = ArrayList<MethodCallExpr>()
+        fun scan(e: Expression?) {
+            e?.findAll(MethodCallExpr::class.java)?.let { calls.addAll(it) }
+        }
+        fun go(l: List<NfStmt>) {
+            for (st in l) {
+                when (st) {
+                    is NfAssign -> {
+                        scan(st.rhs)
+                        (st.target as? NfArray)?.let { scan(it.index) }
+                    }
+
+                    is NfCall -> scan(st.call)
+
+                    is NfIf -> {
+                        scan(st.cond); go(st.thenStmts); go(st.elseStmts)
+                    }
+
+                    is NfLoop -> {
+                        scan(st.cond); go(st.prologue); go(st.body)
+                    }
+
+                    is NfReturn -> scan(st.value)
+
+                    is NfThrow -> scan(st.exception)
+
+                    is NfTryCatch -> {
+                        go(st.tryBody); st.catches.forEach { go(it.body) }; go(st.finallyBody)
+                    }
+
+                    is NfSwitch -> st.cases.forEach { go(it.body) }
+
+                    else -> {}
+                }
+            }
+        }
+        go(stmts)
+        val res = HashSet<String>()
+        for (call in calls) {
+            // JML keyword calls (`\old`, `\invariant_for`, ...) read state only
+            if (call.nameAsString.startsWith("\\")) continue
+            val decl = findDeclarationInCu(call)
+                ?: try {
+                    call.resolve().toAst().orElse(null) as? MethodDeclaration
+                } catch (e: Exception) {
+                    null
+                }
+            if (decl == null) {
+                // library calls are either modeled without heap effects (the string
+                // model) or rejected; only an allowed unrefined call havocs
+                if (options.allowUnrefinedCalls) everyHeapKey().let { res.addAll(it); refOut.addAll(it) }
+                continue
+            }
+            val scope = call.scope.orElse(null)
+            val thisReceiver = scope == null || scope is ThisExpr
+            val contractUsed = decl.body.isEmpty || options.callStrategy(call) == CallStrategy.CONTRACT ||
+                inlineDepth >= options.maxInlineDepth
+            if (!contractUsed) {
+                everyHeapKey().let { res.addAll(it); refOut.addAll(it) }
+                continue
+            }
+            val contracts = decl.contracts
+            JMLUtils.unroll(contracts)
+            val frame = contracts.flatMap { clauseExprs(it, ASSIGNABLE) }
+            if (frame.isEmpty() || frame.any { isEverythingFrame(it) }) {
+                everyHeapKey().let { res.addAll(it); refOut.addAll(it) }
+                continue
+            }
+            for (loc in frame) {
+                if (isNothingFrame(loc)) continue
+                val u = unwrapFrameExpr(loc)
+                val keys = frameLocationKeys(u, call, decl, thisReceiver)
+                if (keys == null) {
+                    everyHeapKey().let { res.addAll(it); refOut.addAll(it) }
+                    break
+                }
+                res.addAll(keys)
+                if (u is ArrayAccessExpr) elemOut.addAll(keys) else refOut.addAll(keys)
+            }
+        }
+        return res
+    }
+
+    /** Caller keys of one callee frame entry for [callModifiedLocations], or `null`
+     *  when the entry is not mapped (the caller then widens). */
+    private fun frameLocationKeys(
+        loc: Expression,
+        call: MethodCallExpr,
+        decl: MethodDeclaration,
+        thisReceiver: Boolean,
+    ): Set<String>? {
+        fun fieldKeys(name: String): Set<String>? {
+            val field = declaringClassOf(decl)?.fields?.firstOrNull { f ->
+                f.variables.any { it.nameAsString == name }
+            } ?: return null
+            if (field.isStatic) return setOf(name)
+            if (!thisReceiver) return null
+            val keys = HashSet<String>()
+            keys.add("this.$name")
+            env.keys.filterTo(keys) { isFieldMapKey(it) && it.substringAfter('.') == name }
+            return keys
+        }
+        fun baseKeys(base: Expression): Set<String>? = when (val b = unwrapFrameExpr(base)) {
+            is NameExpr -> {
+                val i = decl.parameters.indexOfFirst { it.nameAsString == b.nameAsString }
+                if (i >= 0) {
+                    call.arguments.getOrNull(i)?.let { callerKeyOf(it) }?.let { setOf(it) }
+                } else {
+                    fieldKeys(b.nameAsString)
+                }
+            }
+
+            is FieldAccessExpr ->
+                if (b.scope is ThisExpr) fieldKeys(b.nameAsString) else null
+
+            else -> null
+        }
+        return when (loc) {
+            is CastExpr -> frameLocationKeys(unwrapFrameExpr(loc.expression), call, decl, thisReceiver)
+
+            // a parameter itself is callee-local; a field is rebound
+            is NameExpr ->
+                if (decl.parameters.any { it.nameAsString == loc.nameAsString }) emptySet() else fieldKeys(loc.nameAsString)
+
+            is FieldAccessExpr -> if (loc.scope is ThisExpr) fieldKeys(loc.nameAsString) else null
+
+            is ArrayAccessExpr -> baseKeys(loc.name)
+
+            else -> null
+        }
+    }
+
+    /** Locations assigned by the statements themselves (no call effects). */
+    private fun directlyModifiedLocations(stmts: List<NfStmt>): Set<String> {
         val res = HashSet<String>()
         fun fieldLocationKey(l: NfLocation) {
             val key = locationKey(l)
@@ -5765,7 +6108,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 return if (res.smtType == SmtType.BOOL) res else tempAssign(res, guard, mode, e)
             }
             val l = atom(e.left, guard, mode)
-            val r = atom(e.right, guard, mode)
+            // `&&`/`||` short-circuit (JLS 15.23/15.24): the right operand, and so
+            // its runtime checks and side effects, is evaluated only when the left
+            // one does not decide the result.
+            val rightGuard = when {
+                l.smtType != SmtType.BOOL -> guard
+                e.operator == BinaryExpr.Operator.AND -> term.and(guard, l)
+                e.operator == BinaryExpr.Operator.OR -> term.and(guard, term.not(l))
+                else -> guard
+            }
+            val r = atom(e.right, rightGuard, mode)
             // Java binary numeric promotion (JLS 5.6): byte/short/char operands are
             // widened to int before the operation. `checkDivision` must test the
             // *promoted* divisor too (an 8-bit `bv` zero test against a 32-bit
@@ -5822,6 +6174,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // ill-sorted `(xor int int)` term — the Int arithmetic translator
             // inherits the bit-vector path).
             if (options.mode == VerificationMode.UNBOUNDED) {
+                unboundedConstantShift(e, l)?.let { res -> return tempAssign(res, guard, mode, e) }
                 val kind = when (e.operator) {
                     BinaryExpr.Operator.LEFT_SHIFT,
                     BinaryExpr.Operator.SIGNED_RIGHT_SHIFT,
@@ -6028,7 +6381,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
             translatorOf().createArray(
                 tryExprType(e), arraySmtType(e), dimTerm
-            )
+            ).also { assumeFreshArray(it) }
         }
 
         is ArrayAccessExpr -> {
@@ -6302,6 +6655,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val elementSort = requireNotNull(type as? SmtType.Array).to
         val length = translator.makeInt(java.math.BigInteger.valueOf(values.size.toLong()))
         var arr = translatorOf().createArray(tryExprType(e), type, length)
+        assumeFreshArray(arr)
         for ((i, value) in values.withIndex()) {
             val vv = convertTo(atom(value, guard, mode), elementSort)
             if (options.checkNull && elementSort === SmtType.JAVA_OBJECT) {
@@ -6954,7 +7308,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (a) precondition against the pre-call state: the caller must establish the
         // disjunction of the per-case requires (at least one spec case applies). A
         // case without a requires clause always applies, making the disjunction `true`.
-        val trPre = translatorOf(envOverride = calleeView())
+        // The call's pre-state: the callee's `\old(...)` denotes it (not the
+        // caller's entry state), with the callee parameters bound to the arguments.
+        val preView = calleeView()
+        val trPre = translatorOf(envOverride = preView, oldOverride = preView)
         val caseRequires = mutableListOf<List<SExpr>>()
         for (c in cases) {
             caseRequires += clauseExprs(c, REQUIRES).map { trPre.tr(it) }
@@ -6976,6 +7333,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // parameters by their already-evaluated argument SExprs, `this` by the
         // receiver. Unsupported shapes reject loudly; no entry is silently dropped.
         val assignable = cases.flatMap { clauseExprs(it, ASSIGNABLE) }
+        val beforeHavoc = LinkedHashMap(env)
         if (assignable.isEmpty() || assignable.any { isEverythingFrame(it) }) {
             // \everything in any case, or no assignable clause at all: havoc all
             // fields and arrays.
@@ -6989,6 +7347,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (isNothingFrame(loc)) continue
                 havocCalleeAssignable(loc, call, args, decl, receiver, receiverPrefix, mode)
             }
+        }
+        // The havoc happens only when the call is executed: a call in a
+        // short-circuited operand (`b && f()`) or on a dead path keeps the state.
+        for ((key, now) in if (isTrueTerm(guard)) emptyMap() else env) {
+            // a field map first declared by this havoc was its base before it
+            val before = beforeHavoc[key] ?: fieldMapBase[key] ?: continue
+            if (now === before || now.smtType.toString() != before.smtType.toString()) continue
+            emitPhi(mode, term.impl(term.not(guard), equality(now, before)))
         }
         // Call-outcome state. A callee with explicit signals clauses may throw, so
         // the caller gets a fresh exceptional-completion flag and thrown value: the
@@ -7017,7 +7383,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // precondition failed before the call commits the callee to nothing. The
         // `ensures` is a *normal-exit* postcondition: a callee with signals clauses
         // may throw, so it is only assumed together with `!$exc`.
-        val trPost = translatorOf(envOverride = calleeView())
+        val trPost = translatorOf(envOverride = calleeView(), oldOverride = preView)
         for ((i, c) in cases.withIndex()) {
             val posts = clauseExprs(c, ENSURES)
             if (posts.isEmpty()) continue
@@ -7054,7 +7420,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     // the clause's exception parameter denotes the thrown value
                     val bound = HashMap(calleeView())
                     bound[clause.parameter.nameAsString] = excVal
-                    val post = translatorOf(envOverride = bound).tr(clause.expression)
+                    val post = translatorOf(envOverride = bound, oldOverride = preView).tr(clause.expression)
                     emit(mode, guard, term.impl(premise(term.and(exc, typeGuard)), post))
                 }
                 val onlyClauses = c.clauses.filterIsInstance<JmlSignalsOnlyClause>()
@@ -7183,7 +7549,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
         // (a) precondition against the pre-state: the caller must establish the
         // disjunction of the per-case requires (at least one spec case applies).
-        val trPre = translatorOf(envOverride = ctorView())
+        val ctorPreView = ctorView()
+        val trPre = translatorOf(envOverride = ctorPreView, oldOverride = ctorPreView)
         val caseRequires = cases.map { c -> clauseExprs(c, REQUIRES).map { trPre.tr(it) } }
         val forcedCases = cases.filterIndexed { i, _ -> caseRequires[i].isNotEmpty() }
         if (cases.isNotEmpty() && forcedCases.size == cases.size) {
@@ -7219,7 +7586,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (c) assume each case's ensures (same pre-state-requires guard discipline as
         // contractCall), then the constructed class's invariant, which a valid
         // constructor contract guarantees and its verification re-establishes.
-        val trPost = translatorOf(envOverride = ctorView())
+        val trPost = translatorOf(envOverride = ctorView(), oldOverride = ctorPreView)
         for ((i, c) in cases.withIndex()) {
             val posts = clauseExprs(c, ENSURES)
             if (posts.isEmpty()) continue
@@ -7393,7 +7760,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is ArrayAccessExpr -> {
                 val key = arrayBaseCallerKey(loc, call, args, decl, receiverPrefix) ?: return
+                val old = env[key]
                 havocCallerKey(key, mode = mode)
+                // `a[i]`/`a[*]` rebinds elements, never the reference
+                val new = env[key]
+                if (old != null && new != null) preserveArrayShape(old, new, mode)
             }
 
             else -> throw unsupportedFrame(loc, frameShape(loc))

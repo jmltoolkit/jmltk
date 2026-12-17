@@ -475,9 +475,12 @@ class VcgSemanticsTest {
             Arguments.of("arithOps", b),
             Arguments.of("bitwiseOps", b),
             Arguments.of("shiftOps", b),
+            // a literal shift distance is integer arithmetic in UNBOUNDED mode
+            Arguments.of("shiftOps", u),
             // regressions: `>>>` is the *logical* shift (bvshr, not bvashr), and the
             // shift distance is masked to the low 5 bits (JLS 15.19)
             Arguments.of("unsignedShiftNegative", b),
+            Arguments.of("unsignedShiftNegative", u),
             Arguments.of("shiftDistanceMasking", b),
             // loop contracts: the `\returns` abrupt-completion clause is enforced at
             // an in-loop `return`; a `while (true)` loop that leaves only via `break`
@@ -677,9 +680,10 @@ class VcgSemanticsTest {
             Arguments.of("quantIterableDomain", "element/range-domain quantifier bindings"),
             Arguments.of("sumIterableDomain", "element/range-domain quantifier bindings"),
             // bit-width operators on mathematical integers (UNBOUNDED mode) have no
-            // encoding: the *body-level* shifts and bitwise ops are rejected loudly
-            // (the constant folder still folds static-final shift/bitwise values)
-            Arguments.of("shiftOps", "bit-shift"),
+            // encoding: body-level shifts by a non-literal distance and bitwise ops
+            // are rejected loudly (a literal distance is integer arithmetic, and the
+            // constant folder still folds static-final shift/bitwise values)
+            Arguments.of("variableShift", "bit-shift"),
             Arguments.of("bitwiseOps", "bitwise"),
             // `bitCompOnly` is a *body-level* `~` with no preceding binary bitwise
             // op: this is the only fixture that reaches the UnaryExpr rejection in

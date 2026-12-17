@@ -13,7 +13,6 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSol
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.smt.Z3
-import io.github.jmltoolkit.smt.solver.Solver
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -21,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Path
 
 /**
@@ -28,7 +28,7 @@ import java.nio.file.Path
  * case, a parse-only coverage fixture, or a generation-only case for constructs whose
  * JDK calls are deliberately left unrefined.
  */
-@Timeout(300)
+@Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
 class Issue114CorpusTest {
     private val resourceDir = Path.of("src/test/resources/issue114")
     private val parser =
@@ -142,7 +142,7 @@ class Issue114CorpusTest {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val result = vcg("SwitchExprPattern.java", "noPrecondition")
         assertTrue(result.conditions.isNotEmpty(), "no VCs generated for SwitchExprPattern.java#noPrecondition")
-        val answer = Solver().run(result.query)
+        val answer = SolverTimeouts.runQuery(result)
         var unproven = 0
         for (vc in result.conditions) {
             answer.consumeErrors()
@@ -279,7 +279,7 @@ class Issue114CorpusTest {
     private fun assertProven(result: VcgResult, label: String) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $label")
-        val answer = Solver().run(result.query)
+        val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
             answer.consumeErrors()
             assertTrue(answer.isSymbol("unsat"), "VC ${vc.id} (${vc.description}) not proven\n${result.query}")

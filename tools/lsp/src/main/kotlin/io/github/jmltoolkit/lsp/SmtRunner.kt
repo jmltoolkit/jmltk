@@ -27,12 +27,19 @@ class SmtRunner(val z3Path: String) {
         seq.add(0, z3Path)
         val process = ProcessBuilder(seq)
             .start()
+        // Drain stdout and stderr while z3 runs: waiting for the exit first
+        // deadlocks as soon as an output exceeds the pipe buffer (4 KiB on
+        // Windows), because z3 then blocks writing it and never exits.
+        // (a dedicated thread, not the common pool this method already runs on)
+        var stderr = ""
+        val stderrReader = Thread({ stderr = process.errorReader().readText() }, "z3-stderr").apply {
+            isDaemon = true
+            start()
+        }
+        val stdout = process.inputReader().readText()
         process.waitFor()
-        return SmtResult(
-            process.inputReader().readText(),
-            process.errorReader().readText(),
-            process.exitValue()
-        )
+        stderrReader.join()
+        return SmtResult(stdout, stderr, process.exitValue())
     }
 
     fun executeSmt(smt: File): CompletableFuture<SmtResult> =

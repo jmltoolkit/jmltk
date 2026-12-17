@@ -38,12 +38,15 @@ import java.util.concurrent.ForkJoinTask
  * @param solver provider of fresh solver instances (thread-confined; default spawns
  *   a fresh `z3` process per [Solver]).
  * @param cache shared between all checks of this facade (in-memory by default).
+ * @param timeoutMillis per-instance solver budget in milliseconds applied to every
+ *   callable's query (`0` = the solver's configured default, 60 s).
  */
 class VcgFacade(
     val options: VcgOptions = VcgOptions(),
     val pool: ForkJoinPool = ForkJoinPool.commonPool(),
     private val solver: () -> Solver = { Solver() },
     private val cache: VcgCache = InMemoryVcgCache(),
+    val timeoutMillis: Long = 0,
 ) {
     //region selection & generation
 
@@ -84,7 +87,7 @@ class VcgFacade(
             result.conditions.forEachIndexed { i, vc -> map[vc.id] = cached[i] }
             return map
         }
-        val computed = result.check(solver())
+        val computed = result.check(solver(), timeoutMillis)
         cache.put(key, result.conditions.map { computed[it.id] ?: VcgResult.Status.UNKNOWN })
         return computed
     }

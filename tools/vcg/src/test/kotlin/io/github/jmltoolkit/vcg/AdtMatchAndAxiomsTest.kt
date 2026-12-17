@@ -8,7 +8,6 @@ import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.body.MethodDeclaration
 import io.github.jmltoolkit.smt.Z3
-import io.github.jmltoolkit.smt.solver.Solver
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
@@ -56,7 +55,7 @@ class AdtMatchAndAxiomsTest {
                 "int length(List xs) = \\match xs { case nil() => 0; case cons(h, t) => 1 + length(t); };",
                 "length(cons(1, nil())) == 1",
             )
-        val answer = Solver().run(result.query)
+        val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
             answer.consumeErrors()
             assertTrue(answer.isSymbol("unsat"), "VC ${vc.id} not proven\n${result.query}")

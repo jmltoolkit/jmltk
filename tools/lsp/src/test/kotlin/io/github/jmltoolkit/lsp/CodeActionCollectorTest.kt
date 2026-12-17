@@ -55,4 +55,29 @@ class CodeActionCollectorTest {
         val actions = CodeActionCollector(testActions).createCodeAction("file:///A.java", type)
         assertThat(actions).isEmpty()
     }
+
+    @Test
+    fun `text document edits carry no version`() {
+        // A version that does not match the open buffer (e.g. -1) makes
+        // version-checking clients reject the edit; null means "any version".
+        val cu = JmlTestSupport.parse(
+            """
+            class A {
+                int size;
+                int[] a;
+                //@ invariant (\forall int i; a[i] > 0);
+                //@ invariant (\forall int e : a; e > 0);
+
+                /*@ requires size > 0; @*/
+                int getSize() { return size; }
+            }
+            """.trimIndent()
+        )
+        val edits = CodeActionCollector(testActions).collect("file:///A.java", cu)
+            .mapNotNull { it.right?.edit }
+            .flatMap { it.documentChanges.orEmpty() }
+            .mapNotNull { it.left }
+        assertThat(edits.size).isAtLeast(4)
+        assertThat(edits.map { it.textDocument.version }.distinct()).containsExactly(null)
+    }
 }

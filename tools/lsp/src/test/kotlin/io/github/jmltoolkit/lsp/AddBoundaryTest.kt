@@ -37,6 +37,7 @@ class AddBoundaryTest {
         val action = boundary(unguarded)!!.right!!
         val edit = action.edit.documentChanges.single().left.edits.single().left!!
         assertThat(edit.newText).isEqualTo("0 <= i && i < a.length; ")
+        assertThat(action.edit.documentChanges.single().left.textDocument.version).isNull()
         val start = quantifier(unguarded).expressions.first().begin.get().asPosition
         assertThat(edit.range).isEqualTo(Range(start, start))
     }

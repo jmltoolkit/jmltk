@@ -82,7 +82,7 @@ class AddBoundary : LspAction {
                 it.edit = WorkspaceEdit(
                     listOf(
                         TextDocumentEdit(
-                            VersionedTextDocumentIdentifier(uri, -1),
+                            VersionedTextDocumentIdentifier(uri, null),
                             listOf(TextEdit(Range(start, start), "0 <= $name && $name < $array.length; ").asLeft())
                         ).asLeft()
                     )

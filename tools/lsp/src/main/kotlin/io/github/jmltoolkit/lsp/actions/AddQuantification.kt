@@ -49,7 +49,7 @@ class AddQuantification : LspAction {
         val type = node.calculateResolvedType()
 
         val x = TextDocumentEdit(
-            VersionedTextDocumentIdentifier(uri, -1),
+            VersionedTextDocumentIdentifier(uri, null),
             listOf(
                 SnippetTextEdit(startRange, StringValue(StringValueKind.SNIPPET, "(\\forall $type $v;")).asRight(),
                 SnippetTextEdit(endRange, StringValue(StringValueKind.SNIPPET, ")")).asRight()

@@ -44,7 +44,7 @@ class AddNameToClauseOrContract : LspAction {
                 .also {
                     it.kind = kind
                     val edit = TextDocumentEdit(
-                        VersionedTextDocumentIdentifier(uri, -1),
+                        VersionedTextDocumentIdentifier(uri, null),
                         listOf(createEdit(node).asRight())
                     )
                     it.edit = WorkspaceEdit(listOf(edit.asLeft()))

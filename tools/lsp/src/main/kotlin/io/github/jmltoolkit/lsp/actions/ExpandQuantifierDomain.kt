@@ -56,7 +56,7 @@ class ExpandQuantifierDomain : LspAction {
                     it.edit = WorkspaceEdit(
                         listOf(
                             TextDocumentEdit(
-                                VersionedTextDocumentIdentifier(uri, -1),
+                                VersionedTextDocumentIdentifier(uri, null),
                                 listOf(TextEdit(quantified.asRange, desugared.toString()).asLeft())
                             ).asLeft()
                         )

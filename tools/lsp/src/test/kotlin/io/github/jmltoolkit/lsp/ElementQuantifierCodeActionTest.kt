@@ -68,6 +68,7 @@ class ElementQuantifierCodeActionTest {
         val action = ExpandQuantifierDomain().createCodeAction("file:///A.java", quantifier)!!.right!!
         val edit = action.edit.documentChanges.single().left.edits.single().left!!
         assertThat(edit.range).isEqualTo(quantifier.asRange)
+        assertThat(action.edit.documentChanges.single().left.textDocument.version).isNull()
         assertThat(edit.newText)
             .isEqualTo("(\\forall int _i; 0 <= _i && _i < a.length; a[_i] > 0)")
     }

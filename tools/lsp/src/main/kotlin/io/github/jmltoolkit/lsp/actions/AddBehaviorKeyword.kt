@@ -41,7 +41,7 @@ class AddBehaviorKeyword : LspAction {
                     it.edit = WorkspaceEdit(
                         listOf(
                             TextDocumentEdit(
-                                VersionedTextDocumentIdentifier(uri, -1),
+                                VersionedTextDocumentIdentifier(uri, null),
                                 listOf(createEdit(contract).asRight())
                             ).asLeft()
                         )

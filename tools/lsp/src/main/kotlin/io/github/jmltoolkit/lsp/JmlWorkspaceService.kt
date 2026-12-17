@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.lsp
 
+import io.github.jmltoolkit.lsp.actions.GsonHelper
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.WorkspaceService
@@ -23,7 +24,7 @@ class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceS
         Logger.info("executeCommand {}", params)
         val action = jmlLanguageServer.actions.find { it.id == params.command }
             ?: throw IllegalStateException("Command ${params.command} not found")
-        val documentUri = params.arguments?.firstOrNull() as? String
+        val documentUri = GsonHelper.stringArg(params.arguments?.firstOrNull())
         if (documentUri != null) {
             val project = runCatching { jmlLanguageServer.config.get(Uri(documentUri).path) }.getOrNull()
             if (action.id in (project?.disabledCodeActions ?: emptySet())) {

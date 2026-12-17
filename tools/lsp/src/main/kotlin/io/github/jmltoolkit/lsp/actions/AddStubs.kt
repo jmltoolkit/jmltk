@@ -7,6 +7,7 @@ package io.github.jmltoolkit.lsp.actions
 import com.github.javaparser.ast.Node
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonPrimitive
 import io.github.jmltoolkit.lsp.JmlLanguageServer
 import org.eclipse.lsp4j.CodeLens
 import org.eclipse.lsp4j.MessageParams
@@ -60,4 +61,15 @@ object GsonHelper {
 
     inline fun <reified T> unwrap(x: Any): T = unwrap(x, T::class.java)
     fun <T> unwrap(x: Any, java: Class<T>) = gson.fromJson(Gson().toJson(x), java) as T
+
+    /**
+     * Reads a string command argument. LSP4J delivers `workspace/executeCommand`
+     * arguments as Gson `JsonElement`s, so a uri sent by a real client is a
+     * [JsonPrimitive], while in-process callers pass a plain [String].
+     */
+    fun stringArg(x: Any?): String? = when (x) {
+        is String -> x
+        is JsonPrimitive -> if (x.isString) x.asString else null
+        else -> null
+    }
 }

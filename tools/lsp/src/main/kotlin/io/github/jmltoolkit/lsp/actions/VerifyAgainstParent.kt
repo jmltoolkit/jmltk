@@ -31,7 +31,7 @@ class VerifyAgainstParent : LspAction {
 
     override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
         if (value == null) return CompletableFuture.completedFuture(null)
-        val uri = value.getOrNull(0) as? String ?: return CompletableFuture.completedFuture("")
+        val uri = GsonHelper.stringArg(value.getOrNull(0)) ?: return CompletableFuture.completedFuture("")
         val range = value.getOrNull(1)?.let { runCatching { GsonHelper.unwrap<Range>(it) }.getOrNull() }
             ?: return CompletableFuture.completedFuture("")
         val contract = runCatching {

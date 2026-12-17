@@ -53,7 +53,7 @@ class VerifyMethod : LspAction {
     private val solverTimeoutMillis = 60_000L
 
     override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        val uri = value?.getOrNull(0) as? String
+        val uri = GsonHelper.stringArg(value?.getOrNull(0))
         val range = value?.getOrNull(1)?.let { runCatching { GsonHelper.unwrap<Range>(it) }.getOrNull() }
         if (uri == null || range == null) {
             server.client.showMessage(

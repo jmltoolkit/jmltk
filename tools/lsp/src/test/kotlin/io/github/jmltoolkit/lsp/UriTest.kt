@@ -34,4 +34,20 @@ class UriTest {
         assertThat(Uri("file://server/share/a.java").path)
             .isEqualTo(Paths.get("//server/share/a.java"))
     }
+
+    @Test
+    fun `treats localhost as the local machine`() {
+        // `file://localhost/p` and `file:///p` name the same local file (not `/localhost/p`).
+        assertThat(Uri("file://localhost/tmp/a%20b/Foo.java").path)
+            .isEqualTo(Uri("file:///tmp/a%20b/Foo.java").path)
+        assertThat(Uri("file://LOCALHOST/tmp/Foo.java").path)
+            .isEqualTo(Uri("file:///tmp/Foo.java").path)
+        assertThat(Uri("file://localhost/tmp/Foo.java").path.toString()).doesNotContain("localhost")
+    }
+
+    @Test
+    fun `keeps the Windows drive form behind localhost`() {
+        Assumptions.assumeTrue(File.separatorChar == '\\')
+        assertThat(Uri("file://localhost/D:/a/b/Foo.java").path).isEqualTo(Paths.get("D:/a/b/Foo.java"))
+    }
 }

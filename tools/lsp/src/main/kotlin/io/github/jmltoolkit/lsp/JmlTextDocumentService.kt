@@ -263,17 +263,20 @@ value class Uri(val value: String) {
 
     /**
      * Decodes a `file:` URI with [java.net.URI] so percent-encoded characters (`%20`, UTF-8 names)
-     * and the Windows drive form `file:///D:/a/b` become the intended path. Authority-bearing file
-     * URIs (`file://server/share/a`) are UNC paths. Values with another scheme (or otherwise not
-     * parseable as a URI) fall back to stripping the `file://` prefix.
+     * and the Windows drive form `file:///D:/a/b` become the intended path. The host `localhost`
+     * (`file://localhost/home/a`) denotes the local machine, like an empty authority. Any other
+     * host (`file://server/share/a`) is a remote file and maps to the UNC path `//server/share/a`.
+     * Values with another scheme (or otherwise not parseable as a URI) fall back to stripping the
+     * `file://` prefix.
      */
     val path: Path
         get() = runCatching {
             val uri = java.net.URI(value)
-            if (uri.scheme == "file" && uri.host != null) {
-                Paths.get("//${uri.host}${uri.path}")
-            } else {
-                Paths.get(uri)
+            val host = uri.host
+            when {
+                uri.scheme != "file" || host.isNullOrEmpty() -> Paths.get(uri)
+                host.equals("localhost", ignoreCase = true) -> Paths.get(java.net.URI("file", null, uri.path, null))
+                else -> Paths.get("//$host${uri.path}")
             }
         }.getOrElse { Paths.get(value.removePrefix("file://")) }
 

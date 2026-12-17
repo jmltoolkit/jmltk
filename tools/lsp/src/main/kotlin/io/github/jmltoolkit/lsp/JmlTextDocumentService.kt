@@ -240,7 +240,9 @@ class AstRepository(val server: JmlLanguageServer) {
 
     fun invalidate(uri: Uri) {
         synchronized(inParsing) {
-            inParsing.remove(uri)?.cancel(true)
+            // Forget, do not cancel, an in-flight parse (see [setContent]): requests that joined
+            // the future would otherwise fail with a CancellationException.
+            inParsing.remove(uri)
             cached.remove(uri)
             version.remove(uri)
         }

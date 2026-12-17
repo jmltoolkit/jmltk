@@ -56,4 +56,18 @@ class AstRepositoryContentTest : TestUtilities() {
         )
         assertThat(client.diagnostics).isEmpty()
     }
+
+    @Test
+    fun `invalidate forgets an in-flight parse without cancelling it`() {
+        val uri = Uri("file:///InFlight.java")
+        val inFlight = java.util.concurrent.CompletableFuture<com.github.javaparser.ParseResult<com.github.javaparser.ast.CompilationUnit>>()
+        val repo = languageServer.jmlTextDocumentService.repo
+        repo.inParsing[uri] = inFlight
+
+        repo.invalidate(uri)
+
+        assertThat(repo.inParsing).doesNotContainKey(uri)
+        // A request that joined the parse must still receive its result.
+        assertThat(inFlight.isCancelled).isFalse()
+    }
 }

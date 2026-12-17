@@ -97,7 +97,7 @@ object SmtTermFactory {
     }
 
     fun modulo(left: SExpr, right: SExpr, b: Boolean): SExpr {
-        if (isInt(left, right)) return imodulo(left, right)
+        if (isInt(left, right)) return jremainder(left, right)
         if (isBv(left, right)) return bvmodulo(left, right)
         if (isFp(left, right)) return fpRemainder(left, right)
         return typeException()
@@ -186,7 +186,7 @@ object SmtTermFactory {
     }
 
     fun divide(left: SExpr, right: SExpr, b: Boolean): SExpr {
-        if (isInt(left, right)) return idivide(left, right)
+        if (isInt(left, right)) return jdivide(left, right)
         if (isBv(left, right)) return bvdivide(left, right)
         if (isFp(left, right)) return fpDivide(left, right)
         return typeException()
@@ -219,6 +219,33 @@ object SmtTermFactory {
     fun imodulo(left: SExpr, right: SExpr): SExpr = fnApplyToInt("mod", left, right)
 
     fun idivide(left: SExpr, right: SExpr): SExpr = fnApplyToInt("div", left, right)
+
+    /**
+     * Java's integer division on mathematical integers (JLS 15.17.2): the quotient
+     * is truncated toward zero. SMT-LIB `div` is Euclidean (`-7 div 2 = -4`, Java
+     * gives `-3`), so a negative dividend is divided by magnitude and negated:
+     * `ite(a >= 0, div(a, b), -div(-a, b))` (correct for either sign of `b`).
+     */
+    fun jdivide(left: SExpr, right: SExpr): SExpr =
+        ite(
+            igreaterOrEquals(left, makeInt("0")),
+            idivide(left, right),
+            ineg(idivide(ineg(left), right))
+        )
+
+    /**
+     * Java's integer remainder on mathematical integers (JLS 15.17.3): the result
+     * takes the sign of the dividend (`-7 % 2 = -1`; SMT-LIB `mod` gives `1`):
+     * `ite(a >= 0, mod(a, b), -mod(-a, b))`.
+     */
+    fun jremainder(left: SExpr, right: SExpr): SExpr =
+        ite(
+            igreaterOrEquals(left, makeInt("0")),
+            imodulo(left, right),
+            ineg(imodulo(ineg(left), right))
+        )
+
+    private fun ineg(e: SExpr): SExpr = isubstract(makeInt("0"), e)
 
     //endregion
     //region bit vectors

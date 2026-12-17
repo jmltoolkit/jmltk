@@ -54,6 +54,37 @@ class SolverTest {
         result.expectSat().consume()
     }
 
+    /**
+     * The solver interleaves its answers with reading the query: when the unread
+     * output fills the stdout pipe (64 KiB on Linux, often only 4 KiB on Windows —
+     * a few dozen `(error "… unknown constant …")` lines) before the query is
+     * written, the solver blocks on stdout and stops reading stdin. Writing the whole
+     * query before draining stdout then deadlocks until the deadline. 4000 `echo`
+     * commands put ~400 KB through each pipe, beyond any OS buffer.
+     */
+    @Test
+    fun largeInterleavedOutputDoesNotDeadlock() {
+        Assumptions.assumeTrue(Z3.z3Installed())
+        val n = 4000
+        val word = "a".repeat(100)
+        val query = buildString {
+            repeat(n) { append("(echo \"").append(word).append("\")\n") }
+            append("(check-sat)\n")
+        }
+        val forms = java.util.concurrent.atomic.AtomicInteger()
+        val start = System.nanoTime()
+        Solver().run(
+            AppendableTo { it.print(query) },
+            onForm = { forms.incrementAndGet() },
+            isCancelled = { false },
+            timeoutMillis = 30_000
+        )
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+        val count = forms.get()
+        assertTrue(count >= n + 1, "expected ${n + 1} answers, got $count after $elapsedMs ms")
+        assertTrue(elapsedMs < 20_000, "solver run took $elapsedMs ms: stdin/stdout deadlock")
+    }
+
     @Test
     fun cancellationDestroysTheSolverProcess() {
         // a "solver" that never finishes on its own

@@ -49,8 +49,10 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
      *
      * The deadline — [timeoutMillis] when positive, otherwise this solver's
      * [defaultTimeoutMillis] — is a **wall-clock bound on this call**: the blocking
-     * part of the run (writing the query to the solver's stdin and parsing its stdout)
-     * happens on a daemon reader thread, and the calling thread waits for it at most
+     * part of the run happens on two daemon threads — one writing the query to the
+     * solver's stdin, one concurrently parsing its stdout (sequentially, a full stdout
+     * pipe would deadlock against the pending write) — and the calling thread waits
+     * for the reader at most
      * until the deadline. A watchdog thread terminates the solver process tree when
      * [isCancelled] becomes true or the deadline elapses (woken on each parsed answer
      * rather than polling, so the deadline is hit exactly); the caller polls
@@ -86,11 +88,26 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
         val callbackLock = Any()
         val active = AtomicBoolean(true)
         val failure = AtomicReference<Throwable?>(null)
-        val reader = Thread({
+        // The query is written on its own thread, concurrently with the reader below.
+        // The solver answers while it reads (one verdict or `(error …)` line per
+        // command); once its unread output fills the stdout pipe — only 4 KiB on
+        // Windows, 64 KiB on Linux — it blocks writing and stops reading stdin, so a
+        // single thread that writes the whole query before draining stdout deadlocks
+        // until the deadline.
+        val writer = Thread({
             try {
                 val out = PrintWriter(p.outputStream)
                 query.appendTo(out)
                 out.close()
+                // PrintWriter swallows IOExceptions; a broken pipe (solver died or
+                // was killed) surfaces through the reader's stream instead
+            } catch (t: Throwable) {
+                if (!watchdog.triggered.get() && !isCancelled()) failure.compareAndSet(null, t)
+            }
+        }, "smt-solver-writer")
+        writer.isDaemon = true
+        val reader = Thread({
+            try {
                 val input = PushbackReader(InputStreamReader(p.inputStream))
                 while (true) {
                     val sexpr = try {
@@ -106,10 +123,11 @@ open class Solver(private val defaultTimeoutMillis: Long = 60_000L) {
                 }
             } catch (t: Throwable) {
                 // a killed process closes its streams: that is not a failure
-                if (!watchdog.triggered.get() && !isCancelled()) failure.set(t)
+                if (!watchdog.triggered.get() && !isCancelled()) failure.compareAndSet(null, t)
             }
         }, "smt-solver-reader")
         reader.isDaemon = true
+        writer.start()
         reader.start()
         val deadlineNanos = if (deadlineMillis > 0) {
             System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMillis)

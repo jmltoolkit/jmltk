@@ -9,6 +9,7 @@ import com.github.javaparser.ast.jml.clauses.ContractType
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import io.github.jmltoolkit.lsp.actions.LspAction
 import org.eclipse.lsp4j.CodeLens
+import org.tinylog.kotlin.Logger
 
 /**
  * Runs through the AST and collects the code lenses offered by the action registry.
@@ -30,7 +31,18 @@ class CodeLensCollector(
         if (n.contracts.isNotEmpty()) {
             actions.asSequence()
                 .filterNot { it.id in disabled }
-                .forEach { action -> action.createCodeLens(uri, n)?.let { result.add(it) } }
+                .forEach { action ->
+                    // One failing action must not abort the visit and drop every other lens.
+                    try {
+                        action.createCodeLens(uri, n)?.let { result.add(it) }
+                    } catch (e: Exception) {
+                        Logger.error(e)
+                        Logger.error(
+                            "Failed to create code lens '{}' on node {}",
+                            action.id, n.range.orElse(null)
+                        )
+                    }
+                }
         }
     }
 }

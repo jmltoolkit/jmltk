@@ -4,12 +4,15 @@
  */
 package io.github.jmltoolkit.lsp
 
+import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.google.common.truth.Truth.assertThat
 import io.github.jmltoolkit.lint.JmlLintingConfig
 import io.github.jmltoolkit.lint.JmlLintingFacade
 import io.github.jmltoolkit.lint.LintRule
+import io.github.jmltoolkit.lsp.actions.LspAction
 import org.eclipse.lsp4j.ClientCapabilities
+import org.eclipse.lsp4j.CodeLens
 import org.eclipse.lsp4j.DocumentDiagnosticParams
 import org.eclipse.lsp4j.ExecuteCommandParams
 import org.eclipse.lsp4j.InitializeParams
@@ -21,6 +24,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.ServiceLoader
+import java.util.concurrent.CompletableFuture
 
 class ProjectConfigWiringTest : TestUtilities() {
     private fun disableAllRules(dir: Path) {
@@ -107,5 +111,22 @@ class ProjectConfigWiringTest : TestUtilities() {
         val disabled = CodeLensCollector(uri, testActions, setOf("jml.verify.vcg"))
         cu.accept(disabled, null)
         assertThat(disabled.result).isEmpty()
+    }
+
+    @Test
+    fun `a throwing code lens action does not drop the other lenses`() {
+        val cu = JmlTestSupport.parse("class A { /*@ requires true; @*/ void m() {} }")
+        val throwing = object : LspAction {
+            override val id = "test.throwing"
+            override val title = "Throwing"
+            override fun createCodeLens(uri: String, node: Node): CodeLens? = error("broken action")
+            override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> =
+                CompletableFuture.completedFuture(null)
+        }
+
+        val collector = CodeLensCollector("file:///A.java", listOf(throwing) + testActions)
+        cu.accept(collector, null)
+
+        assertThat(collector.result.map { it.command.command }).contains("jml.verify.vcg")
     }
 }

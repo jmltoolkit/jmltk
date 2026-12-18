@@ -185,6 +185,8 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 
 * Area `tools/lsp`
   * [Fixed] tools/lsp: `SmtRunner` drains z3's stdout and stderr while z3 runs instead of after it exits, so a large output no longer blocks z3 forever (feature branch `weigl/vcg-timeouts`, pre-merge `29001eb7c`).
+  * [Fixed] tools/lsp: the Add Quantification, Add Name and Add Behavior quick fixes insert after the node's last character instead of before it, and Add Quantification names the type (`int`) instead of printing the resolved type's debug string (feature branch `fix/lsp-hardening`, pre-merge `366dbc538`, PR #188)
+  * [Fixed] tools/lsp: a request can no longer get the AST of an older version of the document, `jml.verify.liskov` no longer blocks the message thread while parsing, and a source root that does not exist no longer breaks symbol resolution for the session (feature branch `fix/lsp-hardening`, pre-merge `366dbc538`, PR #188)
   * [Fixed] tools/lsp: `workspace/executeCommand` reads the document uri from the JSON string argument LSP4J delivers, so the verify commands find their method/contract and `disabledCodeActions` is enforced for real clients (feature branch `fix/lsp-hardening`, pre-merge `ea2188ea6`, PR #188).
   * [Fixed] tools/lsp: code-action edits carry a null document version instead of `-1`, so version-checking clients apply them to the open buffer (feature branch `fix/lsp-hardening`, pre-merge `af8416d49`, PR #188).
   * [Fixed] tools/lsp: `file://localhost/...` URIs resolve to the local path instead of `/localhost/...` (feature branch `fix/lsp-hardening`, pre-merge `6c9617ccf`, PR #188).

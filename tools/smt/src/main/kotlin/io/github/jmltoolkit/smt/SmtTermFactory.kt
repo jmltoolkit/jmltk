@@ -657,6 +657,7 @@ object SmtTermFactory {
             }
         }
         if (type is BitVec) return bvType(type.width)
+        if (type is SmtType.Uninterpreted) return symbol(type.sortName)
 
         return typeException()
     }

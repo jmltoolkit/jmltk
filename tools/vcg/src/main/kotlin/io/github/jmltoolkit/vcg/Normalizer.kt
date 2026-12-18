@@ -377,14 +377,12 @@ class Normalizer {
     }
 
     /**
-     * Lowers the JML statements the engine models (`assert*`/`assume*`) and rejects
-     * the remaining kinds.
+     * Lowers the JML statements the engine models (`assert*`/`assume*`, and `set`
+     * as a ghost assignment, see [normalizeSet]) and rejects the remaining kinds.
      *
-     * `set` is a *state assignment* in JML (§12.2), so dropping it would let every
-     * later assertion be proved about the pre-`set` state; `hence_by` is a proof
-     * obligation the engine has no model for. Returning an empty list for either —
-     * as this function used to — silently drops the statement, so both are rejected
-     * with the statement's own source range instead.
+     * `hence_by` is a proof obligation the engine has no model for. Returning an
+     * empty list for it would silently drop the statement, so it is rejected with
+     * the statement's own source range instead.
      */
     private fun normalizeJmlStmt(stmt: JmlExpressionStmt): List<NfStmt> =
         when (stmt.kind) {
@@ -396,12 +394,7 @@ class Normalizer {
             JmlExpressionStmt.JmlStmtKind.ASSUME_REDUNDANTLY,
             -> listOf(NfAssume(stmt.expression))
 
-            JmlExpressionStmt.JmlStmtKind.SET -> throw UnsupportedFeatureException(
-                "unsupported: JML `set` statements (`//@ set x = e;`) are state " +
-                    "assignments and are not modeled; use a plain Java assignment or a " +
-                    "JML `assume` statement instead",
-                stmt.range.orElse(null)
-            )
+            JmlExpressionStmt.JmlStmtKind.SET -> normalizeSet(stmt)
 
             JmlExpressionStmt.JmlStmtKind.HENCE_BY,
             JmlExpressionStmt.JmlStmtKind.HENCE_BY_REDUNDANTLY,
@@ -416,6 +409,41 @@ class Normalizer {
                 stmt.range.orElse(null)
             )
         }.withOrigin(stmt)
+
+    /**
+     * `//@ set x = e;` assigns a ghost variable. Only a plain assignment to a name
+     * (a ghost field of `this` or a local) is supported; the right-hand side is a
+     * specification expression and is translated as one ([NfAssign.ghost]).
+     */
+    private fun normalizeSet(stmt: JmlExpressionStmt): List<NfStmt> {
+        val assign = stmt.expression as? AssignExpr
+        val target = assign?.target
+        if (assign == null || assign.operator != AssignExpr.Operator.ASSIGN ||
+            !(target is NameExpr || (target is FieldAccessExpr && target.scope is ThisExpr))
+        ) {
+            throw UnsupportedFeatureException(
+                "unsupported: JML `set` statement other than `set x = e;` or `set this.x = e;`",
+                stmt.range.orElse(null)
+            )
+        }
+        val name = if (target is NameExpr) target.nameAsString else (target as FieldAccessExpr).nameAsString
+        // `set` may only assign ghost variables (JML reference manual, 12.2): a Java
+        // field or local would get a value the code never stores
+        val type = stmt.findAncestor(com.github.javaparser.ast.body.TypeDeclaration::class.java).orElse(null)
+        val ghostNames = type?.members
+            ?.filterIsInstance<com.github.javaparser.ast.jml.body.JmlFieldDeclaration>()
+            ?.filter { f -> f.decl.modifiers.any { it.keyword.asString() == "ghost" } }
+            ?.flatMap { f -> f.decl.variables.map { it.nameAsString } }
+        if (ghostNames != null && name !in ghostNames) {
+            throw UnsupportedFeatureException(
+                "unsupported: JML `set` on `$name`, which is not a ghost field of the enclosing " +
+                    "type (`set` may only assign ghost variables; ghost locals are not modeled)",
+                stmt.range.orElse(null)
+            )
+        }
+        val location = if (target is NameExpr) NfLocal(name, null) else NfField("this", "this.$name", ThisExpr())
+        return listOf(NfAssign(location, assign.value, ghost = true))
+    }
 
     /**
      * Encodes a refining region as a Hoare triple at the region's program point:

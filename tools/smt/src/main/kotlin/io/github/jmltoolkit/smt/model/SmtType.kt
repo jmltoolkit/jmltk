@@ -15,6 +15,10 @@ open class SmtType private constructor(private val name: String) {
      *  UNBOUNDED mode. */
     class Seq(val of: SmtType) : SmtType("(Seq " + of.name + ")")
 
+    /** An uninterpreted sort declared with `declare-sort` (arity 0), whose theory
+     *  is given by axioms, e.g. the VCG's JML sequences. */
+    class Uninterpreted(val sortName: String) : SmtType(sortName)
+
     /** A JML datatype sort, monomorphic (`jml_dt_List`) or parametric
      *  (`(jml_dt_List Int)`). */
     class Datatype(val name: String, val args: List<SmtType> = emptyList()) : SmtType(if (args.isEmpty()) name else "($name ${args.joinToString(" ") { it.toString() }})")

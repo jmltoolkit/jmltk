@@ -196,6 +196,22 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   `String.valueOf` conversion, which the model does not have, so they are
   rejected with a source-anchored diagnostic instead of an ill-sorted query.
   With the flag off, a string `+` is rejected the same way.
+* JML/KeY sequences (UNBOUNDED mode only; BOUNDED rejects them): `\seq` ghost
+  fields of the enclosing type, `//@ set f = e;` statements on a ghost field or
+  local, `\bigint` casts (the identity on mathematical integers), and the sequence
+  terms `s.length`, `s[i]`, `==`/`!=` (extensional), `\seq_empty`,
+  `\seq_singleton`, `\seq_concat`, `(\seq_def int q; lo; hi; e)`,
+  `\dl_seqSwap` and `\dl_seqPerm`. Sequences are an uninterpreted sort with
+  Dafny-style axioms (length, element access, one axiom family per constructor);
+  their standard model is the finite integer lists. Elements are integers, and an
+  out-of-range read is unspecified, as in KeY. `\dl_seqPerm` is axiomatized by
+  what multiset equality implies (an equivalence, equal lengths, a swap of two
+  elements is a permutation), not defined, so a permutation that needs counting
+  arguments cannot be proven. A `\seq_def` is named by a fresh constant and is
+  rejected under a quantifier. Ghost fields live in the flat `this.f` slot: a
+  call on another receiver whose frame names a ghost field is rejected. A false
+  sequence contract is often `UNKNOWN` rather than `FAILED` (the solver cannot
+  build a counterexample against the quantified axioms).
 * Type predicates: `subtype`, `instanceof` and `typeof` are independent
   uninterpreted predicates: only the ground `typeof`/`instanceof` facts emitted
   for an allocation (under `checkCast`) tie a value to its sort, and no

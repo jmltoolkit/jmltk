@@ -19,7 +19,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
 * `VcgResult.check()` / `failedConditions()` — run a solver and classify every
   condition as `PROVEN` / `FAILED` / `UNKNOWN`.
 * Bounded (`VerificationMode.BOUNDED`, Java overflow via bit-vectors) and unbounded
-  (`VerificationMode.UNBOUNDED`, mathematical integers) data types.
+  (`VerificationMode.UNBOUNDED`, mathematical integers) data types. In UNBOUNDED mode a
+  shift by a literal distance is integer arithmetic (`x << c` = `x * 2^c`, `x >> c` =
+  `floor(x / 2^c)`, `x >>> c` shifts the two's-complement value of a negative `x`),
+  exact for operands in the `int`/`long` range; other shifts and the bitwise operators
+  are rejected. `&&` and `||` short-circuit: the right operand's runtime checks and side
+  effects (calls included) only apply when the left operand does not decide the result.
 * Loops: unrolling (with a global default depth and per-loop overrides) or abstraction
   by invariant / loop contract (including `decreases`, `breaks`, `continues`). An
   unrolled loop gets a `loop-unwinding` condition asserting that it has exited after
@@ -27,16 +32,26 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   silently dropped (`VcgOptions.checkUnwinding`, on by default). A `continue` in a
   `for`/`foreach` loop still runs the update part, and a `break`/`continue` in the
   first iteration of a `do` loop targets that loop. A `foreach` operand is evaluated
-  once, before the first iteration.
+  once, before the first iteration. An abstracted loop havocs the locations its body
+  writes directly *and* those its calls may write (a contract call's mapped
+  `assignable` entries; anything unmapped widens to every field and array); an array
+  changed only element-wise keeps its identity, length and non-nullness. The loop
+  condition's runtime checks may use the invariant, and a path that left before the
+  loop (an earlier `return` or `throw`) keeps its state.
 * Method calls: inlining or replacement by the callee's JML contract (assert
-  precondition, havoc assignable locations, assume postcondition). The
+  precondition, havoc assignable locations, assume postcondition). A callee's
+  `\old(...)` denotes the state at the call, with the parameters bound to the
+  arguments; the havoc only applies when the call is executed. `\old(e)` under a
+  quantifier keeps the quantifier's variables. The
   supported-construct gate is applied to inlined callee bodies and enum-member
   callees.
 * **Assignable frames**: `assignable`/`modifies` clauses (including the `_free` and
   `_redundantly` variants) are honored in three places:
     * *Method self-check*: the verified method's own *direct* heap writes — field
       stores (`this.f`, `o.f`, static fields) and array element stores (`a[i] = v`)
-      — are checked at exit against its `assignable` clauses. A case without a
+      — are checked at exit against its `assignable` clauses. Element writes into an
+      array the method allocated itself are always allowed (fresh objects are not
+      framed); every `new T[...]` is distinct from the references the state holds. A case without a
       clause is the JML default `\everything` and imposes no check; `\everything`
       likewise; `\nothing` rejects any direct write; field entries cover the
       matching normalized key (bare `f` normalizes to `this.f`, a static field
@@ -56,7 +71,8 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
         * `p.f` (`p` a callee parameter) refreshes the caller's field-map entry for
           `f` on the argument term;
         * `p[i]`/`p[*]` (`p` an array parameter) havocs the caller's whole argument
-          array (element precision is not modeled, whole-array havoc is sound);
+          array (element precision is not modeled, whole-array havoc is sound),
+          keeping its identity, length and non-nullness;
         * `p` (a primitive or array parameter) has no caller-visible effect (the
           variable is callee-local);
         * `C.f` (a static field) havocs the bare `f` key when `C` is the verified

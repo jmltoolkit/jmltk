@@ -3089,6 +3089,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         /** An array element frame: [baseKey] is the normalized array location,
          *  [wildcard] a `a[*]` entry, otherwise [index] is the assignable index. */
         data class ArrayEntry(val baseKey: String, val wildcard: Boolean, val index: SExpr?) : FrameEntry
+
+        /** An array range frame `a[lo .. hi]`: the elements `lo <= k <= hi` (none
+         *  when `hi < lo`), bounds evaluated in the pre-state. */
+        data class ArrayRange(val baseKey: String, val lo: SExpr, val hi: SExpr) : FrameEntry
     }
 
     /**
@@ -3106,11 +3110,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *    normalized key matches,
      *  - an array entry `a[*]` covers every element write to `a`, while `a[i]`
      *    covers only a write to the same index (`written == assignable` is part
-     *    of the coverage condition, so a different index stays falsifiable).
+     *    of the coverage condition, so a different index stays falsifiable) and
+     *    `a[lo .. hi]` the indices in that range; indices and bounds are read in
+     *    the pre-state.
      *
-     * Writes performed by called methods are deliberately out of scope: the
-     * callee's own frame (verified when the callee is checked) and the call-site
-     * havoc already model them. Unsupported frame shapes abort generation with a
+     * A contract call's array element and range frame entries are recorded as
+     * writes too (an arbitrary index of the entry), so the callee's frame must lie
+     * within the caller's; its field entries are not checked. Unsupported frame shapes abort generation with a
      * structured [UnsupportedFeatureException] instead of being read as
      * `\everything`.
      */
@@ -3120,7 +3126,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val clauses = clauseExprs(case, ASSIGNABLE)
             // no assignable clause: JML's default \everything, no check
             if (clauses.isEmpty()) continue
-            val entries = clauses.map { frameEntry(it) }
+            // JML evaluates a frame's indices and bounds in the pre-state
+            val pre = translatorOf(envOverride = oldEnv, oldOverride = oldEnv)
+            val entries = clauses.map { frameEntry(it, pre) }
             if (entries.any { it is FrameEntry.Everything }) continue
             val requires = entryCaseRequires.getOrElse(i) { emptyList() }
             for (write in heapWrites) {
@@ -3141,7 +3149,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** Parses one frame expression into a [FrameEntry], rejecting shapes the
      *  self-check cannot reason about. */
-    private fun frameEntry(e: Expression): FrameEntry =
+    private fun frameEntry(e: Expression, tr: ExprTranslator = translatorOf()): FrameEntry =
         when (e) {
             is NameExpr ->
                 when (e.nameAsString) {
@@ -3168,16 +3176,19 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             is ArrayAccessExpr -> {
                 val baseKey = localKey(Normalizer().key(e.name))
                 val index = e.index
+                val range = rangeOf(index)
                 if (index is NameExpr && index.nameAsString == "*") {
                     FrameEntry.ArrayEntry(baseKey, true, null)
+                } else if (range != null) {
+                    FrameEntry.ArrayRange(baseKey, tr.tr(range.left), tr.tr(range.right))
                 } else {
-                    FrameEntry.ArrayEntry(baseKey, false, translatorOf().tr(index))
+                    FrameEntry.ArrayEntry(baseKey, false, tr.tr(index))
                 }
             }
 
             // JML frame expressions are commonly parenthesized; look through the
             // parentheses so a wrapped unsupported shape is named precisely
-            is EnclosedExpr -> frameEntry(e.inner)
+            is EnclosedExpr -> frameEntry(e.inner, tr)
 
             else -> throw unsupportedFrame(e, frameShape(e))
         }
@@ -3196,6 +3207,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 } else {
                     term.makeBoolean(write.key in entry.keys)
                 }
+
+            is FrameEntry.ArrayRange -> {
+                val written = write.index
+                if (!write.isArray || write.key != entry.baseKey || written == null) {
+                    term.makeFalse()
+                } else {
+                    inRange(written, entry.lo, entry.hi)
+                }
+            }
 
             is FrameEntry.ArrayEntry ->
                 if (!write.isArray || write.key != entry.baseKey) {
@@ -3516,6 +3536,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             anonArrayCounter = anonArrayCounter,
             sumState = sumState,
             seqState = seqState,
+            modelMethodLookup = { call -> modelMethodOf(call) },
             datatypeHandler = { call, tr ->
                 encoder?.let {
                     it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
@@ -4765,6 +4786,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         s: NfAssign,
         guard: SExpr,
         mode: Mode,
+    ) = recordHeapWriteAt(key, isArray, index, s.origin, guard, mode)
+
+    private fun recordHeapWriteAt(
+        key: String,
+        isArray: Boolean,
+        index: SExpr?,
+        origin: Node?,
+        guard: SExpr,
+        mode: Mode,
     ) {
         if (!trackHeapWrites || inlineDepth > 0) return
         val g = if (mode is Mode.Record) term.and(mode.rec.premise, guard) else guard
@@ -4775,7 +4805,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } else {
             null
         }
-        heapWrites.add(HeapWrite(key, isArray, index, g, s.origin, fresh))
+        heapWrites.add(HeapWrite(key, isArray, index, g, origin, fresh))
     }
 
     /** The heap-location key of a bare `NfLocal` write, or `null` when the local
@@ -5611,6 +5641,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (key in elementOnly) env[key]?.let { preserveArrayShape(it, havocEnv[key]!!, mode) }
             }
         }
+        val framedArrays = loopArrayFrames(s, strategy, elementOnly, snapshot, havocEnv)
+        for ((key, entries) in framedArrays) {
+            val pre = snapshot[key] ?: continue
+            emitOutsideFrameUnchanged(key, entries, pre, havocEnv[key] ?: continue, mode)
+        }
         // snapshot of the havoced state; needed because executing the body mutates havocEnv
         val havocBefore = LinkedHashMap(havocEnv)
         val savedEnv = env
@@ -5646,6 +5681,23 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         loopContext.addLast(loopId to false)
         execLoopBody(s, term.makeTrue(), Mode.Record(rec))
         loopContext.removeLast()
+        if (loopFrameEntries == null && framedArrays.isNotEmpty()) {
+            // INVARIANT strategy: the frame of the arrays whose havoc it restricts
+            // must cover every write the body makes to them (directly or by a call)
+            val from = writesBeforeLoopFrame.coerceAtMost(heapWrites.size)
+            for (write in heapWrites.subList(from, heapWrites.size)) {
+                val entries = framedArrays[write.key] ?: continue
+                var covered: SExpr = write.fresh ?: term.makeFalse()
+                for (entry in entries) covered = term.or(covered, covers(entry, write))
+                addObligation(
+                    "loop-assignable",
+                    "loop assignable frame covers ${describeWrite(write)} ${describe(s.loopNode)}",
+                    term.impl(write.guard, covered),
+                    Mode.Real,
+                    write.node
+                )
+            }
+        }
         if (loopFrameEntries != null) {
             val from = writesBeforeLoopFrame.coerceAtMost(heapWrites.size)
             for (write in heapWrites.subList(from, heapWrites.size)) {
@@ -5718,6 +5770,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val pre = env[key]
                 env[key] = term.variable(type, envJavaTypes[key], name)
                 if (key in elementOnly && pre != null) preserveArrayShape(pre, env[key]!!, mode)
+                val frame = framedArrays[key]
+                if (frame != null && pre != null) emitOutsideFrameUnchanged(key, frame, pre, env[key]!!, mode)
                 // a path that never reaches the loop (an earlier `return`/`throw`)
                 // keeps its state: an exception thrown before the loop must survive
                 if (pre != null && !isTrueTerm(g) && pre.smtType.toString() == env[key]!!.smtType.toString()) {
@@ -5913,6 +5967,77 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
+     * The loop `assignable` entries usable to restrict the havoc of an abstracted
+     * loop, by array key: element (`a[i]`) and range (`a[lo .. hi]`) entries of an
+     * array the body changes element-wise only. They are evaluated in the loop-entry
+     * state and used only when they denote the same elements in the havoc state
+     * (their terms are equal), so the frame is the same for every iteration. The
+     * restriction is sound only because every write of the body to such an array is
+     * checked against the frame (`loop-assignable`); a body with an inlined call
+     * (whose writes are not recorded) or an unsupported frame shape gets none.
+     */
+    private fun loopArrayFrames(
+        s: NfLoop,
+        strategy: LoopStrategy,
+        elementOnly: Set<String>,
+        preEnv: Map<String, SExpr>,
+        havocEnv: Map<String, SExpr>,
+    ): Map<String, List<FrameEntry>> {
+        val clauses = loopClauses(s.loopNode, ASSIGNABLE)
+        if (clauses.isEmpty() || !trackHeapWrites || inlineDepth > 0 || hasInlinedCall(s.body)) return emptyMap()
+        val (pre, havoc) = try {
+            clauses.map { frameEntry(it, translatorOf(envOverride = loopClauseEnv(preEnv, s))) } to
+                clauses.map { frameEntry(it, translatorOf(envOverride = loopClauseEnv(havocEnv, s))) }
+        } catch (e: UnsupportedFeatureException) {
+            if (strategy == LoopStrategy.LOOP_CONTRACT) throw e
+            return emptyMap()
+        }
+        if (pre.any { it is FrameEntry.Everything }) return emptyMap()
+        val byKey = LinkedHashMap<String, MutableList<FrameEntry>>()
+        val unusable = HashSet<String>()
+        for ((p, h) in pre.zip(havoc)) {
+            val key = when (p) {
+                is FrameEntry.ArrayEntry -> p.baseKey.takeUnless { p.wildcard }.also { if (it == null) unusable.add(p.baseKey) }
+                is FrameEntry.ArrayRange -> p.baseKey
+                else -> null
+            } ?: continue
+            if (p.toString() != h.toString()) unusable.add(key)
+            byKey.getOrPut(key) { ArrayList() }.add(p)
+        }
+        return byKey.filterKeys { it in elementOnly && it !in unusable }
+    }
+
+    /** `forall k. !(k in some entry) ==> new[k] == old[k]` for the array [key]. */
+    private fun emitOutsideFrameUnchanged(key: String, entries: List<FrameEntry>, old: SExpr, new: SExpr, mode: Mode) {
+        val type = old.smtType as? SmtType.Array ?: return
+        if (new === old || new.smtType.toString() != type.toString()) return
+        val k = term.variable(type.from, null, "frame_k")
+        val probe = HeapWrite(key, isArray = true, index = k, guard = term.makeTrue(), node = null)
+        val covered = entries.map { covers(it, probe) }.reduce { a, b -> term.or(a, b) }
+        emitPhi(
+            mode,
+            term.forall(
+                listOf(term.binder(type.from, "frame_k")),
+                term.impl(
+                    term.not(covered),
+                    equality(term.select(type.to, null, new, k), term.select(type.to, null, old, k))
+                )
+            )
+        )
+    }
+
+    /** The JML range `lo .. hi` of an array frame index, or `null`. */
+    private fun rangeOf(index: Expression): BinaryExpr? {
+        var e = index
+        while (e is EnclosedExpr) e = e.inner
+        return (e as? BinaryExpr)?.takeIf { it.operator == BinaryExpr.Operator.RANGE }
+    }
+
+    /** `lo <= k && k <= hi` (empty when `hi < lo`). */
+    private fun inRange(k: SExpr, lo: SExpr, hi: SExpr): SExpr =
+        term.and(term.lessOrEquals(lo, k, true), term.lessOrEquals(k, hi, true))
+
+    /**
      * Assumes that the havocked array value [new] denotes the same array object as
      * [old] with fresh elements: equal length and reference identity, and non-null
      * exactly when [old] is (a `null` array stays the same value). Sound for an
@@ -5938,20 +6063,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             key.startsWith("this.") || envTypes[key] is SmtType.Array || isFieldMapKey(key)
         }
 
-    /**
-     * Over-approximates the caller locations that the method calls in [stmts]
-     * rebind, so that a loop abstraction havocs state a loop changes only through
-     * a call (`pos = step(pos)` with `assignable a[*]`). Without it an invariant loop
-     * started every iteration from the pre-loop heap. A contract call contributes its
-     * mapped `assignable` entries; every shape not mapped here (another receiver,
-     * `\everything`, no frame clause, a parameter field, an inlined body, an
-     * unresolved callee) contributes [everyHeapKey], a sound widening.
-     */
-    private fun callModifiedLocations(
-        stmts: List<NfStmt>,
-        elemOut: MutableSet<String>,
-        refOut: MutableSet<String>,
-    ): Set<String> {
+    /** The method calls in [stmts] (nested statements included), in order;
+     *  specification expressions of `set` statements have none. */
+    private fun callsIn(stmts: List<NfStmt>): List<MethodCallExpr> {
         val calls = ArrayList<MethodCallExpr>()
         fun scan(e: Expression?) {
             e?.findAll(MethodCallExpr::class.java)?.let { calls.addAll(it) }
@@ -5960,7 +6074,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (st in l) {
                 when (st) {
                     is NfAssign -> {
-                        scan(st.rhs)
+                        // a `set` right-hand side is a specification expression
+                        if (!st.ghost) scan(st.rhs)
                         (st.target as? NfArray)?.let { scan(it.index) }
                     }
 
@@ -5989,6 +6104,39 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         }
         go(stmts)
+        return calls
+    }
+
+    /** Whether a call in [stmts] would be inlined (its writes are then not
+     *  recorded as heap writes of the verified method). */
+    private fun hasInlinedCall(stmts: List<NfStmt>): Boolean =
+        callsIn(stmts).any { call ->
+            if (call.nameAsString.startsWith("\\") || modelMethodOf(call) != null) return@any false
+            val decl = findDeclarationInCu(call)
+                ?: try {
+                    call.resolve().toAst().orElse(null) as? MethodDeclaration
+                } catch (e: Exception) {
+                    null
+                }
+            decl != null && !decl.body.isEmpty && options.callStrategy(call) != CallStrategy.CONTRACT &&
+                inlineDepth < options.maxInlineDepth
+        }
+
+    /**
+     * Over-approximates the caller locations that the method calls in [stmts]
+     * rebind, so that a loop abstraction havocs state a loop changes only through
+     * a call (`pos = step(pos)` with `assignable a[*]`). Without it an invariant loop
+     * started every iteration from the pre-loop heap. A contract call contributes its
+     * mapped `assignable` entries; every shape not mapped here (another receiver,
+     * `\everything`, no frame clause, a parameter field, an inlined body, an
+     * unresolved callee) contributes [everyHeapKey], a sound widening.
+     */
+    private fun callModifiedLocations(
+        stmts: List<NfStmt>,
+        elemOut: MutableSet<String>,
+        refOut: MutableSet<String>,
+    ): Set<String> {
+        val calls = callsIn(stmts)
         val res = HashSet<String>()
         for (call in calls) {
             // JML keyword calls (`\old`, `\invariant_for`, ...) read state only
@@ -7418,9 +7566,65 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
             }
         } else {
+            // Element and range entries of one array (`a[i], a[j]`, `a[lo .. hi]`)
+            // are havocked together: the array gets one fresh value whose elements
+            // outside every entry keep their pre-call values. The indices and bounds
+            // are the callee's, evaluated in the call's pre-state.
+            val elementFrames = LinkedHashMap<String, MutableList<((SExpr) -> SExpr)?>>()
             for (loc in assignable) {
                 if (isNothingFrame(loc)) continue
-                havocCalleeAssignable(loc, call, args, decl, receiver, receiverPrefix, mode)
+                val element = unwrapFrameExpr(loc) as? ArrayAccessExpr
+                if (element == null) {
+                    havocCalleeAssignable(loc, call, args, decl, receiver, receiverPrefix, mode)
+                    continue
+                }
+                val key = arrayBaseCallerKey(element, call, args, decl, receiverPrefix) ?: continue
+                val index = element.index
+                val range = rangeOf(index)
+                val within: ((SExpr) -> SExpr)? = when {
+                    index is NameExpr && index.nameAsString == "*" -> null
+
+                    range != null -> {
+                        val lo = trPre.tr(range.left)
+                        val hi = trPre.tr(range.right)
+                        fun(k: SExpr): SExpr = inRange(k, lo, hi)
+                    }
+
+                    else -> {
+                        val i = trPre.tr(index)
+                        fun(k: SExpr): SExpr = equality(k, i)
+                    }
+                }
+                elementFrames.getOrPut(key) { ArrayList() }.add(within)
+                // The callee may write these elements: they must lie in the verified
+                // method's own frame (and a loop contract's). An arbitrary element of
+                // the entry is a fresh index constrained by the entry.
+                (envTypes[key] as? SmtType.Array)?.let { arrType ->
+                    val k = freshTemp(arrType.from, null)
+                    val g = if (within == null) guard else term.and(guard, within(k))
+                    recordHeapWriteAt(key, isArray = true, index = k, origin = call, guard = g, mode = mode)
+                }
+            }
+            for ((key, frames) in elementFrames) {
+                val old = env[key]
+                havocCallerKey(key, mode = mode)
+                val new = env[key]
+                if (old == null || new == null) continue
+                preserveArrayShape(old, new, mode)
+                if (frames.any { it == null }) continue
+                val type = old.smtType as? SmtType.Array ?: continue
+                val k = term.variable(type.from, null, "frame_k")
+                val changed = frames.map { it!!(k) }.reduce { a, b -> term.or(a, b) }
+                emit(
+                    mode, guard,
+                    term.forall(
+                        listOf(term.binder(type.from, "frame_k")),
+                        term.impl(
+                            term.not(changed),
+                            equality(term.select(type.to, null, new, k), term.select(type.to, null, old, k))
+                        )
+                    )
+                )
             }
         }
         // The havoc happens only when the call is executed: a call in a
@@ -8200,6 +8404,32 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         val type = envTypes[target] ?: return
         declareHavocConst(target, type)
+    }
+
+    /**
+     * The JML `model` method a specification call `m(...)` / `this.m(...)`
+     * denotes: declared in the type that contains the call (the enclosing type for
+     * a detached node), with the same name and arity. `null` for anything else,
+     * which then goes through ordinary call handling.
+     */
+    private fun modelMethodOf(call: MethodCallExpr): MethodDeclaration? {
+        val scope = call.scope.orElse(null)
+        if (scope != null && scope !is ThisExpr) return null
+        val type = call.findAncestor(TypeDeclaration::class.java).orElse(null) ?: ctx.enclosingType
+        val candidates = type.members
+            .filterIsInstance<com.github.javaparser.ast.jml.body.JmlMethodDeclaration>()
+            .map { it.methodDeclaration }
+            .filter { m ->
+                m.nameAsString == call.nameAsString && m.parameters.size == call.arguments.size &&
+                    m.modifiers.any { it.keyword.asString() == "model" }
+            }
+        if (candidates.size > 1) {
+            throw UnsupportedFeatureException(
+                "unsupported: overloaded model method `${call.nameAsString}`",
+                call.range.orElse(null)
+            )
+        }
+        return candidates.singleOrNull()
     }
 
     /** The Java fields of [type] followed by its JML ghost fields (which

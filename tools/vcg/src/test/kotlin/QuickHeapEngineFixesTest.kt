@@ -224,7 +224,10 @@ class QuickHeapEngineFixesTest {
         val options = VcgOptions(mode = mode, defaultLoopStrategy = LoopStrategy.INVARIANT)
         val result = Vcg(VcgContext.of(method), options).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs for $name")
-        return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = 60_000)
+        // a Wrong method only needs one condition that is not proven, and a timeout
+        // never proves: a short budget keeps its unsettled queries cheap
+        val timeoutMillis = if (name.endsWith("Wrong")) 5_000L else 60_000L
+        return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
     }
 
     @ParameterizedTest

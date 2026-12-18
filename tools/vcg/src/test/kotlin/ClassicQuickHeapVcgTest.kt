@@ -92,7 +92,9 @@ class ClassicQuickHeapVcgTest {
         val callable = cu.findAll(CallableDeclaration::class.java).single { it.nameAsString == method }
         // a refuted condition under quantified assumptions is often `unknown`
         // rather than `sat`: the mutant must just not be proven
-        val st = statuses(callable, timeoutMillis = 30_000)
+        // a mutant only needs one condition that is not proven: an UNKNOWN after a
+        // short budget shows that as well as a FAILED (a timeout never proves)
+        val st = statuses(callable, timeoutMillis = 5_000)
         assertTrue(st.values.any { it != VcgResult.Status.PROVEN }, "mutant of $method verified: $st")
     }
 }

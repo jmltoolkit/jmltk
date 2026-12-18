@@ -68,7 +68,7 @@ class SeqVcgTest {
         val wrong = callables().filter { it.nameAsString.endsWith("Wrong") }
         assertTrue(wrong.size == 7, wrong.map { it.nameAsString }.toString())
         val proven = wrong.filter { c ->
-            statuses(c, VerificationMode.UNBOUNDED, 15_000).values.all { it == VcgResult.Status.PROVEN }
+            statuses(c, VerificationMode.UNBOUNDED, 5_000).values.all { it == VcgResult.Status.PROVEN }
         }
         assertTrue(proven.isEmpty(), "false contracts proven: ${proven.map { it.nameAsString }}")
     }

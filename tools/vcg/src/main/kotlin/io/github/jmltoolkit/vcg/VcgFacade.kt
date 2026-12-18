@@ -88,7 +88,10 @@ class VcgFacade(
             return map
         }
         val computed = result.check(solver(), timeoutMillis)
-        cache.put(key, result.conditions.map { computed[it.id] ?: VcgResult.Status.UNKNOWN })
+        val statuses = result.conditions.map { computed[it.id] ?: VcgResult.Status.UNKNOWN }
+        // UNKNOWN is a transient outcome (timeout, missing or crashed solver):
+        // caching it would pin the failure, also across runs with a FileVcgCache
+        if (VcgResult.Status.UNKNOWN !in statuses) cache.put(key, statuses)
         return computed
     }
 
@@ -190,11 +193,32 @@ class VcgFacade(
         fun normalize(content: String): String =
             content
                 .lineSequence()
-                .map { it.substringBefore(';') } // SMT comments
+                .map { stripComment(it) }
                 .joinToString(" ")
                 .replace(Regex(":named\\s+[^\\s()]+"), ":named vc")
                 .replace(Regex("\\s+"), " ")
                 .trim()
+
+        /**
+         * Removes an SMT-LIB `;` comment from [line]. A `;` inside a string literal
+         * (`"a;b"`, with `""` as the escaped quote) or a quoted symbol (`|a;b|`) is
+         * content, not a comment start: cutting there would make queries that differ
+         * only after it share a cache key.
+         */
+        private fun stripComment(line: String): String {
+            var inString = false
+            var inSymbol = false
+            for ((i, c) in line.withIndex()) {
+                when {
+                    inString -> if (c == '"') inString = false
+                    inSymbol -> if (c == '|') inSymbol = false
+                    c == '"' -> inString = true
+                    c == '|' -> inSymbol = true
+                    c == ';' -> return line.substring(0, i)
+                }
+            }
+            return line
+        }
 
         private fun hasBody(callable: CallableDeclaration<*>): Boolean = when (callable) {
             is MethodDeclaration -> callable.body.isPresent

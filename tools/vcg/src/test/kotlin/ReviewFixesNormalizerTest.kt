@@ -263,7 +263,7 @@ class ReviewFixesNormalizerTest {
     @Test
     fun testMultiLabelPatternCaseMatchesEveryLabel() {
         val method = multiPatternMethod("r = 1;")
-        val condition = Normalizer().normalize(method.body.get()).filterIsInstance<NfIf>().single().cond
+        val condition = patternChain(Normalizer().normalize(method.body.get())).single().cond
         assertTrue(
             condition is BinaryExpr && condition.operator == BinaryExpr.Operator.OR,
             "a multi-label case must match on a disjunction, got $condition"
@@ -334,7 +334,7 @@ class ReviewFixesNormalizerTest {
             }
             """.trimIndent()
         )
-        val chain = Normalizer().normalize(colonForm.body.get()).filterIsInstance<NfIf>().single()
+        val chain = patternChain(Normalizer().normalize(colonForm.body.get())).single()
         assertTrue(
             chain.elseStmts.any { it is NfAssign && (it.target as? NfLocal)?.key == "r" },
             "the `default` group must lower into the else branch, got ${chain.elseStmts}"
@@ -362,4 +362,9 @@ class ReviewFixesNormalizerTest {
         assertTrue(stores.size >= 2, "both arms must store into `r`:\n$query")
     }
     //endregion
+
+    /** The if/else chain of a lowered pattern switch: the single `default` group of
+     *  the switch node that makes a nested `break` target the switch. */
+    private fun patternChain(nf: List<io.github.jmltoolkit.vcg.ir.NfStmt>): List<NfIf> =
+        nf.filterIsInstance<io.github.jmltoolkit.vcg.ir.NfSwitch>().single().cases.single().body.filterIsInstance<NfIf>()
 }

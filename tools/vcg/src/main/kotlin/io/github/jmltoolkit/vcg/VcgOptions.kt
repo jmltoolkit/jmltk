@@ -74,6 +74,10 @@ enum class CallStrategy {
  *   a contract), havoc the caller-visible frame (`this.*`, arrays, field maps) and
  *   return an unconstrained result — a sound over-approximation instead of the
  *   default loud diagnostic
+ * @param checkUnwinding emit a `loop-unwinding` VC per unrolled loop asserting that the
+ *   loop has exited after its unrolling depth. Without it, executions that iterate
+ *   longer are silently dropped and later checks hold vacuously on them (bounded
+ *   model checking with an unwinding *assumption*)
  *
  * The six runtime-exception checks ([checkNull], [checkDivision], [checkIndex],
  * [checkCast], [checkNegativeArraySize], [checkStringIndex]) are ON by default
@@ -100,6 +104,7 @@ data class VcgOptions(
     val checkNegativeArraySize: Boolean = true,
     val checkStringIndex: Boolean = true,
     val allowUnrefinedCalls: Boolean = false,
+    val checkUnwinding: Boolean = true,
 ) {
     fun loopStrategy(loop: Node): LoopStrategy = loopStrategies[loop] ?: defaultLoopStrategy
 

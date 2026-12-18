@@ -88,6 +88,11 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         help = "havoc the caller-visible frame for calls whose callee has no JML contract " +
             "and no body, instead of rejecting them"
     ).flag()
+    private val noUnwindingCheck by option(
+        "--no-unwinding-check",
+        help = "do not check that unrolled loops exit within their unrolling depth " +
+            "(executions that iterate longer are then silently ignored)"
+    ).flag()
     private val vcgInclude by option(
         "--vcg-include", help = "only report VCs whose id matches this glob (repeatable)"
     ).multiple()
@@ -175,6 +180,7 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
             defaultUnrollDepth = unroll,
             defaultCallStrategy = CallStrategy.CONTRACT,
             allowUnrefinedCalls = allowUnrefinedCalls,
+            checkUnwinding = !noUnwindingCheck,
         )
         // `--checks=all|none` sets the whole set; `--checks=default` (and no
         // --checks) keeps the library defaults; individual --check-* flags only

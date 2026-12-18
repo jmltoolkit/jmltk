@@ -22,6 +22,7 @@ import com.github.javaparser.ast.expr.FieldAccessExpr
 import com.github.javaparser.ast.expr.IntegerLiteralExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.expr.ObjectCreationExpr
 import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.expr.TypePatternExpr
 import com.github.javaparser.ast.expr.UnaryExpr
@@ -192,13 +193,21 @@ class Normalizer {
                     UnaryExpr.Operator.LOGICAL_COMPLEMENT
                 )
                 stmt.setCondition(condition)
-                return listOf(
+                val result = listOf<NfStmt>(
                     NfIf(
                         condition,
                         normalizeStmt(stmt.thenStmt),
                         normalizeBranch(stmt.elseStmt.orElse(null), bindings, instanceOf.expression)
                     )
                 ).withOrigin(stmt)
+                // `if (!(x instanceof T v)) return;` — when the then-branch cannot
+                // complete normally, `v` is in scope for the statements after the `if`
+                // (JLS 6.3.2.2), exactly as after `while (!(x instanceof T v))`.
+                if (!cannotCompleteNormally(stmt.thenStmt)) return result
+                bindAfter(stmt, bindings)
+                return result +
+                    bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
+                    listOf(NfAssume(PatternSupport.nonNull(instanceOf.expression)))
             }
         }
         val conjunction = stmt.condition as? BinaryExpr
@@ -271,13 +280,7 @@ class Normalizer {
         // In `while (!(x instanceof T v))`, a normal loop exit proves the pattern;
         // bind the pattern variable for the statements that follow the loop.
         return if (direct == null && negatedPattern != null) {
-            val parent = stmt.parentNode.orElse(null) as? BlockStmt
-            if (parent != null) {
-                val index = parent.statements.indexOf(stmt)
-                for (i in index + 1 until parent.statements.size) {
-                    PatternSupport.replaceNamesInPlace(parent.statements[i], bindings)
-                }
-            }
+            bindAfter(stmt, bindings)
             loop +
                 bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
                 listOf(NfAssume(PatternSupport.nonNull(instanceOf.expression)))
@@ -338,13 +341,27 @@ class Normalizer {
             )
         )
 
-    private fun insertDeclarationsAfter(stmt: Statement, bindings: List<PatternSupport.Binding>) {
-        val block = stmt.parentNode.orElse(null) as? BlockStmt ?: return
-        val index = block.statements.indexOf(stmt)
+    /** Substitutes the pattern [bindings] into the statements following [stmt] in its block. */
+    private fun bindAfter(stmt: Statement, bindings: List<PatternSupport.Binding>) {
+        val parent = stmt.parentNode.orElse(null) as? BlockStmt ?: return
+        val index = parent.statements.indexOf(stmt)
         if (index < 0) return
-        for (binding in bindings.asReversed()) {
-            block.statements.add(index + 1, declaration(binding))
+        for (i in index + 1 until parent.statements.size) {
+            PatternSupport.replaceNamesInPlace(parent.statements[i], bindings)
         }
+    }
+
+    /** Conservative syntactic check: [stmt] always completes abruptly (JLS 14.22). */
+    private fun cannotCompleteNormally(stmt: Statement?): Boolean = when (stmt) {
+        is ReturnStmt, is ThrowStmt, is BreakStmt, is ContinueStmt -> true
+
+        is BlockStmt -> stmt.statements.isNotEmpty() && cannotCompleteNormally(stmt.statements.last())
+
+        is IfStmt ->
+            stmt.elseStmt.isPresent &&
+            cannotCompleteNormally(stmt.thenStmt) && cannotCompleteNormally(stmt.elseStmt.get())
+
+        else -> false
     }
 
     private fun normalizeTry(stmt: TryStmt): List<NfStmt> {
@@ -440,6 +457,14 @@ class Normalizer {
     private fun normalizeExprStmt(stmt: ExpressionStmt): List<NfStmt> {
         val e = stmt.expression
         val res = when {
+            e is AssignExpr && e.operator != AssignExpr.Operator.ASSIGN && hasImpureIndex(e.target) ->
+                hoistedIndexUpdate(e.target as ArrayAccessExpr) { access -> normalizeAssignValue(e, access) }
+
+            isIncDec(e) && hasImpureIndex((e as UnaryExpr).expression) ->
+                hoistedIndexUpdate(e.expression as ArrayAccessExpr) { access ->
+                    BinaryExpr(access, IntegerLiteralExpr("1"), incDecOperator(e))
+                }
+
             e is AssignExpr -> listOf(NfAssign(target(e.target), normalizeAssignValue(e)))
 
             e is UnaryExpr && e.operator == UnaryExpr.Operator.POSTFIX_INCREMENT -> incDec(e.expression, +1)
@@ -460,6 +485,44 @@ class Normalizer {
             )
         }
         return res.withOrigin(stmt)
+    }
+
+    private fun isIncDec(e: Expression): Boolean =
+        e is UnaryExpr && (
+            e.operator == UnaryExpr.Operator.POSTFIX_INCREMENT ||
+            e.operator == UnaryExpr.Operator.POSTFIX_DECREMENT ||
+            e.operator == UnaryExpr.Operator.PREFIX_INCREMENT ||
+            e.operator == UnaryExpr.Operator.PREFIX_DECREMENT
+        )
+
+    private fun incDecOperator(e: UnaryExpr): BinaryExpr.Operator =
+        if (e.operator == UnaryExpr.Operator.POSTFIX_INCREMENT || e.operator == UnaryExpr.Operator.PREFIX_INCREMENT) {
+            BinaryExpr.Operator.PLUS
+        } else {
+            BinaryExpr.Operator.MINUS
+        }
+
+    /** An array element target whose index expression has side effects (a call, an
+     *  assignment, an increment, an allocation). */
+    private fun hasImpureIndex(t: Expression): Boolean {
+        val access = t as? ArrayAccessExpr ?: return false
+        val index = access.index
+        return index.findAll(Expression::class.java).any {
+            it is MethodCallExpr || it is AssignExpr || it is ObjectCreationExpr ||
+                (it is UnaryExpr && isIncDec(it))
+        }
+    }
+
+    /**
+     * `a[f()] op= e` / `a[f()]++`: Java evaluates the index once (JLS 15.26.2), so it
+     * is captured in a fresh `int` local first; the read and the store then use it.
+     * The [value] lambda builds the stored value from the element read through the temp.
+     */
+    private fun hoistedIndexUpdate(target: ArrayAccessExpr, value: (ArrayAccessExpr) -> Expression): List<NfStmt> {
+        val tmp = "\$ix${tmpCounter++}"
+        val capture = NfAssign(NfLocal(tmp, com.github.javaparser.ast.type.PrimitiveType.intType()), target.index)
+        val access = ArrayAccessExpr(target.name.clone(), NameExpr(tmp))
+        return listOf(capture, NfAssign(NfArray(key(target.name), NameExpr(tmp)), value(access)))
     }
 
     private fun incDec(target: Expression, delta: Int): List<NfStmt> {
@@ -503,7 +566,7 @@ class Normalizer {
      *  itself (kept attached to its compilation unit), while a compound
      *  assignment must clone the operands, since the synthesized `x op e` tree
      *  re-parents them. */
-    private fun normalizeAssignValue(e: AssignExpr): Expression {
+    private fun normalizeAssignValue(e: AssignExpr, read: Expression = e.target.clone()): Expression {
         if (e.operator == AssignExpr.Operator.ASSIGN) return e.value
         val value = e.value.clone()
         val op = when (e.operator) {
@@ -520,7 +583,7 @@ class Normalizer {
             AssignExpr.Operator.UNSIGNED_RIGHT_SHIFT -> BinaryExpr.Operator.UNSIGNED_RIGHT_SHIFT
             else -> throw UnsupportedFeatureException("${e.operator}", e.range.orElse(null))
         }
-        return BinaryExpr(e.target.clone(), value, op)
+        return BinaryExpr(read, value, op)
     }
 
     private fun target(t: Expression): NfLocation = when (t) {
@@ -563,17 +626,20 @@ class Normalizer {
         continueStack.addLast(id)
         val body = mutableListOf<NfStmt>()
         body.addAll(normalizeStmt(stmt.body))
+        val bodySize = body.size
         for (update in stmt.update) {
             body.addAll(normalizeStmt(StaticJavaParser.parseStatement("$update;")))
         }
         continueStack.removeLast()
         breakStack.removeLast()
-        res.add(NfLoop(stmt, cond, body, id))
+        res.add(NfLoop(stmt, cond, body, id, updateCount = body.size - bodySize))
         return res.withOrigin(stmt)
     }
 
     private fun normalizeDo(stmt: DoStmt): List<NfStmt> {
         // do B while (c);  ~~>  B; while (c) { B }
+        // The first copy is the loop's prologue (not a sibling statement), so a
+        // `break`/`continue` in it is honored by the engine as targeting this loop.
         val id = nextId()
         breakStack.addLast(id)
         continueStack.addLast(id)
@@ -581,7 +647,7 @@ class Normalizer {
         val second = normalizeStmt(stmt.body.clone())
         continueStack.removeLast()
         breakStack.removeLast()
-        return (first + NfLoop(stmt, stmt.condition, second, id)).withOrigin(stmt)
+        return listOf(NfLoop(stmt, stmt.condition, second, id, prologue = first)).withOrigin(stmt)
     }
 
     private fun normalizeForEach(s: ForEachStmt): List<NfStmt> {
@@ -590,7 +656,20 @@ class Normalizer {
         // modeled by an index loop.
         // for (T x : arr) BODY  ~~>
         //   int $i = 0; while ($i < arr.length) { T x = arr[$i]; BODY; $i = $i + 1; }
-        val iterKey = key(s.iterable as Expression)
+        // Java evaluates the operand once, before the first iteration (JLS 14.14.2).
+        // Reading a plain local by name each iteration is only equivalent when the body
+        // never reassigns it; otherwise (and for every non-name operand such as a field
+        // or a call) the array reference is captured in a fresh local first.
+        val res = mutableListOf<NfStmt>()
+        val iterable = s.iterable
+        val iterKey =
+            if ((iterable is NameExpr || iterable is FieldAccessExpr) && !assignsLocation(s.body, key(iterable))) {
+                key(iterable)
+            } else {
+                val captured = "\$arr${tmpCounter++}"
+                res.add(NfAssign(NfLocal(captured, null), iterable).apply { origin = s })
+                captured
+            }
         val i = "\$idx${tmpCounter++}"
         val v = s.variable.variables[0]
         val varName = v.nameAsString
@@ -619,15 +698,20 @@ class Normalizer {
                 BinaryExpr(NameExpr(i), IntegerLiteralExpr("1"), BinaryExpr.Operator.PLUS)
             ).apply { origin = s }
         )
-        val res = mutableListOf<NfStmt>()
         res.add(
             NfAssign(
                 NfLocal(i, com.github.javaparser.ast.type.PrimitiveType.intType()),
                 IntegerLiteralExpr("0")
             ).apply { origin = s }
         )
-        res.add(NfLoop(s, cond, loopBody, id, indexVar = i).apply { origin = s })
+        res.add(NfLoop(s, cond, loopBody, id, indexVar = i, updateCount = 1).apply { origin = s })
         return res
+    }
+
+    /** Whether [body] assigns the location [location] (a [key]); `x` and `this.x` match. */
+    private fun assignsLocation(body: Statement, location: String): Boolean {
+        val norm = location.removePrefix("this.")
+        return body.findAll(AssignExpr::class.java).any { key(it.target).removePrefix("this.") == norm }
     }
 
     private fun normalizeSwitch(s: SwitchStmt): List<NfStmt> {
@@ -682,6 +766,20 @@ class Normalizer {
      * silently drop those groups, so it is rejected.
      */
     private fun normalizePatternSwitch(s: SwitchStmt): List<NfStmt> {
+        // The if/else chain is wrapped in a switch node with a single `default`
+        // group, so a `break` nested inside a case body (`if (c) break;`) targets
+        // this switch — not an enclosing loop — and the engine resets its flag.
+        val switchId = nextId()
+        breakStack.addLast(switchId)
+        try {
+            val chain = patternSwitchChain(s)
+            return listOf(NfSwitch(s.selector.clone(), listOf(NfSwitchCase(emptyList(), chain)), switchId)).withOrigin(s)
+        } finally {
+            breakStack.removeLast()
+        }
+    }
+
+    private fun patternSwitchChain(s: SwitchStmt): List<NfStmt> {
         val defaultEntries = s.entries.filter { it.labels.isEmpty() }
         if (defaultEntries.size > 1) {
             throw UnsupportedFeatureException(

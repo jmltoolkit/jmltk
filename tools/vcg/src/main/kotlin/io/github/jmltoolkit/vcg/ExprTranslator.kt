@@ -142,6 +142,10 @@ class ExprTranslator(
      *  Shared by all translators of one verification; the engine strips these names
      *  from callee views so a callee field cannot capture a caller pattern binding. */
     val overlayKeys: MutableSet<String> = HashSet(),
+    /** Qualifies (and declares the sort of) a reference type the symbol solver cannot
+     *  resolve, e.g. the detached `(A) o` a pattern binding synthesizes; returns the
+     *  qualified name, or `null` to keep the whitelist fallback. */
+    val typeQualifier: ((String) -> String?)? = null,
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -376,7 +380,8 @@ class ExprTranslator(
         } catch (e: Exception) {
             null
         }
-        return "sort_" + qualify(qualified ?: type.toString()).replace('.', '_').lowercase()
+        val name = qualified ?: typeQualifier?.invoke(type.toString()) ?: type.toString()
+        return "sort_" + qualify(name).replace('.', '_').lowercase()
     }
 
     /** Resolves unqualified `java.lang.*` names to their qualified form. */

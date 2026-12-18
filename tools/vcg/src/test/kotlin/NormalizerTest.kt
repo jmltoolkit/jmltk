@@ -95,17 +95,30 @@ class NormalizerTest {
 
     private fun NfStmt.dump(): String = when (this) {
         is NfAssign -> "assign(${target.dump()}, $rhs)"
+
         is NfCall -> "call($call)"
+
         is NfIf -> "if($cond, [${thenStmts.dumpList()}], [${elseStmts.dumpList()}])"
-        is NfLoop -> "loop($cond, [${body.dumpList()}])"
+
+        is NfLoop -> "loop($cond, [${body.dumpList()}]" +
+            (if (prologue.isEmpty()) "" else ", prologue=[${prologue.dumpList()}]") + ")"
+
         is NfReturn -> if (value != null) "return($value)" else "return()"
+
         is NfThrow -> "throw($exception)"
+
         is NfBreak -> "break()"
+
         is NfContinue -> "continue()"
+
         is NfAssume -> "assume($expr)"
+
         is NfAssert -> "assert($expr)"
+
         is NfHavoc -> "havoc(${location.dump()})"
+
         is NfTryCatch -> "try([${tryBody.dumpList()}], [${catches.joinToString("; ") { "catch(${it.type}, ${it.parameter}, [${it.body.dumpList()}])" }}], [${finallyBody.dumpList()}])"
+
         is NfSwitch -> "switch($selector, [${cases.joinToString("; ") { "case(${it.labels.joinToString("|")}, [${it.body.dumpList()}])" }}])"
     }
 
@@ -127,7 +140,7 @@ class NormalizerTest {
 
     private fun children(s: NfStmt): List<NfStmt> = when (s) {
         is NfIf -> s.thenStmts + s.elseStmts
-        is NfLoop -> s.body
+        is NfLoop -> s.prologue + s.body
         is NfTryCatch -> s.tryBody + s.catches.flatMap { it.body } + s.finallyBody
         is NfSwitch -> s.cases.flatMap { it.body }
         else -> emptyList()
@@ -285,18 +298,18 @@ class NormalizerTest {
             // ---------------------------------------------------------------- do-while loops (unrolled)
             Arguments.of(
                 "do while single", "do x = 1; while (c);",
-                "assign(local:x, 1);\nloop(c, [assign(local:x, 1)])"
+                "loop(c, [assign(local:x, 1)], prologue=[assign(local:x, 1)])"
             ),
             Arguments.of(
                 "do while block", "do { x = 1; } while (c);",
-                "assign(local:x, 1);\nloop(c, [assign(local:x, 1)])"
+                "loop(c, [assign(local:x, 1)], prologue=[assign(local:x, 1)])"
             ),
             Arguments.of("do while empty body", "do ; while (c);", "loop(c, [])"),
             Arguments.of(
                 "do while compound", "do { x += 1; } while (x < 10);",
-                "assign(local:x, x + 1);\nloop(x < 10, [assign(local:x, x + 1)])"
+                "loop(x < 10, [assign(local:x, x + 1)], prologue=[assign(local:x, x + 1)])"
             ),
-            Arguments.of("do while call", "do foo(); while (c);", "call(foo());\nloop(c, [call(foo())])"),
+            Arguments.of("do while call", "do foo(); while (c);", "loop(c, [call(foo())], prologue=[call(foo())])"),
 
             // ---------------------------------------------------------------- foreach loops (desugared)
             Arguments.of(
@@ -328,7 +341,8 @@ class NormalizerTest {
             ),
             Arguments.of(
                 "foreach over new array", "for (int x : new int[3]) use(x);",
-                "assign(local:\$idx0:int, 0);\nloop(\$idx0 < new int[3].length, [assign(local:x:int, new int[3][\$idx0]); call(use(x)); assign(local:\$idx0:int, \$idx0 + 1)])"
+                // the operand is evaluated once, before the loop (JLS 14.14.2)
+                "assign(local:\$arr0, new int[3]);\nassign(local:\$idx1:int, 0);\nloop(\$idx1 < \$arr0.length, [assign(local:x:int, \$arr0[\$idx1]); call(use(x)); assign(local:\$idx1:int, \$idx1 + 1)])"
             ),
 
             // ---------------------------------------------------------------- return / throw
@@ -354,7 +368,7 @@ class NormalizerTest {
             ),
             Arguments.of(
                 "break in do while", "do { if (c) break; } while (d);",
-                "if(c, [break()], []);\nloop(d, [if(c, [break()], [])])"
+                "loop(d, [if(c, [break()], [])], prologue=[if(c, [break()], [])])"
             ),
             Arguments.of(
                 "break in nested loop", "while (a) { while (b) { break; } }",
@@ -805,8 +819,8 @@ class NormalizerTest {
         val block = blockOf("do x = 1; while (c);")
         val doStmt = block.getStatement(0).asDoStmt()
         val nf = Normalizer().normalizeStmt(doStmt)
-        val first = nf[0]
-        val loop = nf[1] as NfLoop
+        val loop = nf.single() as NfLoop
+        val first = loop.prologue.single()
         val second = loop.body.single()
         assertNotSame(first, second, "the unrolled body must be a fresh clone, not the original nodes")
     }
@@ -822,11 +836,11 @@ class NormalizerTest {
 
     @Test
     fun testDoWhileBodyCountUnrolledOnce() {
-        // a do-while with a block body unfolds to [body stmts..., loop(body stmts...)]
+        // a do-while with a block body unfolds to loop(body stmts..., prologue = body stmts...)
         val nf = normalize("do { x = 1; y = 2; } while (c);")
-        assertEquals(3, nf.size, "two body statements followed by the loop")
-        assertTrue(nf[0] is NfAssign && nf[1] is NfAssign)
-        val loop = nf[2] as NfLoop
+        val loop = nf.single() as NfLoop
+        assertEquals(2, loop.prologue.size, "the prologue is the first execution of the body")
+        assertTrue(loop.prologue.all { it is NfAssign })
         assertEquals(2, loop.body.size, "the loop part re-executes the body")
     }
 
@@ -834,9 +848,9 @@ class NormalizerTest {
     fun testDoWhileSingleStatementBodyUnfold() {
         // a do-while with a single-statement (non-block) body: [stmt, loop(stmt)]
         val nf = normalize("do x = 1; while (c);")
-        assertEquals(2, nf.size)
-        assertTrue(nf[0] is NfAssign)
-        assertEquals(1, (nf[1] as NfLoop).body.size)
+        val loop = nf.single() as NfLoop
+        assertTrue(loop.prologue.single() is NfAssign)
+        assertEquals(1, loop.body.size)
     }
 
     @Test

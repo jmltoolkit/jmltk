@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Path
 import java.util.stream.Stream
 
@@ -46,7 +47,7 @@ import java.util.stream.Stream
  * answers, giving 150+ cases over the same fixture bank as the generation suite
  * and full line/branch coverage of VcgResult.kt.
  */
-@Timeout(180)
+@Timeout(value = 180, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgResultTest {
     private val parser: JavaParser
     private val cu by lazy {
@@ -89,7 +90,7 @@ class VcgResultTest {
 
     private fun allStatuses(result: VcgResult, status: VcgResult.Status): Boolean =
         result.conditions.isNotEmpty() && result.conditions.all { c ->
-            result.check()[c.id] == status
+            result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)[c.id] == status
         }
 
     /** A solver stub that counts invocations and returns canned verdicts. */
@@ -595,27 +596,30 @@ class VcgResultTest {
     fun testProvenFixtureEndToEndViaCheck() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val res = vcgFor("abs", u)
-        val statuses = res.check()
+        val statuses = res.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
         res.conditions.forEach { c ->
             assertEquals(VcgResult.Status.PROVEN, statuses[c.id], "abs must be fully proven")
         }
-        assertTrue(res.failedConditions().isEmpty())
+        assertTrue(res.failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis).isEmpty())
     }
 
     @Test
     fun testFalsifiableFixtureEndToEndViaCheck() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val res = vcgFor("minUnderflow", u)
-        val statuses = res.check()
+        val statuses = res.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
         assertTrue(statuses.values.any { it == VcgResult.Status.FAILED }, "minUnderflow spec is wrong: $statuses")
-        assertTrue(res.failedConditions().isNotEmpty())
+        assertTrue(res.failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis).isNotEmpty())
     }
 
     @Test
     fun testProvenFixtureEndToEndProgressive() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val res = vcgFor("countUp", u)
-        val statuses = res.checkProgressive(onCondition = { _, _, _ -> })
+        val statuses = res.checkProgressive(
+            onCondition = { _, _, _ -> },
+            timeoutMillis = SolverTimeouts.perInstanceMillis,
+        )
         statuses.values.forEach { assertEquals(VcgResult.Status.PROVEN, it) }
     }
 
@@ -624,7 +628,7 @@ class VcgResultTest {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val res = Vcg(VcgContext.of(ctor()), u).verify()
         assertEquals(1, res.conditions.size)
-        assertEquals(VcgResult.Status.PROVEN, res.check().values.single())
+        assertEquals(VcgResult.Status.PROVEN, res.check(timeoutMillis = SolverTimeouts.perInstanceMillis).values.single())
     }
 
     //region sanity: result structure

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -28,7 +29,7 @@ import java.util.concurrent.TimeUnit
  * generation, parallel solving and the report format. Condition lines arrive in
  * completion order, so the assertions never depend on line order.
  */
-@Timeout(300)
+@Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgCommandE2eTest {
     private val isWindows: Boolean =
         System.getProperty("os.name", "").lowercase(Locale.ROOT).contains("win")
@@ -203,5 +204,18 @@ class VcgCommandE2eTest {
             res.lines.none { it.startsWith("  FAIL") && it.contains("KeyReverseArray#reverse(") },
             res.output,
         )
+    }
+
+    @Test
+    fun vcgTimeoutOptionIsAcceptedAndKeepsTheResult() {
+        assumeTrue(Z3.z3Installed(), "z3 not installed")
+        // the explicit per-callable budget (60 s, the default) is accepted and does
+        // not change the verdicts of a fixture that solves well within it
+        val res = runCli(
+            fixture("06-BinarySearch", "BinarySearch.java").toString(),
+            "--vcg-timeout", "60",
+        )
+        assertEquals(0, res.exitCode, res.output)
+        assertEquals("20 conditions, 0 failing", res.summary())
     }
 }

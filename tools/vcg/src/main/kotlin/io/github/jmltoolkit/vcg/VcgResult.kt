@@ -56,13 +56,18 @@ data class VcgResult(
      * [PROVEN] when the solver answers `unsat`, [FAILED] when `sat`, otherwise [UNKNOWN].
      *
      * The result is memoized: the first call invokes [solver.run], every later call
-     * returns the same map without touching the solver. This assumes a deterministic
+     * returns the same map without touching the solver — a later call with a different
+     * [timeoutMillis] still gets the memoized map. This assumes a deterministic
      * solver; if you need to check with a different solver, build a fresh [VcgResult]
      * (e.g. via `copy()`).
+     *
+     * @param timeoutMillis per-instance solver budget in milliseconds for this run
+     *   (`0` = the solver's [Solver] default, 60 s). When it elapses, conditions not
+     *   answered yet are reported as [UNKNOWN].
      */
-    fun check(solver: Solver = Solver()): Map<String, Status> {
+    fun check(solver: Solver = Solver(), timeoutMillis: Long = 0): Map<String, Status> {
         checked?.let { return it }
-        return runCheck(solver, onCondition = null, isCancelled = { false }, timeoutMillis = 0)
+        return runCheck(solver, onCondition = null, isCancelled = { false }, timeoutMillis = timeoutMillis)
             .also { checked = it }
     }
 
@@ -75,9 +80,9 @@ data class VcgResult(
      *
      * When [isCancelled] turns `true` (checked by a watchdog in the solver) the solver
      * process is terminated; conditions answered so far keep their status, the rest are
-     * reported as [UNKNOWN] and the outcome is *not* memoized. [timeoutMillis] (0 = no
-     * timeout) aborts the run the same way, so a stuck solver can never block the caller
-     * forever and maps to [UNKNOWN] rather than an exception.
+     * reported as [UNKNOWN] and the outcome is *not* memoized. [timeoutMillis] (0 = the
+     * solver's configured default) aborts the run the same way, so a stuck solver can
+     * never block the caller forever and maps to [UNKNOWN] rather than an exception.
      */
     fun checkProgressive(
         onCondition: (index: Int, total: Int, status: Status?) -> Unit,
@@ -133,9 +138,13 @@ data class VcgResult(
         return map
     }
 
-    /** Returns the conditions with status [Status.FAILED]; reuses the [check] cache. */
-    fun failedConditions(solver: Solver = Solver()): List<VerificationCondition> {
-        val status = check(solver)
+    /**
+     * Returns the conditions with status [Status.FAILED]; reuses the [check] cache.
+     *
+     * @param timeoutMillis per-instance solver budget, see [check] (`0` = solver default).
+     */
+    fun failedConditions(solver: Solver = Solver(), timeoutMillis: Long = 0): List<VerificationCondition> {
+        val status = check(solver, timeoutMillis)
         return conditions.filter { status[it.id] == Status.FAILED }
     }
 

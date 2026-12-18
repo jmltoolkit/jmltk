@@ -102,6 +102,10 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
     private val cacheFile by option(
         "--vcg-cache", help = "persist and reuse solver answers in the given file"
     ).file()
+    private val vcgTimeout by option(
+        "--vcg-timeout",
+        help = "per-callable solver timeout in seconds (default: 60)"
+    ).int().default(60)
 
     override fun help(context: Context): String =
         "Verification condition generation for Java + JML (SMT backend, experimental)."
@@ -120,6 +124,7 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
             options = vcgOptions(),
             pool = ForkJoinPool.commonPool(),
             cache = cache,
+            timeoutMillis = vcgTimeout * 1000L,
         )
         val includes = vcgInclude.map { glob(it) }
         val excludes = vcgExclude.map { glob(it) }

@@ -21,13 +21,14 @@ import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Path
 
 /**
  * Tests for the verification condition generator. If Z3 is installed, the generated
  * queries are checked; otherwise only the generation (query well-formedness) is tested.
  */
-@Timeout(120)
+@Timeout(value = 120, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgTest {
     private val parser: JavaParser
     private val cu by lazy {
@@ -67,7 +68,7 @@ class VcgTest {
     /** Runs Z3 on the query; every VC must be unsat (proven). */
     private fun expectAllProven(result: VcgResult) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val answer = Solver().run(result.query)
+        val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
             // Z3 interleaves `(error "line … unknown constant …")` warnings with the
             // verdicts when BOUNDED `\sum` queries use implicit length constants; skip
@@ -88,7 +89,7 @@ class VcgTest {
     /** Runs Z3; expects at least one VC to be falsifiable (sat). */
     private fun expectSomeFalsifiable(result: VcgResult) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val answer = Solver().run(result.query)
+        val answer = SolverTimeouts.runQuery(result)
         var sat = 0
         for (vc in result.conditions) {
             try {
@@ -200,7 +201,7 @@ class VcgTest {
         // the buggy method should surface a FAILED postcondition via the reporting API
         val m = method("buggy")
         val res = Vcg(VcgContext.of(m), VcgOptions(mode = VerificationMode.UNBOUNDED)).verify()
-        val status = res.check()
+        val status = res.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
         Assertions.assertTrue(
             status.values.any { it == VcgResult.Status.FAILED },
             "expected at least one failed VC, got $status"

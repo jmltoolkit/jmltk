@@ -180,12 +180,11 @@ class VcgCommandE2eTest {
     @Test
     fun reverseArrayGeneratesAndReportsBothMethods() {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
-        // KeY firstTouch 05-ReverseArray: the quantified `\old` content reasoning
-        // exceeds the solver budget, so most verdicts are UNKNOWN (`????`) — the
-        // in-process suite treats these methods as generation-only and asserts no
-        // verdicts. The flags match that configuration (U_INV in the fixture list).
-        // The e2e asserts the CLI plumbing: the KeY example is parsed, conditions
-        // for *both* methods are generated and reported, and the run exits 0.
+        // KeY firstTouch 05-ReverseArray: both methods verify (the shell fixture
+        // vcg/reverse.txt pins every verdict). The e2e asserts the CLI plumbing:
+        // the KeY example is parsed, conditions for *both* methods are generated
+        // and reported, and the run exits 0. A slow solver may leave a verdict
+        // UNKNOWN, so this test only rules out counterexamples.
         val res = runCli(
             fixture("05-ReverseArray", "ReverseArray.java").toString(),
             "--unbounded", "--loop-invariant",
@@ -197,13 +196,10 @@ class VcgCommandE2eTest {
         // both VCG-adapted methods are targeted and reported
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse(") }, res.output)
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse2(") }, res.output)
-        // the search itself never yields a counterexample — the solver budget only
-        // turns its queries UNKNOWN (reverse2's two store-index checks do fail;
-        // the fixture's invariant does not pin the store index)
-        assertTrue(
-            res.lines.none { it.startsWith("  FAIL") && it.contains("KeyReverseArray#reverse(") },
-            res.output,
-        )
+        // the contracts are correct (KeY proves them): no condition has a
+        // counterexample. reverse2's store index is in bounds because an
+        // `assignable b[*]` loop keeps `b.length`.
+        assertTrue(res.lines.none { it.trimStart().startsWith("FAIL") }, res.output)
     }
 
     @Test

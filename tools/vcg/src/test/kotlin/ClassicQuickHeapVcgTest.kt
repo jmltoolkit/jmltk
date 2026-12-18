@@ -62,8 +62,8 @@ class ClassicQuickHeapVcgTest {
     fun everyCallableVerifies() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val callables = parse(fixture).findAll(CallableDeclaration::class.java)
-        // the constructor and the 17 methods of the original (contentsAsSeq dropped)
-        assertEquals(18, callables.size, callables.map { it.nameAsString }.toString())
+        // the seeded constructor and the 18 methods of the original
+        assertEquals(19, callables.size, callables.map { it.nameAsString }.toString())
         val open = callables.flatMap { c ->
             statuses(c).filterValues { it != VcgResult.Status.PROVEN }.map { (id, st) -> "$id=$st" }
         }
@@ -83,6 +83,10 @@ class ClassicQuickHeapVcgTest {
             "randomIndex # m = m + len;                           # m = m - len;",
             "pop         # while (ns == 0 || s[ns - 1] != first) # while (ns == 0)",
             "swap        # a[j] = t;                              # a[j] = a[i];",
+            // ghost-state mutants: the code is right, the abstract contents are not
+            "swap        # \\dl_seqSwap(elems, i - first, j - first);  # \\dl_seqSwap(elems, i - first, i - first);",
+            "removeMin   # set elems = (\\seq_def int q; first + 1; # set elems = (\\seq_def int q; first;",
+            "push        # set elems = \\seq_concat(elems, \\seq_singleton(x)); # set elems = \\seq_concat(elems, \\seq_singleton(0));",
         ]
     )
     fun mutantsDoNotVerify(method: String, from: String, to: String) {

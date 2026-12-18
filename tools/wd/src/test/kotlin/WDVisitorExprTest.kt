@@ -7,6 +7,8 @@ import io.github.jmltoolkit.smt.Z3
 import io.github.jmltoolkit.wd.WdFacade.isWelldefined
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Assumptions
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvFileSource
 
@@ -14,6 +16,7 @@ import org.junit.jupiter.params.provider.CsvFileSource
  * @author Alexander Weigl
  * @version 1 (14.06.22)
  */
+@Timeout(value = 120, threadMode = ThreadMode.SEPARATE_THREAD)
 internal class WDVisitorExprTest {
     private val parser = JavaParser()
 

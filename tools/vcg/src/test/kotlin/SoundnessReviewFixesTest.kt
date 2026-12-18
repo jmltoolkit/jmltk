@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
@@ -30,7 +31,7 @@ import java.nio.file.Files
  * (one that does not). Before the fixes the engine reported PROVEN for every
  * `Wrong` method; a `Right`/`Wrong` pair that is *both* proven is a vacuous proof.
  */
-@Timeout(300)
+@Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
 class SoundnessReviewFixesTest {
     private val source = """
         class Probe {
@@ -193,7 +194,7 @@ class SoundnessReviewFixesTest {
         val method = cu.findAll(MethodDeclaration::class.java).single { it.nameAsString == name }
         val result = Vcg(VcgContext.of(method), options).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs for $name")
-        val st = result.check()
+        val st = result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
         return result.conditions.associateWith { st[it.id]!! }
     }
 

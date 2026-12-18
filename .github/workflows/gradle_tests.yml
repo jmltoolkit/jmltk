@@ -51,14 +51,14 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    # A stuck Windows test worker used to keep this job alive for the full
-    # GitHub default (6 h); fail after 20 min so a rerun can take over. The
-    # hosted runners are consistently slower than that bound now: the unit-test
-    # step alone takes 15-18 min on macOS and Windows (observed 12-18 min job
-    # totals across runs), so a slow run is cancelled mid-step. Keep the tight
-    # 20-minute hang guard on Ubuntu (which finishes in ~14 min) and give macOS
-    # and Windows a larger bound.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 20 || 35 }}
+    # A stuck test worker used to keep this job alive for the full GitHub
+    # default (6 h); fail after the bound below so a rerun can take over. The
+    # hosted runners are consistently slower than a tight bound allows: the VCG
+    # test step alone takes 12-15 min, and the remaining modules ~6 min, so the
+    # Ubuntu job now needs ~17-20 min total (it was cancelled at the former
+    # 20-minute bound during the shell scripts). Keep a 25-minute guard on
+    # Ubuntu and the larger 35-minute bound on macOS and Windows.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || 35 }}
 
     steps:
       ## Checkout the current version of the code from the repo.

@@ -21,6 +21,7 @@ import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
@@ -32,7 +33,7 @@ import kotlin.test.assertTrue
  * the VCG verification action: the server must announce begin/report/end notifications,
  * and a `window/workDoneProgress/cancel` must flip the matching [VerificationHandle].
  */
-@Timeout(180)
+@Timeout(value = 180, threadMode = ThreadMode.SEPARATE_THREAD)
 class VerifyMethodProgressTest : TestUtilities() {
 
     /** Records server-initiated progress traffic; always accepts the progress token. */

@@ -16,6 +16,7 @@ import io.github.jmltoolkit.smt.Z3
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.nio.file.Files
@@ -28,7 +29,7 @@ import java.nio.file.Files
  * `shortCircuitCall` was proven (unsound), and the `Right` half of every other pair
  * failed (spurious failures).
  */
-@Timeout(300)
+@Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
 class QuickHeapEngineFixesTest {
     private val source = """
         class Probe {
@@ -226,7 +227,7 @@ class QuickHeapEngineFixesTest {
         assertTrue(result.conditions.isNotEmpty(), "no VCs for $name")
         // a Wrong method only needs one condition that is not proven, and a timeout
         // never proves: a short budget keeps its unsettled queries cheap
-        val timeoutMillis = if (name.endsWith("Wrong")) 5_000L else 60_000L
+        val timeoutMillis = if (name.endsWith("Wrong")) 5_000L else SolverTimeouts.perInstanceMillis
         return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
     }
 

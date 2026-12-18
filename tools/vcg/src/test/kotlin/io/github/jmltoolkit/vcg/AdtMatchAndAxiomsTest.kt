@@ -11,7 +11,10 @@ import io.github.jmltoolkit.smt.Z3
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 
+@Timeout(value = 120, threadMode = ThreadMode.SEPARATE_THREAD)
 class AdtMatchAndAxiomsTest {
     private fun verify(function: String, ensures: String): VcgResult {
         val src =

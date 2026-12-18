@@ -52,6 +52,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.util.stream.Stream
 
 /**
@@ -72,7 +73,7 @@ import java.util.stream.Stream
  * break/continue binding to the innermost target) are asserted in the dedicated
  * tests, including reproducibility across two normalizations of the same input.
  */
-@Timeout(120)
+@Timeout(value = 120, threadMode = ThreadMode.SEPARATE_THREAD)
 class NormalizerTest {
 
     private val parser: JavaParser = JavaParser(ParserConfiguration().setProcessJml(true))

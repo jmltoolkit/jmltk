@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.util.stream.Stream
 
 /**
@@ -52,7 +53,7 @@ import java.util.stream.Stream
  * JML quantifiers, JML infix operators, chained comparisons, the array/null
  * comparison fix, and array creation.
  */
-@Timeout(120)
+@Timeout(value = 120, threadMode = ThreadMode.SEPARATE_THREAD)
 class ExprTranslatorTest {
 
     private val term = SmtTermFactory

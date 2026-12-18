@@ -25,7 +25,6 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSol
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.smt.Z3
-import io.github.jmltoolkit.smt.solver.Solver
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -38,6 +37,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Path
 import java.util.stream.Stream
 
@@ -49,7 +49,7 @@ import java.util.stream.Stream
  * invariants, bodyless methods). Most cases are exercised in both the UNBOUNDED
  * (mathematical integers) and BOUNDED (bit-vector) arithmetic modes.
  */
-@Timeout(180)
+@Timeout(value = 180, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgSemanticsTest {
     private val parser: JavaParser
     private val cu by lazy {
@@ -116,7 +116,7 @@ class VcgSemanticsTest {
     /** Runs Z3 on the query; every VC must be unsat (proven). */
     private fun expectAllProven(result: VcgResult) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val answer = Solver().run(result.query)
+        val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
             // Z3 interleaves `(error "line … unknown constant …")` warnings with the
             // verdicts when BOUNDED `\sum` queries use implicit length constants; skip
@@ -134,7 +134,7 @@ class VcgSemanticsTest {
     /** Runs Z3; expects at least one VC to be falsifiable (sat). */
     private fun expectSomeFalsifiable(result: VcgResult) {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val answer = Solver().run(result.query)
+        val answer = SolverTimeouts.runQuery(result)
         var sat = 0
         for (vc in result.conditions) {
             try {
@@ -1051,7 +1051,7 @@ class VcgSemanticsTest {
     fun testSignalsWrongConditionFalsifiable() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         for (opts in listOf(u, b)) {
-            val failed = vcgFor("signalsWrongCondition", opts).failedConditions()
+            val failed = vcgFor("signalsWrongCondition", opts).failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
             assertEquals(
                 listOf("signals"),
                 failed.map { it.kind },
@@ -1088,7 +1088,7 @@ class VcgSemanticsTest {
     fun testSignalsOnlyMismatchFalsifiable() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         for (opts in listOf(u, b)) {
-            val failed = vcgFor("signalsOnlyMismatch", opts).failedConditions()
+            val failed = vcgFor("signalsOnlyMismatch", opts).failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
             assertEquals(
                 listOf("signals-only"),
                 failed.map { it.kind },
@@ -1112,7 +1112,7 @@ class VcgSemanticsTest {
         // `signals_only \nothing` with a throwing body: `ante /\ $exc ==> false`
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         for (opts in listOf(u, b)) {
-            val failed = vcgFor("signalsNothingThrowing", opts).failedConditions()
+            val failed = vcgFor("signalsNothingThrowing", opts).failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
             assertEquals(
                 listOf("signals-only"),
                 failed.map { it.kind },
@@ -1390,7 +1390,7 @@ class VcgSemanticsTest {
 
     /** The failing VCs must be the element-store nullchecks, anchored on an element. */
     private fun expectElementStoreNullcheckFails(result: VcgResult, label: String): VerificationCondition {
-        val failed = result.failedConditions()
+        val failed = result.failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
         val stores = failed.filter {
             it.kind == "nullcheck" && it.description.startsWith("store non-null element")
         }
@@ -2416,7 +2416,7 @@ class VcgSemanticsTest {
             "expected an array-store type-match obligation: " +
                 result.conditions.map { "${it.kind}: ${it.description}" }
         )
-        val status = result.check()
+        val status = result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
         assertTrue(
             stores.any { status[it.id] == VcgResult.Status.FAILED },
             "the covariant store must be a falsifiable ArrayStoreException: $status"
@@ -2602,7 +2602,7 @@ class VcgSemanticsTest {
             "expected a `store non-null into $key` nullcheck: " +
                 result.conditions.map { "${it.kind}: ${it.description}" }
         )
-        val status = result.check()
+        val status = result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
         for (vc in stores) {
             assertEquals(
                 VcgResult.Status.FAILED, status[vc.id],
@@ -3665,7 +3665,8 @@ class VcgSemanticsTest {
         // callee ensures would prove it.
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         for (opts in listOf(uContract, bContract)) {
-            val normal = vcgFor("callSignalsEnsuresNotOnThrow", opts).failedConditions()
+            val normal = vcgFor("callSignalsEnsuresNotOnThrow", opts)
+                .failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
             assertEquals(
                 emptyList<String>(),
                 normal.map { it.kind },
@@ -3673,7 +3674,8 @@ class VcgSemanticsTest {
                     "from the callee's ensures on the only normal path: " +
                     normal.map { "${it.kind}: ${it.description}" }
             )
-            val failed = vcgFor("callSignalsCatchEnsuresNotAssumed", opts).failedConditions()
+            val failed = vcgFor("callSignalsCatchEnsuresNotAssumed", opts)
+                .failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
             assertEquals(
                 listOf("assert"),
                 failed.map { it.kind },
@@ -4121,7 +4123,7 @@ class VcgSemanticsTest {
         label: String,
     ): VerificationCondition {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val failed = result.failedConditions()
+        val failed = result.failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
         val hits = failed.filter { it.kind == kind }
         assertTrue(
             hits.isNotEmpty(),
@@ -4440,7 +4442,10 @@ class VcgSemanticsTest {
     }
 
     /** The per-condition status map of a bounded solver run (whole-query deadline). */
-    private fun boundedStatus(result: VcgResult, timeoutMillis: Long = 60_000): Map<String, VcgResult.Status> {
+    private fun boundedStatus(
+        result: VcgResult,
+        timeoutMillis: Long = SolverTimeouts.perInstanceMillis,
+    ): Map<String, VcgResult.Status> {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
     }

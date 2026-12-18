@@ -27,6 +27,12 @@ tasks.named<Test>("test") {
     testLogging {
         events("passed")
     }
+
+    // Forward the per-instance solver budget override (tools/vcg `SolverTimeouts`)
+    // to the test JVM: Gradle test workers do not inherit `-D` from the Gradle JVM.
+    providers.systemProperty("vcg.solverTimeoutMillis").orNull?.let {
+        systemProperty("vcg.solverTimeoutMillis", it)
+    }
 }
 
 tasks.jar {

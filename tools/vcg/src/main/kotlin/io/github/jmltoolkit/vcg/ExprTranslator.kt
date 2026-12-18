@@ -58,6 +58,8 @@ import io.github.jmltoolkit.smt.model.SAtom
 import java.util.HashSet
 import java.util.concurrent.atomic.AtomicInteger
 import com.github.javaparser.ast.jml.type.JmlLogicType
+import com.github.javaparser.ast.stmt.ReturnStmt
+import com.github.javaparser.ast.body.MethodDeclaration
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SList
 import io.github.jmltoolkit.smt.model.SmtType
@@ -154,6 +156,12 @@ class ExprTranslator(
     /** Per-query state of the `\seq` model ([JmlSeqState]): the sequence theory is
      *  declared once, before the first sequence term. */
     val seqState: JmlSeqState = JmlSeqState(),
+    /** Finds the JML `model` method a specification call denotes (its body is a
+     *  single `return e;`), or `null` for an ordinary call. */
+    val modelMethodLookup: ((MethodCallExpr) -> MethodDeclaration?)? = null,
+    /** Model methods being expanded on the current path (recursion guard), shared
+     *  by every derived translator. */
+    val expandingModels: MutableSet<MethodDeclaration> = HashSet(),
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -173,6 +181,7 @@ class ExprTranslator(
             sumState = sumState, datatypeHandler = datatypeHandler, matchHandler = matchHandler,
             stringPlusHandler = stringPlusHandler, overlayKeys = overlayKeys,
             typeQualifier = typeQualifier, localBinders = newBinders, seqState = seqState,
+            modelMethodLookup = modelMethodLookup, expandingModels = expandingModels,
         )
 
     /** Pattern binders installed for the current arm/function body. */
@@ -699,6 +708,43 @@ class ExprTranslator(
             term.forall(binders, term.impl(range, conjuncts(n.expressions.drop(1))))
         }
     }
+
+    //region JML model methods
+
+    /**
+     * A call of a JML `model` method `m(a1, ..., an)` whose body is `return e;` is
+     * the expression `e` with the parameters bound to the translated arguments
+     * (evaluated in the caller's state, like a pure method). A model method is a
+     * definition, not code, so unfolding it is exact. Recursion (direct or
+     * mutual) would not terminate and is rejected, as is a quantifier in the body
+     * that rebinds a parameter name.
+     */
+    private fun expandModelMethod(n: MethodCallExpr, decl: MethodDeclaration, arg: Any?): SExpr {
+        fun reject(why: String): Nothing =
+            throw UnsupportedFeatureException(
+                "unsupported: model method `${decl.nameAsString}` $why",
+                n.range.orElse(null)
+            )
+        val body = decl.body.orElse(null)?.statements
+        val ret = (body?.singleOrNull() as? ReturnStmt)?.expression?.orElse(null)
+            ?: reject("must have a body `return e;`")
+        if (decl in expandingModels) reject("is recursive")
+        if (n.arguments.size != decl.parameters.size) reject("is called with ${n.arguments.size} arguments")
+        val names = decl.parameters.map { it.nameAsString }.toSet()
+        val shadowing = ret.findAll(JmlQuantifiedExpr::class.java)
+            .flatMap { q -> q.variables.map { it.nameAsString } }
+            .firstOrNull { it in names }
+        if (shadowing != null) reject("rebinds its parameter `$shadowing` in a quantifier")
+        val params = decl.parameters.mapIndexed { i, p -> p.nameAsString to n.arguments[i].accept(this, arg)!! }.toMap()
+        expandingModels.add(decl)
+        try {
+            return ret.accept(derive(env + params, oldEnv, localBinders + params), arg)!!
+        } finally {
+            expandingModels.remove(decl)
+        }
+    }
+
+    //endregion
 
     //region JML `\seq` model
 
@@ -1430,6 +1476,7 @@ class ExprTranslator(
     override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
         datatypeHandler?.invoke(n) { e -> e.accept(this, arg) }?.let { return it }
         if (n.nameAsString in JmlSeqState.FUNCTIONS) return seqFunction(n, arg)
+        modelMethodLookup?.invoke(n)?.let { return expandModelMethod(n, it, arg) }
         // \old(x) (JML keyword spelling) or old(x): refer to the pre-state environment.
         // The JML keyword `\old` is lexed as the method name `\old`, whereas a literal
         // `old(...)` source call keeps the bare name; both must be recognized.

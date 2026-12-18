@@ -65,8 +65,9 @@ class ClassicQuickHeapVcgTest {
     @Test
     fun everyCallableVerifies() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val callables = parse(fixture).findAll(CallableDeclaration::class.java)
-        // the seeded constructor and the 18 methods of the original
+        // the seeded constructor and the 18 methods of the original (the model
+        // methods `coupled()`/`siftInv(...)` are definitions, not verified)
+        val callables = parse(fixture).findAll(CallableDeclaration::class.java).filter { it.contracts.isNotEmpty() }
         assertEquals(19, callables.size, callables.map { it.nameAsString }.toString())
         val open = callables.flatMap { c ->
             statuses(c).filterValues { it != VcgResult.Status.PROVEN }.map { (id, st) -> "$id=$st" }
@@ -90,6 +91,8 @@ class ClassicQuickHeapVcgTest {
             // ghost-state mutants: the code is right, the abstract contents are not
             "swap        # \\dl_seqSwap(elems, i - first, j - first);  # \\dl_seqSwap(elems, i - first, i - first);",
             "removeMin   # set elems = (\\seq_def int q; first + 1; # set elems = (\\seq_def int q; first;",
+            // frame mutant: the code writes `s[ns]`, outside the narrowed frame
+            "pushPivot   # assignable s[ns], ns;                  # assignable s[ns + 1], ns;",
             "push        # set elems = \\seq_concat(elems, \\seq_singleton(x)); # set elems = \\seq_concat(elems, \\seq_singleton(0));",
         ]
     )

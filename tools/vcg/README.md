@@ -38,6 +38,12 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   changed only element-wise keeps its identity, length and non-nullness. The loop
   condition's runtime checks may use the invariant, and a path that left before the
   loop (an earlier `return` or `throw`) keeps its state.
+* JML `model` methods whose body is a single `return e;` are unfolded where a
+  specification calls them (`m(...)` or `this.m(...)` of the type containing the
+  call), with the parameters bound to the translated arguments. Recursive and
+  overloaded model methods are rejected, as is a quantifier in the body that
+  rebinds a parameter name; model methods are definitions and are not verified
+  themselves.
 * Method calls: inlining or replacement by the callee's JML contract (assert
   precondition, havoc assignable locations, assume postcondition). A callee's
   `\old(...)` denotes the state at the call, with the parameters bound to the
@@ -55,9 +61,13 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
       clause is the JML default `\everything` and imposes no check; `\everything`
       likewise; `\nothing` rejects any direct write; field entries cover the
       matching normalized key (bare `f` normalizes to `this.f`, a static field
-      keeps its bare key); `a[*]` covers every index and `a[i]` covers a write to
-      the same, provably equal index. Writes performed by called methods are out
-      of scope (the callee's own frame and the call-site havoc handle them).
+      keeps its bare key); `a[*]` covers every index, `a[i]` covers a write to
+      the same, provably equal index, and `a[lo .. hi]` covers `lo <= k <= hi`
+      (nothing when `hi < lo`). Indices and bounds are evaluated in the pre-state.
+      The array element and range entries of a contract call's frame count as
+      writes of the caller too (an arbitrary index of the entry), so a callee
+      whose frame reaches outside the caller's fails the check; the field entries
+      of calls are not checked.
     * *Call-site havoc*: a `CONTRACT` call maps every callee frame entry into the
       caller's state using the already-evaluated argument expressions and the
       receiver (arguments are never re-evaluated):
@@ -70,9 +80,11 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
           caller never read or wrote has no slot and needs nothing);
         * `p.f` (`p` a callee parameter) refreshes the caller's field-map entry for
           `f` on the argument term;
-        * `p[i]`/`p[*]` (`p` an array parameter) havocs the caller's whole argument
-          array (element precision is not modeled, whole-array havoc is sound),
-          keeping its identity, length and non-nullness;
+        * `a[i]`, `a[lo .. hi]` and `a[*]` (`a` an array parameter or an array
+          field of the receiver) havoc the caller's array, keeping its identity,
+          length and non-nullness; all element and range entries of one array are
+          havocked together, and the elements outside every entry keep their
+          values (indices and bounds evaluated in the call's pre-state);
         * `p` (a primitive or array parameter) has no caller-visible effect (the
           variable is callee-local);
         * `C.f` (a static field) havocs the bare `f` key when `C` is the verified
@@ -83,9 +95,15 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
       obligation `write.guard ==> covered` against the loop's `assignable` clause.
       `\nothing` makes every body write falsifiable, `\everything` / no clause
       imposes nothing, and a local-variable-only write is not a heap write. The
-      body-derived havoc (`modifiedLocations`) is unchanged. `UNROLL` does not
-      consult loop contracts at all, and the plain `INVARIANT` strategy keeps its
-      previous behavior (select `LOOP_CONTRACT` to enforce the loop frame).
+      body-derived havoc (`modifiedLocations`) is unchanged, except that an array
+      the body changes element-wise only, with element/range entries in the loop
+      frame, keeps its elements outside those entries (both `INVARIANT` and
+      `LOOP_CONTRACT`). This needs the entries to denote the same elements in
+      every iteration (their bounds do not depend on what the loop modifies) and a
+      body without inlined calls; with `INVARIANT` the body's writes to such an
+      array, direct or by a contract call, get the `loop-assignable` obligation.
+      `UNROLL` does not consult loop contracts at all, and `INVARIANT` otherwise
+      ignores the loop frame.
     * *Rejection instead of silent drops*: object-parameter entries (`assignable p`
       for a reference `p`), array-field entries of a non-`this` receiver
       (`b.data[0]`, `b.f[i]`), nested selectors (`p.f.g`), conditionals,

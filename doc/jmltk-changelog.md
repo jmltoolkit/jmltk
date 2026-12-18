@@ -124,6 +124,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).
 
 * Area `tools/vcg`
+  * [Added] tools/vcg: JML/KeY sequences in UNBOUNDED mode: `\seq` ghost fields, `set` statements, `\bigint` casts, `\seq_empty`/`\seq_singleton`/`\seq_concat`/`\seq_def`, `\dl_seqSwap` and an axiomatic `\dl_seqPerm`, so the ClassicQuickHeap fixture now proves the original's multiset-preservation contracts (feature branch `feat/vcg-ghost-seq`, pre-merge `f82e2771f`, PR #194)
   * [Added] tools/vcg: a VCG-adapted copy of the KeY-verified `ClassicQuickHeap` case study (min-QuickHeap, sift/partition/pop with loop invariants and contract calls) verifies completely in UNBOUNDED mode, and code mutants of it do not (feature branch `feat/vcg-quickheap`, pre-merge `e29efce40`, PR #193).
   * [Fixed] tools/vcg: a callee's `\old(...)` at a contract call denotes the state at the call (it read the caller's entry state, and the callee's parameters became free constants), and `\old(e)` under a quantifier keeps the quantified variables (feature branch `feat/vcg-quickheap`, pre-merge `7577f1642`, PR #193).
   * [Fixed] tools/vcg: an abstracted loop havocs the locations its calls may write (they kept their pre-loop values), its condition's runtime checks may use the invariant, and a path that threw or returned before the loop keeps its state (feature branch `feat/vcg-quickheap`, pre-merge `7577f1642`, PR #193).
@@ -195,6 +196,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Added] Lint: rule registration re-enabled and seven new JML lint rules added — `AssignableLocsetValidator`, `DefaultNullityValidator`, `ExceptionVarCheck`, `JmlDuplicateNamesValidator`, `SignalsExceptionTypeCheck`, `SpecVisibilityValidator`, `TrivialFormulaValidator` — plus KSP-based export of rule documentation via the new `tools/build-helpers` processor module (`50560208f`, PR #68); the rules are exposed through the LSP. Fixes the missing KSP provider service file (the `build-*` ignore pattern hid `build-helpers`), rule initialization before use, and `DefaultNullityValidator` reading its config before initialization.
 
 * Area `tools/smt`
+  * [Added] tools/smt: `SmtType.Uninterpreted`, a `declare-sort` sort whose theory is given by axioms (used by the VCG's sequence model) (feature branch `feat/vcg-ghost-seq`, pre-merge `f82e2771f`, PR #194)
   * [Fixed] tools/smt: integer `/` and `%` on mathematical integers (UNBOUNDED mode) truncate toward zero like Java instead of using SMT-LIB's Euclidean `div`/`mod` (feature branch `fix/vcg-soundness-review`, pre-merge `2b90f001d`, PR #192).
   * [Fixed] tools/smt: `\exists` is encoded with `exists` instead of `forall`, Java integer literals are emitted as decimal SMT-LIB values, and string literals are escaped for SMT-LIB (`5c5726974`, PR #190).
 

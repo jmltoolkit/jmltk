@@ -46,8 +46,10 @@ data class NfField(
 
 data class NfArray(override val key: String, val index: Expression) : NfLocation()
 
-/** `location = rhs`, where the engine flattens [rhs] into the normal form. */
-data class NfAssign(val target: NfLocation, val rhs: Expression) : NfStmt()
+/** `location = rhs`, where the engine flattens [rhs] into the normal form. A
+ *  [ghost] assignment is a JML `set` statement: its right-hand side is a
+ *  specification expression, translated without runtime checks. */
+data class NfAssign(val target: NfLocation, val rhs: Expression, val ghost: Boolean = false) : NfStmt()
 
 /** A standalone (result-ignoring) method call. */
 data class NfCall(val call: com.github.javaparser.ast.expr.MethodCallExpr) : NfStmt()

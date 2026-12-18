@@ -790,13 +790,24 @@ class NormalizerTest {
     }
 
     @Test
-    fun testJmlSetConstructedIsRejected() {
+    fun testJmlSetConstructedIsGhostAssignment() {
         val stmt = JmlExpressionStmt(
             NodeList<com.github.javaparser.ast.expr.SimpleName>(), JmlExpressionStmt.JmlStmtKind.SET,
             com.github.javaparser.StaticJavaParser.parseExpression("x = 1")
         )
-        // `set` is a state assignment; dropping it (as this normalizer used to) proves
-        // later assertions about the pre-`set` state, so it is rejected loudly
+        // `set` is a state assignment of a ghost variable: it is kept (dropping it would
+        // prove later assertions about the pre-`set` state) and marked as ghost
+        val assign = Normalizer().normalizeStmt(stmt).single() as NfAssign
+        assertTrue(assign.ghost)
+        assertEquals("x", assign.target.key)
+    }
+
+    @Test
+    fun testJmlSetCompoundIsRejected() {
+        val stmt = JmlExpressionStmt(
+            NodeList<com.github.javaparser.ast.expr.SimpleName>(), JmlExpressionStmt.JmlStmtKind.SET,
+            com.github.javaparser.StaticJavaParser.parseExpression("x += 1")
+        )
         val e = assertThrows(UnsupportedFeatureException::class.java) { Normalizer().normalizeStmt(stmt) }
         assertTrue(e.message!!.contains("set"), "unexpected message: ${e.message}")
     }

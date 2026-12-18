@@ -14,6 +14,7 @@ import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.EnumDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.jml.type.JmlLogicType
 import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.Parameter
@@ -211,6 +212,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  axiom appear at most once per query. */
     private val sumState = JmlSumState()
 
+    /** Per-query state of the `\seq` model, shared by every translator. */
+    private val seqState = JmlSeqState()
+
+    /**
+     * The enclosing type's JML ghost fields (`//@ ghost \seq elems;`). They are
+     * instance or static state like Java fields, but `TypeDeclaration.getFields()`
+     * does not return them and the symbol solver cannot resolve their logic types.
+     * They are modeled by flat per-path slots only (never the identity-keyed field
+     * maps), so they are read and written through `this` alone.
+     */
+    private val ghostFields: List<FieldDeclaration> by lazy {
+        fieldsWithGhosts(ctx.enclosingType).drop(ctx.enclosingType.fields.size)
+    }
+
+    /** SMT sorts of the ghost fields, by name. */
+    private val ghostFieldSorts: Map<String, SmtType> by lazy {
+        ghostFields.flatMap { f -> f.variables.map { v -> v.nameAsString to logicSort(v.type, v) } }.toMap()
+    }
+
     /** `strContent : U -> (Seq Int)` declared once — the native content view
      *  behind the U-mode string model (declared, never axiomatized). */
     private var stringContentDeclared = false
@@ -279,7 +299,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             "\\invariant_for", "\\static_invariant_for",
             "\\everything", "\\nothing", "\\strictly_nothing",
             "\\index",
-        )
+        ) + JmlSeqState.FUNCTIONS + JmlSeqState.CONSTANTS
 
     /**
      * Aborts generation on constructs the VCG cannot model (P3.2). Runs at
@@ -762,13 +782,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     (
                         node.binder == JmlDefaultBinder.FORALL ||
                         node.binder == JmlDefaultBinder.EXISTS ||
-                        node.binder == JmlDefaultBinder.SUM
+                        node.binder == JmlDefaultBinder.SUM ||
+                        node.binder == JmlDefaultBinder.SEQDEF
                     )
                 ) {
                     null
                 } else {
                     "JML quantifier binder ${node.binder.jmlSymbol()}" +
-                        " (only \\forall, \\exists and \\sum are modeled)"
+                        " (only \\forall, \\exists, \\sum and \\seq_def are modeled)"
                 }
 
             else -> null
@@ -2203,7 +2224,37 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** Declares parameters, `this` and the member variables. */
     private fun datatypeSortOrNull(type: com.github.javaparser.ast.type.Type): SmtType? =
-        datatypeEncoder?.takeIf { it.isDatatypeType(type) }?.sortOf(type)
+        if (type is JmlLogicType || type.asString().startsWith("\\")) {
+            logicSort(type, type)
+        } else {
+            datatypeEncoder?.takeIf { it.isDatatypeType(type) }?.sortOf(type)
+        }
+
+    /**
+     * The SMT sort of a JML logic type: `\seq` is the sequence sort of
+     * [JmlSeqState] (integer elements) and `\bigint` the mathematical integers.
+     * Both need UNBOUNDED mode; the other logic types are not modeled.
+     */
+    private fun logicSort(type: com.github.javaparser.ast.type.Type, at: Node): SmtType {
+        // the parser keeps a ghost field's `\seq` as a class type named `\seq`
+        val logic = (type as? JmlLogicType)?.type
+            ?: JmlLogicType.Primitive.entries.firstOrNull { it.jmlSymbol() == type.asString() }
+        val unbounded = options.mode == VerificationMode.UNBOUNDED
+        return when {
+            logic == JmlLogicType.Primitive.SEQ && unbounded -> {
+                seqState.ensureDeclared(query)
+                JmlSeqState.SORT
+            }
+
+            logic == JmlLogicType.Primitive.BIGINT && unbounded -> SmtType.INT
+
+            else -> throw UnsupportedFeatureException(
+                "unsupported: type `$type`" +
+                    if (logic != null && !unbounded) " in BOUNDED mode (use --mode unbounded)" else "",
+                at.range.orElse(null)
+            )
+        }
+    }
 
     private fun setupContext() {
         val callable = ctx.callable
@@ -2235,7 +2286,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // `assumeInstanceFieldDefaults` + `runInstanceInitializers`), so a forward
         // reference reads the default instead of the eventual value.
         val fieldConsts = foldFieldConstants()
-        for (field in ctx.enclosingType.fields) {
+        for (field in ctx.enclosingType.fields + ghostFields) {
             for (v in field.variables) {
                 val key = if (field.isStatic) v.nameAsString else "this." + v.nameAsString
                 val datatypeSort = datatypeSortOrNull(v.type)
@@ -3338,7 +3389,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         m["this"] = receiver
         m.keys.removeAll { it.startsWith("this.") }
         val cls = type as? ClassOrInterfaceDeclaration ?: return m
-        for (fd in cls.fields) {
+        for (fd in fieldsWithGhosts(cls)) {
             for (v in fd.variables) {
                 val fname = v.nameAsString
                 val sType = try {
@@ -3464,6 +3515,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             invariantForHandler = { recv, recvExpr, isStatic -> invariantForTerm(recv, recvExpr, isStatic) },
             anonArrayCounter = anonArrayCounter,
             sumState = sumState,
+            seqState = seqState,
             datatypeHandler = { call, tr ->
                 encoder?.let {
                     it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
@@ -3500,7 +3552,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // b.value = 5`) is observable as `this.value`; otherwise the flat
             // per-path slot (also the `\old` view, which never carries map keys).
             val (jType, sType) = fieldSelectorType(thisRepr, "this", field)
-            val activeMap = activeEnv[fieldMapKey(field, sType)]
+            val activeMap = if (field in ghostFieldSorts) null else activeEnv[fieldMapKey(field, sType)]
             if (activeMap != null) return term.select(sType, jType, activeMap, thisRepr)
             return activeEnv["this.$field"] ?: declareUnknownField(field)
         }
@@ -3543,6 +3595,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         receiver: SExpr, scopeText: String, field: String
     ): Pair<ResolvedType?, SmtType> {
         if (scopeText == "this") {
+            ghostFieldSorts[field]?.let { return null to it }
             // own field, otherwise an inherited one (setupContext declares only the
             // enclosing type's own fields, but the hierarchy supplies the type)
             val declared = envJavaTypes["this.$field"] ?: enclosingFieldType(field)
@@ -3617,7 +3670,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             null
         }
 
-    private fun enclosingFieldSmtType(field: String): SmtType? = enclosingFieldType(field)?.let { safeType(it) }
+    private fun enclosingFieldSmtType(field: String): SmtType? =
+        ghostFieldSorts[field] ?: enclosingFieldType(field)?.let { safeType(it) }
     //endregion
 
     //region reference identity (must-alias support)
@@ -4016,10 +4070,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private fun isFieldOfEnclosing(name: String): Boolean =
         ctx.enclosingType.fields.any { f -> f.variables.any { it.nameAsString == name } } ||
+            name in ghostFieldSorts ||
             enclosingFieldType(name) != null
 
     private fun isStaticFieldOfEnclosing(name: String): Boolean =
-        ctx.enclosingType.fields.any { f -> f.isStatic && f.variables.any { it.nameAsString == name } }
+        (ctx.enclosingType.fields + ghostFields).any { f -> f.isStatic && f.variables.any { it.nameAsString == name } }
 
     private fun emit(mode: Mode, guard: SExpr, formula: SExpr) {
         val f = if (guard == term.makeTrue() && guard.toString() == "true") formula else term.impl(guard, formula)
@@ -4865,8 +4920,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // the stored value is shared by every target kind below (a scalar/object
         // field store and the flat per-path write must observe one translation of
         // the right-hand side — no duplicated side effects/obligations)
-        val v = atom(s.rhs, g, mode)
-        updateArrayComponentKnowledge(s.target, s.rhs, g)
+        // a JML `set` statement assigns a specification expression (`\seq_concat`,
+        // `\seq_def`, ...): it has no runtime checks and is translated as one
+        if (s.ghost) requireGhostTarget(s)
+        val v = if (s.ghost) translatorOf().tr(s.rhs) else atom(s.rhs, g, mode)
+        if (!s.ghost) updateArrayComponentKnowledge(s.target, s.rhs, g)
         when (val t = s.target) {
             is NfArray -> {
                 val key = localKey(t.key)
@@ -5005,7 +5063,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // object value is rejected below.
                 if (recvTerm != null && recvTerm.smtType === SmtType.JAVA_OBJECT) {
                     val sType = fieldSelectorType(recvTerm, if (t.receiver == "this") "this" else t.receiver, fieldName).second
-                    if (sType !is SmtType.Array) {
+                    if (sType !is SmtType.Array && !(t.receiver == "this" && fieldName in ghostFieldSorts)) {
                         fieldMapStore(fieldName, sType, recvTerm, convertTo(v, sType), g, mode)
                     }
                 } else if (t.receiver != "this") {
@@ -5037,7 +5095,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     if (recv != null && recv.smtType === SmtType.JAVA_OBJECT) {
                         val fieldName = key.substringAfterLast('.')
                         val sType = fieldSelectorType(recv, "this", fieldName).second
-                        if (sType !is SmtType.Array) fieldMapStore(fieldName, sType, recv, convertTo(v, sType), g, mode)
+                        if (sType !is SmtType.Array && fieldName !in ghostFieldSorts) {
+                            fieldMapStore(fieldName, sType, recv, convertTo(v, sType), g, mode)
+                        }
                     }
                 }
                 if (t is NfLocal) {
@@ -5045,6 +5105,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
                 flatWrite(s, t, g, mode, v)
             }
+        }
+    }
+
+    /** JML `set` assigns ghost variables only (JML reference manual, 12.2); the
+     *  VCG models ghost fields of the enclosing type. A `set` on a Java variable
+     *  would change program state that the code does not, so it is rejected. */
+    private fun requireGhostTarget(s: NfAssign) {
+        val name = s.target.key.substringAfterLast('.')
+        val isGhostField = locationKey(s.target).startsWith("this.") && name in ghostFieldSorts
+        if (!isGhostField) {
+            throw UnsupportedFeatureException(
+                "unsupported: JML `set` on `$name`, which is not a ghost field of the enclosing " +
+                    "type (`set` may only assign ghost variables; ghost locals are not modeled)",
+                s.origin?.range?.orElse(null)
+            )
         }
     }
 
@@ -5969,7 +6044,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         thisReceiver: Boolean,
     ): Set<String>? {
         fun fieldKeys(name: String): Set<String>? {
-            val field = declaringClassOf(decl)?.fields?.firstOrNull { f ->
+            val field = declaringClassOf(decl)?.let { fieldsWithGhosts(it) }?.firstOrNull { f ->
                 f.variables.any { it.nameAsString == name }
             } ?: return null
             if (field.isStatic) return setOf(name)
@@ -7524,7 +7599,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // unknown constant).
             val cls = ctor.findAncestor(ClassOrInterfaceDeclaration::class.java).orElse(null)
             if (cls != null) {
-                for (fd in cls.fields) {
+                for (fd in fieldsWithGhosts(cls)) {
                     if (fd.isStatic) continue
                     for (v in fd.variables) {
                         val fname = v.nameAsString
@@ -7624,7 +7699,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // a bare field of the constructed class is fresh-object state; a
                 // parameter name is the caller's argument (by-reference for objects)
                 val cls = ctor.findAncestor(ClassOrInterfaceDeclaration::class.java).orElse(null)
-                val isCtorField = cls?.fields?.any { f ->
+                val isCtorField = cls?.let { fieldsWithGhosts(it) }?.any { f ->
                     f.variables.any { it.nameAsString == loc.nameAsString }
                 } == true
                 if (isCtorField) return
@@ -7787,7 +7862,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             havocParameterLocation(e, paramIndex, decl, mode)
             return
         }
-        val field = declaringClassOf(decl)?.fields?.firstOrNull { f ->
+        val field = declaringClassOf(decl)?.let { fieldsWithGhosts(it) }?.firstOrNull { f ->
             f.variables.any { it.nameAsString == name }
         }
         if (field != null) {
@@ -7858,7 +7933,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val recv = receiver ?: env["this"]
             ?: throw unsupportedFrame(loc, "`assignable this` without a caller receiver")
         val names = LinkedHashSet<String>()
-        for (f in declaringClassOf(decl)?.fields.orEmpty()) {
+        for (f in declaringClassOf(decl)?.let { fieldsWithGhosts(it) }.orEmpty()) {
             if (!f.isStatic) f.variables.forEach { names.add(it.nameAsString) }
         }
         val rt = recv.javaType as? ResolvedReferenceType
@@ -8007,7 +8082,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         ?: throw unsupportedFrame(e, "no argument is bound to parameter `$name`")
                     callerArgumentArrayKey(argExpr, e)
                 } else {
-                    val field = declaringClassOf(decl)?.fields?.firstOrNull { f ->
+                    val field = declaringClassOf(decl)?.let { fieldsWithGhosts(it) }?.firstOrNull { f ->
                         f.variables.any { it.nameAsString == name }
                     }
                     when {
@@ -8099,7 +8174,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val recv = receiver ?: env["this"]
             val scopeText =
                 if (receiver != null) (receiverPrefix ?: "this.").removeSuffix(".") else "this"
-            if (recv != null && recv.smtType === SmtType.JAVA_OBJECT) {
+            if (fieldName in ghostFieldSorts) {
+                // ghost fields live in the flat `this.<f>` slot only (see
+                // [ghostFields]); another receiver's ghost state is not modeled, and
+                // that receiver may alias `this`
+                if (recv != null && recv !== env["this"]) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: a call on another receiver whose frame assigns the ghost field `$fieldName`",
+                        null
+                    )
+                }
+            } else if (recv != null && recv.smtType === SmtType.JAVA_OBJECT) {
                 val (jType, sType) = fieldSelectorType(recv, scopeText, fieldName)
                 if (sType !is SmtType.Array) {
                     val mapKey = fieldMapKey(fieldName, sType)
@@ -8116,6 +8201,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val type = envTypes[target] ?: return
         declareHavocConst(target, type)
     }
+
+    /** The Java fields of [type] followed by its JML ghost fields (which
+     *  `getFields()` does not return). */
+    private fun fieldsWithGhosts(type: TypeDeclaration<*>): List<FieldDeclaration> =
+        type.fields + type.members
+            .filterIsInstance<com.github.javaparser.ast.jml.body.JmlFieldDeclaration>()
+            .map { it.decl }
+            .filter { f -> f.modifiers.any { it.keyword.asString() == "ghost" } }
 
     private fun declaringClassOf(decl: MethodDeclaration): ClassOrInterfaceDeclaration? =
         decl.findAncestor(ClassOrInterfaceDeclaration::class.java).orElse(null)

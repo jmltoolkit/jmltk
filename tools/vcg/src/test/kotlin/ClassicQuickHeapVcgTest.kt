@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.nio.file.Files
@@ -28,7 +29,7 @@ import java.nio.file.Files
  * verify in UNBOUNDED mode with loop invariants and contract calls. Mutants of the
  * code must not verify, which guards the proof against vacuity.
  */
-@Timeout(600)
+@Timeout(value = 600, threadMode = ThreadMode.SEPARATE_THREAD)
 class ClassicQuickHeapVcgTest {
     private val fixture: String =
         javaClass.getResourceAsStream("/quickheap/ClassicQuickHeap.java")!!.readAllBytes().decodeToString()
@@ -52,7 +53,10 @@ class ClassicQuickHeapVcgTest {
         return result.result.orElseThrow()
     }
 
-    private fun statuses(callable: CallableDeclaration<*>, timeoutMillis: Long = 120_000): Map<String, VcgResult.Status> {
+    private fun statuses(
+        callable: CallableDeclaration<*>,
+        timeoutMillis: Long = SolverTimeouts.perInstanceMillis,
+    ): Map<String, VcgResult.Status> {
         val result = Vcg(VcgContext.of(callable), options).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs for ${callable.nameAsString}")
         return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
@@ -62,8 +66,8 @@ class ClassicQuickHeapVcgTest {
     fun everyCallableVerifies() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val callables = parse(fixture).findAll(CallableDeclaration::class.java)
-        // the constructor and the 17 methods of the original (contentsAsSeq dropped)
-        assertEquals(18, callables.size, callables.map { it.nameAsString }.toString())
+        // the seeded constructor and the 18 methods of the original
+        assertEquals(19, callables.size, callables.map { it.nameAsString }.toString())
         val open = callables.flatMap { c ->
             statuses(c).filterValues { it != VcgResult.Status.PROVEN }.map { (id, st) -> "$id=$st" }
         }
@@ -83,6 +87,10 @@ class ClassicQuickHeapVcgTest {
             "randomIndex # m = m + len;                           # m = m - len;",
             "pop         # while (ns == 0 || s[ns - 1] != first) # while (ns == 0)",
             "swap        # a[j] = t;                              # a[j] = a[i];",
+            // ghost-state mutants: the code is right, the abstract contents are not
+            "swap        # \\dl_seqSwap(elems, i - first, j - first);  # \\dl_seqSwap(elems, i - first, i - first);",
+            "removeMin   # set elems = (\\seq_def int q; first + 1; # set elems = (\\seq_def int q; first;",
+            "push        # set elems = \\seq_concat(elems, \\seq_singleton(x)); # set elems = \\seq_concat(elems, \\seq_singleton(0));",
         ]
     )
     fun mutantsDoNotVerify(method: String, from: String, to: String) {

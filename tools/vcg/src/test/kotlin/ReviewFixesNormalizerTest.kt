@@ -97,7 +97,7 @@ class ReviewFixesNormalizerTest {
         Normalizer().normalize(method.body.get()).filterIsInstance<NfSwitch>().single()
     //endregion
 
-    //region item 3: JML `set`/`hence_by` are rejected instead of dropped
+    //region item 3: JML `set` on a non-ghost and `hence_by` are rejected instead of dropped
     @Test
     fun testJmlSetStatementIsRejected() {
         val method = methodFrom(
@@ -117,8 +117,10 @@ class ReviewFixesNormalizerTest {
         val set = method.findAll(JmlExpressionStmt::class.java)
             .single { it.kind == JmlExpressionStmt.JmlStmtKind.SET }
         val e = assertThrows(UnsupportedFeatureException::class.java) { verify(method) }
+        // `a` is a Java field: `set` may only assign ghost variables, so the
+        // statement is rejected instead of changing program state
         assertTrue(e.message!!.contains("set"), "unexpected message: ${e.message}")
-        assertTrue(e.message!!.contains("not modeled"), "unexpected message: ${e.message}")
+        assertTrue(e.message!!.contains("not a ghost field"), "unexpected message: ${e.message}")
         assertEquals(set.range.orElse(null), e.range, "diagnostic must point at the `set` statement")
     }
 

@@ -57,6 +57,7 @@ import io.github.jmltoolkit.smt.SmtTermFactory.equality
 import io.github.jmltoolkit.smt.model.SAtom
 import java.util.HashSet
 import java.util.concurrent.atomic.AtomicInteger
+import com.github.javaparser.ast.jml.type.JmlLogicType
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SList
 import io.github.jmltoolkit.smt.model.SmtType
@@ -150,6 +151,9 @@ class ExprTranslator(
      *  are overlaid on the pre-state map of a nested `\old(...)`, so `\old(a[q])`
      *  under `(\forall int q; ...)` still reads the binder `q`. */
     val localBinders: Map<String, SExpr> = emptyMap(),
+    /** Per-query state of the `\seq` model ([JmlSeqState]): the sequence theory is
+     *  declared once, before the first sequence term. */
+    val seqState: JmlSeqState = JmlSeqState(),
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -168,7 +172,7 @@ class ExprTranslator(
             invariantForHandler = invariantForHandler, anonArrayCounter = anonArrayCounter,
             sumState = sumState, datatypeHandler = datatypeHandler, matchHandler = matchHandler,
             stringPlusHandler = stringPlusHandler, overlayKeys = overlayKeys,
-            typeQualifier = typeQualifier, localBinders = newBinders,
+            typeQualifier = typeQualifier, localBinders = newBinders, seqState = seqState,
         )
 
     /** Pattern binders installed for the current arm/function body. */
@@ -268,6 +272,7 @@ class ExprTranslator(
         }
         val left = n.left.accept(this, arg)!!
         val right = n.right.accept(this, arg)!!
+        if (isSeq(left) || isSeq(right)) return seqBinary(n, left, right)
         if (n.operator == BinaryExpr.Operator.EQUALS || n.operator == BinaryExpr.Operator.NOT_EQUALS) {
             val arrSide =
                 if (left.smtType is SmtType.Array) {
@@ -340,6 +345,7 @@ class ExprTranslator(
     override fun visit(n: CastExpr, arg: Any?): SExpr {
         val inner = n.expression.accept(this, arg)!!
         val t = n.type
+        if (t is JmlLogicType || t.asString().startsWith("\\")) return logicCast(t, inner, n)
         return if (t.isPrimitiveType || t is com.github.javaparser.ast.type.PrimitiveType) {
             val jType = try {
                 t.resolve() as? ResolvedPrimitiveType
@@ -661,6 +667,9 @@ class ExprTranslator(
         if (n.binder == JmlDefaultBinder.SUM) {
             return translateSum(n, arg)
         }
+        if (n.binder == JmlDefaultBinder.SEQDEF) {
+            return translateSeqDef(n, arg)
+        }
         // binders are built without symbol resolution (contracts may be detached from the CU)
         val binders = n.variables.map { v ->
             term.binder(binderType(v.type), v.nameAsString)
@@ -690,6 +699,112 @@ class ExprTranslator(
             term.forall(binders, term.impl(range, conjuncts(n.expressions.drop(1))))
         }
     }
+
+    //region JML `\seq` model
+
+    private fun isSeq(t: SExpr): Boolean = t.smtType === JmlSeqState.SORT
+
+    /** `==`/`!=` on sequences is extensional ([JmlSeqState.eq]); any other operator
+     *  on a sequence is a type error the parser does not catch. */
+    private fun seqBinary(n: BinaryExpr, left: SExpr, right: SExpr): SExpr {
+        if (!isSeq(left) || !isSeq(right)) {
+            throw UnsupportedFeatureException(
+                "unsupported: `${n.operator.asString()}` between a `\\seq` and a non-sequence value",
+                n.range.orElse(null)
+            )
+        }
+        return when (n.operator) {
+            BinaryExpr.Operator.EQUALS -> JmlSeqState.eq(left, right)
+
+            BinaryExpr.Operator.NOT_EQUALS -> term.not(JmlSeqState.eq(left, right))
+
+            else -> throw UnsupportedFeatureException(
+                "unsupported: operator `${n.operator.asString()}` on `\\seq` values",
+                n.range.orElse(null)
+            )
+        }
+    }
+
+    /** `(\\bigint) e` is the identity on mathematical integers (UNBOUNDED mode). */
+    private fun logicCast(t: Type, inner: SExpr, n: CastExpr): SExpr {
+        // the parser keeps a cast's `\\bigint` as a class type named `\\bigint`
+        val bigint = (t as? JmlLogicType)?.type == JmlLogicType.Primitive.BIGINT || t.asString() == "\\bigint"
+        if (bigint && translator is IntArithmeticTranslator && inner.smtType == SmtType.INT) return inner
+        throw UnsupportedFeatureException(
+            "unsupported: cast to `$t`" + if (bigint) " in BOUNDED mode (use --mode unbounded)" else "",
+            n.range.orElse(null)
+        )
+    }
+
+    private fun seqFunction(n: MethodCallExpr, arg: Any?): SExpr {
+        seqState.ensureDeclared(smtLog)
+        val args = n.arguments.map { it.accept(this, arg)!! }
+        val name = n.nameAsString
+        val arity = mapOf("\\seq_singleton" to 1, "\\seq_concat" to 2, "\\dl_seqSwap" to 3, "\\dl_seqPerm" to 2)
+        fun bad(why: String): Nothing =
+            throw UnsupportedFeatureException("unsupported: `$name` $why", n.range.orElse(null))
+        if (args.size != arity[name]) bad("expects ${arity[name]} arguments")
+        val seqArgs = if (name == "\\seq_singleton") {
+            0
+        } else if (name == "\\dl_seqSwap") {
+            1
+        } else {
+            2
+        }
+        if (args.take(seqArgs).any { !isSeq(it) }) bad("expects sequence arguments")
+        if (args.drop(seqArgs).any { it.smtType != SmtType.INT }) bad("expects integer element/index arguments")
+        return when (name) {
+            "\\seq_singleton" -> JmlSeqState.singleton(args[0])
+            "\\seq_concat" -> JmlSeqState.concat(args[0], args[1])
+            "\\dl_seqSwap" -> JmlSeqState.swap(args[0], args[1], args[2])
+            else -> JmlSeqState.perm(args[0], args[1])
+        }
+    }
+
+    /**
+     * `(\\seq_def int q; lo; hi; body)` is the sequence `[body[lo], ..., body[hi-1]]`
+     * (empty when `hi <= lo`). It is named by a fresh constant whose length and
+     * elements are axiomatized; the definition is conservative because the
+     * constant is new. A body or bound that mentions an enclosing quantifier's
+     * variable would leave that variable free in the axiom, so it is rejected.
+     */
+    private fun translateSeqDef(n: JmlQuantifiedExpr, arg: Any?): SExpr {
+        val reject = { why: String ->
+            UnsupportedFeatureException("unsupported: `\\seq_def` $why", n.range.orElse(null))
+        }
+        if (n.variables.size != 1 || n.expressions.size != 3) throw reject("needs one variable, two bounds and a body")
+        if (localBinders.isNotEmpty() || bindings.isNotEmpty()) throw reject("under a quantifier or pattern binder")
+        seqState.ensureDeclared(smtLog)
+        val v = n.variables[0].nameAsString
+        val lo = n.expressions[0].accept(this, arg)!!
+        val hi = n.expressions[1].accept(this, arg)!!
+        if (lo.smtType != SmtType.INT || hi.smtType != SmtType.INT) throw reject("needs integer bounds (UNBOUNDED mode)")
+        val k = term.variable(SmtType.INT, null, "seqdef_k")
+        val bound = HashMap(env)
+        bound[v] = term.list(null, SmtType.INT, term.symbol("+"), lo, k)
+        val body = n.expressions[2].accept(derive(bound, oldEnv, localBinders), arg)!!
+        if (body.smtType != SmtType.INT) throw reject("needs an integer body")
+        val name = "seqdef_" + seqState.nextId()
+        smtLog.declareConst(name, JmlSeqState.SORT)
+        val c = term.variable(JmlSeqState.SORT, null, name)
+        val zero = translator.makeInt(java.math.BigInteger.ZERO)
+        val diff = term.list(null, SmtType.INT, term.symbol("-"), hi, lo)
+        smtLog.addAssert(equality(JmlSeqState.length(c), iteInt(term.lessThan(lo, hi), diff, zero)))
+        smtLog.addAssert(
+            term.forall(
+                listOf(term.binder(SmtType.INT, "seqdef_k")),
+                term.impl(
+                    term.and(term.greaterOrEquals(k, zero, true), term.lessThan(k, JmlSeqState.length(c))),
+                    equality(JmlSeqState.get(c, k), body)
+                )
+            )
+        )
+        return c
+    }
+
+    private fun iteInt(c: SExpr, t: SExpr, e: SExpr): SExpr = SList(SmtType.INT, null, listOf(term.symbol("ite"), c, t, e))
+
+    //endregion
 
     //region JML `\sum` model (P6.1/P6.2)
 
@@ -1204,6 +1319,10 @@ class ExprTranslator(
         if (name == "\\result") {
             return env[RESULT] ?: term.symbol(RESULT)
         }
+        if (name == "\\seq_empty") {
+            seqState.ensureDeclared(smtLog)
+            return JmlSeqState.empty()
+        }
         env[name]?.let { return it }
         // bare field access of the enclosing class: when the identity-keyed field
         // map is live, a write through an alias of `this` (`Box b = this; b.value =
@@ -1226,6 +1345,7 @@ class ExprTranslator(
         // ill-sorted field read of a (non-existent) wrapper-class object.
         JavaConstants.resolve(n, translator)?.let { return it }
         val scope = n.scope.accept(this, arg)!!
+        if (n.nameAsString == "length" && isSeq(scope)) return JmlSeqState.length(scope)
         if (n.nameAsString == "length") {
             return arrayLengthHandler(scope)
         }
@@ -1250,6 +1370,7 @@ class ExprTranslator(
     override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr {
         val array = n.name.accept(this, arg)!!
         val index = n.index.accept(this, arg)!!
+        if (isSeq(array)) return JmlSeqState.get(array, index)
         // The element sort must come from the array's declared sort: bit-vector
         // element in BOUNDED mode, `Int` in UNBOUNDED. Hardcoding `Int` would make
         // bounded-mode array reads ill-sorted against BV32 literals and arrays.
@@ -1308,6 +1429,7 @@ class ExprTranslator(
 
     override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
         datatypeHandler?.invoke(n) { e -> e.accept(this, arg) }?.let { return it }
+        if (n.nameAsString in JmlSeqState.FUNCTIONS) return seqFunction(n, arg)
         // \old(x) (JML keyword spelling) or old(x): refer to the pre-state environment.
         // The JML keyword `\old` is lexed as the method name `\old`, whereas a literal
         // `old(...)` source call keeps the bare name; both must be recognized.

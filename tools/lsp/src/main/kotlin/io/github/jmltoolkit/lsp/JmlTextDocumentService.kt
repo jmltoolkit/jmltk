@@ -34,6 +34,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.tinylog.kotlin.Logger
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.*
@@ -116,7 +117,11 @@ class AstRepository(val server: JmlLanguageServer) {
     private fun parseSync(path: Uri): ParseResult<CompilationUnit> {
         val content = content(path)
         val (parserSolver, generation) = synchronized(solverLock) { solver to solverGeneration }
-        cached[path]?.takeIf { version[path] == crc32(content) }?.let { return it }
+        // the result and its hash are written together under `cached` (announceResult):
+        // read them together too, or a parse finishing in between pairs the old AST
+        // with the new hash
+        val hash = crc32(content)
+        synchronized(cached) { cached[path]?.takeIf { version[path] == hash } }?.let { return it }
         val jp = createJavaParser(parserSolver)
         val result = jp.parse(content)
         result.result.ifPresent {
@@ -157,6 +162,10 @@ class AstRepository(val server: JmlLanguageServer) {
         cu.storage.map { it.sourceRoot }.orElse(null)
 
     fun addSourceFolder(folder: Path) {
+        // the root derived from an unsaved buffer may not exist yet (a new package);
+        // `JavaParserTypeSolver` rejects a missing directory, so it is registered once
+        // a later parse finds it on disk
+        if (!Files.isDirectory(folder)) return
         val added = synchronized(sourceFolders) {
             folder !in sourceFolders && sourceFolders.add(folder)
         }
@@ -178,7 +187,15 @@ class AstRepository(val server: JmlLanguageServer) {
         synchronized(solverLock) {
             val folders = synchronized(sourceFolders) { sourceFolders.toList() }
             val elements = mutableListOf<TypeSolver>(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader()))
-            elements.addAll(folders.map { JavaParserTypeSolver(it) })
+            // a registered folder may have been deleted since: skip it instead of
+            // failing every later rebuild
+            elements.addAll(
+                folders.mapNotNull { folder ->
+                    runCatching { JavaParserTypeSolver(folder) }
+                        .onFailure { e -> Logger.warn(e) { "skipping source folder $folder" } }
+                        .getOrNull()
+                }
+            )
             solver = JavaSymbolSolver(CombinedTypeSolver(elements))
             solverGeneration++
             cached.clear()

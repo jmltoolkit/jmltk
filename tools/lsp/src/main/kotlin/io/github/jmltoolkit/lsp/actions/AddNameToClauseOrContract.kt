@@ -10,6 +10,7 @@ import com.github.javaparser.ast.jml.clauses.JmlClause
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import io.github.jmltoolkit.lsp.JmlLanguageServer
 import io.github.jmltoolkit.lsp.asLeft
+import io.github.jmltoolkit.lsp.asAfterPosition
 import io.github.jmltoolkit.lsp.asPosition
 import io.github.jmltoolkit.lsp.asRight
 import org.eclipse.lsp4j.*
@@ -55,20 +56,21 @@ class AddNameToClauseOrContract : LspAction {
     }
 
     private fun createEdit(node: Node): SnippetTextEdit {
+        // just after the keyword (an inclusive end); a contract without modifiers or
+        // behavior keyword gets the name at its start
         val afterNode: Position? = when (node) {
             is JmlContract ->
                 listOfNotNull(
-                    node.begin.getOrNull(),
                     node.modifiers().lastOrNull()?.end?.getOrNull(),
                     node.behavior()?.end?.getOrNull()
-                ).lastOrNull()
+                ).lastOrNull()?.asAfterPosition ?: node.begin.getOrNull()?.asPosition
 
-            is JmlClause -> node.kind.end.getOrNull()
+            is JmlClause -> node.kind.end.getOrNull()?.asAfterPosition
 
-            is JmlClassExprDeclaration -> node.kind.end.getOrNull()
+            is JmlClassExprDeclaration -> node.kind.end.getOrNull()?.asAfterPosition
 
             else -> error("Unexpected node: $node")
-        }?.asPosition
+        }
 
         return SnippetTextEdit(
             Range(afterNode, afterNode),

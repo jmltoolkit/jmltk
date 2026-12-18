@@ -47,4 +47,23 @@ class AstRepositoryTypeSolverTest : TestUtilities() {
         val extended = cu.findFirst(ClassOrInterfaceDeclaration::class.java).get().extendedTypes.first()
         assertThat(extended.resolve().describe()).isEqualTo("demo.Helper")
     }
+
+    @Test
+    fun `a source folder that does not exist does not break later resolution`(@TempDir dir: Path) {
+        val repo = languageServer.jmlTextDocumentService.repo
+        // e.g. the root derived from an unsaved buffer in a package not created yet
+        repo.addSourceFolder(dir.resolve("missing/src"))
+
+        val pkg = dir.resolve("src/demo")
+        Files.createDirectories(pkg)
+        val helper = pkg.resolve("Helper.java")
+            .also { it.toFile().writeText("package demo; public class Helper { }") }
+        val main = pkg.resolve("Main.java")
+            .also { it.toFile().writeText("package demo; class Main extends Helper { }") }
+        repo.getParseResult(Uri(helper.toUri().toString())).get()
+        val cu = repo.getParseResult(Uri(main.toUri().toString())).get().result.get()
+
+        val extended = cu.findFirst(ClassOrInterfaceDeclaration::class.java).get().extendedTypes.first()
+        assertThat(extended.resolve().describe()).isEqualTo("demo.Helper")
+    }
 }

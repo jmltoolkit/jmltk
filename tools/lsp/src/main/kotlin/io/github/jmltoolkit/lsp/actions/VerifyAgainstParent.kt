@@ -34,17 +34,26 @@ class VerifyAgainstParent : LspAction {
         val uri = GsonHelper.stringArg(value.getOrNull(0)) ?: return CompletableFuture.completedFuture("")
         val range = value.getOrNull(1)?.let { runCatching { GsonHelper.unwrap<Range>(it) }.getOrNull() }
             ?: return CompletableFuture.completedFuture("")
-        val contract = runCatching {
-            server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.orElse(null)
-                ?.findAll(JmlContract::class.java)
-                ?.firstOrNull { it.asRange == range }
-        }.getOrNull()
-        contract?.let {
-            server.client.showMessage(
-                MessageParams(MessageType.Warning, "Prove is not implemented yet.")
-            )
+        // compose on the parse future instead of blocking: `workspace/executeCommand`
+        // runs on LSP4J's message-reader thread, and a cold-cache parse would stall
+        // every other request (including `$/cancelRequest`) until it finished
+        val parse = runCatching { server.jmlTextDocumentService.repo.getParseResult(Uri(uri)) }
+            .getOrElse { return CompletableFuture.completedFuture("") }
+        return parse.handle { result, error ->
+            val contract = if (error != null) {
+                null
+            } else {
+                result.result.orElse(null)
+                    ?.findAll(JmlContract::class.java)
+                    ?.firstOrNull { it.asRange == range }
+            }
+            contract?.let {
+                server.client.showMessage(
+                    MessageParams(MessageType.Warning, "Prove is not implemented yet.")
+                )
+            }
+            ""
         }
-        return CompletableFuture.completedFuture("")
     }
 
     override fun isCallableForNode(node: Node): Boolean = node is JmlContract

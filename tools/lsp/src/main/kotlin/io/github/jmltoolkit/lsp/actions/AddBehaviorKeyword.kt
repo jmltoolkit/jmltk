@@ -9,6 +9,7 @@ import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import io.github.jmltoolkit.lsp.JmlLanguageServer
 import io.github.jmltoolkit.lsp.asLeft
+import io.github.jmltoolkit.lsp.asAfterPosition
 import io.github.jmltoolkit.lsp.asPosition
 import io.github.jmltoolkit.lsp.asRight
 import org.eclipse.lsp4j.*
@@ -53,10 +54,9 @@ class AddBehaviorKeyword : LspAction {
     }
 
     private fun createEdit(node: JmlContract): SnippetTextEdit {
-        val afterNode = listOfNotNull(
-            node.begin.getOrNull(),
-            node.modifiers().lastOrNull()?.end?.getOrNull(),
-        ).lastOrNull()!!.asPosition
+        // after the last modifier (an inclusive end), else at the contract start
+        val afterNode = node.modifiers().lastOrNull()?.end?.getOrNull()?.asAfterPosition
+            ?: node.begin.get().asPosition
 
         return SnippetTextEdit(
             Range(afterNode, afterNode),

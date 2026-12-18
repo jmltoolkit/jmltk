@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.nio.file.Files
@@ -28,7 +29,7 @@ import java.nio.file.Files
  * verify in UNBOUNDED mode with loop invariants and contract calls. Mutants of the
  * code must not verify, which guards the proof against vacuity.
  */
-@Timeout(600)
+@Timeout(value = 600, threadMode = ThreadMode.SEPARATE_THREAD)
 class ClassicQuickHeapVcgTest {
     private val fixture: String =
         javaClass.getResourceAsStream("/quickheap/ClassicQuickHeap.java")!!.readAllBytes().decodeToString()
@@ -52,7 +53,10 @@ class ClassicQuickHeapVcgTest {
         return result.result.orElseThrow()
     }
 
-    private fun statuses(callable: CallableDeclaration<*>, timeoutMillis: Long = 120_000): Map<String, VcgResult.Status> {
+    private fun statuses(
+        callable: CallableDeclaration<*>,
+        timeoutMillis: Long = SolverTimeouts.perInstanceMillis,
+    ): Map<String, VcgResult.Status> {
         val result = Vcg(VcgContext.of(callable), options).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs for ${callable.nameAsString}")
         return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)

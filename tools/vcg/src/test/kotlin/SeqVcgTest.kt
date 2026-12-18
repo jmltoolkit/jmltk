@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Files
 
 /**
@@ -25,7 +26,7 @@ import java.nio.file.Files
  * `\dl_seqSwap`, `\dl_seqPerm`) on `seq/SeqBasics.java`: the methods whose name
  * ends in `Wrong` have a false contract and must not verify; the others must.
  */
-@Timeout(600)
+@Timeout(value = 600, threadMode = ThreadMode.SEPARATE_THREAD)
 class SeqVcgTest {
     private fun parse(): CompilationUnit {
         val dir = Files.createTempDirectory("vcg-seq")
@@ -55,7 +56,7 @@ class SeqVcgTest {
     fun correctContractsVerify() {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val open = callables().filterNot { it.nameAsString.endsWith("Wrong") }.flatMap { c ->
-            statuses(c, VerificationMode.UNBOUNDED, 60_000)
+            statuses(c, VerificationMode.UNBOUNDED, SolverTimeouts.perInstanceMillis)
                 .filterValues { it != VcgResult.Status.PROVEN }
                 .map { (id, st) -> "$id=$st" }
         }

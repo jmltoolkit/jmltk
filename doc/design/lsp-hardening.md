@@ -105,7 +105,7 @@ one variable and one expression and an `array[v]` access in the body, insert
 domains). No array access, an element domain, or an existing guard means no action. The universal KeY command is
 offered for non-`.key` Java documents only.
 
-## Review follow-ups (commits `025c30f93`, `9141e69ea`, `cde4bd178`, `1d8c5e47b`)
+## Review follow-ups (commits `7760f49dc`, `c055a9f87`, `15d4818bf`, `81abf6791`)
 
 The whole-branch review found no critical defects, only edges; all are fixed and pinned by tests:
 

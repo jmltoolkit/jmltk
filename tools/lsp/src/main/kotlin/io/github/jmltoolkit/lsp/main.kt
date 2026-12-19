@@ -6,6 +6,7 @@ package io.github.jmltoolkit.lsp
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.main
+import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
@@ -22,8 +23,7 @@ import java.io.PrintWriter
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.ForkJoinPool
+import java.nio.file.Paths
 
 /**
  * @author Alexander Weigl
@@ -37,19 +37,20 @@ object Main {
 }
 
 class JmlLspCommand : CliktCommand() {
-    private val executorService: ExecutorService = ForkJoinPool.commonPool()
-
     private val traceEnabled by option("--trace")
 
     private val stdioMode by option("--stdio").flag()
     private val serverMode by option("--server").int()
     private val client by option("--client").int()
 
+    private val logFile by option("--log-file")
+        .default(Paths.get(System.getProperty("java.io.tmpdir"), "jmltk-lsp.log").toString())
+
     override fun run() {
         Configuration.set("writer.console", "disabled")
         Configuration.set("writer2", "file")
         Configuration.set("writer2.level", "debug")
-        Configuration.set("writer2.file", "/tmp/lsp.log")
+        Configuration.set("writer2.file", logFile)
         Configuration.set("writer2.format", "{date} {class}.{method}(): {message}")
 
         try {
@@ -79,19 +80,20 @@ class JmlLspCommand : CliktCommand() {
     }
 
     private fun runAsServer(port: Int) {
-        while (true) {
-            try {
-                ServerSocket(port, 1, InetAddress.getLoopbackAddress()).use { serverSocket ->
-                    Logger.info("Listening on {}", serverSocket.localSocketAddress)
+        ServerSocket(port, 1, InetAddress.getLoopbackAddress()).use { serverSocket ->
+            Logger.info("Listening on {}", serverSocket.localSocketAddress)
+            while (true) {
+                try {
                     val socket = serverSocket.accept()
 
                     socket.tcpNoDelay = true
                     socket.keepAlive = true
 
                     launchLanguageServer(socket.getInputStream(), socket.getOutputStream())
+                } catch (e: Exception) {
+                    Logger.error(e)
+                    Thread.sleep(1_000)
                 }
-            } catch (e: Exception) {
-                Logger.error(e)
             }
         }
     }
@@ -106,7 +108,6 @@ class JmlLspCommand : CliktCommand() {
             .setRemoteInterface(LanguageClient::class.java)
             .setInput(input)
             .setOutput(output)
-            .setExecutorService(executorService)
             .validateMessages(true)
             // .wrapMessages(wrapper)
             .configureGson(JmlLspCommand::configureJson)

@@ -14,17 +14,29 @@ import java.util.*
 
 /**
  * This visitor gathers actions, that can be executed on nodes within the given range.
+ *
+ * The collector is constructed from the server's single action registry and holds a
+ * per-node-class table of the actions that are callable for that class. That table is only
+ * safe while actions are stateless across `createCodeAction`/`createCodeLens` and `execute`:
+ * the instance that answers a command is a different one than the instance that offered it.
+ * State that has to survive the client round trip therefore travels in the command arguments
+ * (`(uri: String, range: Range)`), and `execute` resolves the node from [AstRepository] again.
+ *
+ * @param actions the action registry, usually [JmlLanguageServer.actions]
+ * @param disabled [LspAction.id] values that must not be offered
  */
-object CodeActionCollector {
-    internal val actions by lazy {
-        ServiceLoader.load(LspAction::class.java).toList()
-    }
+class CodeActionCollector(
+    private val actions: List<LspAction>,
+    private val disabled: Set<String> = emptySet(),
+) {
+    private val enabledActions = actions.filterNot { it.id in disabled }
 
-    val actionTable by lazy {
-        HashMap<Class<out Node>, List<LspAction>>(128)
-    }
+    private val actionTable = HashMap<Class<out Node>, List<LspAction>>(128)
 
-    fun collect(uri: String, node: Node): List<Either<Command, CodeAction>> {
+    fun collect(uri: String, node: Node?): List<Either<Command, CodeAction>> {
+        if (node == null) {
+            return emptyList()
+        }
         val result: MutableList<Either<Command, CodeAction>> = arrayListOf()
         node.walk { candidate ->
             result += createCodeAction(uri, candidate)
@@ -34,7 +46,7 @@ object CodeActionCollector {
 
     fun createCodeAction(uri: String, node: Node): List<Either<Command, CodeAction>> {
         val actions = actionTable.computeIfAbsent(node.javaClass) {
-            actions.filter { action ->
+            enabledActions.filter { action ->
                 try {
                     action.isCallableForNode(node)
                 } catch (e: Exception) {
@@ -59,13 +71,5 @@ object CodeActionCollector {
                 null
             }
         }
-    }
-
-    @JvmName("collectN")
-    fun collect(uri: String, node: Node?): List<Either<Command, CodeAction>> {
-        if (node != null) {
-            return collect(uri, node)
-        }
-        return emptyList()
     }
 }

@@ -4,11 +4,10 @@
  */
 package io.github.jmltoolkit.lsp.project
 
-import io.github.jmltoolkit.lsp.actions.VerifyAgainstParent
-import io.github.jmltoolkit.lsp.actions.WellDefinednessCheck
 import kotlinx.serialization.Serializable
 
 /**
+ * The settings stored in a `jmlproject.json` file.
  *
  * @author Alexander Weigl
  * @version 1 (04.02.24)
@@ -18,10 +17,12 @@ data class ProjectDefinition(
     var enabledKeys: Set<String> = setOf(),
     var usedKeys: Set<Set<String>> = setOf(),
     var sourcePaths: List<SourcePath> = listOf(),
+    /** Fully qualified [io.github.jmltoolkit.lint.LintRule] class names to disable. */
     var disabledLinter: Set<String> = setOf(),
+    /** [io.github.jmltoolkit.lsp.actions.LspAction.id] values of the code actions and code lenses that must not be offered. */
     var disabledCodeActions: Set<String> = setOf(
-        VerifyAgainstParent().id,
-        WellDefinednessCheck().id,
+        "jml.verify.liskov",
+        "jml.welldefinedness-check",
     ),
 )
 

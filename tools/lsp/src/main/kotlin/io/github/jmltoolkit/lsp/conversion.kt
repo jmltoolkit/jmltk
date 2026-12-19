@@ -15,6 +15,11 @@ import kotlin.jvm.optionals.getOrNull
 val com.github.javaparser.Position.asPosition: Position
     get() = Position(line - 1, column - 1)
 
+/** The LSP insertion point just after the character at this (inclusive)
+ *  JavaParser *end* position, e.g. after the `0` of `x > 0`. */
+val com.github.javaparser.Position.asAfterPosition: Position
+    get() = Position(line - 1, column)
+
 val Optional<TokenRange>.asRange: Range
     get() =
         if (isPresent) {
@@ -52,7 +57,7 @@ val com.github.javaparser.Range.asStartPosition: Position
     get() = this.begin.asPosition
 
 val com.github.javaparser.Range.asEndPosition: Position
-    get() = this.end.asPosition
+    get() = this.end.withColumn(this.end.column + 1).asPosition
 
 val JavaToken.asEndPosition: Position?
     get() = this.range.getOrNull()?.asEndPosition

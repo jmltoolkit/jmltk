@@ -14,9 +14,6 @@ import java.nio.file.Paths
 import java.util.*
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.ForkJoinPool
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
@@ -38,7 +35,6 @@ internal class VerificationHandle(val token: String) {
 class JmlLanguageServer :
     LanguageServer,
     LanguageClientAware {
-    internal val executorService: ExecutorService = ForkJoinPool.commonPool()
     internal val jmlTextDocumentService by lazy { JmlTextDocumentService(this) }
     internal val jmlWorkspaceService by lazy { JmlWorkspaceService(this) }
 
@@ -77,20 +73,24 @@ class JmlLanguageServer :
     }
 
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
-        rootFolder = params.rootUri?.let { Uri(it) }?.path
+        rootFolder = params.rootUri?.let { Uri(it).path }
+            ?: params.rootPath?.let { Paths.get(it) }
             ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
 
-        workspaceFolders = params.workspaceFolders ?: emptyList()
+        val folders = params.workspaceFolders?.takeIf { it.isNotEmpty() }
+            ?: params.rootUri?.let { listOf(WorkspaceFolder(it, "root")) }
+            ?: params.rootPath?.let { listOf(WorkspaceFolder(Paths.get(it).toUri().toString(), "root")) }
+            ?: emptyList()
+        workspaceFolders = folders
         capabilities = params.capabilities
 
-        config.update(workspaceFolders.map { Uri(it.uri) })
+        config.update(folders.map { Uri(it.uri) })
 
         return CompletableFuture.supplyAsync {
             val capabilities = ServerCapabilities()
             capabilities.setTextDocumentSync(TextDocumentSyncKind.Full)
             capabilities.diagnosticProvider = DiagnosticRegistrationOptions(true, false)
             capabilities.setDocumentSymbolProvider(true)
-            capabilities.setWorkspaceSymbolProvider(true)
 
             capabilities.setDeclarationProvider(DeclarationRegistrationOptions("JML"))
 
@@ -98,7 +98,8 @@ class JmlLanguageServer :
             capabilities.setHoverProvider(true)
 
             // capabilities.setDocumentFormattingProvider(true)
-            capabilities.foldingRangeProvider = null
+            // Folding ranges are implemented as an empty list; do not advertise a provider that
+            // never folds a document, or clients stop applying their own indentation folding.
 
             // Code lenses ("Verify method (VCG)", ...); resolveProvider=false since
             // resolveCodeLens is not implemented.
@@ -125,14 +126,11 @@ class JmlLanguageServer :
     }
 
     override fun shutdown(): CompletableFuture<Any> {
-        executorService.shutdown()
-        val c = executorService.awaitTermination(5, TimeUnit.SECONDS)
-        val i = executorService.shutdownNow()
-        return CompletableFuture.completedFuture("Finish: Waited 5 seconds. $c, ${i.size} jobs killed.")
+        config.close()
+        return CompletableFuture.completedFuture("ok")
     }
 
     override fun exit() {
-        shutdown()
         exitProcess(0)
     }
 

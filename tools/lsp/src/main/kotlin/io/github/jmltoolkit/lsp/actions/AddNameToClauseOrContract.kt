@@ -10,6 +10,7 @@ import com.github.javaparser.ast.jml.clauses.JmlClause
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import io.github.jmltoolkit.lsp.JmlLanguageServer
 import io.github.jmltoolkit.lsp.asLeft
+import io.github.jmltoolkit.lsp.asAfterPosition
 import io.github.jmltoolkit.lsp.asPosition
 import io.github.jmltoolkit.lsp.asRight
 import org.eclipse.lsp4j.*
@@ -25,9 +26,7 @@ import kotlin.jvm.optionals.getOrNull
 class AddNameToClauseOrContract : LspAction {
     override val title: String = "Add a name to clause or contract"
 
-    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        TODO("Not yet implemented")
-    }
+    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> = CompletableFuture.completedFuture("")
 
     override fun isCallableForNode(node: Node): Boolean =
         (node is JmlContract || node is JmlClause || node is JmlClassExprDeclaration)
@@ -46,7 +45,7 @@ class AddNameToClauseOrContract : LspAction {
                 .also {
                     it.kind = kind
                     val edit = TextDocumentEdit(
-                        VersionedTextDocumentIdentifier(uri, -1),
+                        VersionedTextDocumentIdentifier(uri, null),
                         listOf(createEdit(node).asRight())
                     )
                     it.edit = WorkspaceEdit(listOf(edit.asLeft()))
@@ -57,20 +56,21 @@ class AddNameToClauseOrContract : LspAction {
     }
 
     private fun createEdit(node: Node): SnippetTextEdit {
+        // just after the keyword (an inclusive end); a contract without modifiers or
+        // behavior keyword gets the name at its start
         val afterNode: Position? = when (node) {
             is JmlContract ->
                 listOfNotNull(
-                    node.begin.getOrNull(),
                     node.modifiers().lastOrNull()?.end?.getOrNull(),
                     node.behavior()?.end?.getOrNull()
-                ).lastOrNull()
+                ).lastOrNull()?.asAfterPosition ?: node.begin.getOrNull()?.asPosition
 
-            is JmlClause -> node.kind.end.getOrNull()
+            is JmlClause -> node.kind.end.getOrNull()?.asAfterPosition
 
-            is JmlClassExprDeclaration -> node.kind.end.getOrNull()
+            is JmlClassExprDeclaration -> node.kind.end.getOrNull()?.asAfterPosition
 
             else -> error("Unexpected node: $node")
-        }?.asPosition
+        }
 
         return SnippetTextEdit(
             Range(afterNode, afterNode),

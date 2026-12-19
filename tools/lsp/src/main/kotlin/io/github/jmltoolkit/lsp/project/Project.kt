@@ -7,6 +7,7 @@ package io.github.jmltoolkit.lsp.project
 import com.github.javaparser.utils.Log
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import org.tinylog.kotlin.Logger
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,7 +21,7 @@ import kotlin.io.path.writeText
  * @version 1 (04.02.24)
  */
 object Project {
-    private const val FILENAME = "jmlproject.json"
+    internal const val FILENAME = "jmlproject.json"
 
     @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
@@ -43,8 +44,14 @@ object Project {
         return path
     }
 
+    /**
+     * Reads the project definition stored at [path], falling back to the default definition and
+     * logging when the file cannot be read or does not contain valid JSON.
+     */
     fun read(path: Path): ProjectDefinition =
-        json.decodeFromString<ProjectDefinition>(path.readText())
+        runCatching { json.decodeFromString<ProjectDefinition>(path.readText()) }
+            .onFailure { Logger.warn(it) { "cannot read project definition from $path, using defaults" } }
+            .getOrElse { ProjectDefinition() }
 
     fun create(path: Path): Path =
         path.resolve(FILENAME).let {

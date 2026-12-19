@@ -5,11 +5,9 @@
 package io.github.jmltoolkit.lsp.actions
 
 import com.github.javaparser.ast.Node
-import com.github.javaparser.ast.body.CallableDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
-import com.google.common.cache.CacheBuilder
 import io.github.jmltoolkit.lsp.JmlLanguageServer
-import io.github.jmltoolkit.lsp.VerificationHandle
+import io.github.jmltoolkit.lsp.Uri
 import io.github.jmltoolkit.lsp.asRange
 import io.github.jmltoolkit.vcg.CallStrategy
 import io.github.jmltoolkit.vcg.Vcg
@@ -21,6 +19,7 @@ import org.eclipse.lsp4j.CodeLens
 import org.eclipse.lsp4j.MessageParams
 import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.ProgressParams
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.WorkDoneProgressBegin
 import org.eclipse.lsp4j.WorkDoneProgressCreateParams
 import org.eclipse.lsp4j.WorkDoneProgressEnd
@@ -37,7 +36,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * The run is surfaced as a server-initiated `window/workDoneProgress` session: the
  * client receives begin/report/end notifications while the SMT solver is running and
  * can cancel the verification (via `window/workDoneProgress/cancel`), which tears down
- * the solver process via the server's [VerificationHandle] registry.
+ * the solver process via the server's [io.github.jmltoolkit.lsp.VerificationHandle] registry.
+ *
+ * The action is stateless: the lens carries the document uri and the method range, and
+ * [execute] re-resolves the method from the document so a command dispatched by
+ * `workspace/executeCommand` (a different action instance) finds it again.
  *
  * @author Alexander Weigl
  * @version 1 (26.09.26)
@@ -49,28 +52,46 @@ class VerifyMethod : LspAction {
     /** Hard deadline for one solver run; a stuck solver can never pin the LSP forever. */
     private val solverTimeoutMillis = 60_000L
 
-    private val cache = CacheBuilder.newBuilder().softValues().build<Int, CallableDeclaration<*>>()
-
     override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        val key = value?.firstOrNull() as? Int
-        val callable = key?.let { cache.getIfPresent(it) }
-        if (callable == null) {
+        val uri = GsonHelper.stringArg(value?.getOrNull(0))
+        val range = value?.getOrNull(1)?.let { runCatching { GsonHelper.unwrap<Range>(it) }.getOrNull() }
+        if (uri == null || range == null) {
             server.client.showMessage(
                 MessageParams(MessageType.Error, "Method not available for verification (already collected).")
             )
             return CompletableFuture.completedFuture(null)
         }
         return CompletableFuture.supplyAsync {
+            val callable = runCatching {
+                server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.orElse(null)
+                    ?.findAll(MethodDeclaration::class.java)
+                    ?.firstOrNull { it.asRange == range }
+            }.getOrNull()
+            if (callable == null) {
+                server.client.showMessage(
+                    MessageParams(MessageType.Error, "Method not available for verification (document changed).")
+                )
+                return@supplyAsync null
+            }
             val handle = server.beginVerification()
             // Progress notifications are only sent once the client confirmed the token.
             val progress = AtomicBoolean(false)
             val report: (WorkDoneProgressNotification) -> Unit = { value ->
-                server.client.notifyProgress(
-                    ProgressParams(
-                        Either.forLeft(handle.token),
-                        Either.forLeft<WorkDoneProgressNotification, Any>(value)
+                // A client may accept the progress token and still not implement the
+                // window/workDoneProgress notifications (LSP4J's default throws). A
+                // failed report must degrade to "run without progress", never abort
+                // the verification.
+                val supported = runCatching {
+                    server.client.notifyProgress(
+                        ProgressParams(
+                            Either.forLeft(handle.token),
+                            Either.forLeft<WorkDoneProgressNotification, Any>(value)
+                        )
                     )
-                )
+                }.isSuccess
+                if (!supported) {
+                    progress.set(false)
+                }
             }
             server.client.createProgress(WorkDoneProgressCreateParams(Either.forLeft(handle.token)))
                 .thenAccept {
@@ -138,7 +159,7 @@ class VerifyMethod : LspAction {
         }
     }
 
-    private fun verify(callable: CallableDeclaration<*>, server: JmlLanguageServer): VcgResult {
+    private fun verify(callable: MethodDeclaration, server: JmlLanguageServer): VcgResult {
         // The LSP follows the VcgOptions default policy (P3.3): the six runtime-
         // exception checks are on, overflow stays opt-in, `--checks` selects a set.
         val options = VcgOptions(
@@ -151,7 +172,6 @@ class VerifyMethod : LspAction {
     override fun createCodeLens(uri: String, node: Node): CodeLens? {
         val method = node as? MethodDeclaration ?: return null
         if (method.contracts.isEmpty()) return null
-        cache.put(method.hashCode(), method)
-        return CodeLens(method.asRange, command(listOf(method.hashCode())), null)
+        return CodeLens(method.asRange, command(listOf(uri, method.asRange)), null)
     }
 }

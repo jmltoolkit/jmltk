@@ -8,9 +8,15 @@ import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import io.github.jmltoolkit.lsp.JmlLanguageServer
+import io.github.jmltoolkit.lsp.asLeft
+import io.github.jmltoolkit.lsp.asRange
 import io.github.jmltoolkit.lsp.asRight
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.Command
+import org.eclipse.lsp4j.TextDocumentEdit
+import org.eclipse.lsp4j.TextEdit
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
+import org.eclipse.lsp4j.WorkspaceEdit
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.util.concurrent.CompletableFuture
 import kotlin.jvm.optionals.getOrNull
@@ -23,19 +29,15 @@ import kotlin.jvm.optionals.getOrNull
  * classic form; kind 4 (`Iterable`) and unresolvable domains degrade to no
  * action.
  *
- * Port of the `JmlQuantifiedExpr` handling of the former class-based
- * [io.github.jmltoolkit.lsp.CodeActionCollector] (`Expand quantifier domain:
- * <desugared>` in main) onto the action-table design. The action is advertised
- * but performs no edit yet.
+ * The action replaces the whole quantifier: its edit covers the quantifier's range
+ * and inserts the desugared text, so the client applies the fix without a round trip.
  *
  * @author Alexander Weigl
  */
 class ExpandQuantifierDomain : LspAction {
     override val title: String = "Expand quantifier domain"
 
-    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        TODO("Not yet implemented")
-    }
+    override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> = CompletableFuture.completedFuture("")
 
     // Callability is a pure function of the node class here: the collector
     // caches per-class which actions are callable (CodeActionCollector#actionTable),
@@ -49,7 +51,18 @@ class ExpandQuantifierDomain : LspAction {
             return null
         }
         return JmlQuantifierDesugarer.desugar(quantified).getOrNull()?.let { desugared ->
-            CodeAction("Expand quantifier domain: $desugared").asRight()
+            CodeAction("Expand quantifier domain: $desugared")
+                .also {
+                    it.edit = WorkspaceEdit(
+                        listOf(
+                            TextDocumentEdit(
+                                VersionedTextDocumentIdentifier(uri, null),
+                                listOf(TextEdit(quantified.asRange, desugared.toString()).asLeft())
+                            ).asLeft()
+                        )
+                    )
+                }
+                .asRight()
         }
     }
 }

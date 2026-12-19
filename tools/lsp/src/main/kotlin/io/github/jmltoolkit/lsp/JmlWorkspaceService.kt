@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.lsp
 
+import io.github.jmltoolkit.lsp.actions.GsonHelper
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.WorkspaceService
@@ -21,9 +22,18 @@ class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceS
 
     override fun executeCommand(params: ExecuteCommandParams): CompletableFuture<Any> {
         Logger.info("executeCommand {}", params)
-        return jmlLanguageServer.actions.find { it.id == params.command }
-            ?.execute(jmlLanguageServer, params.arguments)
+        val action = jmlLanguageServer.actions.find { it.id == params.command }
             ?: throw IllegalStateException("Command ${params.command} not found")
+        val documentUri = GsonHelper.stringArg(params.arguments?.firstOrNull())
+        if (documentUri != null) {
+            val project = runCatching { jmlLanguageServer.config.get(Uri(documentUri).path) }.getOrNull()
+            if (action.id in (project?.disabledCodeActions ?: emptySet())) {
+                return CompletableFuture.completedFuture(
+                    "Action ${action.id} is disabled by jmlproject.json"
+                )
+            }
+        }
+        return action.execute(jmlLanguageServer, params.arguments)
     }
 
     override fun textDocumentContent(params: TextDocumentContentParams?): CompletableFuture<TextDocumentContentResult?>? = super.textDocumentContent(params)

@@ -6,74 +6,134 @@ package io.github.jmltoolkit.lsp
 
 import io.github.jmltoolkit.lsp.project.Project
 import io.github.jmltoolkit.lsp.project.ProjectDefinition
+import org.tinylog.kotlin.Logger
+import java.io.IOException
+import java.nio.file.ClosedWatchServiceException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds
 import java.nio.file.WatchService
+import java.util.concurrent.TimeUnit
 
+/**
+ * Maps documents to the [ProjectDefinition] of the `jmlproject.json` of the workspace folder that
+ * contains them.
+ *
+ * The definitions are created (when missing) and loaded for every workspace folder passed to
+ * [update]; a daemon watcher reloads or resets a definition when its file changes or disappears.
+ */
 class ProjectDefinitionService {
+    private val lock = Any()
+
     private var rootFolders: List<Path> = listOf()
-    private var configFiles: List<Path> = listOf()
+    private var configFiles: Set<Path> = setOf()
 
     private var config: MutableMap<Path, ProjectDefinition> = hashMapOf()
 
     private var backgroundThread: Thread? = null
+    private var watchService: WatchService? = null
 
-    fun get(path: Path): ProjectDefinition? {
-        var cp: Path? = path
-        while (cp != null && cp != cp.root && cp !in configFiles) {
-            cp = cp.parent
+    /**
+     * Returns the definition of the workspace config that applies to [document], or `null` when the
+     * document is outside every workspace folder.
+     */
+    fun get(document: Path): ProjectDefinition? {
+        var directory: Path? = document.toAbsolutePath().normalize()
+        synchronized(lock) {
+            while (directory != null) {
+                val candidate = directory.resolve(Project.FILENAME)
+                if (candidate in configFiles) return config[candidate]
+                if (directory == directory.root) return null
+                directory = directory.parent
+            }
         }
-
-        synchronized(config) {
-            return config[path]
-        }
+        return null
     }
 
     fun update(workspaceFolders: List<Uri>) {
-        removeWatchers()
-        synchronized(config) {
-            rootFolders = workspaceFolders.map { it.path }
-            configFiles = rootFolders.map { Project.create(it) }
+        synchronized(lock) {
+            removeWatchers()
+            rootFolders = workspaceFolders.map { it.path.toAbsolutePath().normalize() }
+            configFiles = rootFolders.map { Project.create(it).toAbsolutePath().normalize() }.toSet()
             config = configFiles.associateWith { Project.read(it) }.toMutableMap()
+            newWatchers()
         }
-        newWatchers()
+    }
+
+    /** Stops the watcher thread and releases its watch service. */
+    fun close() {
+        synchronized(lock) {
+            removeWatchers()
+        }
     }
 
     private fun removeWatchers() {
         backgroundThread?.interrupt()
+        backgroundThread = null
+        try {
+            watchService?.close()
+        } catch (_: IOException) {
+            // the watcher thread may already have closed the service
+        }
+        watchService = null
     }
 
     private fun newWatchers() {
-        val fs = rootFolders.firstOrNull()?.fileSystem
-        if (fs != null) {
-            val ws = fs.newWatchService()
-            configFiles.map {
-                it.parent.register(ws, StandardWatchEventKinds.ENTRY_MODIFY)
-            }
-            backgroundThread = Thread(Watcher(ws)).also { it.start() }
+        val fs = rootFolders.firstOrNull()?.fileSystem ?: return
+        val ws = try {
+            fs.newWatchService()
+        } catch (e: IOException) {
+            Logger.warn(e) { "cannot watch the project config files" }
+            return
+        }
+        val kinds = arrayOf(
+            StandardWatchEventKinds.ENTRY_CREATE,
+            StandardWatchEventKinds.ENTRY_MODIFY,
+            StandardWatchEventKinds.ENTRY_DELETE
+        )
+        for (configFile in configFiles) {
+            val parent = configFile.parent ?: continue
+            runCatching { parent.register(ws, *kinds) }
+                .onFailure { Logger.warn(it) { "cannot watch $parent" } }
+        }
+        watchService = ws
+        backgroundThread = Thread(Watcher(ws), "jmlproject-watcher").also {
+            it.isDaemon = true
+            it.start()
         }
     }
 
+    /** Reloads [configPath] when it is one of the registered config files. */
     private fun updateConfig(configPath: Path) {
-        synchronized(config) {
-            config[configPath] = Project.read(configPath)
+        synchronized(lock) {
+            if (configPath !in configFiles) return
+            config[configPath] =
+                if (Files.exists(configPath)) Project.read(configPath) else ProjectDefinition()
         }
     }
 
     inner class Watcher(
-        private var ws: WatchService
+        private val ws: WatchService,
     ) : Runnable {
         override fun run() {
-            ws.use {
-                while (!Thread.interrupted()) {
-                    ws.poll()?.let { key ->
-                        for (pollEvent in key.pollEvents()) {
-                            val configPath = pollEvent.context() as Path
+            try {
+                ws.use {
+                    while (!Thread.currentThread().isInterrupted) {
+                        val key = ws.poll(1, TimeUnit.SECONDS) ?: continue
+                        val directory = key.watchable() as? Path
+                        for (event in key.pollEvents()) {
+                            if (event.kind() == StandardWatchEventKinds.OVERFLOW) continue
+                            val context = event.context() as? Path ?: continue
+                            val configPath = (directory?.resolve(context) ?: context).toAbsolutePath().normalize()
                             updateConfig(configPath)
                         }
-                        key.reset()
+                        if (!key.reset()) break
                     }
                 }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (_: ClosedWatchServiceException) {
+                // the service was closed by removeWatchers() or its thread was interrupted
             }
         }
     }

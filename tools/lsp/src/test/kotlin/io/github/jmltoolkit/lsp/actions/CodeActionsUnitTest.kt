@@ -14,6 +14,7 @@ import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.google.common.truth.Truth.assertThat
 import io.github.jmltoolkit.lsp.JmlLanguageServer
 import io.github.jmltoolkit.lsp.JmlTestSupport
+import io.github.jmltoolkit.lsp.asRange
 import io.github.jmltoolkit.utils.JMLUtils.isInJML
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.MessageActionItem
@@ -61,6 +62,61 @@ private fun snippetTexts(edit: org.eclipse.lsp4j.WorkspaceEdit): List<String> =
         .mapNotNull { it.left }
         .flatMap { it.edits }
         .mapNotNull { it.left?.newText ?: it.right?.snippet?.value }
+
+/** [source] with the (snippet) edits of [edit] applied, positions taken in the
+ *  original text, as a client applies them. */
+private fun applyEdits(source: String, edit: org.eclipse.lsp4j.WorkspaceEdit): String {
+    val lines = source.split("\n")
+    fun offset(p: org.eclipse.lsp4j.Position): Int = lines.take(p.line).sumOf { it.length + 1 } + p.character
+    val edits = edit.documentChanges.mapNotNull { it.left }.flatMap { it.edits }.map { e ->
+        val range = e.left?.range ?: e.right!!.range
+        Triple(offset(range.start), offset(range.end), e.left?.newText ?: e.right!!.snippet.value)
+    }
+    var out = source
+    for ((from, to, text) in edits.sortedByDescending { it.first }) out = out.substring(0, from) + text + out.substring(to)
+    return out
+}
+
+/** The quick fixes insert *after* the last character of the node they extend:
+ *  a JavaParser end position is inclusive. */
+class QuickFixInsertionPointTest {
+    private val source =
+        """
+        class A {
+            int size;
+            /*@ public normal_behavior
+              @ requires size > 0; @*/
+            int getSize() { return size; }
+            /*@ public requires size > 1; @*/
+            int other() { return size; }
+        }
+        """.trimIndent()
+
+    @Test
+    fun `quantification closes after the whole expression`() {
+        val cu = JmlTestSupport.parse(source)
+        val name = cu.findAll(NameExpr::class.java).first { it.nameAsString == "size" && it.isInJML() }
+        val edit = AddQuantification().createCodeAction("file:///A.java", name)!!.right.edit
+        assertThat(applyEdits(source, edit)).contains("requires (\\forall int size;size > 0);")
+    }
+
+    @Test
+    fun `clause name goes after the keyword`() {
+        val cu = JmlTestSupport.parse(source)
+        val clause = cu.findAll(com.github.javaparser.ast.jml.clauses.JmlClause::class.java)
+            .first { it.toString().contains("size > 0") }
+        val edit = AddNameToClauseOrContract().createCodeAction("file:///A.java", clause)!!.right.edit
+        assertThat(applyEdits(source, edit)).contains("requires \${1:name}:  size > 0;")
+    }
+
+    @Test
+    fun `behavior keyword goes after the last modifier`() {
+        val cu = JmlTestSupport.parse(source)
+        val contract = cu.findAll(JmlContract::class.java).first { it.toString().contains("size > 1") }
+        val edit = AddBehaviorKeyword().createCodeAction("file:///A.java", contract)!!.right.edit
+        assertThat(applyEdits(source, edit)).contains("/*@ public \${1|")
+    }
+}
 
 class AddBehaviorKeywordTest {
 
@@ -334,7 +390,7 @@ class WellDefinednessCheckTest {
 
 class VerifyAgainstParentTest {
     @Test
-    fun `creates command carrying node hash for contracts`() {
+    fun `creates command carrying uri and range for contracts`() {
         val cu = JmlTestSupport.parse(
             """
             class A {
@@ -348,7 +404,7 @@ class VerifyAgainstParentTest {
         assertThat(VerifyAgainstParent().isCallableForNode(contract)).isTrue()
         val result = VerifyAgainstParent().createCodeAction("file:///A.java", contract)
         assertThat(result!!.left.command).isEqualTo("jml.verify.liskov")
-        assertThat(result.left.arguments).containsExactly(contract.hashCode())
+        assertThat(result.left.arguments).containsExactly("file:///A.java", contract.asRange).inOrder()
     }
 
     @Test

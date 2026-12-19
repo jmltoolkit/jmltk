@@ -60,4 +60,20 @@ class KeyCatchSymbolsTest {
         val rules = symbols.mapNotNull { it.right }.first { it.name.startsWith("Rules") }
         assertThat(rules.children.map { it.name }).contains("test_rule")
     }
+
+    @Test
+    fun `a settings-only file still yields the preferences symbol`(@TempDir dir: Path) {
+        val keyFile = dir.resolve("settings.key").also {
+            it.toFile().writeText(
+                """
+                \settings {
+                    "keyVisibility=visible"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val symbols = KeyCatchSymbols(Uri(keyFile.toUri().toString())).run()
+        assertThat(symbols.mapNotNull { it.right?.name }).contains("Preferences")
+    }
 }

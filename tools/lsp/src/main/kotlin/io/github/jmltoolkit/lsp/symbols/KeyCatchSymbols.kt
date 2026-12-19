@@ -8,6 +8,7 @@ import de.uka.ilkd.key.nparser.JavaKeYParser
 import de.uka.ilkd.key.nparser.JavaKeYParserBaseVisitor
 import de.uka.ilkd.key.nparser.ParsingFacade
 import io.github.jmltoolkit.lsp.Uri
+import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.Token
 import org.antlr.v4.runtime.tree.ParseTree
@@ -17,9 +18,9 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either
 private val Token.asRange: Range
     get() = Range(asStartPosition, asStopPosition)
 private val Token.asStopPosition: Position
-    get() = Position(line, charPositionInLine + startIndex - stopIndex)
+    get() = Position(line - 1, charPositionInLine + (stopIndex - startIndex) + 1)
 private val Token.asStartPosition: Position
-    get() = Position(line, charPositionInLine)
+    get() = Position(line - 1, charPositionInLine)
 private val ParserRuleContext.asRange: Range
     get() = Range(start.asStartPosition, stop.asStopPosition)
 
@@ -28,9 +29,10 @@ private val ParserRuleContext.asRange: Range
  * @author Alexander Weigl
  * @version 1 (04.02.24)
  */
-class KeyCatchSymbols(private val uri: Uri) {
+class KeyCatchSymbols(private val uri: Uri, private val text: String? = null) {
     fun run(): MutableList<Either<SymbolInformation, DocumentSymbol>> {
-        val file = ParsingFacade.parseFile(uri.path)
+        val file = text?.let { ParsingFacade.parseFile(CharStreams.fromString(it)) }
+            ?: ParsingFacade.parseFile(uri.path)
         val ctx = ParsingFacade.getParseRuleContext(file)
         val v = Visitor()
         val l = ctx.accept(v)
@@ -38,7 +40,7 @@ class KeyCatchSymbols(private val uri: Uri) {
     }
 
     private class Visitor : JavaKeYParserBaseVisitor<List<DocumentSymbol>>() {
-        override fun visitFile(ctx: JavaKeYParser.FileContext): List<DocumentSymbol> = acceptAll(ctx.children)
+        override fun visitFile(ctx: JavaKeYParser.FileContext): List<DocumentSymbol> = acceptAll(ctx.children.orEmpty())
 
         @JvmName("acceptAllPt")
         private fun acceptAll(children: List<ParseTree>): List<DocumentSymbol> =
@@ -48,12 +50,12 @@ class KeyCatchSymbols(private val uri: Uri) {
         private fun acceptAll(children: List<ParserRuleContext>): MutableList<DocumentSymbol> =
             children.flatMap { it.accept(this) }.toMutableList()
 
-        override fun visitDecls(ctx: JavaKeYParser.DeclsContext): List<DocumentSymbol> = acceptAll(ctx.children)
+        override fun visitDecls(ctx: JavaKeYParser.DeclsContext): List<DocumentSymbol> = acceptAll(ctx.children.orEmpty())
 
         override fun visitSort_decls(ctx: JavaKeYParser.Sort_declsContext) = listOf(
             DocumentSymbol(
                 "Sorts", SymbolKind.Namespace, ctx.asRange,
-                Range(),
+                ctx.asRange,
                 null,
                 acceptAll(ctx.one_sort_decl())
             )
@@ -76,36 +78,36 @@ class KeyCatchSymbols(private val uri: Uri) {
         )
 
         override fun visitPreferences(ctx: JavaKeYParser.PreferencesContext): List<DocumentSymbol> =
-            symbol("Preferences", SymbolKind.String, ctx.KEYSETTINGS().symbol.asRange, ctx.asRange, ctx.text)
+            symbol("Preferences", SymbolKind.String, ctx.asRange, ctx.KEYSETTINGS().symbol.asRange, ctx.text)
 
         override fun visitFunc_decls(ctx: JavaKeYParser.Func_declsContext) = symbol(
             "Functions", SymbolKind.Function,
-            ctx.start.asRange, Range(), null,
+            ctx.asRange, ctx.asRange, null,
             acceptAll(ctx.func_decl())
         )
 
         override fun visitFunc_decl(ctx: JavaKeYParser.Func_declContext): List<DocumentSymbol> =
-            symbol(ctx.func_name.text, SymbolKind.Function, ctx.start.asRange, ctx.asRange, ctx.retSort.text)
+            symbol(ctx.func_name.text, SymbolKind.Function, ctx.asRange, ctx.asRange, ctx.retSort.text)
 
         override fun visitPred_decls(ctx: JavaKeYParser.Pred_declsContext) = symbol(
             "Predicates", SymbolKind.Namespace,
-            ctx.start.asRange, Range(), null,
+            ctx.asRange, ctx.asRange, null,
             acceptAll(ctx.pred_decl())
         )
 
         override fun visitPred_decl(ctx: JavaKeYParser.Pred_declContext): List<DocumentSymbol> =
-            symbol(ctx.pred_name.text, SymbolKind.Function, ctx.start.asRange, ctx.asRange)
+            symbol(ctx.pred_name.text, SymbolKind.Function, ctx.asRange, ctx.asRange)
 
         override fun visitSchema_var_decls(ctx: JavaKeYParser.Schema_var_declsContext): List<DocumentSymbol> =
             emptyList()
 
         override fun visitRulesOrAxioms(ctx: JavaKeYParser.RulesOrAxiomsContext) = symbol(
             (if (ctx.RULES() != null) "Rules" else "Axioms") + " ${ctx.choices.text}",
-            SymbolKind.Namespace, ctx.start.asRange, ctx.asRange, ctx.doc?.text,
+            SymbolKind.Namespace, ctx.asRange, ctx.asRange, ctx.doc?.text,
             acceptAll(ctx.taclet())
         )
 
         override fun visitTaclet(ctx: JavaKeYParser.TacletContext): List<DocumentSymbol> =
-            symbol(ctx.name.text, SymbolKind.Method, ctx.start.asRange, ctx.asRange)
+            symbol(ctx.name.text, SymbolKind.Method, ctx.asRange, ctx.asRange)
     }
 }

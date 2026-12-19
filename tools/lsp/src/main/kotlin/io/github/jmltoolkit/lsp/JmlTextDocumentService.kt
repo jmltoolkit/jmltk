@@ -280,6 +280,10 @@ value class Uri(val value: String) {
     val isKeyFile: Boolean
         get() = value.substringBefore('?').substringBefore('#').endsWith(".key")
 
+    /** A Java source or JML specification file (`.java`, `.jml`), by its name. */
+    val isJavaOrJmlFile: Boolean
+        get() = value.substringBefore('?').substringBefore('#').let { it.endsWith(".java") || it.endsWith(".jml") }
+
     /**
      * Decodes a `file:` URI with [java.net.URI] so percent-encoded characters (`%20`, UTF-8 names)
      * and the Windows drive form `file:///D:/a/b` become the intended path. The host `localhost`
@@ -303,6 +307,9 @@ value class Uri(val value: String) {
         get() = path.toFile()
 }
 
+/** The `didOpen` languageIds analysed as Java/JML whatever the file is named. */
+private val JAVA_LANGUAGE_IDS = setOf("java", "text/java", "jml")
+
 class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocumentService {
     val repo = AstRepository(server)
 
@@ -318,8 +325,10 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         if (uri.isKeyFile) {
             return
         }
+        // Decide by file name as well as languageId: clients send `jml` for `.jml` spec
+        // files, and an empty languageId when they detect no filetype (`nvim -u NONE`).
         val languageId = params.textDocument.languageId
-        if (languageId == "java" || languageId == "text/java") {
+        if (uri.isJavaOrJmlFile || languageId in JAVA_LANGUAGE_IDS) {
             // Analyse the text the client just opened, not the (possibly absent) file on disk.
             repo.getParseResult(uri)
         }

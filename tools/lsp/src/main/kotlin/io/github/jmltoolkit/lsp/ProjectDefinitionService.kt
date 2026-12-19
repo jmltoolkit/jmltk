@@ -50,12 +50,22 @@ class ProjectDefinitionService {
         return null
     }
 
-    fun update(workspaceFolders: List<Uri>) {
+    /**
+     * Registers the `jmlproject.json` of each folder. With [createMissing] a folder without one
+     * gets a default file (the client named it a workspace folder); otherwise a missing file is
+     * only watched, so the server does not write into a directory the client never declared
+     * a workspace (a bare `rootUri`/`rootPath`).
+     */
+    fun update(workspaceFolders: List<Uri>, createMissing: Boolean = true) {
         synchronized(lock) {
             removeWatchers()
             rootFolders = workspaceFolders.map { it.path.toAbsolutePath().normalize() }
-            configFiles = rootFolders.map { Project.create(it).toAbsolutePath().normalize() }.toSet()
-            config = configFiles.associateWith { Project.read(it) }.toMutableMap()
+            configFiles = rootFolders.map { folder ->
+                val file = if (createMissing) Project.create(folder) else folder.resolve(Project.FILENAME)
+                file.toAbsolutePath().normalize()
+            }.toSet()
+            config = configFiles.associateWith { if (Files.exists(it)) Project.read(it) else ProjectDefinition() }
+                .toMutableMap()
             newWatchers()
         }
     }

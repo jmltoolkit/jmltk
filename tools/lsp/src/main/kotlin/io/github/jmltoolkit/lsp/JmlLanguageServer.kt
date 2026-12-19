@@ -77,14 +77,16 @@ class JmlLanguageServer :
             ?: params.rootPath?.let { Paths.get(it) }
             ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
 
-        val folders = params.workspaceFolders?.takeIf { it.isNotEmpty() }
+        val declared = params.workspaceFolders?.takeIf { it.isNotEmpty() }
+        val folders = declared
             ?: params.rootUri?.let { listOf(WorkspaceFolder(it, "root")) }
             ?: params.rootPath?.let { listOf(WorkspaceFolder(Paths.get(it).toUri().toString(), "root")) }
             ?: emptyList()
         workspaceFolders = folders
         capabilities = params.capabilities
 
-        config.update(folders.map { Uri(it.uri) })
+        // a bare rootUri/rootPath supplies an existing config, but gets no default file written
+        config.update(folders.map { Uri(it.uri) }, createMissing = declared != null)
 
         return CompletableFuture.supplyAsync {
             val capabilities = ServerCapabilities()

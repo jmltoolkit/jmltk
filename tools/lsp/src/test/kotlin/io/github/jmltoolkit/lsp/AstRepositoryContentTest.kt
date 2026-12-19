@@ -46,6 +46,31 @@ class AstRepositoryContentTest : TestUtilities() {
         assertThat(names(uri)).doesNotContain("Before")
     }
 
+    /** Opens [name] with [languageId] and a syntax error; true once parse diagnostics arrive. */
+    private fun parsedOnOpen(dir: Path, name: String, languageId: String): Boolean {
+        val client = RecordingClient()
+        languageServer.client = client
+        val uri = dir.resolve(name).toUri().toString()
+        docService.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, languageId, 1, "class Broken {")))
+        val deadline = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() < deadline) {
+            if (client.diagnostics.any { it.uri == uri && it.diagnostics.isNotEmpty() }) return true
+            Thread.sleep(50)
+        }
+        return false
+    }
+
+    @Test
+    fun `didOpen parses a jml spec file`(@TempDir dir: Path) {
+        assertThat(parsedOnOpen(dir, "Broken.jml", "jml")).isTrue()
+    }
+
+    @Test
+    fun `didOpen parses a java file whose languageId is empty`(@TempDir dir: Path) {
+        // `nvim -u NONE` detects no filetype and sends ""
+        assertThat(parsedOnOpen(dir, "Broken.java", "")).isTrue()
+    }
+
     @Test
     fun `didOpen of a key file is not parsed as Java`(@TempDir dir: Path) {
         val file = dir.resolve("project.key").also { it.toFile().writeText("\\sorts { Nat; }") }

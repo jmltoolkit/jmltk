@@ -23,8 +23,8 @@ dependencies {
     // the Dependabot alerts for jackson-core and jackson-databind; pin the patched release for the
     // plugin classpath.
     constraints {
-        implementation("com.fasterxml.jackson.core:jackson-core:2.23.0")
-        implementation("com.fasterxml.jackson.core:jackson-databind:2.23.0")
+        implementation("com.fasterxml.jackson.core:jackson-core:2.23.1")
+        implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1")
     }
 
     // https://github.com/Kotlin/dokka

@@ -280,9 +280,11 @@ value class Uri(val value: String) {
     val isKeyFile: Boolean
         get() = value.substringBefore('?').substringBefore('#').endsWith(".key")
 
-    /** A Java source or JML specification file (`.java`, `.jml`), by its name. */
+    /** A Java source or JML specification file (`.java`, `.jml`), by its name (case-insensitive). */
     val isJavaOrJmlFile: Boolean
-        get() = value.substringBefore('?').substringBefore('#').let { it.endsWith(".java") || it.endsWith(".jml") }
+        get() = value.substringBefore('?').substringBefore('#').lowercase().let {
+            it.endsWith(".java") || it.endsWith(".jml")
+        }
 
     /**
      * Decodes a `file:` URI with [java.net.URI] so percent-encoded characters (`%20`, UTF-8 names)

@@ -72,6 +72,11 @@ class AstRepositoryContentTest : TestUtilities() {
     }
 
     @Test
+    fun `didOpen parses an uppercase java extension whose languageId is empty`(@TempDir dir: Path) {
+        assertThat(parsedOnOpen(dir, "Broken.JAVA", "")).isTrue()
+    }
+
+    @Test
     fun `didOpen of a key file is not parsed as Java`(@TempDir dir: Path) {
         val file = dir.resolve("project.key").also { it.toFile().writeText("\\sorts { Nat; }") }
         val client = RecordingClient()

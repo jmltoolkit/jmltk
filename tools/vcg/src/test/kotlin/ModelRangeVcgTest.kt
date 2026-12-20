@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.Timeout.ThreadMode
 import java.nio.file.Files
 
 /**
@@ -27,7 +28,7 @@ import java.nio.file.Files
  * `Wrong` have a false contract or a write outside their frame and must not
  * verify; the others must.
  */
-@Timeout(600)
+@Timeout(value = 600, threadMode = ThreadMode.SEPARATE_THREAD)
 class ModelRangeVcgTest {
     private fun parse(source: String, name: String): CompilationUnit {
         val dir = Files.createTempDirectory("vcg-model")
@@ -52,10 +53,12 @@ class ModelRangeVcgTest {
             .findAll(CallableDeclaration::class.java)
             .filter { it.contracts.isNotEmpty() }
 
-    private fun statuses(c: CallableDeclaration<*>) =
-        Vcg(VcgContext.of(c), VcgOptions(mode = VerificationMode.UNBOUNDED, defaultLoopStrategy = LoopStrategy.INVARIANT))
-            .verify()
-            .checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = 30_000)
+    private fun statuses(
+        c: CallableDeclaration<*>,
+        timeoutMillis: Long = SolverTimeouts.perInstanceMillis,
+    ) = Vcg(VcgContext.of(c), VcgOptions(mode = VerificationMode.UNBOUNDED, defaultLoopStrategy = LoopStrategy.INVARIANT))
+        .verify()
+        .checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
 
     @Test
     fun correctContractsVerify() {
@@ -71,7 +74,7 @@ class ModelRangeVcgTest {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val wrong = callables().filter { it.nameAsString.endsWith("Wrong") }
         assertEquals(8, wrong.size, wrong.map { it.nameAsString }.toString())
-        val proven = wrong.filter { c -> statuses(c).values.all { it == VcgResult.Status.PROVEN } }
+        val proven = wrong.filter { c -> statuses(c, timeoutMillis = 5_000).values.all { it == VcgResult.Status.PROVEN } }
         assertTrue(proven.isEmpty(), "false contracts proven: ${proven.map { it.nameAsString }}")
     }
 

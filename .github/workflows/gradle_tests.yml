@@ -38,7 +38,12 @@ permissions:
   code-quality: write
 
 jobs:
-  gradle_test_on_merge:
+  # VCG is the solver-heavy suite. Run it in its own job per OS so a slow or
+  # hung solver-backed test cannot consume the timeout budget of the remaining
+  # tests, and so each suite has an independent log/artifact and can be rerun
+  # alone. The step bound is below the job bound so a hang fails the step with
+  # its log retained instead of cancelling the whole job.
+  gradle_test_vcg:
     strategy:
       ## Optionally cancel all other combinations if one fails
       fail-fast: false
@@ -51,14 +56,7 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    # A stuck test worker used to keep this job alive for the full GitHub
-    # default (6 h); fail after the bound below so a rerun can take over. The
-    # hosted runners are consistently slower than a tight bound allows: the VCG
-    # test step alone takes 12-15 min, and the remaining modules ~6 min, so the
-    # Ubuntu job now needs ~17-20 min total (it was cancelled at the former
-    # 20-minute bound during the shell scripts). Keep a 25-minute guard on
-    # Ubuntu and the larger 35-minute bound on macOS and Windows.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || 35 }}
+    timeout-minutes: 30
 
     steps:
       ## Checkout the current version of the code from the repo.
@@ -101,38 +99,79 @@ jobs:
       - name: Check z3 is on PATH
         run: z3 --version
 
-      # The single `--parallel test` invocation intermittently deadlocks on the
-      # hosted Windows runners (the whole job is then cancelled at the timeout and
-      # GitHub discards the log). Running the VCG module on its own first — it is
-      # the solver-heavy module — and the rest afterwards keeps the two from
-      # contending, localizes a failure, and was measured faster on Windows
-      # (7m04s + 5m06s serialized vs ~15m combined). The step-level bound keeps a
-      # hung worker a *failed* step with a retained log instead of a lost one.
-      - &gradletest
-        name: Test tools/vcg with Gradle and generate coverage
-        timeout-minutes: 30
+      - name: Test tools/vcg with Gradle
+        timeout-minutes: 25
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
           ./gradlew --continue :tools:vcg:test
 
-      - &gradletestrest
-        name: Test remaining modules with Gradle and generate coverage
-        timeout-minutes: 30
+      - name: Upload VCG test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vcg-test-reports-${{ matrix.os }}-${{ matrix.jdk }}
+          path: |
+            tools/vcg/build/test-results/test/*.xml
+            tools/vcg/build/reports/tests/test/
+          if-no-files-found: ignore
+          compression-level: '9'
+          retention-days: 7
+
+  gradle_test_rest:
+    strategy:
+      ## Optionally cancel all other combinations if one fails
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest , macos-latest, windows-latest ]
+        jdk: [ 21 ]
+
+    env:
+      OS: ${{ matrix.os }}
+      JDK: ${{ matrix.jdk }}
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+
+    steps:
+      - *checkout
+      - *setupjava
+      - *checkjava
+      - *setupz3
+
+      - name: Check z3 is on PATH
+        run: z3 --version
+
+      - name: Test remaining modules with Gradle
+        timeout-minutes: 15
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
           ./gradlew --continue --parallel test -x :tools:vcg:test
 
-      - &integrationtests
-        name: Assemble full version for shell testing
+      - name: Assemble full version for shell testing
+        timeout-minutes: 5
         run: |
           ./gradlew --continue --parallel :tools:cli:installDist
 
       - name: Run shell scripts
+        timeout-minutes: 10
         # Pass the directory, not a glob: pwsh on Windows does not expand '**' and
         # the script already recurses over the test files itself.
         run: python3 scripts/shelltester.py tools/cli/shell-tests
+
+      - name: Upload test reports and shell diffs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-${{ matrix.os }}-${{ matrix.jdk }}
+          path: |
+            **/build/test-results/test/*.xml
+            **/build/reports/tests/test/
+            tools/cli/shell-tests/**/*.actual
+          if-no-files-found: ignore
+          compression-level: '9'
+          retention-days: 7
 
   gradle_test_on_branch:
     # Disabled by request; the merge-queue job still runs the test suite.

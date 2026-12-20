@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Regression checks for the Tests workflow's SMT timeout/artifact layout."""
+
+import unittest
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover - optional local dependency
+    yaml = None
+
+WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "gradle_tests.yml"
+
+
+@unittest.skipIf(yaml is None, "PyYAML is not installed")
+class TestsWorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        cls.jobs = cls.data["jobs"]
+
+    def test_vcg_and_rest_are_separate_jobs(self):
+        self.assertIn("gradle_test_vcg", self.jobs)
+        self.assertIn("gradle_test_rest", self.jobs)
+        self.assertNotIn("gradle_test_on_merge", self.jobs)
+
+    def test_job_timeout_exceeds_setup_plus_all_step_timeouts(self):
+        # Leave at least 2 minutes for checkout/JDK/Z3 setup and 1 minute for
+        # artifact upload after the slowest possible step timeout.
+        setup_and_upload_minutes = 3
+        for name in ("gradle_test_vcg", "gradle_test_rest"):
+            with self.subTest(job=name):
+                job = self.jobs[name]
+                step_timeouts = sum(
+                    step.get("timeout-minutes", 0)
+                    for step in job["steps"]
+                    if "timeout-minutes" in step
+                )
+                self.assertGreater(job["timeout-minutes"], step_timeouts + setup_and_upload_minutes)
+
+    def test_artifact_uploads_survive_failures_and_missing_files(self):
+        for name in ("gradle_test_vcg", "gradle_test_rest"):
+            uploads = [
+                step for step in self.jobs[name]["steps"]
+                if str(step.get("uses", "")).startswith("actions/upload-artifact")
+            ]
+            with self.subTest(job=name):
+                self.assertTrue(uploads)
+                for upload in uploads:
+                    self.assertEqual(upload.get("if"), "always()")
+                    self.assertEqual(upload.get("with", {}).get("if-no-files-found"), "ignore")
+
+    def test_rest_artifacts_include_root_module_test_reports(self):
+        uploads = [
+            step for step in self.jobs["gradle_test_rest"]["steps"]
+            if str(step.get("uses", "")).startswith("actions/upload-artifact")
+        ]
+        self.assertEqual(len(uploads), 1)
+        paths = [line.strip() for line in uploads[0]["with"]["path"].splitlines()]
+        self.assertIn("**/build/test-results/test/*.xml", paths)
+        self.assertIn("**/build/reports/tests/test/", paths)
+        self.assertIn("tools/cli/shell-tests/**/*.actual", paths)
+
+
+if __name__ == "__main__":
+    unittest.main()

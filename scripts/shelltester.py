@@ -6,6 +6,7 @@ File format:
 ---
 run: <shell command>
 ignoreStderr: true|false (optional, default: false)
+timeout: <seconds> (optional, default: 300)
 ---
 
 <expected output>
@@ -16,7 +17,55 @@ import sys
 import tempfile
 import os
 import shutil
+import signal
 from pathlib import Path
+
+DEFAULT_TIMEOUT_SECONDS = 300
+
+
+class CommandTimeoutError(Exception):
+    """Raised when a shell test command exceeds its timeout."""
+
+    def __init__(self, timeout_seconds: int, output: str):
+        super().__init__(f"command timed out after {timeout_seconds}s")
+        self.timeout_seconds = timeout_seconds
+        self.output = output
+
+
+def kill_process_tree(process: subprocess.Popen) -> None:
+    """Kill [process] and every descendant without hanging on open pipes."""
+    if os.name == 'nt':
+        try:
+            subprocess.run(
+                ['taskkill', '/F', '/T', '/PID', str(process.pid)],
+                capture_output=True,
+                timeout=10
+            )
+        except Exception:
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+    else:
+        # start_new_session=True makes the child a process-group/session leader,
+        # so its pid is the pgid — even if the leader has already exited.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
+def _as_text(data) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode('utf-8', errors='replace')
+    return data
 
 
 def setup_utf8_stdio() -> None:
@@ -53,12 +102,12 @@ def resolve_windows_executable(command: str) -> str:
     return command
 
 
-def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool]:
+def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
     """
     Parse a test file with YAML-like frontmatter.
     
     Returns:
-        Tuple of (command_lines, expected_output, ignore_stderr, sort_output)
+        Tuple of (command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds)
     """
     with open(filepath, 'r', encoding='utf-8') as f:
         content = f.read()
@@ -82,7 +131,8 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool]:
     command_lines = []
     ignore_stderr = False
     sort_output = False
-    
+    timeout_seconds = DEFAULT_TIMEOUT_SECONDS
+
     for line in header_content.split('\n'):
         line = line.strip()
         if line.startswith('run:'):
@@ -101,6 +151,16 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool]:
             # stable, so sorting accepts any completion order.
             value = line[11:].strip().lower()
             sort_output = value in ('true', 'yes', '1')
+        elif line.startswith('timeout:'):
+            raw = line[8:].strip()
+            try:
+                timeout_seconds = int(raw)
+            except ValueError:
+                timeout_seconds = 0
+            if timeout_seconds <= 0:
+                raise ValueError(
+                    f"{filepath}: timeout must be a positive integer number of seconds, got {raw!r}"
+                )
         elif line and command_lines:
             # Additional lines after 'run:' are part of the command
             command_lines.append(line)
@@ -108,32 +168,77 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool]:
     if not command_lines:
         raise ValueError(f"No 'run:' command found in header: {filepath}")
     
-    return command_lines, expected_output, ignore_stderr, sort_output
+    return command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds
 
 
-def run_command(command_lines: list[str], ignore_stderr: bool = False) -> tuple[str, int, str]:
-    """Execute the command and return (stdout, exit code, raw stderr)."""
+def run_command(
+    command_lines: list[str],
+    ignore_stderr: bool = False,
+    timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
+) -> tuple[str, int, str]:
+    """Execute the command and return (stdout, exit code, raw stderr).
+
+    The command runs in its own process group/session; on timeout the whole
+    process tree is killed and [CommandTimeoutError] carries the partial output.
+    """
     # Join command lines - each line after 'run:' could be arguments or continuation
     full_command = '\n'.join(command_lines)
 
     # Execute using shell (cmd.exe /c on Windows, /bin/sh elsewhere). Decode the
     # output as UTF-8: the CLI is a Java 21 process and the expected fixtures are
     # UTF-8, while the locale codec on Windows would be cp1252.
-    result = subprocess.run(
-        resolve_windows_executable(full_command),
-        shell=True,
-        capture_output=True,
+    popen_kwargs = dict(
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding='utf-8',
-        errors='replace'
+        errors='replace',
     )
+    if os.name == 'nt':
+        popen_kwargs['creationflags'] = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+    else:
+        popen_kwargs['start_new_session'] = True
+    process = subprocess.Popen(
+        resolve_windows_executable(full_command),
+        shell=True,
+        **popen_kwargs
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired as initial_timeout:
+        kill_process_tree(process)
+        try:
+            stdout, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired as leftover_timeout:
+            # A descendant outside the killed process tree kept the pipes open.
+            # Keep whatever output was captured before the deadline, reap the
+            # leader, and close our ends so the suite never blocks.
+            stdout = _as_text(leftover_timeout.output) or _as_text(initial_timeout.output)
+            stderr = _as_text(leftover_timeout.stderr) or _as_text(initial_timeout.stderr)
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            for stream in (process.stdout, process.stderr):
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+        output = stdout or ""
+        if not ignore_stderr and stderr:
+            output += stderr
+        raise CommandTimeoutError(timeout_seconds, output.strip()) from None
 
     # Return stdout (and optionally stderr) for comparison
-    output = result.stdout
-    if not ignore_stderr and result.stderr:
-        output += result.stderr
+    output = stdout or ""
+    if not ignore_stderr and stderr:
+        output += stderr
 
-    return output.strip(), result.returncode, result.stderr.strip()
+    return output.strip(), process.returncode, (stderr or "").strip()
 
 
 def collect_test_files(args: list[str]) -> list[Path]:
@@ -174,12 +279,18 @@ def run_single_test(filepath: Path) -> tuple[bool, str]:
         return False, "File not found"
     
     try:
-        command_lines, expected, ignore_stderr, sort_output = parse_test_file(str(filepath))
+        command_lines, expected, ignore_stderr, sort_output, timeout_seconds = parse_test_file(str(filepath))
     except ValueError as e:
         return False, str(e)
-    
+
     try:
-        actual, returncode, stderr = run_command(command_lines, ignore_stderr)
+        actual, returncode, stderr = run_command(command_lines, ignore_stderr, timeout_seconds)
+    except CommandTimeoutError as e:
+        actual_path = filepath.with_suffix(filepath.suffix + ".actual")
+        actual_path.write_text(e.output, encoding='utf-8')
+        message = f"FAILED (timeout after {e.timeout_seconds}s)"
+        message += f"\n   Actual output written to: {actual_path}"
+        return False, message
     except Exception as e:
         return False, f"Command execution failed: {e}"
     
@@ -228,6 +339,7 @@ def main():
         print("run: <shell command>")
         print("ignoreStderr: true|false (optional, default: false)")
         print("sortOutput: true|false (optional, default: false; compare sorted lines)")
+        print(f"timeout: <seconds> (optional, default: {DEFAULT_TIMEOUT_SECONDS})")
         print("---")
         print("<expected output>")
         sys.exit(1)

@@ -56,7 +56,7 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       ## Checkout the current version of the code from the repo.
@@ -100,7 +100,7 @@ jobs:
         run: z3 --version
 
       - name: Test tools/vcg with Gradle
-        timeout-minutes: 20
+        timeout-minutes: 25
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
@@ -131,7 +131,7 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 35
 
     steps:
       - *checkout
@@ -143,14 +143,14 @@ jobs:
         run: z3 --version
 
       - name: Test remaining modules with Gradle
-        timeout-minutes: 20
+        timeout-minutes: 15
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
           ./gradlew --continue --parallel test -x :tools:vcg:test
 
       - name: Assemble full version for shell testing
-        timeout-minutes: 10
+        timeout-minutes: 5
         run: |
           ./gradlew --continue --parallel :tools:cli:installDist
 
@@ -166,8 +166,8 @@ jobs:
         with:
           name: test-reports-${{ matrix.os }}-${{ matrix.jdk }}
           path: |
-            tools/**/build/test-results/test/*.xml
-            tools/**/build/reports/tests/test/
+            **/build/test-results/test/*.xml
+            **/build/reports/tests/test/
             tools/cli/shell-tests/**/*.actual
           if-no-files-found: ignore
           compression-level: '9'

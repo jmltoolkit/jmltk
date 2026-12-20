@@ -87,9 +87,9 @@ Expected: all tests PASS.
 
 - [ ] **Step 1: Replace the combined test job**
 
-Create `gradle_test_vcg` with the OS/JDK matrix, 25-minute job timeout, checkout/JDK/Z3 setup anchors, `./gradlew --continue :tools:vcg:test` step with `timeout-minutes: 20`, and an `if: always()` upload of `tools/vcg/build/test-results/test/*.xml` and `tools/vcg/build/reports/tests/test/` named `vcg-test-reports-${{ matrix.os }}-${{ matrix.jdk }}`.
+Create `gradle_test_vcg` with the OS/JDK matrix, 30-minute job timeout, checkout/JDK/Z3 setup anchors, `./gradlew --continue :tools:vcg:test` step with `timeout-minutes: 25`, and an `if: always()` upload of `tools/vcg/build/test-results/test/*.xml` and `tools/vcg/build/reports/tests/test/` named `vcg-test-reports-${{ matrix.os }}-${{ matrix.jdk }}`.
 
-Create `gradle_test_rest` with the same matrix/setup, 25-minute job timeout, `./gradlew --continue --parallel test -x :tools:vcg:test` (20-minute step), CLI `installDist`, shell script run (10-minute step), and an `if: always()` upload of `tools/**/build/test-results/test/*.xml`, `tools/**/build/reports/tests/test/`, and `tools/cli/shell-tests/**/*.actual` named `test-reports-${{ matrix.os }}-${{ matrix.jdk }}`.
+Create `gradle_test_rest` with the same matrix/setup, 35-minute job timeout, `./gradlew --continue --parallel test -x :tools:vcg:test` (15-minute step), CLI `installDist` (5-minute step), shell script run (10-minute step), and an `if: always()` upload of `**/build/test-results/test/*.xml`, `**/build/reports/tests/test/`, and `tools/cli/shell-tests/**/*.actual` named `test-reports-${{ matrix.os }}-${{ matrix.jdk }}`.
 
 Update/remove the old serialization comment and keep the disabled `gradle_test_on_branch` anchors working.
 

@@ -31,8 +31,8 @@ Three concrete gaps remain after the earlier timeout work:
 
 ## Design
 
-- `gradle_test_vcg` runs `./gradlew --continue :tools:vcg:test` with a 20-minute step timeout under a 25-minute job timeout.
-- `gradle_test_rest` runs `./gradlew --continue --parallel test -x :tools:vcg:test`, assembles the CLI, and runs the shell tests, with a 25-minute job timeout.
-- Both jobs upload their Gradle test XML reports; the rest job also uploads `tools/cli/shell-tests/**/*.actual`. Uploads use `if: always()` and `if-no-files-found: ignore`.
+- `gradle_test_vcg` runs `./gradlew --continue :tools:vcg:test` with a 25-minute step timeout under a 30-minute job timeout.
+- `gradle_test_rest` runs `./gradlew --continue --parallel test -x :tools:vcg:test` (15-minute step), assembles the CLI (5-minute step), and runs the shell tests (10-minute step), with a 35-minute job timeout; every job timeout leaves at least three minutes beyond setup plus the sum of all step timeouts, so a hung step fails normally and the upload still runs.
+- Both jobs upload their Gradle test XML/HTML reports (`**/build/test-results/test/*.xml`, `**/build/reports/tests/test/`); the rest job also uploads `tools/cli/shell-tests/**/*.actual`. Uploads use `if: always()` and `if-no-files-found: ignore`.
 - `ModelRangeVcgTest` uses `@Timeout(value = 600, threadMode = ThreadMode.SEPARATE_THREAD)`, `SolverTimeouts.perInstanceMillis` for must-verify callables, and 5 s for must-not-verify callables.
 - `scripts/shelltester.py` supports optional `timeout: <seconds>` frontmatter (default 300 s), runs commands in a new process group/session, kills the process tree on timeout, writes partial output to `.actual`, and reports `FAILED (timeout after Ns)`.

@@ -48,13 +48,24 @@ def kill_process_tree(process: subprocess.Popen) -> None:
         except OSError:
             pass
     else:
+        # start_new_session=True makes the child a process-group/session leader,
+        # so its pid is the pgid — even if the leader has already exited.
         try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            os.killpg(process.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError, OSError):
-            try:
-                process.kill()
-            except OSError:
-                pass
+            pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
+def _as_text(data) -> str:
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode('utf-8', errors='replace')
+    return data
 
 
 def setup_utf8_stdio() -> None:
@@ -194,18 +205,29 @@ def run_command(
     )
     try:
         stdout, stderr = process.communicate(timeout=timeout_seconds)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as initial_timeout:
         kill_process_tree(process)
         try:
             stdout, stderr = process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            # A descendant kept the pipes open; do not block the whole suite.
+        except subprocess.TimeoutExpired as leftover_timeout:
+            # A descendant outside the killed process tree kept the pipes open.
+            # Keep whatever output was captured before the deadline, reap the
+            # leader, and close our ends so the suite never blocks.
+            stdout = _as_text(leftover_timeout.output) or _as_text(initial_timeout.output)
+            stderr = _as_text(leftover_timeout.stderr) or _as_text(initial_timeout.stderr)
+            try:
+                process.kill()
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
             for stream in (process.stdout, process.stderr):
                 try:
                     stream.close()
                 except Exception:
                     pass
-            stdout, stderr = "", ""
         output = stdout or ""
         if not ignore_stderr and stderr:
             output += stderr

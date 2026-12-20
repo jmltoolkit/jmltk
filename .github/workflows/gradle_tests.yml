@@ -104,7 +104,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
-          ./gradlew --continue :tools:vcg:test
+          ./gradlew --continue -PtestMethodTimeout=8m :tools:vcg:test
 
       - name: Upload VCG test reports
         if: always()
@@ -147,7 +147,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
-          ./gradlew --continue --parallel test -x :tools:vcg:test
+          ./gradlew --continue --parallel -PtestMethodTimeout=8m test -x :tools:vcg:test
 
       - name: Assemble full version for shell testing
         timeout-minutes: 5

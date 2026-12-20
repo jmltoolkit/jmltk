@@ -38,6 +38,24 @@ class TestsWorkflowTest(unittest.TestCase):
                 )
                 self.assertGreater(job["timeout-minutes"], step_timeouts + setup_and_upload_minutes)
 
+    def test_gradle_test_steps_bound_each_test_method(self):
+        # A hung test must fail on its own (naming itself, with the blocked thread's
+        # stack) well before the step timeout kills Gradle and loses its report.
+        import re
+
+        for job_name in ("gradle_test_vcg", "gradle_test_rest"):
+            with self.subTest(job=job_name):
+                steps = [
+                    step
+                    for step in self.jobs[job_name]["steps"]
+                    if "gradlew" in step.get("run", "") and re.search(r"(?<![\w-])test\b(?!-)", step["run"])
+                ]
+                self.assertTrue(steps, f"{job_name} has no Gradle test step")
+                for step in steps:
+                    match = re.search(r"-PtestMethodTimeout=(\d+)m\b", step["run"])
+                    self.assertIsNotNone(match, f"{job_name}: {step['run']!r} sets no testMethodTimeout")
+                    self.assertLess(int(match.group(1)), step["timeout-minutes"])
+
     def test_artifact_uploads_survive_failures_and_missing_files(self):
         for name in ("gradle_test_vcg", "gradle_test_rest"):
             uploads = [

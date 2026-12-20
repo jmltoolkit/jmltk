@@ -25,7 +25,20 @@ tasks.named<Test>("test") {
     maxHeapSize = "1G"
 
     testLogging {
-        events("passed")
+        events("passed", "failed")
+        // a timed-out test's failure carries the stack of the thread it was stuck in
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+
+    // CI passes `-PtestMethodTimeout=8m`: every test method without its own @Timeout then
+    // fails after that long instead of hanging the step, and the failure names the test and
+    // shows where it was blocked (a solver read, a lock). The test runs in a separate thread,
+    // so even a call that ignores interrupts is abandoned and the suite goes on; the thread
+    // dump covers @Timeout tests that keep the default same-thread mode.
+    providers.gradleProperty("testMethodTimeout").orNull?.let {
+        systemProperty("junit.jupiter.execution.timeout.testable.method.default", it)
+        systemProperty("junit.jupiter.execution.timeout.thread.mode.default", "SEPARATE_THREAD")
+        systemProperty("junit.jupiter.execution.timeout.threaddump.enabled", "true")
     }
 
     // Forward the per-instance solver budget override (tools/vcg `SolverTimeouts`)

@@ -277,8 +277,9 @@ class AstRepository(val server: JmlLanguageServer) {
  */
 @JvmInline
 value class Uri(val value: String) {
+    /** A KeY proof file (`.key`), by its name (case-insensitive). */
     val isKeyFile: Boolean
-        get() = value.substringBefore('?').substringBefore('#').endsWith(".key")
+        get() = value.substringBefore('?').substringBefore('#').lowercase().endsWith(".key")
 
     /** A Java source or JML specification file (`.java`, `.jml`), by its name (case-insensitive). */
     val isJavaOrJmlFile: Boolean

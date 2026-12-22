@@ -194,7 +194,7 @@ object QuantifierSplitter {
 
     fun getUpperBound(n: JmlQuantifiedExpr): Expression? {
         if (n.expressions.size == 3) { // bounded format
-            return n.expressions[0]
+            return n.expressions[1]
         }
         val variable = getVariable(n).nameAsExpression
         val e = n.expressions[0]

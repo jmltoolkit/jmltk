@@ -5,8 +5,6 @@
 package io.github.jmltoolkit.jml2java
 
 import com.github.javaparser.ast.Modifier
-import com.github.javaparser.ast.NodeList
-import com.github.javaparser.ast.body.BodyDeclaration
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
@@ -28,14 +26,14 @@ class CreateMethodContracts(private val maxArraySize: Int) : VoidVisitorAdapter<
     constructor(options: Jml2JavaTranslationOptions) : this(options.maxArraySize)
 
     override fun visit(n: ClassOrInterfaceDeclaration, arg: Any?) {
+        val previous = last
         last = n
 
-        // Make a copy to avoid concurrent modification exception as new methods are created
-        val newMembers: NodeList<BodyDeclaration<*>> = NodeList()
-        for (bd in n.members) {
-            newMembers.add(bd.clone())
+        // Visit a snapshot: creating contract methods appends to n.members
+        for (member in n.members.toList()) {
+            member.accept(this, arg)
         }
-        n.setMembers(newMembers)
+        last = previous
     }
 
     override fun visit(n: MethodDeclaration, arg: Any?) {

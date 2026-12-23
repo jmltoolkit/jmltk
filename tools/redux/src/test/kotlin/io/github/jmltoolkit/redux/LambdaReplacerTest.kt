@@ -450,6 +450,54 @@ internal class LambdaReplacerTest {
     }
 
     @Test
+    fun inheritedMembersTriggerOuterInstanceCapture() {
+        val cu = transform(
+            """
+            class Base {
+                int x = 1;
+                int foo() { return x + 1; }
+            }
+            class Sub extends Base {
+                void m() {
+                    Runnable r = () -> System.out.println(x + foo());
+                }
+            }
+            """
+        )
+        val subClasses = generatedClasses(cu)
+        assertThat(subClasses).hasSize(1)
+        assertThat(subClasses.single().modifiers.map { it.keyword })
+            .doesNotContain(Modifier.DefaultKeyword.STATIC)
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
+    fun inheritedMembersInInnerSubclassTriggerOuterInstanceCapture() {
+        val cu = transform(
+            """
+            class Outer {
+                class Base {
+                    int x = 1;
+                    int foo() { return x + 1; }
+                }
+                class Sub extends Base {
+                    void m() {
+                        Runnable r = () -> System.out.println(x + foo());
+                    }
+                }
+            }
+            """
+        )
+        val generated = generatedClasses(cu)
+        assertThat(generated).hasSize(1)
+        assertThat(generated.single().modifiers.map { it.keyword })
+            .doesNotContain(Modifier.DefaultKeyword.STATIC)
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
     fun doesNotRewriteThisOrCallsInsideAnonymousAndLocalClassesInLambda() {
         val cu = transform(
             """

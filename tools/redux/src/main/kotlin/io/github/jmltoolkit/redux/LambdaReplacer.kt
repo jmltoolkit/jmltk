@@ -751,7 +751,12 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
             val resolved = runCatching { nameExpr.resolve() }.getOrNull()
             if (resolved != null) {
                 if (resolved.isField && !resolved.asField().isStatic &&
-                    enclosingOwnerMatches(resolved.asField().declaringType().qualifiedName, enclosingTypes)
+                    enclosingOwnerMatches(
+                        resolved.asField().declaringType().qualifiedName,
+                        enclosingTypes,
+                        resolved.asField().name,
+                        isMethod = false
+                    )
                 ) {
                     return true
                 }
@@ -771,7 +776,12 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
             val resolved = runCatching { call.resolve() }.getOrNull()
             if (resolved != null) {
                 if (!resolved.isStatic &&
-                    enclosingOwnerMatches(resolved.declaringType().qualifiedName, enclosingTypes)
+                    enclosingOwnerMatches(
+                        resolved.declaringType().qualifiedName,
+                        enclosingTypes,
+                        resolved.name,
+                        isMethod = true
+                    )
                 ) {
                     return true
                 }
@@ -847,9 +857,17 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
             .filterIsInstance<TypeDeclaration<*>>()
             .toList()
 
-    private fun enclosingOwnerMatches(declaringQualifiedName: String?, ancestors: List<TypeDeclaration<*>>): Boolean {
+    private fun enclosingOwnerMatches(
+        declaringQualifiedName: String?,
+        ancestors: List<TypeDeclaration<*>>,
+        memberName: String,
+        isMethod: Boolean
+    ): Boolean {
         if (declaringQualifiedName == null) return false
-        return ancestors.any { typeMatches(it, declaringQualifiedName) }
+        return ancestors.any { type ->
+            typeMatches(type, declaringQualifiedName) ||
+                ancestorSupportsMember(type, memberName, isMethod)
+        }
     }
 
     private fun typeMatches(type: TypeDeclaration<*>, qualifiedName: String): Boolean {

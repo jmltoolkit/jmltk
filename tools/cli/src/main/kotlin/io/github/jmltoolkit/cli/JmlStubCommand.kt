@@ -14,8 +14,6 @@ import com.github.ajalt.clikt.parameters.options.help
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
-import com.github.javaparser.JavaParser
-import com.github.javaparser.ParserConfiguration
 import io.github.jmltoolkit.jmlstub.StubConfig
 import io.github.jmltoolkit.jmlstub.StubGenerator
 import kotlin.io.path.Path
@@ -47,20 +45,29 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
 
     private val classes by option("--class").multiple().help("specifies a list of classes using fqn")
 
+    private val jmlKeys by option(
+        "--jml-key",
+        help = "JML comment keys enabled while parsing (repeatable, comma-separated allowed)"
+    ).multiple()
+
     private val files by argument("FILES").path(mustExist = true, mustBeReadable = true).multiple()
 
     override fun run() {
         if (files.isEmpty()) {
             throw CliktError("No input files specified", statusCode = 1)
         }
-        validateInputs()
         val config = StubConfig(
             outputDir = outputDir,
             files = files,
             jreClasses = classes,
             mergeClasses = merge,
+            jmlKeys = jmlKeys
+                .flatMap { it.split(",") }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() },
         )
         val generator = StubGenerator(config)
+        validateInputs(generator)
 
         echo("Generating stubs for ${files.size} files...")
 
@@ -94,23 +101,15 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
         echo("Successfully generated ${outputs.size} stub files")
     }
 
-    private fun validateInputs() {
-        val config = ParserConfiguration()
-        config.setProcessJml(true)
-        config.jmlKeys.clear()
-        config.jmlKeys.add(listOf("key"))
-        val parser = JavaParser(config)
-        val javaFiles = files.flatMap { path ->
-            val file = path.toFile()
-            if (file.isDirectory) {
-                file.walkTopDown().filter { it.isFile && it.name.endsWith(".java") }.toList()
-            } else {
-                listOf(file)
-            }
-        }.filter { it.isFile && it.name.endsWith(".java") }
+    private fun validateInputs(generator: StubGenerator) {
         var failed = false
+        val javaFiles = expandInputFiles(files.map { it.toFile() }) { message ->
+            echo(message, err = true)
+            failed = true
+        }.filter { it.isFile && it.name.endsWith(".java") }
         for (file in javaFiles) {
-            val result = parser.parse(file)
+            // Uses the generator's parser configuration and caches the result for call().
+            val result = generator.parseJavaFile(file.toPath())
             if (result.problems.isNotEmpty()) failed = true
             result.problems.forEach { echo(it.toString(), err = true) }
             val unit = result.result.orElse(null)

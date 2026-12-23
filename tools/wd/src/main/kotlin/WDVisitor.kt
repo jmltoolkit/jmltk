@@ -138,14 +138,18 @@ class WDVisitorExpr(
 
     override fun visit(n: BinaryExpr, arg: Any?): SExpr {
         when (n.operator) {
-            BinaryExpr.Operator.IMPLICATION -> {
-                // Lower with clones so the input AST is never reparented/mutated.
-                val lowered = BinaryExpr(
-                    UnaryExpr(n.left.clone(), UnaryExpr.Operator.LOGICAL_COMPLEMENT),
-                    n.right.clone(),
-                    BinaryExpr.Operator.OR
-                )
-                return wd(lowered, arg)
+            // Short-circuit operators: the right operand is only evaluated when the
+            // left operand's value reaches it.
+            BinaryExpr.Operator.AND, BinaryExpr.Operator.IMPLICATION -> {
+                val leftWd = wd(n.left, arg)
+                val rightWd = wd(n.right, arg)
+                return guardedObligation(n.left, leftWd, rightWd, negateGuard = false, arg = arg)
+            }
+
+            BinaryExpr.Operator.OR -> {
+                val leftWd = wd(n.left, arg)
+                val rightWd = wd(n.right, arg)
+                return guardedObligation(n.left, leftWd, rightWd, negateGuard = true, arg = arg)
             }
 
             BinaryExpr.Operator.DIVIDE, BinaryExpr.Operator.REMAINDER -> {
@@ -170,6 +174,23 @@ class WDVisitorExpr(
         }
     }
 
+    /**
+     * `WD(l && r) = WD(l) && (l ==> WD(r))`, with `l` negated for `||`.
+     * Falls back to the conservative unguarded conjunction when the guard value cannot
+     * be encoded as a Boolean SMT term.
+     */
+    private fun guardedObligation(
+        guardExpr: Expression,
+        leftWd: SExpr,
+        rightWd: SExpr,
+        negateGuard: Boolean,
+        arg: Any?
+    ): SExpr {
+        val guard = guardValue(guardExpr, arg) ?: return conj(listOf(leftWd, rightWd))
+        val effectiveGuard = if (negateGuard) term.not(guard) else guard
+        return conj(listOf(leftWd, term.impl(effectiveGuard, rightWd)))
+    }
+
     override fun visit(n: BooleanLiteralExpr, arg: Any?): SExpr = term.makeTrue()
 
     override fun visit(n: CastExpr, arg: Any?): SExpr = wd(n.expression, arg)
@@ -178,9 +199,20 @@ class WDVisitorExpr(
 
     override fun visit(n: ClassExpr, arg: Any?): SExpr = term.makeTrue()
 
-    override fun visit(n: ConditionalExpr, arg: Any?): SExpr = conj(
-        listOf(wd(n.condition, arg), wd(n.thenExpr, arg), wd(n.elseExpr, arg))
-    )
+    override fun visit(n: ConditionalExpr, arg: Any?): SExpr {
+        val conditionWd = wd(n.condition, arg)
+        val thenWd = wd(n.thenExpr, arg)
+        val elseWd = wd(n.elseExpr, arg)
+        val condition = guardValue(n.condition, arg)
+            ?: return conj(listOf(conditionWd, thenWd, elseWd))
+        return conj(
+            listOf(
+                conditionWd,
+                term.impl(condition, thenWd),
+                term.impl(term.not(condition), elseWd)
+            )
+        )
+    }
 
     override fun visit(n: DoubleLiteralExpr, arg: Any?): SExpr = term.makeTrue()
 
@@ -634,6 +666,20 @@ class WDVisitorExpr(
             unsupported.add(ex.message ?: ex.toString())
             null
         }
+
+    /**
+     * Translates a short-circuit/conditional guard without reporting a diagnostic:
+     * when the value cannot be encoded, the caller falls back to the conservative
+     * unguarded obligations instead of turning the whole check into UNKNOWN.
+     */
+    @Suppress("DEPRECATION")
+    private fun guardValue(e: Expression, arg: Any?): SExpr? = try {
+        e.accept(smtFormula, arg)?.takeIf { it.smtType == SmtType.BOOL }
+    } catch (ex: UnsupportedFeatureException) {
+        null
+    } catch (ex: RuntimeException) {
+        null
+    }
 
     private fun wd(e: Expression, arg: Any?): SExpr = e.accept(this, arg)
 

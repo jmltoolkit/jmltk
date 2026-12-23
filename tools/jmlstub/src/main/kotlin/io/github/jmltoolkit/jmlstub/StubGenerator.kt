@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.jmlstub
 
 import com.github.javaparser.JavaParser
+import com.github.javaparser.ParseResult
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.ConstructorDeclaration
@@ -15,8 +16,12 @@ import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.visitor.ModifierVisitor
 import com.github.javaparser.ast.visitor.Visitable
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.util.IdentityHashMap
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.Path
 
 /**
@@ -41,22 +46,48 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
         JavaParser(parserConfig)
     }
 
+    private val parsedJavaFiles = ConcurrentHashMap<Path, CompilationUnit>()
+
+    /**
+     * Parses one Java input with this generator's parser configuration and caches the
+     * compilation unit for a later [call] on the same file, so validation and generation
+     * share both the JML keys and the parse work.
+     */
+    fun parseJavaFile(file: Path): ParseResult<CompilationUnit> {
+        val result = parser.parse(file)
+        if (result.problems.isEmpty()) {
+            val key = file.toAbsolutePath().normalize()
+            result.result.orElse(null)?.let { parsedJavaFiles.putIfAbsent(key, it) }
+        }
+        return result
+    }
+
     /**
      * Parses all configured `.java`/`.class` inputs and JRE classes, applies body stripping and
-     * JML options, and returns one compilation unit per surviving type.
+     * JML options, and returns one compilation unit per distinct surviving source unit (with
+     * excluded/duplicate type declarations removed).
      *
-     * @throws IllegalArgumentException if a configured JRE class cannot be loaded
+     * @throws IllegalArgumentException if a configured JRE class cannot be loaded or no type
+     *   survives generation (for example because all were excluded)
      */
     override fun call(): Set<CompilationUnit> {
         val compilationUnits = generate(config.files)
         val types = run(compilationUnits)
-        return types.map { it.findCompilationUnit().get() }.toSet()
+        return types.map { type ->
+            type.findCompilationUnit().orElseThrow {
+                IllegalStateException("Surviving stub type $type has no compilation unit")
+            }
+        }.toSet()
     }
 
     /**
      * Transforms the given compilation units and returns the surviving top-level types in
      * deterministic fully-qualified-name order. Types matching [StubConfig.excludeClasses] are
      * dropped; types matching [StubConfig.mergeClasses] are merged with [JmlStubCombiner].
+     * Every surviving type's compilation unit is pruned to the surviving top-level types so
+     * excluded or duplicate declarations are never emitted alongside a survivor.
+     *
+     * @throws IllegalArgumentException if no top-level type survives
      */
     fun run(compilationUnits: List<List<CompilationUnit>>): MutableCollection<TypeDeclaration<*>> {
         val types = compilationUnits.flatten()
@@ -78,14 +109,36 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
                 survived[fqdn] = JmlStubCombiner().combineTypes(seq).types.first()
             }
         }
+        if (survived.isEmpty()) {
+            throw IllegalArgumentException(
+                "No stub types generated: all types were excluded or no top-level type declarations were found"
+            )
+        }
+        pruneCompilationUnits(survived.values)
         return survived.values
+    }
+
+    private fun pruneCompilationUnits(survivors: Collection<TypeDeclaration<*>>) {
+        val keptByUnit = IdentityHashMap<CompilationUnit, MutableList<TypeDeclaration<*>>>()
+        for (type in survivors) {
+            val unit = type.findCompilationUnit().orElseThrow {
+                IllegalStateException("Surviving stub type $type has no compilation unit")
+            }
+            keptByUnit.getOrPut(unit) { ArrayList() }.add(type)
+        }
+        for ((unit, kept) in keptByUnit) {
+            unit.types().removeIf { candidate -> kept.none { it === candidate } }
+        }
     }
 
     /**
      * Convenience overload that stubs a single compilation unit and returns its first surviving
      * type.
+     *
+     * @throws IllegalArgumentException if no top-level type survives
      */
-    fun run(cu: CompilationUnit) = run(listOf(listOf(cu))).first()
+    fun run(cu: CompilationUnit) = run(listOf(listOf(cu))).firstOrNull()
+        ?: throw IllegalArgumentException("No stub types generated from the compilation unit")
 
     private fun transform(cu: CompilationUnit): CompilationUnit {
         val result = cu.clone()
@@ -99,14 +152,30 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
     private fun generate(files: List<Path>): List<List<CompilationUnit>> =
         listOf(config.jreClasses.map { loadJreClass(it) }.map { createStub(it) }) +
         files.map { rootPath ->
-            rootPath.toFile().walkTopDown().mapNotNull { f ->
+            collectInputFiles(rootPath).mapNotNull { path ->
+                val name = path.fileName.toString()
                 when {
-                    f.name.endsWith(".class") -> createStub(f.toPath())
-                    f.name.endsWith(".java") -> readJavaFile(f.toPath())
+                    name.endsWith(".class") -> createStub(path)
+                    name.endsWith(".java") -> readJavaFile(path)
                     else -> null
                 }
-            }.toList()
+            }
         }
+
+    /** Sorted, non-symlink-following collection of `.java`/`.class` input files. */
+    private fun collectInputFiles(root: Path): List<Path> {
+        if (!Files.isDirectory(root)) return listOf(root)
+        return Files.walk(root).use { stream ->
+            stream
+                .filter { Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(it) }
+                .filter { path ->
+                    val name = path.fileName.toString()
+                    name.endsWith(".java") || name.endsWith(".class")
+                }
+                .sorted()
+                .toList()
+        }
+    }
 
     private fun loadJreClass(name: String): Class<*> = try {
         Class.forName(name)
@@ -117,7 +186,14 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
     }
 
     private fun createStub(it: Class<*>) = JREClassStubGenerator(it).generate()
-    private fun readJavaFile(it: Path): CompilationUnit = parser.parse(it).result.get()
+    private fun readJavaFile(it: Path): CompilationUnit {
+        val key = it.toAbsolutePath().normalize()
+        val cached = parsedJavaFiles[key]
+        if (cached != null) return cached
+        val parsed = parser.parse(it).result.get()
+        parsedJavaFiles.putIfAbsent(key, parsed)
+        return parsed
+    }
     private fun createStub(it: Path) = ClassStubGenerator(it).generate()
 
     /**

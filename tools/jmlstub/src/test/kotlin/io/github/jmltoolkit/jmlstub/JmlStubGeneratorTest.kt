@@ -185,6 +185,26 @@ class JmlStubGeneratorTest {
     }
 
     @Test
+    fun `excluded types are removed from emitted compilation units`() {
+        val cu = StaticJavaParser.parse("class A { int a() { return 1; } } class B { int b() { return 2; } }")
+        val generatorWithExclusion = StubGenerator(StubConfig(excludeClasses = listOf("B")))
+        val stub = generatorWithExclusion.run(cu)
+        val emitted = stub.findCompilationUnit().orElseThrow()
+        assertThat(emitted.types().map { it.nameAsString }).containsExactly("A")
+        assertThat(emitted.toString()).doesNotContain("class B")
+    }
+
+    @Test
+    fun `all excluded types fail with a clear error`() {
+        val cu = StaticJavaParser.parse("class A {} class B {}")
+        val generatorWithExclusion = StubGenerator(StubConfig(excludeClasses = listOf("A", "B")))
+        val error = assertThrowsExactly<IllegalArgumentException> {
+            generatorWithExclusion.run(cu)
+        }
+        assertThat(error).hasMessageThat().contains("No stub types generated")
+    }
+
+    @Test
     fun `test parser configuration clears default jml keys and applies configured keys`() {
         val generatorWithKeys = StubGenerator(StubConfig(jmlKeys = listOf("esc")))
         val parserConfig = generatorWithKeys.parser.parserConfiguration

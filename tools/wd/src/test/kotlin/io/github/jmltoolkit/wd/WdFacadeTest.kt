@@ -207,6 +207,45 @@ internal class WdFacadeTest {
     }
 
     @Test
+    fun shortCircuitAndConditionalGuardsAreWellDefinedWhenZ3Available() {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 is not installed")
+        for (expr in listOf(
+            "x != 0 && 1 / x > 0",
+            "x == 0 || 1 / x == 0",
+            "x != 0 ==> 1 / x > 0",
+            "x != 0 ? 1 / x : 0"
+        )) {
+            val result = WdFacade.check(expr)
+            assertEquals(WellDefinedness.WELL_DEFINED, result.wellDefinedness, "$expr: ${result.diagnostics}")
+        }
+        val unguarded = WdFacade.check("1 / x > 0")
+        assertEquals(
+            WellDefinedness.NOT_WELL_DEFINED,
+            unguarded.wellDefinedness,
+            unguarded.diagnostics.toString()
+        )
+    }
+
+    @Test
+    fun implicationGuardsFieldAccessWhenZ3Available() {
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 is not installed")
+        val config = ParserConfiguration().apply {
+            languageLevel = ParserConfiguration.LanguageLevel.JAVA_21
+            setSymbolResolver(JavaSymbolSolver(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader())))
+        }
+        val parser = JavaParser(config)
+        val unit = parser.parse("class Holder { int length; Holder a; }")
+        assertTrue(unit.isSuccessful, unit.problems.toString())
+        val holder = unit.result.get().getType(0)
+        val parsedExpr = parser.parseJmlExpression<Expression>("a != null ==> a.length > 0")
+        assertTrue(parsedExpr.isSuccessful, parsedExpr.problems.toString())
+        val expr = parsedExpr.result.get()
+        expr.setParentNode(holder)
+        val result = WdFacade.check(expr)
+        assertEquals(WellDefinedness.WELL_DEFINED, result.wellDefinedness, result.diagnostics.toString())
+    }
+
+    @Test
     fun timeoutIsForwardedToSolver() {
         val solver = FakeSolver(answer("unsat"))
         check("x / 2", solver, timeoutMillis = 1234L)

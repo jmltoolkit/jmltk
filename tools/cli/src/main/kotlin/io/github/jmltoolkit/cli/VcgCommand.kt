@@ -125,7 +125,7 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
     private val sourceRootOptions by option(
         "--source-root",
         help = "additional source root for symbol resolution (repeatable)"
-    ).path(mustExist = true, canBeDir = true).multiple()
+    ).path(mustExist = true, canBeFile = false, canBeDir = true).multiple()
     private val classPathOptions by option(
         "--class-path",
         help = "jar or class-directory entry for symbol resolution (repeatable)"

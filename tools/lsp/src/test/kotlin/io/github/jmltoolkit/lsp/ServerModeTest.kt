@@ -62,6 +62,20 @@ class ServerModeTest {
     }
 
     @Test
+    fun `launch failures are reported and return nonzero`() {
+        val output = StringBuilder()
+        val status = runLspCli(
+            arrayOf("--server", "4242"),
+            echo = { output.appendLine(it) },
+            launchStdio = { _, _ -> error("must not launch") },
+            launchServer = { throw IllegalStateException("Address already in use") },
+            launchClient = { error("must not launch") }
+        )
+        assertThat(status).isEqualTo(1)
+        assertThat(output.toString()).contains("Address already in use")
+    }
+
+    @Test
     fun `launching a closed stream closes the connection and executor`() {
         val closed = java.util.concurrent.CountDownLatch(1)
         launchLanguageServer(

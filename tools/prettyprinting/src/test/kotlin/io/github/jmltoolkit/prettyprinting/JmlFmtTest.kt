@@ -45,6 +45,12 @@ class JmlFmtTest {
         assertThat(isJmlComment("//+openjml@ inline")).isTrue()
         assertThat(isJmlComment("/*+KEY@ requires x > 0; @*/")).isTrue()
         assertThat(isJmlComment("/*+key+openjml@ F*/")).isTrue()
+        assertThat(isJmlComment("//+KEY-ESC@ ghost x;")).isTrue()
+        assertThat(isJmlComment("//-KEY-ESC@ ghost x;")).isTrue()
+        assertThat(isJmlComment("/*+key-openjml@ invariant x > 0; @*/")).isTrue()
+        assertThat(isJmlComment("//+\$key@ ghost x;")).isTrue()
+        assertThat(isJmlComment("/*+clé@ invariant x > 0; @*/")).isTrue()
+        assertThat(isJmlComment("/*+@ empty tag */")).isTrue()
         assertThat(isJmlComment("/*user@example*/")).isFalse()
         assertThat(isJmlComment("//user@example")).isFalse()
     }
@@ -72,6 +78,16 @@ class JmlFmtTest {
 
         val block = JmlFmt().pp("class A {\n/*+KEY@ invariant x > 0; @*/\nint x;\n}\n", 100)
         assertThat(block).contains("/*+KEY@ invariant x > 0; @*/")
+    }
+
+    @Test
+    fun `preserves multi-key negative-key and unicode tagged jml comments`() {
+        val line = JmlFmt().pp("class A {\n//+KEY-ESC@ ghost int x;\n//+\$clé@ ghost int y;\nint z;\n}\n", 100)
+        assertThat(line).contains("//+KEY-ESC@ ghost int x;")
+        assertThat(line).contains("//+\$clé@ ghost int y;")
+
+        val block = JmlFmt().pp("class A {\n/*+key-openjml@ invariant x > 0; @*/\nint x;\n}\n", 100)
+        assertThat(block).contains("/*+key-openjml@ invariant x > 0; @*/")
     }
 
     @Test

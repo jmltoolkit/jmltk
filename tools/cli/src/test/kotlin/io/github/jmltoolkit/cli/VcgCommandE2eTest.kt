@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -31,6 +32,9 @@ import java.util.concurrent.TimeUnit
  */
 @Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgCommandE2eTest {
+    @TempDir
+    lateinit var tempDir: Path
+
     private val isWindows: Boolean =
         System.getProperty("os.name", "").lowercase(Locale.ROOT).contains("win")
 
@@ -106,10 +110,14 @@ class VcgCommandE2eTest {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         // KeY firstTouch 06-BinarySearch: every generated condition (null-checks,
         // array bounds, loop-invariant init/preservation, variant, postcondition)
-        // solves to `ok`; the CLI exits 0 and reports 18 conditions.
-        val res = runCli(fixture("06-BinarySearch", "BinarySearch.java").toString())
+        // solves to `ok` in unbounded invariant mode (mirroring the shell fixture);
+        // the CLI exits 0 and reports 19 conditions.
+        val res = runCli(
+            fixture("06-BinarySearch", "BinarySearch.java").toString(),
+            "--unbounded", "--loop-invariant",
+        )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("18 conditions, 0 failing", res.summary())
+        assertEquals("19 conditions, 0 failing", res.summary(), res.output)
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -124,13 +132,13 @@ class VcgCommandE2eTest {
         // the report to keep this e2e focused on the verified part.
         val res = runCli(
             fixture("10-SITA", "SITA3.java").toString(),
-            "--vcg-exclude", "KeySITA3#rearrange()*",
+            "--unbounded", "--vcg-exclude", "KeySITA3#rearrange()*",
         )
         assertEquals(0, res.exitCode, res.output)
         // 19 = 8 commonEntry conditions + 11 swap conditions (the two direct
         // array stores are additionally covered by swap's assignable frame; one
         // spec case yields two assignable obligations)
-        assertEquals("19 conditions, 0 failing", res.summary())
+        assertEquals("19 conditions, 0 failing", res.summary(), res.output)
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -246,25 +254,21 @@ class VcgCommandE2eTest {
     @Test
     fun failingConditionExitsNonzero() {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val file = java.nio.file.Files.createTempFile("FailingContract", ".java")
-        try {
-            java.nio.file.Files.writeString(
-                file,
-                """
-                class FailingContract {
-                    /*@ requires true; @*/
-                    /*@ ensures \result > 0; @*/
-                    int value() { return -1; }
-                }
-                """.trimIndent()
-            )
-            val res = runCli(file.toString())
-            assertTrue(res.exitCode != 0, "expected nonzero exit code, output:\n${res.output}")
-            assertTrue(res.lines.any { it.trimStart().startsWith("FAIL") }, res.output)
-            assertTrue(res.lines.any { it.contains("failing") }, res.output)
-        } finally {
-            java.nio.file.Files.deleteIfExists(file)
-        }
+        val file = tempDir.resolve("FailingContract.java")
+        java.nio.file.Files.writeString(
+            file,
+            """
+            class FailingContract {
+                /*@ requires true; @*/
+                /*@ ensures \result > 0; @*/
+                int value() { return -1; }
+            }
+            """.trimIndent()
+        )
+        val res = runCli(file.toString())
+        assertTrue(res.exitCode != 0, "expected nonzero exit code, output:\n${res.output}")
+        assertTrue(res.lines.any { it.trimStart().startsWith("FAIL") }, res.output)
+        assertTrue(res.lines.any { it.contains("failing") }, res.output)
     }
 
     @Test
@@ -274,9 +278,11 @@ class VcgCommandE2eTest {
         // not change the verdicts of a fixture that solves well within it
         val res = runCli(
             fixture("06-BinarySearch", "BinarySearch.java").toString(),
+            "--unbounded", "--loop-invariant",
             "--vcg-timeout", "60",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("18 conditions, 0 failing", res.summary())
+        assertEquals("19 conditions, 0 failing", res.summary(), res.output)
+        assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 }

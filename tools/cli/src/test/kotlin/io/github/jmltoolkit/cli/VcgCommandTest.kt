@@ -147,6 +147,19 @@ class VcgCommandTest {
     }
 
     @Test
+    fun `source-root rejects files`() {
+        val notADirectory = temp.resolve("NotADir.java")
+        notADirectory.writeText("class NotADir {}")
+        val input = temp.resolve("Input.java")
+        input.writeText("class Input {}")
+
+        val result = runCliProcess("vcg", "--source-root", notADirectory.toString(), input.toString())
+
+        assertTrue(result.exitCode != 0, "file --source-root was accepted: ${result.stdout}")
+        assertTrue(result.stderr.contains("--source-root"), result.stderr)
+    }
+
+    @Test
     fun `source-root option is accepted`() {
         val root = temp.resolve("empty-src").apply { createDirectories() }
         val file = root.resolve("Empty.java")

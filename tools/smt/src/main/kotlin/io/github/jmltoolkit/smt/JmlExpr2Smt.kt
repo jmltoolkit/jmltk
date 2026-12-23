@@ -590,33 +590,44 @@ class JmlExpr2Smt(
                         if (n.expressions.size == 2
                         ) {
                             BinaryExpr(
-                                n.expressions[0],
-                                n.expressions[1],
+                                n.expressions[0].clone(),
+                                n.expressions[1].clone(),
                                 BinaryExpr.Operator.IMPLICATION
                             )
                         } else {
-                            n.expressions[0]
+                            n.expressions[0].clone()
                         }
-                    e.setParentNode(n)
-                    return@withBoundVariables termFactory.forall(
-                        binders,
+                    val formula = try {
+                        // Attach the synthetic tree only for the duration of translation so
+                        // resolution can still reach the enclosing CU; the original operands
+                        // must keep their parent link to the quantifier node.
+                        e.setParentNode(n)
                         e.accept(this, arg)
-                    )
+                    } finally {
+                        e.setParentNode(null)
+                    }
+                    return@withBoundVariables termFactory.forall(binders, formula)
                 }
 
                 JmlDefaultBinder.EXISTS -> {
                     val e1: Expression =
                         if (n.expressions.size == 2
                         ) {
-                            BinaryExpr(n.expressions[0], n.expressions[1], BinaryExpr.Operator.AND)
+                            BinaryExpr(
+                                n.expressions[0].clone(),
+                                n.expressions[1].clone(),
+                                BinaryExpr.Operator.AND
+                            )
                         } else {
-                            n.expressions[0]
+                            n.expressions[0].clone()
                         }
-                    e1.setParentNode(n)
-                    return@withBoundVariables termFactory.exists(
-                        binders,
+                    val formula = try {
+                        e1.setParentNode(n)
                         e1.accept(this, arg)
-                    )
+                    } finally {
+                        e1.setParentNode(null)
+                    }
+                    return@withBoundVariables termFactory.exists(binders, formula)
                 }
 
                 else -> throw UnsupportedFeatureException(

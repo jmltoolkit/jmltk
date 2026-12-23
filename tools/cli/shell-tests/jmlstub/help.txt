@@ -12,4 +12,6 @@ Options:
   --merge=<text>       Methods/classes given in this set are merged. Normally,
                        the first one wins.
   --class=<text>       specifies a list of classes using fqn
+  --jml-key=<text>     JML comment keys enabled while parsing (repeatable,
+                       comma-separated allowed)
   -h, --help           Show this message and exit

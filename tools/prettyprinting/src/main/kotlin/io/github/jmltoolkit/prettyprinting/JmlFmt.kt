@@ -27,9 +27,14 @@ class JmlFmt {
         )
 }
 
-/** Matches the opening marker of classic and key-tagged line or block JML comments. */
+/**
+ * Matches the opening marker of classic and key-tagged line or block JML comments.
+ * Mirrors the grammar's `("//"|"\*\/") ...` marker shape: a line or block comment
+ * opener, zero or more signed identifier key groups, then `@`, including repeated/mixed
+ * signs and Java (including `$` and non-ASCII) identifier characters.
+ */
 internal val JML_COMMENT_PREFIX =
-    Regex("""^(?://|/\*)(?:[+-](?:[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*)?)?@""")
+    Regex("""^(?://|/\*)(?:[+-][\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}]*)*@""")
 
 /** Returns whether [text] starts with a JML comment marker, including key-tagged forms. */
 internal fun isJmlComment(text: String): Boolean = JML_COMMENT_PREFIX.containsMatchIn(text)

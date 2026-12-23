@@ -41,16 +41,7 @@ import kotlin.system.exitProcess
 object Main {
     @JvmStatic
     fun main(args: Array<String>) {
-        val command = JmlLspCommand()
-        try {
-            command.parse(args)
-        } catch (e: UsageError) {
-            command.echoFormattedHelp(e)
-            exitProcess(2)
-        } catch (e: CliktError) {
-            command.echoFormattedHelp(e)
-            exitProcess(e.statusCode)
-        }
+        exitProcess(runLspCli(args))
     }
 }
 
@@ -76,6 +67,9 @@ internal fun runLspCli(
     } catch (e: CliktError) {
         command.echoFormattedHelp(e)
         e.statusCode
+    } catch (e: Exception) {
+        echo("jmltk-lsp: ${e.message ?: e.javaClass.simpleName}")
+        1
     }
 }
 
@@ -115,17 +109,13 @@ class JmlLspCommand(
             throw UsageError("No server mode selected. Use --stdio, --server <port>, or --client <port>.")
         }
         configureLogging(logFile)
-        try {
-            when {
-                stdioMode -> launchStdioOverride?.invoke(System.`in`, System.out)
-                    ?: launchLanguageServer(System.`in`, System.out, trace = traceEnabled)
+        when {
+            stdioMode -> launchStdioOverride?.invoke(System.`in`, System.out)
+                ?: launchLanguageServer(System.`in`, System.out, trace = traceEnabled)
 
-                serverMode != null -> launchServerOverride?.invoke(serverMode!!) ?: runAsServer(serverMode!!)
+            serverMode != null -> launchServerOverride?.invoke(serverMode!!) ?: runAsServer(serverMode!!)
 
-                client != null -> launchClientOverride?.invoke(client!!) ?: runAsClient(client!!)
-            }
-        } catch (e: Exception) {
-            Logger.error(e)
+            client != null -> launchClientOverride?.invoke(client!!) ?: runAsClient(client!!)
         }
     }
 

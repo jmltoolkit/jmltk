@@ -125,6 +125,23 @@ class HighlighterTest {
     }
 
     @Test
+    fun `highlights multi-key negative-key and unicode tagged jml comments`() {
+        val lineSrc = "class A {\n//+KEY-ESC@ ghost x;\n//+\$clé@ ghost y;\nint z;\n}"
+        val lineSpans = spans(lineSrc)
+        assertThat(lineSpans.joinToString("") { it.text }).isEqualTo(lineSrc)
+        assertThat(styleOf(lineSrc, "//+KEY-ESC@")).isEqualTo(StyleClass.COMMENT_SINGLE)
+        assertThat(styleOf(lineSrc, "//+\$clé@")).isEqualTo(StyleClass.COMMENT_SINGLE)
+        assertThat(styleOf(lineSrc, "ghost")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+
+        val blockSrc = "class A { /*+key-openjml@ requires x > 0; @*/ int f() { return 1; } }"
+        val blockSpans = spans(blockSrc)
+        assertThat(blockSpans.joinToString("") { it.text }).isEqualTo(blockSrc)
+        assertThat(styleOf(blockSrc, "/*+key-openjml@")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(styleOf(blockSrc, "requires")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+        assertThat(styleOf(blockSrc, "@*/")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+    }
+
+    @Test
     fun `does not treat ordinary comments with at signs as jml`() {
         val src = "class A { /*user@example*/ int x; }"
         val comment = spans(src).first { it.text == "/*user@example*/" }

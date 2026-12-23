@@ -175,6 +175,18 @@ class ReviewFixesSumAndCacheTest {
     }
 
     @Test
+    fun `cache save works with short target file names`() {
+        val file = tempDir.resolve("x")
+        val cache = FileVcgCache(file)
+        cache.put("short", listOf(VcgResult.Status.PROVEN, VcgResult.Status.UNKNOWN))
+        cache.save()
+        assertTrue(Files.exists(file), "cache file must be written for a short name")
+        val reloaded = FileVcgCache(file)
+        reloaded.load()
+        assertEquals(listOf(VcgResult.Status.PROVEN, VcgResult.Status.UNKNOWN), reloaded.get("short"))
+    }
+
+    @Test
     fun `cache load survives malformed property text`() {
         val file = tempDir.resolve("vcg-cache-bad-escape.properties")
         // Properties.load rejects the malformed \uXXXX escape; load() must start fresh

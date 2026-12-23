@@ -73,6 +73,36 @@ class JmlStubCommandTest {
     }
 
     @Test
+    fun `configured jml keys are used for validation and generation`() {
+        val file = source(
+            "src/Tagged.java",
+            """
+            class Tagged {
+                //+esc@ requires true;
+                int value() { return 1; }
+            }
+            """.trimIndent()
+        )
+        val out = temp.resolve("out-esc")
+        JmlStubCommand().parse(listOf("--jml-key", "esc", "-o", out.toString(), file.toString()))
+        val text = out.resolve("Tagged.java").readText()
+        assertTrue("requires true" in text, text)
+
+        val broken = source(
+            "src/Broken.java",
+            """
+            class Broken {
+                //+esc@ requires ;
+                int value() { return 1; }
+            }
+            """.trimIndent()
+        )
+        val result = runCliProcess("stubby", "--jml-key", "esc", "-o", temp.resolve("out-broken").toString(), broken.toString())
+        assertNotEquals(0, result.exitCode, "stdout=${result.stdout} stderr=${result.stderr}")
+        assertTrue(result.stderr.contains("Problem"), result.stderr)
+    }
+
+    @Test
     fun `multiple top-level types deterministically select the primary type file name`() {
         val file = source(
             "src/com/example/Multi.java",

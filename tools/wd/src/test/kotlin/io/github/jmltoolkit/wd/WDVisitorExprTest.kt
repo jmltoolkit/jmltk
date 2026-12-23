@@ -122,6 +122,23 @@ internal class WDVisitorExprTest {
     }
 
     @Test
+    fun shortCircuitAndConditionalObligationsAreGuarded() {
+        val andTerm = wd("x != 0 && 1 / x > 0").first
+        assertTrue(andTerm.allAtoms().any { it.value == "=>" }, "&& must guard right WD: $andTerm")
+        assertFalse(andTerm.structuralEquals(SmtTermFactory.makeTrue()), "guarded && is not trivial: $andTerm")
+
+        val orTerm = wd("x == 0 || 1 / x > 0").first
+        assertTrue(orTerm.allAtoms().any { it.value == "=>" }, "|| must guard right WD: $orTerm")
+
+        val implTerm = wd("x != 0 ==> 1 / x > 0").first
+        assertTrue(implTerm.allAtoms().any { it.value == "=>" }, "==> must guard right WD: $implTerm")
+
+        val conditionalTerm = wd("x != 0 ? 1 / x : 0").first
+        assertTrue(conditionalTerm.allAtoms().any { it.value == "=>" }, "conditional must guard branches: $conditionalTerm")
+        assertTrue(conditionalTerm.symbolCount("not") >= 1, conditionalTerm.toString())
+    }
+
+    @Test
     fun objectCreationChecksScopeAndArguments() {
         val (term, _) = wd("new Foo(1 / 0)")
         assertTrue(term.symbolCount("not") >= 1, "constructor argument must be checked: $term")

@@ -13,6 +13,7 @@ import com.github.javaparser.ast.expr.BooleanLiteralExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.IntegerLiteralExpr
 import com.github.javaparser.ast.expr.VariableDeclarationExpr
+import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlSetComprehensionExpr
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
@@ -168,6 +169,33 @@ class JmlExpr2SmtTest {
             SMTFacade.toSmt(nestedDeclaration, SmtQuery(), true)
         }
         assertTrue(declarationError.message!!.contains(declaration.toString()), declarationError.message)
+    }
+
+    @Test
+    fun quantifiedTranslationDoesNotReparentOriginalOperands() {
+        for (input in listOf(
+            "(\\forall int i; i >= 0; i < 10)",
+            "(\\exists int i; i >= 0; i < 10)"
+        )) {
+            val quantifier = expr(input) as JmlQuantifiedExpr
+            val children = quantifier.expressions.toList()
+            assertEquals(2, children.size, input)
+            children.forEach { child ->
+                assertTrue(child.parentNode.orElse(null) === quantifier, "$input child was not parented to quantifier")
+            }
+
+            val query = SmtQuery()
+            SMTFacade.toSmt(quantifier, query, true)
+
+            val after = quantifier.expressions.toList()
+            assertEquals(children, after, "$input operands were replaced")
+            after.forEachIndexed { index, child ->
+                assertTrue(
+                    child.parentNode.orElse(null) === quantifier,
+                    "$input child $index was reparented by translation"
+                )
+            }
+        }
     }
 
     @Test

@@ -56,7 +56,9 @@ class InputReader(
 /**
  * Detects whether stdin is a terminal even when stdout is redirected. `System.console()` becomes
  * `null` if stdout is not a TTY, so probe the stdin descriptor directly on Linux and fall back to
- * `test -t 0` elsewhere.
+ * `test -t 0` elsewhere. On Windows the `/proc` probe is unavailable, so when `System.console()`
+ * is also `null` (stdout redirected) only the shell probe remains; if no `sh` is available that
+ * probe fails closed and stdin is treated as non-interactive.
  */
 internal fun isStdinTerminal(): Boolean {
     if (System.console() != null) return true

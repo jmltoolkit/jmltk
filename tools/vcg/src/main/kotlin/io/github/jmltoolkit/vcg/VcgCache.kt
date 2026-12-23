@@ -104,7 +104,7 @@ class FileVcgCache(private val file: Path) : VcgCache {
             val dir = parent ?: target.root ?: Path.of(".")
             // write to a sibling temp file first, then atomically replace the target:
             // a crash or full disk during the write leaves the previous cache intact
-            tmp = Files.createTempFile(dir, target.fileName.toString() + ".", ".tmp")
+            tmp = Files.createTempFile(dir, tempFilePrefix(target), ".tmp")
             val props = Properties()
             for ((key, statuses) in entries) {
                 props.setProperty(key, statuses.joinToString(",") { it.name })
@@ -118,6 +118,8 @@ class FileVcgCache(private val file: Path) : VcgCache {
             tmp = null
         } catch (e: IOException) {
             // ignore: a read-only location must not abort a verification run
+        } catch (e: IllegalArgumentException) {
+            // invalid temp-file prefix/dir must not abort a verification run either
         } finally {
             if (tmp != null) {
                 try {
@@ -127,6 +129,17 @@ class FileVcgCache(private val file: Path) : VcgCache {
                 }
             }
         }
+    }
+
+    /**
+     * `Files.createTempFile` requires a prefix of at least three characters and the
+     * random suffix must still fit into the platform file-name limit. Short cache
+     * names (e.g. `--vcg-cache x`) are padded, long ones truncated.
+     */
+    private fun tempFilePrefix(target: Path): String {
+        val name = target.fileName?.toString().orEmpty().ifEmpty { "vcg-cache" }
+        val prefix = name.take(80) + "."
+        return if (prefix.length < 3) prefix.padEnd(3, '_') else prefix
     }
 
     /** Parses one comma-separated status list, or `null` for an unparsable value

@@ -14,3 +14,7 @@ x / 2L
 (\let int x = 1; x > 0)
 (\forall int i : 0..n; i >= 0)
 (\choose int i; true; i > 0)
+x != 0 && 1 / x > 0
+x != 0 ==> 1 / x > 0
+x != 0 ? 1 / x : 0
+x == 0 || 1 / x == 0

@@ -33,7 +33,7 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
     ): List<Span> {
         val token = tokens[index]
         val text = token.text
-        if (text.startsWith("/*@") || text.startsWith("//@")) {
+        if (isJmlComment(text)) {
             return jmlSpans(text)
         }
         return when (token.category) {
@@ -56,12 +56,13 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
     }
 
     private fun jmlSpans(text: String): List<Span> {
-        val prefix = if (text.startsWith("/*@")) "/*@" else "//@"
-        val prefixStyle = if (prefix == "/*@") StyleClass.COMMENT_MULTILINE else StyleClass.COMMENT_SINGLE
+        val prefix = jmlCommentPrefix(text) ?: return listOf(Span(text, commentClass(text)))
+        val block = prefix.startsWith("/*")
+        val prefixStyle = if (block) StyleClass.COMMENT_MULTILINE else StyleClass.COMMENT_SINGLE
         val suffix =
             when {
-                prefix == "/*@" && text.endsWith("@*/") -> "@*/"
-                prefix == "/*@" && text.endsWith("*/") -> "*/"
+                block && text.endsWith("@*/") -> "@*/"
+                block && text.endsWith("*/") -> "*/"
                 else -> ""
             }
         val innerEnd = text.length - suffix.length

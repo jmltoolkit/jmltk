@@ -98,6 +98,29 @@ class HighlighterTest {
     }
 
     @Test
+    fun `highlights tagged jml comments`() {
+        val lineSrc = "class A {\n//+KEY@ ghost x;\nint y;\n}"
+        val lineSpans = spans(lineSrc)
+        assertThat(lineSpans.joinToString("") { it.text }).isEqualTo(lineSrc)
+        assertThat(styleOf(lineSrc, "//+KEY@")).isEqualTo(StyleClass.COMMENT_SINGLE)
+        assertThat(styleOf(lineSrc, "ghost")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+
+        val blockSrc = "class A { /*+KEY@ requires x > 0; @*/ int f() { return 1; } }"
+        val blockSpans = spans(blockSrc)
+        assertThat(blockSpans.joinToString("") { it.text }).isEqualTo(blockSrc)
+        assertThat(styleOf(blockSrc, "/*+KEY@")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(styleOf(blockSrc, "@*/")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(styleOf(blockSrc, "requires")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+    }
+
+    @Test
+    fun `does not treat ordinary comments with at signs as jml`() {
+        val src = "class A { /*user@example*/ int x; }"
+        val comment = spans(src).first { it.text == "/*user@example*/" }
+        assertThat(comment.style).isEqualTo(StyleClass.COMMENT_MULTILINE)
+    }
+
+    @Test
     fun `falls back to one plain span`() {
         val src = "class {"
         val spans = spans(src)

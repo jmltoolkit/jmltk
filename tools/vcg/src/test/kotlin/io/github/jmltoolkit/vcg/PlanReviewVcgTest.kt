@@ -161,4 +161,190 @@ class PlanReviewVcgTest {
     }
 
     //endregion
+
+    //endregion
+
+    //region Task 2: loop exit paths, guards and modified locations
+
+    private val task2Source = """
+        class LoopExits {
+            static int k;
+
+            //@ assignable k;
+            //@ ensures k == \old(k) + 1 && \result == k;
+            static int step() { k = k + 1; return k; }
+
+            //@ requires n > 0;
+            //@ ensures \result == 0 || \result == 5;
+            int invReturnRight(int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n;
+                //@ decreasing n - i;
+                while (i < n) {
+                    return 5;
+                }
+                return 0;
+            }
+
+            //@ requires n > 0;
+            //@ ensures \result == 0;
+            int invReturnWrong(int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n;
+                //@ decreasing n - i;
+                while (i < n) {
+                    return 5;
+                }
+                return 0;
+            }
+
+            //@ requires n >= 1;
+            //@ ensures \result == 0 || \result == 1;
+            int contractBreakRight(int n) {
+                int i = 0;
+                int r = 0;
+                //@ maintaining 0 <= i && i <= n && r == 0;
+                //@ decreasing n - i;
+                //@ breaks () r == 1;
+                while (i < n) {
+                    if (i == n - 1) {
+                        r = 1;
+                        break;
+                    }
+                    i = i + 1;
+                }
+                return r;
+            }
+
+            //@ requires n >= 1;
+            //@ ensures \result == 0;
+            int contractBreakWrong(int n) {
+                int i = 0;
+                int r = 0;
+                //@ maintaining 0 <= i && i <= n && r == 0;
+                //@ decreasing n - i;
+                //@ breaks () r == 1;
+                while (i < n) {
+                    if (i == n - 1) {
+                        r = 1;
+                        break;
+                    }
+                    i = i + 1;
+                }
+                return r;
+            }
+
+            //@ ensures \result == 1;
+            int deadLoopRight(boolean b) {
+                return 1;
+                while (b) {
+                    b = false;
+                }
+            }
+
+            //@ ensures \result == 2;
+            int deadLoopWrong(boolean b) {
+                return 1;
+                while (b) {
+                    b = false;
+                }
+            }
+
+            //@ requires k == 0;
+            //@ assignable k;
+            //@ ensures k == 1;
+            void throwLoopCondRight() {
+                try {
+                    while (step() < 10) {
+                        throw new RuntimeException();
+                    }
+                } catch (RuntimeException e) {
+                }
+            }
+
+            //@ requires k == 0;
+            //@ assignable k;
+            //@ ensures k == 2;
+            void throwLoopCondWrong() {
+                try {
+                    while (step() < 10) {
+                        throw new RuntimeException();
+                    }
+                } catch (RuntimeException e) {
+                }
+            }
+
+            //@ ensures \result == 0;
+            int unreachableLoopRight(boolean b) {
+                return 0;
+                int i = 0;
+                //@ maintaining false;
+                //@ decreasing 0;
+                while (b) {
+                    i = i + 1;
+                }
+            }
+
+            //@ requires k == 0;
+            //@ assignable k;
+            //@ ensures k == 0;
+            void condCallWrong() {
+                int i = 0;
+                //@ maintaining i >= 0;
+                while (step() < 100) {
+                    i = i + 1;
+                }
+            }
+
+            //@ requires k == 0;
+            //@ assignable k;
+            //@ ensures k >= 0;
+            void condCallRight() {
+                int i = 0;
+                //@ maintaining i >= 0 && k >= 0;
+                while (step() < 100) {
+                    i = i + 1;
+                }
+            }
+        }
+    """.trimIndent()
+
+    private val task2Cu: CompilationUnit by lazy { parseSource(task2Source, "LoopExits.java") }
+
+    @Test
+    fun `task2 invariant loop preserves failing early return`() {
+        assertAllProven(verify(task2Cu, "invReturnRight"), "invReturnRight")
+        assertHasFailed(verify(task2Cu, "invReturnWrong"), "invReturnWrong")
+    }
+
+    @Test
+    fun `task2 contract loop preserves break exit state`() {
+        assertAllProven(verify(task2Cu, "contractBreakRight"), "contractBreakRight")
+        assertHasFailed(verify(task2Cu, "contractBreakWrong"), "contractBreakWrong")
+    }
+
+    @Test
+    fun `task2 dead unrolled loop keeps pre-loop state`() {
+        assertAllProven(verify(task2Cu, "deadLoopRight"), "deadLoopRight")
+        assertHasFailed(verify(task2Cu, "deadLoopWrong"), "deadLoopWrong")
+    }
+
+    @Test
+    fun `task2 exceptional loop exit stops side-effecting condition`() {
+        assertAllProven(verify(task2Cu, "throwLoopCondRight"), "throwLoopCondRight")
+        assertHasFailed(verify(task2Cu, "throwLoopCondWrong"), "throwLoopCondWrong")
+    }
+
+    @Test
+    fun `task2 unreachable loop has no spurious preservation obligation`() {
+        assertAllProven(verify(task2Cu, "unreachableLoopRight"), "unreachableLoopRight")
+    }
+
+    @Test
+    fun `task2 invariant loop havocs condition call effects`() {
+        assertAllProven(verify(task2Cu, "condCallRight"), "condCallRight")
+        assertHasFailed(verify(task2Cu, "condCallWrong"), "condCallWrong")
+    }
+
+    //endregion
 }

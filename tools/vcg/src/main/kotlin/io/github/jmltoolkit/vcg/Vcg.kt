@@ -908,9 +908,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (constructor verification) and inlined callee bodies are not the
         // verified method's own frame obligations.
         trackHeapWrites = true
-        exec(nf, term.makeTrue(), Mode.Real)
+        val endGuard = exec(nf, term.makeTrue(), Mode.Real)
         trackHeapWrites = false
-        checkPostcondition(term.makeTrue())
+        checkPostcondition(term.makeTrue(), completionGuard = endGuard)
         checkSignals()
         checkAssignable()
         emitVcs()
@@ -2945,7 +2945,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         invariantForThisTerm()?.let { query.addAssert(it) }
     }
 
-    private fun checkPostcondition(guard: SExpr) {
+    private fun checkPostcondition(
+        guard: SExpr,
+        mode: Mode = Mode.Real,
+        requireRet: Boolean = false,
+        completionGuard: SExpr? = null,
+    ) {
         // JML visible-state semantics: a non-helper instance method (like every
         // constructor, which must *establish* the invariants) preserves the class
         // invariants — `\invariant_for(this)` holds at method exit — so the folded
@@ -2988,8 +2993,19 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // `(not false)` would only churn every postcondition obligation
             val normal = term.not(exc)
             if (!triviallyTrue(normal)) ante = term.and(ante, normal)
-            if (!isVoid) ante = term.and(ante, ret)
-            addObligation("postcondition", "postcondition", term.impl(ante, post), Mode.Real, callable)
+            if (!isVoid || requireRet) {
+                ante = term.and(ante, ret)
+            } else if (completionGuard != null && !triviallyTrue(completionGuard)) {
+                // a void/constructor callable completes either through an explicit
+                // `return;` ($ret true) or by falling off the end under the final
+                // active path guard (e.g. a loop's exit guard)
+                val completes = when {
+                    isFalseTerm(ret) -> completionGuard
+                    else -> term.or(ret, completionGuard)
+                }
+                ante = term.and(ante, completes)
+            }
+            addObligation("postcondition", "postcondition", term.impl(ante, post), mode, callable)
         }
     }
 
@@ -4273,6 +4289,27 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         else -> false
     }
 
+    /** Whether [e] is syntactically `false` under literal flags (`false`, `(not true)`,
+     *  or an `and` with a `false` conjunct). */
+    private fun syntacticallyFalse(e: SExpr): Boolean = when (e) {
+        is SAtom -> e.value == "false"
+
+        is SList -> {
+            val head = e.get(0)
+            when {
+                head is SAtom && head.value == "not" && listArity(e) == 2 ->
+                    (e.get(1) as? SAtom)?.value == "true"
+
+                head is SAtom && head.value == "and" ->
+                    (1 until listArity(e)).any { syntacticallyFalse(e.get(it)) }
+
+                else -> false
+            }
+        }
+
+        else -> false
+    }
+
     /** Number of elements in the S-expression list [e] (SList exposes no size accessor). */
     private fun listArity(e: SList): Int {
         var i = 0
@@ -5448,15 +5485,29 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun unrollLoop(s: NfLoop, guard: SExpr, mode: Mode, depth: Int, loopId: Int) {
         loopContext.addLast(loopId to false)
         val entryGuard = effectiveGuard(guard, s)
+        if (syntacticallyFalse(entryGuard)) {
+            // an unreachable loop must leave the state (including flags) untouched
+            loopContext.removeLast()
+            exitGuards[loopId] = entryGuard
+            return
+        }
         val preLoop = LinkedHashMap(env)
+        val conditionCalls = callsInExpr(s.cond)
+        var sawExc = env[ExprTranslator.EXC]?.let { !isFalseTerm(it) } ?: false
         // `prefix` is the path condition under which iteration i is entered.
         // Each exit point records its disjunct and the variable values at that point.
         var prefix = entryGuard
         data class Exit(val cond: SExpr, val values: Map<String, SExpr>)
         val exits = mutableListOf<Exit>()
         for (i in 0 until depth) {
-            val c = atom(s.cond, prefix, mode)
+            val c = if (syntacticallyFalse(prefix)) term.makeFalse() else atom(s.cond, prefix, mode)
+            val condExc = env[ExprTranslator.EXC]
             val snapshot = LinkedHashMap(env)
+            if (condExc != null && !isFalseTerm(condExc)) {
+                sawExc = true
+                // an exception raised while evaluating the condition leaves the loop
+                exits.add(Exit(term.and(prefix, condExc), snapshot))
+            }
             execLoopBody(s, term.and(prefix, c), mode)
             val postBody = LinkedHashMap(env)
             val brkInBody = env[ExprTranslator.BREAK + loopId]
@@ -5469,6 +5520,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // and the postcondition becomes unconstrained on return paths.
             val retInBody = env[ExprTranslator.RET]
             if (retInBody != null) exits.add(Exit(term.and(prefix, c, retInBody), postBody))
+            // leave the loop via an uncaught exception: only normal iterations enter
+            // the next copy of the loop body
+            val excInBody = env[ExprTranslator.EXC]
+            if (excInBody != null && !isFalseTerm(excInBody)) {
+                sawExc = true
+                exits.add(Exit(term.and(prefix, c, excInBody), postBody))
+            }
             // merge the taken/not-taken paths with ite-phis (needed for later iterations)
             for (key in snapshot.keys.union(env.keys)) {
                 val bv = env[key]
@@ -5493,15 +5551,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // where the iteration is not entered (loop already exited), and the enclosed
             // statements of later iterations would be spuriously gated by `not cont`.
             emitPhi(mode, equality(cont, iteTerm(term.and(prefix, c), term.makeFalse(), prevCont)))
-            // enter the next iteration only if this one was completed normally
-            prefix = term.and(
+            // enter the next iteration only if this one was completed normally and
+            // did not throw
+            val prefixTerms = mutableListOf(
                 prefix, c,
                 term.not(flag(ExprTranslator.BREAK + loopId)),
                 term.not(flag(ExprTranslator.RET))
             )
+            val excAfter = flag(ExprTranslator.EXC)
+            if (!isFalseTerm(excAfter)) prefixTerms.add(term.not(excAfter))
+            prefix = term.and(prefixTerms)
         }
         // bounded semantics: the loop left after `depth` iterations
-        val cN = atom(s.cond, prefix, mode)
+        val cN = if (syntacticallyFalse(prefix)) term.makeFalse() else atom(s.cond, prefix, mode)
+        val cNExc = env[ExprTranslator.EXC]
+        val afterCond = LinkedHashMap(env)
+        if (cNExc != null && !isFalseTerm(cNExc)) {
+            sawExc = true
+            exits.add(Exit(term.and(prefix, cNExc), afterCond))
+        }
         if (options.checkUnwinding) {
             // Unwinding assertion: a path still inside the loop after `depth`
             // iterations is not modelled. Without this obligation such paths simply
@@ -5515,15 +5583,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 s.loopNode
             )
         }
-        val afterLoop = LinkedHashMap(env)
+        val afterLoop = LinkedHashMap(afterCond)
         exits.add(Exit(term.and(prefix, term.not(cN)), afterLoop))
         val brkFinal = env[ExprTranslator.BREAK + loopId]
         if (brkFinal != null) exits.add(Exit(term.and(prefix, brkFinal), afterLoop))
         loopContext.removeLast()
 
         // final value of every modified location: ite-chain over the exit points
-        val modified = modifiedLocations(s.body) + ExprTranslator.RET + ExprTranslator.RESULT +
-            (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId)
+        val modified = modifiedLocationsForLoop(s) + ExprTranslator.RET + ExprTranslator.RESULT +
+            (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId) +
+            (if (sawExc) setOf(ExprTranslator.EXC, ExprTranslator.EXCVAL) else emptySet())
         for (key in modified) {
             val type = envTypes[key] ?: continue
             var acc: SExpr? = null
@@ -5549,7 +5618,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
             if (acc != null) {
                 val fin = freshVersionFor(key, type)
-                emit(mode, entryGuard, equality(fin, acc))
+                if (triviallyTrue(entryGuard)) {
+                    emitPhi(mode, equality(fin, acc))
+                } else {
+                    // a dead loop (false entry guard) keeps the pre-loop value;
+                    // merging via ite preserves it instead of leaving `fin` free
+                    val preValue = preLoop[key] ?: fieldMapBase[key] ?: acc
+                    emitPhi(mode, equality(fin, iteTerm(entryGuard, acc, preValue)))
+                }
             }
         }
 
@@ -5595,6 +5671,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
         }
         val g = effectiveGuard(guard, s)
+        if (syntacticallyFalse(g)) {
+            // an unreachable loop must not constrain or change the state
+            exitGuards[loopId] = g
+            return
+        }
 
         // (1) invariant established on entry
         var inv = term.makeTrue()
@@ -5609,8 +5690,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (2) one arbitrary iteration preserves the invariant (and decreases the variant)
         val snapshot = LinkedHashMap(env)
         val havocEnv = LinkedHashMap(env)
-        val modified = modifiedLocations(s.body) + ExprTranslator.RET +
-            (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId)
+        val conditionCalls = callsInExpr(s.cond)
+        val mayReturn = bodyMayReturn(s.body)
+        val modified = modifiedLocationsForLoop(s) + ExprTranslator.RET +
+            (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId) +
+            (if (mayReturn) setOf(ExprTranslator.RESULT) else emptySet())
         // An abstracted loop whose body *may throw* (`throw`, or a call that can raise)
         // can exit exceptionally, so its exceptional exit must survive the loop:
         // `$exc`/`$excval` are then modified slots of the *continuation* state. A loop
@@ -5621,8 +5705,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // without any semantic gain. They are never havocked for the abstract
         // iteration entry: that iteration starts on a path that has not thrown, and an
         // arbitrary entry flag would make every body statement conditional for nothing.
-        val mayThrow = bodyMayThrow(s.body)
-        val elementOnly = elementOnlyArrayKeys(s.body)
+        val mayThrow = bodyMayThrow(s.body) || conditionCalls.isNotEmpty()
+        val elementOnly = elementOnlyArrayKeys(s.body, conditionCalls)
         val continued =
             if (mayThrow) modified + ExprTranslator.EXC + ExprTranslator.EXCVAL else modified
         // the arbitrary iteration starts from havoced array locations: any component
@@ -5630,6 +5714,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (key in modified) arrayComponentTypes.remove(key)
         for (key in modified) {
             if (envTypes.containsKey(key)) {
+                if (
+                    key == ExprTranslator.RET ||
+                    key == ExprTranslator.BREAK + loopId ||
+                    key == ExprTranslator.CONTINUE + loopId
+                ) {
+                    // an arbitrary iteration starts at the loop head: no abrupt
+                    // completion flag is set on entry
+                    havocEnv[key] = term.makeFalse()
+                    continue
+                }
                 val type = envTypes[key]!!
                 val name = "\$havoc_${++uid}"
                 if (isFieldMapKey(key) && type is SmtType.Array) {
@@ -5660,7 +5754,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // the condition is evaluated in a state satisfying the invariant: its
         // runtime checks (array bounds, null, division) may rely on it
         val condHavoc = atom(s.cond, term.and(g, invHavoc), mode)
-        val rec = Recording(term.and(invHavoc, condHavoc))
+        val recTerms = ArrayList<SExpr>()
+        if (!triviallyTrue(g)) recTerms.add(g)
+        recTerms.add(invHavoc)
+        recTerms.add(condHavoc)
+        val rec = Recording(if (recTerms.size == 1) recTerms[0] else term.and(recTerms))
         // Loop frame (LOOP_CONTRACT only): every heap write in the abstract
         // iteration must be covered by the loop's assignable/modifies clause.
         // Parse the entries in the pre-iteration abstract state so an indexed
@@ -5683,6 +5781,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         loopContext.addLast(loopId to false)
         execLoopBody(s, term.makeTrue(), Mode.Record(rec))
         loopContext.removeLast()
+        // Early returns in the abstracted body exit the *method*, not the loop
+        // continuation: verify the method postcondition on those paths under the
+        // arbitrary-iteration premise (the continuation state below drops them).
+        if (mayReturn) {
+            checkPostcondition(term.makeTrue(), Mode.Record(rec), requireRet = true)
+        }
         if (loopFrameEntries == null && framedArrays.isNotEmpty()) {
             // INVARIANT strategy: the frame of the arrays whose havoc it restricts
             // must cover every write the body makes to them (directly or by a call)
@@ -5788,8 +5892,19 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         val condMain = atom(s.cond, term.and(g, invMain), mode)
         val brkMain = flag(ExprTranslator.BREAK + loopId)
-        emit(mode, g, invMain)
-        emit(mode, g, term.not(condMain))
+        val excMain = flag(ExprTranslator.EXC)
+        val bodyHasBreak = hasBreakTargeting(s.body, loopId)
+        // Fresh selector for the normal (condition-false) exit. Constraining the
+        // exit state only under `normalSel -> inv /\ !cond` keeps other exits
+        // (early return, break, exception) in the shared SMT context satisfiable:
+        // asserting the normal-exit conditions unconditionally can make the whole
+        // query inconsistent when the loop can only leave abruptly, which would
+        // vacuously prove the early-exit obligations.
+        val normalSel = freshTemp(SmtType.BOOL)
+        val normalGuard = if (triviallyTrue(g)) normalSel else term.and(g, normalSel)
+        emit(mode, normalGuard, invMain)
+        emit(mode, normalGuard, term.not(condMain))
+        if (mayThrow) emit(mode, normalGuard, term.not(excMain))
         // A normal exit from the loop means its body was completed without
         // returning, breaking, or continuing: the method's `$ret` and the loop's
         // `$break`/`$continue` flags were just havoced, and if they stay
@@ -5799,25 +5914,39 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // loop followed by a post-loop `return -1`).
         emit(mode, g, term.not(flag(ExprTranslator.RET)))
         emit(mode, g, term.not(flag(ExprTranslator.CONTINUE + loopId)))
-        if (strategy == LoopStrategy.LOOP_CONTRACT) {
-            // under the loop contract a `break` is a second, legitimate exit: the
-            // fall-through branch is the one on which no break occurred
-            emit(mode, term.and(g, term.not(condMain)), term.not(brkMain))
-        } else {
+        if (!bodyHasBreak) {
+            // no break can leave this loop: the break exit is unreachable
             emit(mode, g, term.not(brkMain))
-        }
-        if (strategy == LoopStrategy.LOOP_CONTRACT && breaks.isNotEmpty()) {
-            val brkT = translatorOf(envOverride = loopClauseEnv(env, s))
-            for (b in breaks) {
-                emit(mode, term.and(g, brkMain), brkT.tr(b))
+        } else {
+            // A break exits the loop from the body's actual break point: relate the
+            // abstract continuation state to the body execution's post-state on the
+            // paths where the body breaks. The body was executed once symbolically
+            // under the arbitrary-iteration premise; asserting its equational
+            // definitions under `brkMain` ties the exit values to the path guards
+            // (e.g. the `if (a1[k] == a2[k]) break;` condition) without constraining
+            // the normal-exit path.
+            emit(mode, brkMain, rec.premise)
+            for (c in rec.conjuncts) emit(mode, brkMain, c)
+            emit(mode, brkMain, term.and(flagIn(envAfter, ExprTranslator.BREAK + loopId)))
+            for (key in continued) {
+                val now = env[key] ?: continue
+                val after = envAfter[key] ?: continue
+                if (now.smtType.toString() != after.smtType.toString()) continue
+                emit(mode, brkMain, equality(now, after))
+            }
+            if (strategy == LoopStrategy.LOOP_CONTRACT && breaks.isNotEmpty()) {
+                val brkT = translatorOf(envOverride = loopClauseEnv(env, s))
+                for (b in breaks) {
+                    emit(mode, term.and(g, brkMain), brkT.tr(b))
+                }
             }
         }
-        exitGuards[loopId] =
-            if (strategy == LoopStrategy.LOOP_CONTRACT) {
-                term.and(g, term.or(term.not(condMain), brkMain))
-            } else {
-                term.and(g, term.not(condMain))
-            }
+        val exitGuard = if (bodyHasBreak) {
+            term.and(g, term.or(normalSel, brkMain))
+        } else {
+            term.and(g, normalSel)
+        }
+        exitGuards[loopId] = exitGuard
     }
 
     private fun flagIn(e: Map<String, SExpr>, key: String): SExpr = e[key] ?: term.makeFalse()
@@ -5847,11 +5976,56 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /** Whether a normal-form statement list contains a `return` (nested included). */
+    private fun bodyMayReturn(stmts: List<NfStmt>): Boolean = stmts.any { s ->
+        when (s) {
+            is NfReturn -> true
+
+            is NfIf -> bodyMayReturn(s.thenStmts) || bodyMayReturn(s.elseStmts)
+
+            is NfLoop -> bodyMayReturn(s.prologue) || bodyMayReturn(s.body)
+
+            is NfTryCatch ->
+                bodyMayReturn(s.tryBody) || s.catches.any { bodyMayReturn(it.body) } ||
+                    bodyMayReturn(s.finallyBody)
+
+            is NfSwitch -> s.cases.any { bodyMayReturn(it.body) }
+
+            else -> false
+        }
+    }
+
+    /** Whether [stmts] contains a `break` targeting loop [loopId]. */
+    private fun hasBreakTargeting(stmts: List<NfStmt>, loopId: Int): Boolean = stmts.any { s ->
+        when (s) {
+            is NfBreak -> s.loopId == loopId
+
+            is NfIf -> hasBreakTargeting(s.thenStmts, loopId) || hasBreakTargeting(s.elseStmts, loopId)
+
+            is NfLoop -> hasBreakTargeting(s.prologue, loopId) || hasBreakTargeting(s.body, loopId)
+
+            is NfTryCatch ->
+                hasBreakTargeting(s.tryBody, loopId) ||
+                    s.catches.any { hasBreakTargeting(it.body, loopId) } ||
+                    hasBreakTargeting(s.finallyBody, loopId)
+
+            is NfSwitch -> s.cases.any { hasBreakTargeting(it.body, loopId) }
+
+            else -> false
+        }
+    }
+
     /** Statically collected locations assigned in a statement list, including the
      *  caller-visible locations a method call in it may rebind (see
      *  [callModifiedLocations]). */
     private fun modifiedLocations(stmts: List<NfStmt>): Set<String> =
         directlyModifiedLocations(stmts) + callModifiedLocations(stmts, HashSet(), HashSet())
+
+    /** [modifiedLocations] for a loop: the body *and* the loop condition every time
+     *  it is evaluated (a condition can call a contract method and havoc state). */
+    private fun modifiedLocationsForLoop(s: NfLoop): Set<String> =
+        modifiedLocations(s.body) +
+            callModifiedLocationsForCalls(callsInExpr(s.cond), HashSet(), HashSet())
 
     /**
      * The array locations [stmts] change only element-wise: element stores
@@ -5859,7 +6033,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * itself (`a = b`, `assignable a`, a widened call). Their havoc keeps the
      * reference identity, length and non-nullness (see [preserveArrayShape]).
      */
-    private fun elementOnlyArrayKeys(stmts: List<NfStmt>): Set<String> {
+    private fun elementOnlyArrayKeys(
+        stmts: List<NfStmt>,
+        extraCalls: List<MethodCallExpr> = emptyList(),
+    ): Set<String> {
         val elem = HashSet<String>()
         val ref = HashSet<String>()
         fun go(l: List<NfStmt>) {
@@ -5888,7 +6065,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         }
         go(stmts)
-        callModifiedLocations(stmts, elem, ref)
+        callModifiedLocationsForCalls(callsIn(stmts) + extraCalls, elem, ref)
         return elem.filterTo(HashSet()) { it !in ref && envTypes[it] is SmtType.Array && !isFieldMapKey(it) }
     }
 
@@ -5943,6 +6120,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** Whether [t] is the literal `true` (a guard that excludes no path). */
     private fun isTrueTerm(t: SExpr): Boolean = (t as? SAtom)?.value == "true"
+
+    /** Whether [t] is the literal `false`. */
+    private fun isFalseTerm(t: SExpr): Boolean = (t as? SAtom)?.value == "false"
 
     /**
      * `new T[...]` allocates a fresh object (JLS 15.10.2): its reference differs
@@ -6065,6 +6245,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             key.startsWith("this.") || envTypes[key] is SmtType.Array || isFieldMapKey(key)
         }
 
+    /** The method calls in [e] (nested expressions included), in traversal order. */
+    private fun callsInExpr(e: Expression?): List<MethodCallExpr> {
+        if (e == null) return emptyList()
+        val calls = ArrayList<MethodCallExpr>()
+        e.findAll(MethodCallExpr::class.java).forEach { calls.add(it) }
+        return calls
+    }
+
     /** The method calls in [stmts] (nested statements included), in order;
      *  specification expressions of `set` statements have none. */
     private fun callsIn(stmts: List<NfStmt>): List<MethodCallExpr> {
@@ -6137,8 +6325,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         stmts: List<NfStmt>,
         elemOut: MutableSet<String>,
         refOut: MutableSet<String>,
+    ): Set<String> = callModifiedLocationsForCalls(callsIn(stmts), elemOut, refOut)
+
+    private fun callModifiedLocationsForCalls(
+        calls: List<MethodCallExpr>,
+        elemOut: MutableSet<String>,
+        refOut: MutableSet<String>,
     ): Set<String> {
-        val calls = callsIn(stmts)
         val res = HashSet<String>()
         for (call in calls) {
             // JML keyword calls (`\old`, `\invariant_for`, ...) read state only

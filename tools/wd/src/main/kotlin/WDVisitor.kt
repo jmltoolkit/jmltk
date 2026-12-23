@@ -4,16 +4,23 @@
  */
 package io.github.jmltoolkit.wd
 
+import com.github.javaparser.ast.ArrayCreationLevel
 import com.github.javaparser.ast.expr.*
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
-import com.github.javaparser.ast.jml.expr.JmlLabelExpr
-import com.github.javaparser.ast.jml.expr.JmlLetExpr
-import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
-import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
-import com.github.javaparser.ast.jml.expr.JmlTypeExpr
+import com.github.javaparser.ast.jml.expr.*
 import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
+import com.github.javaparser.ast.key.KeyEscapeExpression
+import com.github.javaparser.ast.key.KeyPassiveExpression
+import com.github.javaparser.ast.key.sv.KeyExpressionSV
+import com.github.javaparser.ast.key.sv.KeyProgramVariableSV
+import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.ExpressionStmt
+import com.github.javaparser.ast.stmt.ReturnStmt
+import com.github.javaparser.ast.stmt.Statement
+import com.github.javaparser.ast.stmt.SwitchEntry
+import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
@@ -21,15 +28,27 @@ import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
+import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.smt.ArithmeticTranslator
 import io.github.jmltoolkit.smt.JmlExpr2Smt
 import io.github.jmltoolkit.smt.SmtQuery
 import io.github.jmltoolkit.smt.SmtTermFactory
+import io.github.jmltoolkit.smt.UnsupportedFeatureException
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SmtType
 import java.math.BigInteger
 
 /**
+ * Legacy void-visitor entry point for JML expression statements.
+ *
+ * Example:
+ * ```
+ * statement.accept(WDVisitor(), null)
+ * ```
+ *
+ * Prefer [WDVisitorExpr], which computes the well-definedness formula as an SMT
+ * term; this adapter only walks [JmlExpressionStmt] nodes and is kept for
+ * backwards compatibility.
  *
  * @author Alexander Weigl
  * @version 1 (14.06.22)
@@ -40,169 +59,255 @@ class WDVisitor : VoidVisitorAdapter<Any?>() {
     }
 }
 
-class WDVisitorExpr(smtLog: SmtQuery, private val translator: ArithmeticTranslator) : GenericVisitorAdapter<SExpr, Any?>() {
+/**
+ * Computes the well-definedness (WD) obligation of a JML/Java expression as an
+ * SMT-LIB Boolean term.
+ *
+ * Example:
+ * ```
+ * val query = SmtQuery()
+ * val visitor = WDVisitorExpr(query, BitVectorArithmeticTranslator(query))
+ * val wd: SExpr = expression.accept(visitor, null)
+ * query.addAssert(SmtTermFactory.not(wd))
+ * ```
+ *
+ * Every `Expression` node kind has an explicit visitor: the formula never relies
+ * on [GenericVisitorAdapter]'s nullable instance traversal. The returned term is
+ * a conjunction of side-condition obligations (for example non-zero divisors,
+ * dereference non-nullness, and quantified body obligations); `true` means no
+ * obligation remains. Value translations that the SMT backend cannot encode are
+ * recorded in [unsupportedFeatures] instead of escaping as exceptions.
+ *
+ * @author Alexander Weigl
+ * @version 1 (14.06.22)
+ */
+class WDVisitorExpr(
+    private val smtLog: SmtQuery,
+    private val translator: ArithmeticTranslator
+) : GenericVisitorAdapter<SExpr, Any?>() {
+    @Suppress("DEPRECATION")
     private val smtFormula: JmlExpr2Smt = JmlExpr2Smt(smtLog, translator)
 
-    override fun visit(n: NameExpr, arg: Any?): SExpr {
-        val name = n.nameAsString
-        return when (name) {
-            "\\result", "\\exception" -> term.makeTrue()
-            else -> term.makeTrue()
-        }
-    }
+    private val unsupported: MutableList<String> = ArrayList()
+    private val nullConstants: MutableMap<SmtType, SExpr> = HashMap()
 
-    override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr = term.and(
-            n.name.accept(this, arg),
-            n.index.accept(this, arg)
-        )
+    /**
+     * Diagnostics for values the SMT backend could not translate (for example
+     * unsupported method calls or unresolved constructs). An empty list means the
+     * returned WD formula is complete for the visited expression.
+     */
+    val unsupportedFeatures: List<String>
+        get() = unsupported.toList()
+
+    override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr = conj(
+        listOf(wd(n.name, arg), wd(n.index, arg))
+    )
 
     override fun visit(n: ArrayCreationExpr, arg: Any?): SExpr {
-        // TODO
-        return n.initializer.get().accept(this, arg)
+        val dimensionObligations = n.levels
+            .mapNotNull { level: ArrayCreationLevel -> level.dimension.orElse(null) }
+            .map { dimension -> wd(dimension, arg) }
+        val initializerObligation = n.initializer
+            .map { initializer -> wd(initializer, arg) }
+            .orElse(term.makeTrue())
+        return conj(dimensionObligations + initializerObligation)
     }
 
-    override fun visit(n: ArrayInitializerExpr, arg: Any?): SExpr {
-        val seq = n.values.map { it.accept(this, arg) }
-        return term.and(seq)
-    }
+    override fun visit(n: ArrayInitializerExpr, arg: Any?): SExpr =
+        conj(n.values.map { wd(it, arg) })
 
     override fun visit(n: AssignExpr, arg: Any?): SExpr = term.makeFalse()
 
     override fun visit(n: BinaryExpr, arg: Any?): SExpr {
         when (n.operator) {
             BinaryExpr.Operator.IMPLICATION -> {
-                val be = BinaryExpr(
-                    UnaryExpr(n.left, UnaryExpr.Operator.LOGICAL_COMPLEMENT),
-                    n.right, BinaryExpr.Operator.OR
+                // Lower with clones so the input AST is never reparented/mutated.
+                val lowered = BinaryExpr(
+                    UnaryExpr(n.left.clone(), UnaryExpr.Operator.LOGICAL_COMPLEMENT),
+                    n.right.clone(),
+                    BinaryExpr.Operator.OR
                 )
-                return be.accept(this, arg)
+                return wd(lowered, arg)
             }
 
             BinaryExpr.Operator.DIVIDE, BinaryExpr.Operator.REMAINDER -> {
-                val fml = n.right.accept(smtFormula, arg)
-                return term.and(
-                    n.right.accept(this, arg),
-                    n.left.accept(this, arg),
+                val rightWd = wd(n.right, arg)
+                val leftWd = wd(n.left, arg)
+                val divisor: SExpr? = translateValue(n.right, arg)
+                val nonZero = if (divisor == null) {
+                    term.makeTrue()
+                } else {
                     term.not(
                         translator.binary(
                             BinaryExpr.Operator.EQUALS,
-                            fml, smtFormula.translator.makeInt(BigInteger.ZERO)
+                            divisor,
+                            translator.makeInt(BigInteger.ZERO)
                         )
                     )
-                )
+                }
+                return conj(listOf(rightWd, leftWd, nonZero))
             }
 
-            else -> return term.and(
-                n.right.accept(this, arg),
-                n.left.accept(this, arg)
-            )
+            else -> return conj(listOf(wd(n.right, arg), wd(n.left, arg)))
         }
     }
 
     override fun visit(n: BooleanLiteralExpr, arg: Any?): SExpr = term.makeTrue()
 
-    override fun visit(n: CastExpr, arg: Any?): SExpr {
-        // TODO Type-check?
-        return n.expression.accept(this, arg)
-    }
+    override fun visit(n: CastExpr, arg: Any?): SExpr = wd(n.expression, arg)
 
     override fun visit(n: CharLiteralExpr, arg: Any?): SExpr = term.makeTrue()
 
-    override fun visit(n: ClassExpr, arg: Any?): SExpr = term.makeFalse()
+    override fun visit(n: ClassExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: ConditionalExpr, arg: Any?): SExpr = conj(
+        listOf(wd(n.condition, arg), wd(n.thenExpr, arg), wd(n.elseExpr, arg))
+    )
 
     override fun visit(n: DoubleLiteralExpr, arg: Any?): SExpr = term.makeTrue()
 
-    override fun visit(n: EnclosedExpr, arg: Any?): SExpr = wd(n.inner)
+    override fun visit(n: EnclosedExpr, arg: Any?): SExpr = wd(n.inner, arg)
 
-    override fun visit(n: FieldAccessExpr, arg: Any?): SExpr = wd(n.scope)
+    override fun visit(n: FieldAccessExpr, arg: Any?): SExpr = wd(n.scope, arg)
 
-    override fun visit(n: InstanceOfExpr, arg: Any?): SExpr = n.expression.accept(this, arg)
+    override fun visit(n: InstanceOfExpr, arg: Any?): SExpr = wd(n.expression, arg)
 
     override fun visit(n: IntegerLiteralExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: LambdaExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: LongLiteralExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: MarkerAnnotationExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: MatchAllPatternExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
+        val scopeWd = n.scope.map { scope -> wd(scope, arg) }
+        val name = n.nameAsString
+        when (name) {
+            "\\old", "\\pre", "\\past" -> return withScope(
+                scopeWd,
+                wd(n.arguments.firstOrNull() ?: return term.makeFalse(), arg)
+            )
+
+            "\\fresh" -> return withScope(
+                scopeWd,
+                wd(n.arguments.firstOrNull() ?: return term.makeFalse(), arg)
+            )
+        }
+        val seq = n.arguments.map { argument -> wd(argument, arg) }
+        val terms = if (scopeWd.isPresent) listOf(scopeWd.get()) + seq else seq
+        return conj(terms)
+    }
+
+    override fun visit(n: MethodReferenceExpr, arg: Any?): SExpr = wd(n.scope, arg)
+
+    override fun visit(n: NameExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: NormalAnnotationExpr, arg: Any?): SExpr =
+        conj(n.pairs.map { pair -> wd(pair.value, arg) })
+
+    override fun visit(n: NullLiteralExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: ObjectCreationExpr, arg: Any?): SExpr {
+        val scope = n.scope.map { scope -> wd(scope, arg) }
+        val arguments = n.arguments.map { argument -> wd(argument, arg) }
+        return conj((if (scope.isPresent) listOf(scope.get()) else emptyList()) + arguments)
+    }
+
+    override fun visit(n: RecordPatternExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: SingleMemberAnnotationExpr, arg: Any?): SExpr = wd(n.memberValue, arg)
 
     override fun visit(n: StringLiteralExpr, arg: Any?): SExpr = term.makeTrue()
 
     override fun visit(n: SuperExpr, arg: Any?): SExpr = term.makeTrue()
 
-    override fun visit(n: ThisExpr, arg: Any?): SExpr = term.makeTrue()
+    override fun visit(n: SwitchExpr, arg: Any?): SExpr = conj(
+        listOf(wd(n.selector, arg)) + n.entries.map { entry -> visit(entry, arg) }
+    )
 
-    override fun visit(n: UnaryExpr, arg: Any?): SExpr = n.expression.accept(this, arg)
-
-    override fun visit(n: LambdaExpr, arg: Any?): SExpr = super.visit(n, arg)
-
-    override fun visit(n: MethodReferenceExpr, arg: Any?): SExpr = super.visit(n, arg)
-
-    override fun visit(n: TypeExpr, arg: Any?): SExpr = super.visit(n, arg)
-
-    override fun visit(n: SwitchExpr, arg: Any?): SExpr = term.and(wd(n.selector))
+    override fun visit(n: SwitchEntry, arg: Any?): SExpr {
+        val labels = n.labels.map { label -> wd(label, arg) }
+        val guard = if (n.guard.isPresent) listOf(wd(n.guard.get(), arg)) else emptyList()
+        val statements = n.statements.map { statement -> statementWd(statement, arg) }
+        return conj(labels + guard + statements)
+    }
 
     override fun visit(n: TextBlockLiteralExpr, arg: Any?): SExpr = term.makeTrue()
 
-    override fun visit(n: RecordPatternExpr, arg: Any?): SExpr = term.makeTrue()
+    override fun visit(n: ThisExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: TypeExpr, arg: Any?): SExpr = term.makeTrue()
 
     override fun visit(n: TypePatternExpr, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: UnaryExpr, arg: Any?): SExpr = wd(n.expression, arg)
+
+    override fun visit(n: VariableDeclarationExpr, arg: Any?): SExpr =
+        conj(n.variables.mapNotNull { variable -> variable.initializer.orElse(null) }.map { wd(it, arg) })
 
     override fun visit(n: JmlQuantifiedExpr, arg: Any?): SExpr {
         if (JmlQuantifierDesugarer.isElementQuantifier(n)) {
             // Element-domain quantifier: the iterable domain must itself be
-            // well-defined (non-null, free of NPEs/division by zero, i.e. pure
-            // and evaluated once), and every bound expression (filters and
-            // body) must be well-defined.
+            // well-defined, pure and (for arrays/Iterables) non-null; every bound
+            // expression (filters and body) must also be well-defined.
             val binding = n.variables[0] as JmlQuantifiedVariable
-            val domainWd: SExpr = binding.iterable.map { it.accept(this, arg) }.orElse(term.makeTrue())
-            return term.and(domainWd, term.and(n.expressions.map { it.accept(this, arg) }))
+            require(binding.iterable.isPresent) {
+                "element-domain quantified variable must carry an iterable domain"
+            }
+            val iterable = binding.iterable.get()
+            val domainWd = wd(iterable, arg)
+            val domainNonNull = if (isRange(iterable)) {
+                term.makeTrue()
+            } else {
+                nonNullObligation(iterable, arg)
+            }
+            val expressionsWd = conj(n.expressions.map { expression -> wd(expression, arg) })
+            return conj(listOf(domainWd, domainNonNull, expressionsWd))
         }
         // A classic generalized quantifier `(\binder T x; F1; ...; Fn)` treats
         // F1..Fn-1 as conjunctive filters and Fn as the body/value.
         val args: List<SExpr> = n.variables.map { term.binder(binderType(it.type), it.nameAsString) }
         val body: Expression = n.expressions.last()
         val filters: List<Expression> = n.expressions.dropLast(1)
-        val bodyWd: SExpr = body.accept(this, arg)
-        val bodyValue: SExpr = valueOf(body)
+        val bodyWd: SExpr = wd(body, arg)
+        val bodyValue: SExpr by lazy { valueOf(body, arg) }
 
         if (filters.isEmpty()) {
             val wd = term.forall(args, bodyWd)
             return if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
-                term.and(wd, term.exists(args, bodyValue))
+                conj(listOf(wd, term.exists(args, bodyValue)))
             } else {
                 wd
             }
         }
 
-        val filterWd: SExpr = term.and(filters.map { it.accept(this, arg) })
-        val filterValue: SExpr = term.and(filters.map { valueOf(it) })
-        val wd: SExpr = term.and(
-            term.forall(args, filterWd),
-            term.forall(args, term.impl(filterValue, bodyWd))
+        val filterWd: SExpr = conj(filters.map { filter -> wd(filter, arg) })
+        val filterValue: SExpr = conj(filters.map { filter -> valueOf(filter, arg) })
+        val wd: SExpr = conj(
+            listOf(
+                term.forall(args, filterWd),
+                term.forall(args, term.impl(filterValue, bodyWd))
+            )
         )
         if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
-            return term.and(
-                wd,
-                term.exists(args, term.and(filterValue, bodyValue))
-            )
+            return conj(listOf(wd, term.exists(args, term.and(filterValue, bodyValue))))
         }
         return wd
     }
 
-    private fun valueOf(e: Expression): SExpr = e.accept(smtFormula, null)
+    override fun visit(n: JmlExpressionStmt, arg: Any?): SExpr = wd(n.expression, arg)
 
-    private fun wd(e: Expression): SExpr = e.accept(this, null)
+    override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = wd(n.expression, arg)
 
-    private fun binderType(t: Type): SmtType = try {
-        when (t) {
-            is PrimitiveType -> translator.getType(ResolvedPrimitiveType.byName(t.type.name))
-            is ArrayType -> SmtType.Array(SmtType.INT, binderType(t.elementType))
-            else -> SmtType.INT
-        }
-    } catch (e: Exception) {
-        SmtType.INT
+    override fun visit(n: JmlLetExpr, arg: Any?): SExpr {
+        val initializerObligations = n.variables.variables.mapNotNull { variable ->
+            variable.initializer.orElse(null)
+        }.map { initializer -> wd(initializer, arg) }
+        return conj(initializerObligations + wd(n.body, arg))
     }
-
-    override fun visit(n: JmlExpressionStmt, arg: Any?): SExpr = wd(n.expression)
-
-    override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = wd(n.expression)
-
-    override fun visit(n: JmlLetExpr, arg: Any?): SExpr = term.and(wd(n.body),  /* TODO  arguments */term.makeTrue())
 
     override fun visit(n: JmlClassExprDeclaration, arg: Any?): SExpr = term.makeTrue()
 
@@ -213,29 +318,119 @@ class WDVisitorExpr(smtLog: SmtQuery, private val translator: ArithmeticTranslat
 
     override fun visit(n: JmlTypeExpr, arg: Any?): SExpr = term.makeTrue()
 
-    override fun visit(n: JmlMultiExprClause, arg: Any?) =
-        term.and(n.expressions.map { e: Expression -> this.wd(e) })
+    override fun visit(n: JmlMultiExprClause, arg: Any?): SExpr =
+        conj(n.expressions.map { expression -> wd(expression, arg) })
 
-    override fun visit(n: MethodCallExpr, arg: Any?): SExpr {
-        val scopeWd = n.scope.map { it.accept(this, arg) }
-        val name = n.nameAsString
-        when (name) {
-            "\\old", "\\pre", "\\past" ->                 /* Well-definedness: The expression is well-defined if the first argument is well-defined
-                   and any label argument names either a built-in label (§11.611.6) or an in-scope Java or
-                   JML ghost label (S11.511.5).*/
-                return withScope(scopeWd, n.arguments[0].accept(this, arg))
+    override fun visit(n: JmlMultiCompareExpr, arg: Any?): SExpr =
+        conj(n.expressions.map { expression -> wd(expression, arg) })
 
-            "\\fresh" ->                 /* Well-definedness: The argument must be well-defined and non-null. The second argument,
-                   if present, must be the identifier corresponding to an in-scope label or a built-in label. */
-                return withScope(scopeWd, n.arguments[0].accept(this, arg))
+    override fun visit(n: JmlBinaryInfixExpr, arg: Any?): SExpr =
+        conj(listOf(wd(n.left, arg), wd(n.right, arg)))
+
+    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr = conj(
+        listOf(wd(n.selector, arg)) + n.arms.map { arm -> wd(arm.body, arg) }
+    )
+
+    override fun visit(n: JmlSetComprehensionExpr, arg: Any?): SExpr {
+        val initializer = n.binding.initializer.map { wd(it, arg) }.orElse(term.makeTrue())
+        return conj(listOf(initializer, wd(n.predicate, arg)))
+    }
+
+    override fun visit(n: KeyEscapeExpression, arg: Any?): SExpr {
+        val arguments = n.arguments.map { args -> args.map { argument -> wd(argument, arg) } }
+            .orElse(emptyList())
+        return conj(arguments)
+    }
+
+    override fun visit(n: KeyExpressionSV, arg: Any?): SExpr = term.makeTrue()
+
+    override fun visit(n: KeyPassiveExpression, arg: Any?): SExpr = wd(n.expr, arg)
+
+    override fun visit(n: KeyProgramVariableSV, arg: Any?): SExpr = term.makeTrue()
+
+    private fun statementWd(statement: Statement, arg: Any?): SExpr = when (statement) {
+        is ExpressionStmt -> wd(statement.expression, arg)
+        is YieldStmt -> wd(statement.expression, arg)
+        is JmlExpressionStmt -> wd(statement.expression, arg)
+        is BlockStmt -> conj(statement.statements.map { child -> statementWd(child, arg) })
+        is ReturnStmt -> statement.expression.map { value -> wd(value, arg) }.orElse(term.makeTrue())
+        else -> term.makeTrue()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun valueOf(e: Expression, arg: Any?): SExpr = translateValue(e, arg) ?: term.makeTrue()
+
+    @Suppress("DEPRECATION")
+    private fun translateValue(e: Expression, arg: Any?): SExpr? = try {
+            val translated: SExpr? = e.accept(smtFormula, arg)
+            if (translated == null) {
+                unsupported.add("Unsupported expression in SMT translation: $e")
+            }
+            translated
+        } catch (ex: UnsupportedFeatureException) {
+            unsupported.add(ex.message ?: ex.toString())
+            null
+        } catch (ex: RuntimeException) {
+            unsupported.add(ex.message ?: ex.toString())
+            null
         }
-        val seq = n.arguments.map { it: Expression -> it.accept(this, arg) }
-        val terms = if (scopeWd.isPresent) listOf(scopeWd.get()) + seq else seq
-        return term.and(terms)
+
+    private fun wd(e: Expression, arg: Any?): SExpr = e.accept(this, arg)
+
+    private fun conj(terms: List<SExpr>): SExpr {
+        val effective = terms.filter { it != term.makeTrue() }
+        return when {
+            effective.any { it == term.makeFalse() } -> term.makeFalse()
+            effective.isEmpty() -> term.makeTrue()
+            effective.size == 1 -> effective[0]
+            else -> term.and(effective)
+        }
     }
 
     private fun withScope(scopeWd: java.util.Optional<SExpr>, callWd: SExpr): SExpr =
-        if (scopeWd.isPresent) term.and(scopeWd.get(), callWd) else callWd
+        if (scopeWd.isPresent) conj(listOf(scopeWd.get(), callWd)) else callWd
+
+    private fun isRange(e: Expression): Boolean =
+        e is BinaryExpr && e.operator == BinaryExpr.Operator.RANGE
+
+    private fun nonNullObligation(e: Expression, arg: Any?): SExpr {
+        val value = translateValue(e, arg) ?: return term.makeTrue()
+        return nonNullTerm(value)
+    }
+
+    private fun nonNullTerm(value: SExpr): SExpr {
+        val sort = value.smtType ?: return term.makeTrue()
+        val nullValue = nullConstants.getOrPut(sort) { declareNullConstant(sort, value.javaType) }
+        return term.not(term.equality(value, nullValue))
+    }
+
+    private fun declareNullConstant(sort: SmtType, javaType: ResolvedType?): SExpr {
+        if (sort == SmtType.JAVA_OBJECT) {
+            smtLog.addCommand(
+                term.command("declare-sort", term.symbol("U"), term.intValue(0L))
+            )
+            smtLog.declareConst("null", sort)
+            return term.variable(sort, null, "null")
+        }
+        val name = smtLog.freshName("null_")
+        smtLog.declareConst(name, sort)
+        return term.variable(sort, javaType, name)
+    }
+
+    private fun binderType(t: Type): SmtType = try {
+        when (t) {
+            is PrimitiveType -> translator.getType(ResolvedPrimitiveType.byName(t.type.name))
+
+            is ArrayType -> SmtType.Array(
+                translator.getType(ResolvedPrimitiveType.INT),
+                binderType(t.elementType)
+            )
+
+            else -> SmtType.JAVA_OBJECT
+        }
+    } catch (e: Exception) {
+        translator.getType(ResolvedPrimitiveType.INT)
+    }
 
     companion object {
         private val term: SmtTermFactory = SmtTermFactory

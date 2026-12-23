@@ -124,6 +124,14 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Added] tools/smt: `\match` expressions delegate to a caller-supplied handler instead of fabricating selector names (feature branch `weigl/jml-datatypes`, `1c050a065`, PR #123).
   * [Added] Utility helpers in `tools/utils` (`JMLUtils`), `stat` counters, `lint` rule package move, `redux` `RecordClassBuilder`, `jmlstub` `JREClassStubGenerator` updated for the keyword nodes.
 
+* Area `tools/utils`
+  * [Fixed] tools/utils: `Pattern.match` ignores comments and compares repeated placeholders structurally without comments, `LineColumnIndex` validates positions and ranges, and `TestWithJavaParser` resolves classpath-root resources and fails loudly on missing or unparsable fixtures (feature branch `fix/tools-review`, commit `63893b12d`).
+  * [Fixed] tools/utils: `JavaTemplate` iterates a snapshot of children, substitutes replacement subtrees, accepts nullable substitutions and copies `IdentifierSubstitution` maps (feature branch `fix/tools-review`, commit `8580fe3d1`).
+  * [Changed] tools/utils: contract flattening returns cloned leaves in documented clause order, rejects parent metadata that would be lost and removes the unimplemented `createJointContract` stub (feature branch `fix/tools-review`, commit `58e06977d`).
+  * [Fixed] tools/utils: `resolvedType2Type` preserves scoped names and generic type arguments and reports unsupported kinds with the resolved type description (feature branch `fix/tools-review`, commit `1f733a37b`).
+  * [Fixed] tools/utils: `JMLUtils.unroll(JmlMultiCompareExpr)` returns a detached expression without corrupting the original parent's child list and rejects empty expressions or missing operators (feature branch `fix/tools-review`, commit `67f97a4e8`).
+  * [Fixed] tools/utils: `Helper.findAndApply` traverses root and replacement subtrees once, rejects replacements containing the visited node and leaves the original subtree unchanged when a replacement cannot be installed (feature branch `fix/tools-review`, commit `bdf457f96`).
+
 * Area `support/bench`
   * [Added] support/bench: new parse benchmark (`--corpus plain|jml|path:<dir>`, `--mode grammar|full`, `--baseline`, `--verify`) that separates grammar cost from validator cost, reports per-round medians and best-of-N, and verifies per-file AST fingerprints against committed baselines; four baselines live under `support/bench/baseline/` (`da0b05cdb`, PR #106).
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).

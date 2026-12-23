@@ -151,6 +151,22 @@ class JmlCatchSymbolsTest {
     }
 
     @Test
+    fun `named contracts select their name range`() {
+        val source = """
+            class A {
+                int size;
+                /*@ normal_behavior foo: requires size > 0; @*/
+                void m() {}
+            }
+        """.trimIndent()
+        val symbols = symbolsOf(source)
+        val contract = allSymbols(symbols).first { it.name == "Contract: foo" }
+        val line = source.lines().first { it.contains("foo:") }
+        assertThat(contract.selectionRange.start.character).isEqualTo(line.indexOf("foo"))
+        assertThat(contract.selectionRange.end.character).isEqualTo(line.indexOf("foo") + "foo".length)
+    }
+
+    @Test
     fun `named clauses select their name range`() {
         val source = """
             class A {

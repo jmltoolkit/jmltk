@@ -114,16 +114,26 @@ class VerifyMethod : LspAction {
             if (!progressSupported) {
                 CompletableFuture.completedFuture(false)
             } else {
-                val created: CompletableFuture<Void> = try {
+                // A client may never complete createProgress; cancellation/shutdown must still
+                // complete the setup chain so the command finishes and its handle is removed.
+                val setup = CompletableFuture<Boolean>()
+                var created: CompletableFuture<Void>? = null
+                handle.onCancel {
+                    runCatching { created?.cancel(true) }
+                    setup.complete(false)
+                }
+                val createdFuture: CompletableFuture<Void> = try {
                     server.client.createProgress(WorkDoneProgressCreateParams(Either.forLeft(handle.token)))
                         ?: CompletableFuture.failedFuture(NullPointerException("createProgress returned null"))
                 } catch (t: Throwable) {
                     Logger.debug(t) { "cannot create progress for ${handle.token}" }
                     CompletableFuture.failedFuture(t)
                 }
-                created.handle { _, error ->
+                created = createdFuture
+                createdFuture.whenComplete { _, error ->
+                    if (setup.isDone) return@whenComplete
                     if (error != null || handle.isCancelled()) {
-                        false
+                        setup.complete(false)
                     } else if (
                         report(
                             WorkDoneProgressBegin().apply {
@@ -135,11 +145,12 @@ class VerifyMethod : LspAction {
                         )
                     ) {
                         beginSent.set(true)
-                        true
+                        setup.complete(true)
                     } else {
-                        false
+                        setup.complete(false)
                     }
                 }
+                setup
             }
 
         return setup.thenCompose { progressActive ->

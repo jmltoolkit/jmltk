@@ -175,6 +175,29 @@ class VerifyMethodProgressTest : TestUtilities() {
     }
 
     @Test
+    fun `cancelling while createProgress is pending completes the command and cleans the handle`() {
+        enableWorkDoneProgress()
+        val client = RecordingClient()
+        languageServer.client = client
+        val action = VerifyMethod()
+        var verifications = 0
+        action.verifyAction = { _, _ ->
+            verifications++
+            VcgResult(SmtQuery(), emptyList())
+        }
+        val future = action.execute(languageServer, lensArguments(action))
+
+        waitUntil { client.createProgressCalls.get() == 1 }
+        val token = client.createProgressTokens.single()
+        languageServer.cancelProgress(WorkDoneProgressCancelParams(Either.forLeft(token)))
+
+        future.get(10, TimeUnit.SECONDS)
+        assertThat(verifications).isEqualTo(0)
+        assertThat(notifications(client)).isEmpty()
+        assertThat(languageServer.runningVerifications).isEmpty()
+    }
+
+    @Test
     fun `synchronous createProgress failure still cleans the handle`() {
         val client = object : LanguageClient by RecordingClient() {
             override fun createProgress(params: WorkDoneProgressCreateParams?): CompletableFuture<Void> =

@@ -50,6 +50,38 @@ class FileDiagnosticTests : TestUtilities() {
     }
 
     @Test
+    fun `cache hit republishes diagnostics with the new document version`(@TempDir dir: Path) {
+        val client = RecordingClient()
+        languageServer.client = client
+        val uri = dir.resolve("Same.java").toUri().toString()
+        val fixed = "class Same { void m() {} }"
+        val broken = "class Same { void m( }"
+        // Warm the solver/cache with a successful parse of the same directory first.
+        docService.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "java", 1, fixed)))
+        waitUntil { client.diagnostics.any { it.uri == uri && it.version == 1 && it.diagnostics.isEmpty() } }
+        docService.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(uri, 2),
+                listOf(TextDocumentContentChangeEvent().apply { text = broken })
+            )
+        )
+        waitUntil { client.diagnostics.any { it.uri == uri && it.version == 2 && it.diagnostics.isNotEmpty() } }
+
+        // The text is unchanged, so the parse hits the cache; the diagnostics must still be
+        // republished for the new document version.
+        docService.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(uri, 3),
+                listOf(TextDocumentContentChangeEvent().apply { text = broken })
+            )
+        )
+
+        waitUntil { client.diagnostics.any { it.uri == uri && it.version == 3 && it.diagnostics.isNotEmpty() } }
+        val republished = client.diagnostics.last { it.uri == uri && it.version == 3 }
+        assertThat(republished.diagnostics).isNotEmpty()
+    }
+
+    @Test
     fun `closing a document clears its pushed diagnostics`(@TempDir dir: Path) {
         val client = RecordingClient()
         languageServer.client = client

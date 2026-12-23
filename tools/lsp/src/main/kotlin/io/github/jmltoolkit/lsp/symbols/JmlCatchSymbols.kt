@@ -143,7 +143,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         val behavior = n.behavior?.getOrNull()?.value?.jmlSymbol()?.takeIf { it.isNotEmpty() }
         val label = n.name.map { it.asString() }.orElse(behavior) ?: "unnamed"
         val behaviorNode = n.behavior?.getOrNull()
-        val selection = behaviorNode?.asRange ?: n.asRange
+        val selection = n.name.map { it.asRange }.orElse(behaviorNode?.asRange ?: n.asRange)
         return arrayListOf(
             DocumentSymbol(
                 "Contract: $label",

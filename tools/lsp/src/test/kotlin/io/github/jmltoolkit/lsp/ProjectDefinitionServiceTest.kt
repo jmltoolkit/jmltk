@@ -7,10 +7,12 @@ package io.github.jmltoolkit.lsp
 import com.google.common.truth.Truth.assertThat
 import io.github.jmltoolkit.lsp.project.Project
 import io.github.jmltoolkit.lsp.project.ProjectDefinition
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 
@@ -152,11 +154,16 @@ class ProjectDefinitionServiceTest {
     fun `save logs and does not throw when the directory is read-only`(@TempDir dir: Path) {
         val readOnly = Files.createDirectory(dir.resolve("read-only"))
         try {
+            Assumptions.assumeTrue(
+                Files.getFileStore(readOnly).supportsFileAttributeView(PosixFileAttributeView::class.java),
+                "POSIX file permissions required"
+            )
             Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-xr-xr-x"))
+            Assumptions.assumeFalse(Files.isWritable(readOnly), "directory is still writable (e.g. running as root)")
             Project.save(readOnly.resolve("jmlproject.json"), ProjectDefinition())
             assertThat(Files.exists(readOnly.resolve("jmlproject.json"))).isFalse()
         } finally {
-            Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("rwxr-xr-x"))
+            runCatching { Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("rwxr-xr-x")) }
         }
     }
 }

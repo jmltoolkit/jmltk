@@ -24,11 +24,13 @@ import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.ShowMessageRequestParams
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.services.LanguageClient
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CompletableFuture
 
@@ -596,12 +598,17 @@ class CreateKeyProjectFileTest {
         val server = initializedServer(dir.toUri().toString())
         val readOnly = Files.createDirectory(dir.resolve("read-only"))
         try {
+            Assumptions.assumeTrue(
+                Files.getFileStore(readOnly).supportsFileAttributeView(PosixFileAttributeView::class.java),
+                "POSIX file permissions required"
+            )
             Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-xr-xr-x"))
+            Assumptions.assumeFalse(Files.isWritable(readOnly), "directory is still writable (e.g. running as root)")
             val future = CreateKeyProjectFile().execute(server, listOf(readOnly.resolve("A.java").toUri().toString()))
             val failure = runCatching { future.get(5, java.util.concurrent.TimeUnit.SECONDS) }.exceptionOrNull()
             assertThat(failure).isNotNull()
         } finally {
-            Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("rwxr-xr-x"))
+            runCatching { Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("rwxr-xr-x")) }
             server.shutdown().get()
         }
     }

@@ -69,7 +69,7 @@ class AstRepository(val server: JmlLanguageServer) {
     private var revisionCounter: Long = 0
 
     /** Client-reported document versions used for versioned `publishDiagnostics`. */
-    private val documentVersions = ConcurrentHashMap<Uri, Int>()
+    private val documentVersions: MutableMap<Uri, Int> = mutableMapOf()
 
     /**
      * The text of the documents the client currently has open. The open buffer is the source of
@@ -116,14 +116,21 @@ class AstRepository(val server: JmlLanguageServer) {
         return revisionCounter
     }
 
-    /** Records the current text of an open document, replacing any earlier buffer. */
-    fun setContent(uri: Uri, text: String) {
-        contents[uri] = text
+    /**
+     * Records the current text (and optionally the client document version) of an open
+     * document. Content, revision and version change atomically under [lock] so a parse
+     * completing for the old text cannot publish using the new version.
+     */
+    fun setContent(uri: Uri, text: String, version: Int? = null) {
         synchronized(lock) {
+            contents[uri] = text
             // A parse of the previous text must not be cached or publish diagnostics for the new
             // text. Do not cancel it: requests that joined the future would fail with a
             // CancellationException.
             nextRevision(uri)
+            if (version != null) {
+                documentVersions[uri] = version
+            }
         }
         synchronized(inParsing) {
             inParsing.remove(uri)
@@ -150,41 +157,63 @@ class AstRepository(val server: JmlLanguageServer) {
 
     /** Records the LSP document version of an open document for versioned diagnostics. */
     fun setDocumentVersion(uri: Uri, version: Int) {
-        documentVersions[uri] = version
+        synchronized(lock) {
+            documentVersions[uri] = version
+        }
     }
 
     /** The last LSP document version reported for [uri], or `null` for unopened files. */
-    fun documentVersion(uri: Uri): Int? = documentVersions[uri]
+    fun documentVersion(uri: Uri): Int? = synchronized(lock) { documentVersions[uri] }
 
     /** Forgets the document version after a document was closed. */
     fun clearDocumentVersion(uri: Uri) {
-        documentVersions.remove(uri)
+        synchronized(lock) {
+            documentVersions.remove(uri)
+        }
     }
 
+    private data class ParseSnapshot(
+        val content: String,
+        val hash: String,
+        val revision: Long,
+        val cached: ParseResult<CompilationUnit>?,
+        val solver: JavaSymbolSolver,
+        val generation: Int,
+    )
+
     private fun parseSync(path: Uri): ParseResult<CompilationUnit> {
-        val content = content(path)
-        val hash = contentHash(content)
-        val revision = synchronized(lock) { revisions[path] ?: 0L }
-        var cachedHit: ParseResult<CompilationUnit>? = null
-        val (parserSolver, generation) = synchronized(lock) {
+        // Snapshot content, revision and the cache entry atomically so a cache hit cannot pair
+        // the old text with a newer revision/version.
+        val snapshot = synchronized(lock) {
+            val content = content(path)
+            val hash = contentHash(content)
             val entry = cached[path]
-            if (entry != null && entry.hash == hash) {
-                cachedHit = entry.result
-            }
-            solver to solverGeneration
+            ParseSnapshot(
+                content = content,
+                hash = hash,
+                revision = revisions[path] ?: 0L,
+                cached = entry?.takeIf { it.hash == hash }?.result,
+                solver = solver,
+                generation = solverGeneration,
+            )
         }
-        cachedHit?.let { return it }
+        snapshot.cached?.let { cachedResult ->
+            // A no-op/reverting edit can hit the current cached parse; still (re)publish its
+            // diagnostics for the current revision/document version.
+            announceResult(path, snapshot.content, snapshot.hash, snapshot.generation, snapshot.revision, cachedResult)
+            return cachedResult
+        }
 
         onBeforeParse?.invoke(path)
-        val jp = createJavaParser(parserSolver)
-        val result = jp.parse(content)
+        val jp = createJavaParser(snapshot.solver)
+        val result = jp.parse(snapshot.content)
         result.result.ifPresent {
             it.setStorage(path.path, jp.parserConfiguration.characterEncoding)
             runCatching { it.storage.get().sourceRoot }
                 .onSuccess { root -> addSourceFolder(root) }
                 .onFailure { e -> Logger.warn(e) { "cannot derive source root for $path" } }
         }
-        announceResult(path, content, hash, generation, revision, result)
+        announceResult(path, snapshot.content, snapshot.hash, snapshot.generation, snapshot.revision, result)
         return result
     }
 
@@ -202,34 +231,29 @@ class AstRepository(val server: JmlLanguageServer) {
         if (result.isSuccessful && result.result.isPresent) {
             Logger.debug { "$path parsed" }
         }
-        var publish = false
+        val diagnostics = parseDiagnostics(result)
         synchronized(lock) {
             // A parse of older text must neither replace the cache entry nor publish diagnostics.
             if ((revisions[path] ?: 0L) != revision) return
             val current = runCatching { content(path) }.getOrNull() ?: return
             if (contentHash(current) != hash) return
-            publish = true
             // A parse that started before a solver rebuild may hold unresolved nodes; never cache
             // it, but its parse diagnostics still describe the current text and can be published.
             if (generation == solverGeneration) {
                 cached[path] = CacheEntry(hash, result)
             }
-        }
-        if (publish) {
-            // Publish after the cache write, and only for the still-current document version.
-            publishParseDiagnostics(path, result)
+            // Publish after the cache write, still under the lock that guards revision/version so
+            // a concurrent didChange cannot slip a new version onto these old diagnostics.
+            publishDiagnostics(path, diagnostics, documentVersions[path])
         }
     }
 
-    private fun publishParseDiagnostics(path: Uri, result: ParseResult<CompilationUnit>) {
-        val diagnostics: MutableList<Diagnostic> =
-            if (result.isSuccessful && result.result.isPresent) {
-                mutableListOf()
-            } else {
-                result.problems.map(::parseProblemDiagnostic).toMutableList()
-            }
-        publishDiagnostics(path, diagnostics, documentVersions[path])
-    }
+    private fun parseDiagnostics(result: ParseResult<CompilationUnit>): MutableList<Diagnostic> =
+        if (result.isSuccessful && result.result.isPresent) {
+            mutableListOf()
+        } else {
+            result.problems.map(::parseProblemDiagnostic).toMutableList()
+        }
 
     private fun publishDiagnostics(path: Uri, diagnostics: List<Diagnostic>, version: Int?) {
         runCatching {
@@ -239,7 +263,9 @@ class AstRepository(val server: JmlLanguageServer) {
 
     /** Publishes an empty diagnostics list for a closed document, clearing its squiggles. */
     fun publishEmptyDiagnostics(uri: Uri) {
-        publishDiagnostics(uri, emptyList(), documentVersions[uri])
+        synchronized(lock) {
+            publishDiagnostics(uri, emptyList(), documentVersions[uri])
+        }
     }
 
     private fun getSourcePath(cu: CompilationUnit): Path? =
@@ -333,7 +359,9 @@ class AstRepository(val server: JmlLanguageServer) {
 
     fun <T> reportOnParseError(uri: Uri, it: ParseResult<T>) {
         if (!it.isSuccessful) {
-            publishDiagnostics(uri, it.problems.map(::parseProblemDiagnostic), documentVersions[uri])
+            synchronized(lock) {
+                publishDiagnostics(uri, it.problems.map(::parseProblemDiagnostic), documentVersions[uri])
+            }
         }
     }
 
@@ -426,9 +454,8 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         val uri = Uri(params.textDocument.uri)
         // Never log the text of the document (it may be confidential); uri/version suffice.
         Logger.info("didOpen: {} (version {})", params.textDocument.uri, params.textDocument.version)
-        repo.setDocumentVersion(uri, params.textDocument.version)
         // Semantic tokens for .key documents also read the buffer, so record it for every kind.
-        repo.setContent(uri, params.textDocument.text)
+        repo.setContent(uri, params.textDocument.text, params.textDocument.version)
         if (uri.isKeyFile) {
             return
         }
@@ -446,8 +473,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         Logger.info("didChange: {} (version {})", params.textDocument.uri, params.textDocument.version)
         val change = params.contentChanges.lastOrNull() ?: return
         // Full synchronization: the last change carries the complete document text.
-        repo.setDocumentVersion(uri, params.textDocument.version)
-        repo.setContent(uri, change.text)
+        repo.setContent(uri, change.text, params.textDocument.version)
         if (!uri.isKeyFile) {
             // Re-analyse so versioned push diagnostics reflect (and clear) the current buffer.
             repo.getParseResult(uri)

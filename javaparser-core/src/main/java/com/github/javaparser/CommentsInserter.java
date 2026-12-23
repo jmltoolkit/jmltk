@@ -151,7 +151,6 @@ class CommentsInserter {
             distributeCommentsToOverlappingChildren(children, commentsToAttribute, ignoreAnnotations);
             return;
         }
-
         Iterator<Comment> iterator = commentsToAttribute.iterator();
         int nextChild = 0;
         int currentChildIndex = -1;

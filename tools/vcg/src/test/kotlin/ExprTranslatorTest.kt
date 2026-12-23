@@ -866,9 +866,10 @@ class ExprTranslatorTest {
     }
 
     @Test
-    fun testCountOverFloatingPointArrayUsesBitwiseEquality() {
+    fun testCountOverFloatingPointArrayUsesIEEE754Equality() {
         // `\sum` over an FP array stays rejected for the *direct* sum, but the count
-        // indicator only compares elements: it is modeled with SMT-LIB `=`.
+        // indicator compares FP elements with `fp.eq` (IEEE-754): NaN != NaN and
+        // +0.0 == -0.0 as in Java/JML.
         val q = SmtQuery()
         val sum = quantified(
             JmlDefaultBinder.SUM,
@@ -882,7 +883,7 @@ class ExprTranslatorTest {
         assertEquals("(jmlCount\$Int_fp64 a lo hi v)", e.tr(sum).toString())
         val text = q.toString()
         assertTrue(text.contains("(define-fun-rec jmlCount"), "missing FP count definition in:\n$text")
-        assertTrue(text.contains("(= (select a (- hi 1)) v)"), "FP indicator must use `=` in:\n$text")
+        assertTrue(text.contains("(fp.eq (select a (- hi 1)) v)"), "FP indicator must use `fp.eq` in:\n$text")
     }
 
     @Test

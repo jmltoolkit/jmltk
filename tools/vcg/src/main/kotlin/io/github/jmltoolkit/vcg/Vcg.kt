@@ -347,6 +347,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // silently dropping the block.
         rejectUnsupportedStaticInitializers()
         rejectUnsupported(ctx.callable)
+        rejectReservedIdentifiers()
         // Constructor initializers are executed by `runInstanceInitializers`, so
         // their bodies and field-initializer expressions must go through the same
         // supported-construct gate as the constructor body itself.
@@ -354,6 +355,38 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // JML contract clauses are walked explicitly so a detached or
         // re-parented callable still gets its `\fresh`/`\reach` diagnostics.
         ctx.contracts.forEach { rejectUnsupported(it) }
+    }
+
+    /** User identifiers starting with `$` share the reserved internal name space
+     *  (`$result`, `$ret`, `$exc`, `$tN`, `$havocN`, …): reject them loudly instead
+     *  of silently colliding with an internal SMT constant. */
+    private fun rejectReservedIdentifiers() {
+        fun check(name: String, range: com.github.javaparser.Range?) {
+            if (name.startsWith("$")) {
+                throw UnsupportedFeatureException(
+                    "unsupported: Java identifier `$name` uses the reserved internal `$` prefix",
+                    range
+                )
+            }
+        }
+        for (p in ctx.callable.parameters) check(p.nameAsString, p.range.orElse(null))
+        for (field in fieldsWithGhosts(ctx.enclosingType)) {
+            for (v in field.variables) check(v.nameAsString, v.range.orElse(null))
+        }
+        ctx.callable.findAll(com.github.javaparser.ast.body.VariableDeclarator::class.java).forEach {
+            check(it.nameAsString, it.range.orElse(null))
+        }
+        // Only source-attributed name uses: synthesized normalization temps (`$obj0`,
+        // `$pat0`, …) also live below the callable after a first verification run
+        // and are not user identifiers.
+        ctx.callable.findAll(com.github.javaparser.ast.expr.NameExpr::class.java).forEach {
+            if (it.range.isPresent) check(it.nameAsString, it.range.get())
+        }
+        ctx.contracts.forEach { contract ->
+            contract.findAll(com.github.javaparser.ast.expr.NameExpr::class.java).forEach {
+                if (it.range.isPresent) check(it.nameAsString, it.range.get())
+            }
+        }
     }
 
     /**
@@ -880,8 +913,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     fun verify(): VcgResult {
         validateSupported()
         query.addCommand(term.command("set-logic", term.symbol("ALL")))
-        setupDatatypes()
+        // the base sorts T/U must be declared before datatypes can reference them
         setupTypeHierarchy()
+        setupDatatypes()
         collectNonNullArrayLocs()
         setupContext()
         assumeRequires()
@@ -920,6 +954,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val endGuard = exec(nf, term.makeTrue(), Mode.Real)
         trackHeapWrites = false
         checkPostcondition(term.makeTrue(), completionGuard = endGuard)
+        checkExceptionalInvariant(Mode.Real)
         checkSignals()
         checkAssignable()
         emitVcs()
@@ -3054,6 +3089,36 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
+    /** JML visible-state semantics require a non-helper instance method's class
+     *  invariant to hold at *every* exit, including abrupt termination via an
+     *  exception. `checkPostcondition` only constrains normal completion (its
+     *  obligations are guarded by `!$exc`), so this emits the exceptional-exit
+     *  invariant obligation per spec case (guarded by that case's entry requires).
+     *  Constructors only have to establish the invariant on normal completion (a
+     *  throwing constructor never hands out the object). */
+    private fun checkExceptionalInvariant(mode: Mode) {
+        if (isHelper || ctx.callable.isStatic || ctx.callable is ConstructorDeclaration) return
+        val inv = invariantForThisTerm() ?: return
+        val exc = flag(ExprTranslator.EXC)
+        if (isFalseTerm(exc)) return
+        val cases = ctx.contracts
+        if (cases.isEmpty()) {
+            addObligation(
+                "invariant", "class invariant on exceptional exit",
+                term.impl(exc, inv), mode, ctx.callable
+            )
+            return
+        }
+        for ((i, _) in cases.withIndex()) {
+            var ante = exc
+            for (r in entryCaseRequires.getOrElse(i) { emptyList() }) ante = term.and(ante, r)
+            addObligation(
+                "invariant", "class invariant on exceptional exit",
+                term.impl(ante, inv), mode, ctx.callable
+            )
+        }
+    }
+
     /**
      * Self-verifies the verified callable's own JML exceptional postconditions.
      * The normal form has executed the body, so the abrupt-completion flags
@@ -3660,6 +3725,121 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun loopClauses(loop: Any, kinds: Set<JmlClauseKeyword>): List<Expression> =
         loopContracts(loop).flatMap { clauseExprs(it, kinds) }
 
+    /** Whether a call resolves to an actual Java method (not a JML datatype term);
+     *  datatype lookup is only a fallback when Java resolution fails. */
+    private fun resolvesToJavaMethod(call: MethodCallExpr): Boolean = try {
+        call.resolve()
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    /** Pure translation of a method call appearing in a specification expression:
+     *  no environment havoc and no top-level obligations may leak out of a contract
+     *  clause. Only modeled string operations (and model/datatype calls, which are
+     *  handled earlier) are accepted; anything else is rejected with a structured
+     *  diagnostic rather than silently treated as unrefined. */
+    private fun pureSpecCall(call: MethodCallExpr, translate: (Expression) -> SExpr): SExpr {
+        val scope = call.scope.orElse(null)
+        val name = call.nameAsString
+        val receiverType = try {
+            if (scope is ThisExpr) {
+                ctx.enclosingType.resolve().qualifiedName
+            } else {
+                scope?.calculateResolvedType()?.asReferenceType()?.qualifiedName
+            }
+        } catch (e: Exception) {
+            null
+        }
+        val isString = receiverType == "java.lang.String"
+        val isBuilder = receiverType == "java.lang.StringBuilder" || receiverType == "java.lang.StringBuffer"
+        if (options.checkStringIndex && (isString || (isBuilder && name == "length"))) {
+            val recv = if (scope == null || scope is ThisExpr) term.makeThis() else translate(scope)
+            val args = call.arguments.map(translate)
+            fun fail(why: String): Nothing = throw UnsupportedFeatureException(
+                "unsupported: string method `$call` in a specification expression $why",
+                call.range.orElse(null)
+            )
+            fun paramTypes(): List<String> = try {
+                val m = call.resolve()
+                (0 until m.getNumberOfParams()).map { m.getParam(it).getType().describe() }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            return when (name) {
+                "length" -> if (args.isEmpty()) stringLengthOf(recv) else fail("takes no arguments")
+
+                "isEmpty" -> if (args.isEmpty()) {
+                    term.equality(stringLengthOf(recv), translator.makeInt(java.math.BigInteger.ZERO))
+                } else {
+                    fail("takes no arguments")
+                }
+
+                "charAt", "codePointAt" -> if (args.size == 1) {
+                    strvalOf(recv, args[0])
+                } else {
+                    fail("expects one argument")
+                }
+
+                "equals" -> if (args.size == 1) {
+                    term.and(term.nonNull(args[0]), steqOf(recv, args[0]))
+                } else {
+                    fail("expects one argument")
+                }
+
+                "concat" -> if (args.size == 1) strcatOf(recv, args[0], tryExprType(call)) else fail("expects one argument")
+
+                "indexOf" -> if (args.size == 1) {
+                    val p0 = paramTypes().firstOrNull()
+                    when (p0) {
+                        "int", "char" -> strindexOf(recv, if (args[0].smtType === SmtType.BV16) convertTo(args[0], intSort) else args[0])
+                        "java.lang.String" -> strfindOf(recv, args[0])
+                        else -> fail("has an unsupported overload")
+                    }
+                } else {
+                    fail("expects one argument")
+                }
+
+                "substring" -> when (call.arguments.size) {
+                    1 -> strsubOf(recv, args[0])
+                    2 -> strsub2Of(recv, args[0], args[1])
+                    else -> fail("expects one or two arguments")
+                }
+
+                "startsWith" -> if (args.size == 1 && paramTypes() == listOf("java.lang.String")) {
+                    strpreOf(recv, args[0])
+                } else {
+                    fail("has an unsupported overload")
+                }
+
+                "replace" -> if (args.size == 2 && paramTypes().all { it == "char" }) {
+                    val a = if (args[0].smtType === SmtType.BV16) convertTo(args[0], intSort) else args[0]
+                    val b = if (args[1].smtType === SmtType.BV16) convertTo(args[1], intSort) else args[1]
+                    strrepOf(recv, a, b)
+                } else {
+                    fail("has an unsupported overload")
+                }
+
+                "contains" -> if (args.size == 1 && paramTypes().firstOrNull() in listOf("java.lang.CharSequence", "java.lang.String")) {
+                    term.lessOrEquals(
+                        translator.makeInt(java.math.BigInteger.ZERO),
+                        strfindOf(recv, args[0]),
+                        true
+                    )
+                } else {
+                    fail("has an unsupported overload")
+                }
+
+                else -> fail("is not part of the abstract-string model")
+            }
+        }
+        throw UnsupportedFeatureException(
+            "unsupported: method call `$call` in a specification expression is not a pure modeled " +
+                "function (side-effecting or unrefined calls are not allowed in contracts)",
+            call.range.orElse(null)
+        )
+    }
+
     /** Temporarily overlays pattern bindings into the body environment while an
      *  arm expression is translated through the guarded atom path. */
     private fun <T> withPatternBindings(bindings: Map<String, SExpr>, body: () -> T): T {
@@ -3721,8 +3901,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             seqState = seqState,
             modelMethodLookup = { call -> modelMethodOf(call) },
             datatypeHandler = { call, tr ->
-                encoder?.let {
-                    it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
+                if (resolvesToJavaMethod(call)) {
+                    null
+                } else {
+                    encoder?.let {
+                        it.constructorTerm(call, tr) ?: it.selectorTerm(call, tr) ?: it.functionTerm(call, tr)
+                    }
                 }
             },
             matchHandler = { match, tr -> encoder?.matchTerm(match, tr) },
@@ -3744,6 +3928,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         atom(expr, term.and(g, armGuard), exprMode ?: Mode.Real)
                     }
                 }
+            },
+            pureCallHandler = if (exprGuard == null) {
+                { call, translate -> pureSpecCall(call, translate) }
+            } else {
+                null
             },
         )
     }
@@ -4166,7 +4355,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val flat = env["this.$field"] ?: return
         if (thisRepr.smtType !== SmtType.JAVA_OBJECT || envTypes["this.$field"] != elem || flat.smtType != elem) return
         val entry = oldEnv["this.$field"]?.takeIf { it.smtType == elem } ?: flat
-        if (entry === flat || entry.toString() == flat.toString()) return
+        if (entry === flat || sameSExpr(entry, flat)) return
         val next = freshFieldMapVersion(mapKey, elem)
         query.addAssert(equality(next, term.store(base, thisRepr, flat)))
     }
@@ -6537,7 +6726,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 is FrameEntry.ArrayRange -> p.baseKey
                 else -> null
             } ?: continue
-            if (p.toString() != h.toString()) unusable.add(key)
+            if (!sameFrameEntry(p, h)) unusable.add(key)
             byKey.getOrPut(key) { ArrayList() }.add(p)
         }
         return byKey.filterKeys { it in elementOnly && it !in unusable }
@@ -6592,6 +6781,43 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         emitPhi(mode, term.impl(term.not(equality(old, nul)), term.not(equality(new, nul))))
     }
 
+    /** Structural identity of two SMT terms (value + sorts), used instead of
+     *  textual comparison for pre-state frame identity. */
+    private fun sameSExpr(a: SExpr, b: SExpr): Boolean {
+        if (a === b) return true
+        if (a.javaType?.describe() != b.javaType?.describe()) return false
+        if (a.smtType != b.smtType) return false
+        return when {
+            a is SAtom && b is SAtom -> a.value == b.value
+
+            a is SList && b is SList -> {
+                val na = listArity(a)
+                val nb = listArity(b)
+                na == nb && (0 until na).all { sameSExpr(a.get(it), b.get(it)) }
+            }
+
+            else -> false
+        }
+    }
+
+    private fun sameFrameEntry(a: FrameEntry, b: FrameEntry): Boolean = when {
+        a === b -> true
+
+        a is FrameEntry.Field && b is FrameEntry.Field -> a.keys == b.keys
+
+        a is FrameEntry.ArrayEntry && b is FrameEntry.ArrayEntry ->
+            a.baseKey == b.baseKey && a.wildcard == b.wildcard &&
+                (
+                    (a.index == null && b.index == null) ||
+                    (a.index != null && b.index != null && sameSExpr(a.index, b.index))
+                )
+
+        a is FrameEntry.ArrayRange && b is FrameEntry.ArrayRange ->
+            a.baseKey == b.baseKey && sameSExpr(a.lo, b.lo) && sameSExpr(a.hi, b.hi)
+
+        else -> false
+    }
+
     /** The heap keys a call may rebind when nothing narrower is known: every field,
      *  array and field map, exactly as an `\everything` call-site havoc does. */
     private fun everyHeapKey(): Set<String> =
@@ -6620,7 +6846,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     is NfAssign -> {
                         // a `set` right-hand side is a specification expression
                         if (!st.ghost) scan(st.rhs)
-                        (st.target as? NfArray)?.let { scan(it.index) }
+                        when (val t = st.target) {
+                            is NfArray -> scan(t.index)
+                            is NfField -> scan(t.receiverExpr)
+                            else -> {}
+                        }
                     }
 
                     is NfCall -> scan(st.call)
@@ -6641,7 +6871,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         go(st.tryBody); st.catches.forEach { go(it.body) }; go(st.finallyBody)
                     }
 
-                    is NfSwitch -> st.cases.forEach { go(it.body) }
+                    is NfSwitch -> {
+                        scan(st.selector)
+                        st.cases.forEach { go(it.body) }
+                    }
 
                     else -> {}
                 }
@@ -7478,14 +7711,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     //region method calls
     private fun handleCall(call: MethodCallExpr, guard: SExpr, mode: Mode): SExpr {
-        datatypeEncoder?.let { encoder ->
-            val tr: (Expression) -> SExpr = { e -> atom(e, guard, mode) }
-            (
-                encoder.constructorTerm(call, tr)
-                ?: encoder.selectorTerm(call, tr)
-                ?: encoder.functionTerm(call, tr)
-            )?.let {
-                return it
+        if (!resolvesToJavaMethod(call)) {
+            datatypeEncoder?.let { encoder ->
+                val tr: (Expression) -> SExpr = { e -> atom(e, guard, mode) }
+                (
+                    encoder.constructorTerm(call, tr)
+                        ?: encoder.selectorTerm(call, tr)
+                        ?: encoder.functionTerm(call, tr)
+                )?.let {
+                    return it
+                }
             }
         }
         // `\invariant_for` / `\static_invariant_for` in a statement position (e.g.
@@ -7789,16 +8024,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         return declaringType == resolved.declaringType().qualifiedName
     }
 
-    /** True if the receiver expression denotes a `java.lang.String`-like reference
-     *  (a `String`, `StringBuilder` or `StringBuffer`, or `this` in such a class). */
-    private fun isStringLike(scope: Expression?): Boolean =
-        scope != null && (
-            scope is ThisExpr || try {
-            scope.calculateResolvedType().describe().startsWith("java.lang.String")
+    /** True if the receiver expression's resolved type is exactly one of the
+     *  supported string classes (`java.lang.String`, `StringBuilder`,
+     *  `StringBuffer`). `this` only qualifies when the enclosing class resolves to
+     *  one of those types. */
+    private fun isStringLike(scope: Expression?): Boolean {
+        if (scope == null) return false
+        val qualified = try {
+            if (scope is ThisExpr) {
+                ctx.enclosingType.resolve().qualifiedName
+            } else {
+                scope.calculateResolvedType().asReferenceType().qualifiedName
+            }
         } catch (e: Exception) {
-            false
+            null
         }
-        )
+        return qualified == "java.lang.String" ||
+            qualified == "java.lang.StringBuilder" ||
+            qualified == "java.lang.StringBuffer"
+    }
 
     /**
      * Emits the implicit bounds obligation for known `String`/`StringBuilder` index
@@ -8507,6 +8751,34 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 havocCtorLocation(loc, ctor, mode)
             }
         }
+        // A constructor with explicit signals/signals_only clauses may exit
+        // exceptionally: model the fresh exceptional outcome flag/value exactly
+        // like a contract call (normal ensures/invariant assumptions are guarded by
+        // `!$exc`, the clauses are assumed on the exceptional path).
+        val ctorHasSignals = cases.any { c ->
+            c.clauses.any { clause ->
+                when (clause) {
+                    is JmlSignalsClause -> clause.kind.value in SIGNALS
+                    is JmlSignalsOnlyClause -> clause.kind.value in SIGNALS_ONLY
+                    else -> false
+                }
+            }
+        }
+        var ctorExc: SExpr? = null
+        var ctorExcVal: SExpr? = null
+        if (ctorHasSignals) {
+            val prevExc = env[ExprTranslator.EXC] ?: term.makeFalse()
+            val throws = freshTemp(SmtType.BOOL)
+            val exc = freshVersion(ExprTranslator.EXC, SmtType.BOOL)
+            emitPhi(mode, equality(exc, phiIt(guard, throws, prevExc)))
+            val prevVal = env[ExprTranslator.EXCVAL] ?: term.makeNull()
+            val thrownVal = freshTemp(SmtType.JAVA_OBJECT)
+            val excVal = freshVersion(ExprTranslator.EXCVAL, SmtType.JAVA_OBJECT)
+            emitPhi(mode, equality(excVal, phiIt(guard, thrownVal, prevVal)))
+            ctorExc = exc
+            ctorExcVal = excVal
+        }
+        val normalCompletion = ctorExc?.let { term.not(it) }
         // (c) assume each case's ensures (same pre-state-requires guard discipline as
         // contractCall), then the constructed class's invariant, which a valid
         // constructor contract guarantees and its verification re-establishes.
@@ -8519,15 +8791,64 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val posts = clauseExprs(c, ENSURES)
             if (posts.isEmpty()) continue
             val post = posts.map { trPost.tr(it) }.reduce { a, b -> term.and(a, b) }
-            val req = caseRequires[i]
-            val assume = if (req.isEmpty()) {
-                post
-            } else {
-                term.impl(req.reduce { a, b -> term.and(a, b) }, post)
+            val req = caseRequires[i].reduceOrNull { a, b -> term.and(a, b) }
+            var assume = if (req == null) post else term.impl(req, post)
+            if (normalCompletion != null) {
+                assume = if (req == null) {
+                    term.impl(normalCompletion, post)
+                } else {
+                    term.impl(req, term.impl(normalCompletion, post))
+                }
             }
             emit(mode, guard, assume)
         }
-        invariantForTerm(obj, creation, isStatic = false)?.let { emit(mode, guard, it) }
+        if (ctorHasSignals && ctorExc != null && ctorExcVal != null) {
+            val exc = ctorExc
+            val excVal = ctorExcVal
+            for ((i, c) in cases.withIndex()) {
+                val req = caseRequires[i].reduceOrNull { a, b -> term.and(a, b) }
+                fun premise(extra: SExpr): SExpr =
+                    if (req == null) extra else term.and(req, extra)
+                for (clause in c.clauses) {
+                    if (clause !is JmlSignalsClause || clause.kind.value !in SIGNALS) continue
+                    val type = clause.parameter.type
+                    if (isJmlKeywordType(type, "\\nothing")) continue
+                    val typeGuard =
+                        if (isJmlKeywordType(type, "\\everything")) {
+                            term.makeTrue()
+                        } else {
+                            typeMatch(excVal, type)
+                        }
+                    val bound = ctorView()
+                    bound[clause.parameter.nameAsString] = excVal
+                    val post = translatorOf(envOverride = bound, oldOverride = ctorPreView).tr(clause.expression)
+                    emit(mode, guard, term.impl(premise(term.and(exc, typeGuard)), post))
+                }
+                val onlyClauses = c.clauses.filterIsInstance<JmlSignalsOnlyClause>()
+                    .filter { it.kind.value in SIGNALS_ONLY }
+                if (onlyClauses.isEmpty()) continue
+                var allowed: SExpr? = null
+                var unbounded = false
+                for (clause in onlyClauses) {
+                    for (type in clause.types) {
+                        if (isJmlKeywordType(type, "\\everything")) {
+                            unbounded = true
+                        } else if (!isJmlKeywordType(type, "\\nothing")) {
+                            val match = typeMatch(excVal, type)
+                            allowed = if (allowed == null) match else term.or(allowed, match)
+                        }
+                    }
+                }
+                if (unbounded) continue
+                val restriction = if (allowed == null) term.not(exc) else term.impl(exc, allowed)
+                emit(mode, guard, premise(restriction))
+            }
+        }
+        val inv = invariantForTerm(obj, creation, isStatic = false)
+        if (inv != null) {
+            val g = if (normalCompletion != null) term.and(guard, normalCompletion) else guard
+            emit(mode, g, inv)
+        }
     }
 
     /**
@@ -9347,6 +9668,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // the caller's map afterwards keeps a callee write to `this.f` from leaking
         // a component type onto the caller's (possibly different) receiver field.
         val savedComponents = LinkedHashMap(arrayComponentTypes)
+        val savedDeclaredLocals = HashSet(declaredLocals)
         env = calleeEnv
         inlineDepth++
         val nf = Normalizer().normalize(decl.body.get())
@@ -9357,9 +9679,24 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         inlineDepth--
         val result = env[ExprTranslator.RESULT] ?: term.variable(sRet, jRet, name)
         val retFlag = env[ExprTranslator.RET] ?: term.makeFalse()
+        // A `throw` in the inlined body sets the callee's abrupt-completion flags.
+        // They must flow back into the caller so an enclosing try/catch can catch
+        // the exception and statements after the call are disabled on that path.
+        val calleeExc = env[ExprTranslator.EXC]
+        val calleeExcVal = env[ExprTranslator.EXCVAL]
         env = saved
         arrayComponentTypes.clear()
         arrayComponentTypes.putAll(savedComponents)
+        declaredLocals.clear()
+        declaredLocals.addAll(savedDeclaredLocals)
+        if (calleeExc != null) {
+            env[ExprTranslator.EXC] = calleeExc
+            envTypes[ExprTranslator.EXC] = SmtType.BOOL
+        }
+        if (calleeExcVal != null) {
+            env[ExprTranslator.EXCVAL] = calleeExcVal
+            envTypes[ExprTranslator.EXCVAL] = SmtType.JAVA_OBJECT
+        }
         env[ExprTranslator.RESULT] = result
         envTypes[ExprTranslator.RESULT] = sRet
         env["\$callee_ret_${++uid}"] = retFlag
@@ -9387,11 +9724,26 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (envTypes.containsKey(key)) env[target] = value
             }
         }
-        // (P4.1) post-inline assume: the callee restored the class invariants at its
-        // exit; assume them again against the propagated post-inline state.
+        // (P4.1) post-inline assume: on normal exit the callee restored the class
+        // invariants; assume them again against the propagated post-inline state.
+        // On an exceptional exit the inlined body skipped the callee's own exit
+        // obligation, so check the invariant here instead of assuming it.
         if (callInvariant != null) {
             val postInv = callInvariantTerm(scope, receiver, decl)
-            if (postInv != null) emit(mode, guard, postInv)
+            if (postInv != null) {
+                val excAfter = flag(ExprTranslator.EXC)
+                val normalGuard = if (isFalseTerm(excAfter)) guard else term.and(guard, term.not(excAfter))
+                emit(mode, normalGuard, postInv)
+                if (!isFalseTerm(excAfter)) {
+                    addObligation(
+                        "invariant",
+                        "class invariant after exceptional exit of ${describe(call)}",
+                        term.impl(term.and(guard, excAfter), postInv),
+                        mode,
+                        call
+                    )
+                }
+            }
         }
         return result
     }

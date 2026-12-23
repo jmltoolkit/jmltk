@@ -201,6 +201,9 @@ class ExprTranslator(
      *  expression, pattern bindings and the arm's match condition; arms are only
      *  evaluated under their match guard. */
     val switchArmEvaluator: ((Expression, Map<String, SExpr>, SExpr) -> SExpr)? = null,
+    /** Pure translation path for method calls in specification expressions: no
+     *  engine-state havoc or top-level obligations may be emitted there. */
+    val pureCallHandler: ((MethodCallExpr, (Expression) -> SExpr) -> SExpr?)? = null,
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -225,6 +228,7 @@ class ExprTranslator(
             stringLiteralHandler = stringLiteralHandler,
             switchSelectorEvaluator = switchSelectorEvaluator,
             switchArmEvaluator = switchArmEvaluator,
+            pureCallHandler = pureCallHandler,
         )
 
     /** Pattern binders installed for the current arm/function body. */
@@ -856,7 +860,22 @@ class ExprTranslator(
             .flatMap { q -> q.variables.map { it.nameAsString } }
             .firstOrNull { it in names }
         if (shadowing != null) reject("rebinds its parameter `$shadowing` in a quantifier")
-        val params = decl.parameters.mapIndexed { i, p -> p.nameAsString to n.arguments[i].accept(this, arg)!! }.toMap()
+        val params = decl.parameters.mapIndexed { i, p ->
+            val pj = try { p.type.resolve() } catch (e: Exception) { null }
+            val raw = n.arguments[i].accept(this, arg)!!
+            val converted = if (pj != null) {
+                try {
+                    val target = translator.getType(pj)
+                    val c = translator.convert(raw, target)
+                    SmtTermFactory.retype(c, pj, c.smtType)
+                } catch (e: Exception) {
+                    raw
+                }
+            } else {
+                raw
+            }
+            p.nameAsString to converted
+        }.toMap()
         expandingModels.add(decl)
         try {
             return ret.accept(derive(env + params, oldEnv, localBinders + params), arg)!!
@@ -1095,8 +1114,8 @@ class ExprTranslator(
                 ensureCountFunction(fnName, arrSort)
                 // The count is integer-valued: its result sort is the array's
                 // index sort (Int in UNBOUNDED, BV32 in BOUNDED), not the element
-                // sort. FP elements are fine: the indicator compares them with
-                // SMT-LIB `=`, i.e. bitwise (a `NaN` element counts itself).
+                // sort. FP elements use IEEE-754 equality (`fp.eq`): NaN does not
+                // equal itself and +0.0 equals -0.0.
                 term.list(null, arrSort.from, term.symbol(fnName), arr, lo, hi, value)
             }
         }
@@ -1458,9 +1477,9 @@ class ExprTranslator(
      * exactly like [ensureSumFunction]. The step is guarded by [recurrenceGuard]:
      * an unguarded step also constrains the empty range (and, in BOUNDED mode, the
      * signed-maximum wrap), where it is false and would make the whole query unsat —
-     * i.e. prove every obligation vacuously. FP elements stay supported because the
-     * indicator only compares them with SMT-LIB `=` (bitwise, so a `NaN` element
-     * counts itself).
+     * i.e. prove every obligation vacuously. FP elements stay supported; the
+     * indicator uses `fp.eq` (IEEE-754), so `NaN` is not counted as equal to itself
+     * and `+0.0`/`-0.0` compare equal as in Java/JML.
      */
     private fun ensureCountFunction(fnName: String, arrSort: SmtType.Array) {
         if (sumState.contains(fnName)) return
@@ -1480,9 +1499,12 @@ class ExprTranslator(
         val call = { array: SExpr, lo: SExpr, hi: SExpr, v: SExpr ->
             term.list(null, idxSort, term.symbol(fnName), array, lo, hi, v)
         }
-        // indicator: 1 when a[at] == v, else 0
+        // indicator: 1 when a[at] == v, else 0. IEEE-754 equality (`fp.eq`) is
+        // used for FP elements so NaN != NaN and +0.0 == -0.0 as in Java/JML.
         val indicator = { at: SExpr ->
-            term.ite(term.equality(term.select(elemSort, null, aR, at), vR), one, zero)
+            val element = term.select(elemSort, null, aR, at)
+            val matches = if (term.isFp(elemSort)) term.fpEquals(element, vR) else term.equality(element, vR)
+            term.ite(matches, one, zero)
         }
         // definition: jmlCount(a, lo, hi, v) =
         //   ite(hi <= lo, 0, jmlCount(a, lo, hi-1, v) + ite(a[hi-1] == v, 1, 0))
@@ -1753,6 +1775,9 @@ class ExprTranslator(
             // a recognized `\invariant_for` never falls through to call handling:
             // an unresolved target folds to `true` (vacuously satisfiable)
             return invariantForHandler(recv, a, name == "\\static_invariant_for") ?: term.makeTrue()
+        }
+        pureCallHandler?.let { handler ->
+            handler(n) { e -> e.accept(this, arg)!! }?.let { return it }
         }
         return withEnvBindings { callHandler(n) }
     }

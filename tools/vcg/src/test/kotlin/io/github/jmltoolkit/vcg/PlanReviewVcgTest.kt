@@ -1056,4 +1056,375 @@ class PlanReviewVcgTest {
     }
 
     //endregion
+
+    //region Task 8: datatypes, strings, spec calls and exception paths
+
+    private val task8Source = """
+        class Datatypes8 {
+            /*@ \datatype RefList { rnil(); rcons(Object head, RefList tail); }; @*/
+            /*@ \datatype BoxDt { box(); int value(int x); }; @*/
+
+            //@ ensures rcons(null, rnil()) != rnil();
+            void refDatatypeField() {}
+
+            //@ ensures \result == 7;
+            int value(int x) { return 7; }
+
+            //@ ensures \result == 7;
+            int callJavaMethodNamedLikeDatatype(int x) { return value(x); }
+
+            /*@ private model boolean positive(long x) { return x > 0L; } @*/
+            //@ ensures positive(1);
+            void modelLongArgument() {}
+
+            int c;
+
+            //@ assignable c;
+            //@ ensures c == \old(c) + 1 && \result == 1;
+            int touch() { c = c + 1; return 1; }
+
+            //@ ensures touch() == 1;
+            void impureSpecCall() {}
+
+            //@ requires a != null && a.length == 2 && a[0] == 0.0 && a[1] == -0.0;
+            //@ ensures (\sum int j; 0 <= j && j < 2; a[j] == 0.0 ? 1 : 0) == 2;
+            void countSignedZeros(double[] a) {}
+
+            //@ requires a != null && a.length == 1 && a[0] != a[0];
+            //@ ensures (\sum int j; 0 <= j && j < 1; a[j] == a[0] ? 1 : 0) == 0;
+            void countNaN(double[] a) {}
+
+            //@ ensures \result == 1;
+            int badReservedParam(int ${'$'}result) { return ${'$'}result; }
+
+            //@ ensures true;
+            void badReservedLocal() { int ${'$'}tmp = 1; }
+        }
+
+        class StringThis8 {
+            //@ ensures \result == 5;
+            int length() { return 5; }
+
+            //@ ensures \result == 5;
+            int useLengthRight() { return this.length(); }
+
+            //@ ensures \result == 6;
+            int useLengthWrong() { return this.length(); }
+        }
+
+        class CallsIn8 {
+            static class Box { int v; }
+            static int c;
+
+            //@ assignable c;
+            //@ ensures c == 1 && \result == b;
+            static Box stepBox(Box b) { c = 1; return b; }
+
+            //@ assignable c;
+            //@ ensures c == 1 && \result == 0;
+            static int step() { c = 1; return 0; }
+
+            //@ requires b != null && c == 0 && n >= 0;
+            //@ assignable \everything;
+            //@ ensures c >= 0;
+            void loopReceiverCallRight(Box b, int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n && c >= 0;
+                //@ decreasing n - i;
+                while (i < n) { stepBox(b).v = 1; i = i + 1; }
+            }
+
+            //@ requires b != null && c == 0 && n >= 0;
+            //@ assignable \everything;
+            //@ ensures c == 0;
+            void loopReceiverCallWrong(Box b, int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n && c >= 0;
+                //@ decreasing n - i;
+                while (i < n) { stepBox(b).v = 1; i = i + 1; }
+            }
+
+            //@ requires c == 0 && n > 0;
+            //@ assignable c;
+            //@ ensures c >= 0;
+            void loopSwitchSelectorRight(int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n && c >= 0;
+                //@ decreasing n - i;
+                while (i < n) { switch (step()) { default: i = i + 1; } }
+            }
+
+            //@ requires c == 0 && n > 0;
+            //@ assignable c;
+            //@ ensures c == 0;
+            void loopSwitchSelectorWrong(int n) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= n && c >= 0;
+                //@ decreasing n - i;
+                while (i < n) { switch (step()) { default: i = i + 1; } }
+            }
+        }
+
+        class InlineExc8 {
+            static int c;
+
+            //@ assignable c;
+            //@ signals (\everything e) c == 1;
+            //@ ensures c == 1;
+            static void thrower() { c = 1; throw new RuntimeException(); }
+
+            //@ requires c == 0;
+            //@ assignable c;
+            //@ ensures c == 2;
+            void inlineCatchRight() {
+                try { thrower(); } catch (RuntimeException e) { c = 2; }
+            }
+
+            //@ requires c == 0;
+            //@ assignable c;
+            //@ ensures c == 1;
+            void inlineCatchWrong() {
+                try { thrower(); } catch (RuntimeException e) { c = 2; }
+            }
+
+            //@ requires c == 0;
+            //@ assignable c;
+            //@ signals (\everything e) c == 1;
+            void inlineSignalsRight() { thrower(); }
+
+            //@ requires c == 0;
+            //@ assignable c;
+            //@ signals (\everything e) c == 0;
+            void inlineSignalsWrong() { thrower(); }
+        }
+
+        class CtorExc8 {
+            int x;
+
+            //@ requires v < 0;
+            //@ assignable this.x;
+            //@ signals (\everything e) true;
+            CtorExc8(int v) { this.x = v; throw new RuntimeException(); }
+        }
+
+        class CtorCaller8 {
+            //@ ensures true;
+            //@ signals (\everything e) true;
+            void ctorSignalRight() { CtorExc8 x = new CtorExc8(-1); }
+
+            //@ ensures true;
+            //@ signals_only \nothing;
+            void ctorSignalWrong() { CtorExc8 x = new CtorExc8(-1); }
+        }
+
+        class InvExc8 {
+            int x;
+
+            //@ invariant x >= 0;
+            //@ assignable x;
+            //@ signals (\everything e) true;
+            void breakAndThrow() { x = -1; throw new RuntimeException(); }
+
+            //@ invariant x >= 0;
+            //@ assignable x;
+            //@ signals (\everything e) true;
+            void preserveAndThrow() { throw new RuntimeException(); }
+
+            //@ invariant x >= 0;
+            //@ assignable x;
+            //@ signals (\everything e) true;
+            //@ helper
+            void helperBreakAndThrow() { x = -1; throw new RuntimeException(); }
+        }
+
+        class LoopFrameIdentity8 {
+            int[] a;
+
+            //@ requires a != null && a.length == 2 && a[0] == 0 && a[1] == 5 && i == 0;
+            //@ assignable a[i];
+            //@ ensures a[0] == 42 && a[1] == 5;
+            void stableIndexFrameRight(int i) {
+                int k = 0;
+                //@ maintaining 0 <= k && k <= 1 && a != null && a.length == 2 && i == 0 &&
+                //@   a[1] == 5 && (k == 0 ==> a[0] == 0) && (k == 1 ==> a[0] == 42);
+                //@ decreasing 1 - k;
+                //@ assignable a[i];
+                while (k < 1) { a[i] = 42; k = k + 1; }
+            }
+
+            //@ requires a != null && a.length == 2 && a[0] == 0 && a[1] == 5 && i == 0;
+            //@ assignable a[i];
+            //@ ensures a[0] == 42 && a[1] == 6;
+            void stableIndexFrameWrong(int i) {
+                int k = 0;
+                //@ maintaining 0 <= k && k <= 1 && a != null && a.length == 2 && i == 0 &&
+                //@   a[1] == 5 && (k == 0 ==> a[0] == 0) && (k == 1 ==> a[0] == 42);
+                //@ decreasing 1 - k;
+                //@ assignable a[i];
+                while (k < 1) { a[i] = 42; k = k + 1; }
+            }
+        }
+
+    """.trimIndent()
+
+    private val task8Cu: CompilationUnit by lazy { parseSource(task8Source, "Task8.java") }
+
+    private val task8AritySource = """
+        class DatatypesArity8 {
+            /*@ \datatype RefList { rnil(); rcons(Object head, RefList tail); }; @*/
+            /*@ \datatype BoxDt { box(); int value(int x); }; @*/
+
+            //@ ensures value(1, 2) == 0;
+            void wrongFunctionArity() {}
+
+            //@ ensures rcons(1) != rnil();
+            void wrongConstructorArity() {}
+        }
+    """.trimIndent()
+
+    private val task8ArityCu: CompilationUnit by lazy { parseSource(task8AritySource, "Task8Arity.java") }
+
+    private val task8ContradictorySource = """
+        class ContradictoryAdt8 {
+            /*@ \datatype List {
+              @   nil();
+              @   cons(int head, List tail);
+              @   int bad(List xs);
+              @   bad(nil()) = 0;
+              @   bad(cons(h, t)) = 1;
+              @   bad(nil()) = 2;
+              @ };
+              @*/
+            //@ ensures true;
+            void m() {}
+        }
+    """.trimIndent()
+
+    private val task8ContradictoryCu: CompilationUnit by lazy {
+        parseSource(task8ContradictorySource, "Task8Contradictory.java")
+    }
+
+    @Test
+    fun `task8 reference datatype field is well sorted and solved`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task8Cu, "refDatatypeField", opts), "refDatatypeField $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task8 Java method wins over same-named datatype function`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(
+                verify(task8Cu, "callJavaMethodNamedLikeDatatype", opts),
+                "callJavaMethodNamedLikeDatatype $opts", opts
+            )
+        }
+    }
+
+    @Test
+    fun `task8 datatype terms validate arity`() {
+        val fn = assertThrows(UnsupportedFeatureException::class.java) {
+            verify(task8ArityCu, "wrongFunctionArity")
+        }
+        assertTrue(fn.message!!.contains("expects 1 argument"), fn.message)
+        val ctor = assertThrows(UnsupportedFeatureException::class.java) {
+            verify(task8ArityCu, "wrongConstructorArity")
+        }
+        assertTrue(ctor.message!!.contains("expects 2 argument"), ctor.message)
+    }
+
+    @Test
+    fun `task8 model method long parameter converts int argument`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task8Cu, "modelLongArgument", opts), "modelLongArgument $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task8 impure specification expression call is rejected`() {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            verify(task8Cu, "impureSpecCall")
+        }
+        assertTrue(ex.message!!.contains("specification expression"), ex.message)
+    }
+
+    @Test
+    fun `task8 fp count uses IEEE equality for zeros and NaN`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task8Cu, "countSignedZeros", opts), "countSignedZeros $opts", opts)
+            assertAllProven(verify(task8Cu, "countNaN", opts), "countNaN $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task8 reserved dollar identifiers are rejected`() {
+        val p = assertThrows(UnsupportedFeatureException::class.java) {
+            verify(task8Cu, "badReservedParam")
+        }
+        assertTrue(p.message!!.contains("reserved internal"), p.message)
+        val l = assertThrows(UnsupportedFeatureException::class.java) {
+            verify(task8Cu, "badReservedLocal")
+        }
+        assertTrue(l.message!!.contains("reserved internal"), l.message)
+    }
+
+    @Test
+    fun `task8 non-string this length call resolves to Java method`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task8Cu, "useLengthRight", opts), "useLengthRight $opts", opts)
+            assertHasFailed(verify(task8Cu, "useLengthWrong", opts), "useLengthWrong $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task8 callsIn sees assignment receivers and switch selectors`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task8Cu, "loopReceiverCallRight", opts), "loopReceiverCallRight $opts", opts)
+            assertHasFailed(verify(task8Cu, "loopReceiverCallWrong", opts), "loopReceiverCallWrong $opts", opts)
+            assertAllProven(verify(task8Cu, "loopSwitchSelectorRight", opts), "loopSwitchSelectorRight $opts", opts)
+            assertHasFailed(verify(task8Cu, "loopSwitchSelectorWrong", opts), "loopSwitchSelectorWrong $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task8 inline calls propagate exceptional paths`() {
+        val inline = u.copy(defaultCallStrategy = CallStrategy.INLINE)
+        assertAllProven(verify(task8Cu, "inlineCatchRight", inline), "inlineCatchRight", inline)
+        assertHasFailed(verify(task8Cu, "inlineCatchWrong", inline), "inlineCatchWrong", inline)
+        assertAllProven(verify(task8Cu, "inlineSignalsRight", inline), "inlineSignalsRight", inline)
+        assertHasFailed(verify(task8Cu, "inlineSignalsWrong", inline), "inlineSignalsWrong", inline)
+    }
+
+    @Test
+    fun `task8 constructor contracts model exceptional outcome`() {
+        val opts = u
+        assertAllProven(verify(task8Cu, "ctorSignalRight", opts), "ctorSignalRight", opts)
+        assertHasFailed(verify(task8Cu, "ctorSignalWrong", opts), "ctorSignalWrong", opts)
+    }
+
+    @Test
+    fun `task8 class invariant is checked on exceptional exit`() {
+        val opts = u
+        assertHasFailed(verify(task8Cu, "breakAndThrow", opts), "breakAndThrow", opts)
+        assertAllProven(verify(task8Cu, "preserveAndThrow", opts), "preserveAndThrow", opts)
+        assertAllProven(verify(task8Cu, "helperBreakAndThrow", opts), "helperBreakAndThrow", opts)
+    }
+
+    @Test
+    fun `task8 loop array frame uses identical pre-state index`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task8Cu, "stableIndexFrameRight", opts), "stableIndexFrameRight $opts", opts)
+            assertHasFailed(verify(task8Cu, "stableIndexFrameWrong", opts), "stableIndexFrameWrong $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task8 contradictory datatype clauses are rejected`() {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            verify(task8ContradictoryCu, "m")
+        }
+        assertTrue(ex.message!!.contains("datatype clauses") || ex.message!!.contains("contradictory"), ex.message)
+    }
+
+    //endregion
 }

@@ -16,10 +16,28 @@ import com.github.javaparser.ast.validator.Validators;
 import com.github.javaparser.metamodel.NodeMetaModel;
 import com.github.javaparser.metamodel.PropertyMetaModel;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * Contains validations that are valid for every Java version.
  */
 public class CommonValidators extends Validators {
+
+    private static final Map<NodeMetaModel, List<PropertyMetaModel>> NON_EMPTY_NODE_LIST_PROPERTIES =
+            new ConcurrentHashMap<>();
+
+    private static List<PropertyMetaModel> nonEmptyNodeListProperties(NodeMetaModel metaModel) {
+        List<PropertyMetaModel> result = new ArrayList<>();
+        for (PropertyMetaModel ppm : metaModel.getAllPropertyMetaModels()) {
+            if (ppm.isNonEmpty() && ppm.isNodeList()) {
+                result.add(ppm);
+            }
+        }
+        return List.copyOf(result);
+    }
 
     public CommonValidators() {
         super(
@@ -61,16 +79,12 @@ public class CommonValidators extends Validators {
                 }),
                 new TreeVisitorValidator((node, problemReporter) -> {
                     NodeMetaModel mm = node.getMetaModel();
-                    for (PropertyMetaModel ppm : mm.getAllPropertyMetaModels()) {
-                        if (ppm.isNonEmpty()) {
-                            if (ppm.isNodeList()) {
-                                NodeList<?> value = (NodeList<?>) ppm.getValue(node);
-                                if (value.isEmpty()) {
-                                    problemReporter.report(
-                                            node, "%s.%s can not be empty.", mm.getTypeName(), ppm.getName());
-                                }
-                            }
-                            // No need to check empty strings, it should be impossible to set them to ""
+                    List<PropertyMetaModel> properties = NON_EMPTY_NODE_LIST_PROPERTIES.computeIfAbsent(
+                            mm, CommonValidators::nonEmptyNodeListProperties);
+                    for (PropertyMetaModel ppm : properties) {
+                        NodeList<?> value = (NodeList<?>) ppm.getValue(node);
+                        if (value.isEmpty()) {
+                            problemReporter.report(node, "%s.%s can not be empty.", mm.getTypeName(), ppm.getName());
                         }
                     }
                 }),

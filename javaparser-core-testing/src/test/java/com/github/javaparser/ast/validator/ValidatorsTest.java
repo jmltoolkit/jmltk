@@ -45,6 +45,22 @@ class ValidatorsTest {
     }
 
     @Test
+    void batchesMultipleSingleNodeTypesAndPreservesRootValidation() {
+        CompilationUnit cu = parse("class A {} class B {}");
+        List<String> reported = new ArrayList<>();
+        Validator classes = new SingleNodeTypeValidator<>(
+                ClassOrInterfaceDeclaration.class,
+                (node, reporter) -> reporter.report(node, "class:" + node.getNameAsString()));
+        Validator compilationUnit =
+                new SingleNodeTypeValidator<>(CompilationUnit.class, (node, reporter) -> reporter.report(node, "cu"));
+
+        new Validators(classes, compilationUnit)
+                .accept(cu, new ProblemReporter(problem -> reported.add(problem.getMessage())));
+
+        assertEquals(List.of("class:A", "class:B", "cu", "cu"), reported);
+    }
+
+    @Test
     void nestedValidatorsKeepTheirPlaceInReportingOrder() {
         CompilationUnit cu = parse("class A {}");
         List<String> reported = new ArrayList<>();

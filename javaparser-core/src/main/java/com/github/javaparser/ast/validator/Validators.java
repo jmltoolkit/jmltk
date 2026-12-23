@@ -9,7 +9,9 @@ import com.github.javaparser.ast.Node;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * A validator that will call a collection of validators.
@@ -78,38 +80,79 @@ public class Validators implements Validator {
         return validator instanceof SingleNodeTypeValidator || validator instanceof TreeVisitorValidator;
     }
 
+    @SuppressWarnings("unchecked")
     private static void acceptBatch(Node node, List<Validator> batch, ProblemReporter problemReporter) {
         int size = batch.size();
-        List<List<Problem>> problems = new ArrayList<>(size);
+        List<Problem>[] problems = new List[size];
         ProblemReporter[] reporters = new ProblemReporter[size];
+        List<SingleNodeTypeValidator<?>> singleValidators = new ArrayList<>();
+        List<ProblemReporter> singleReporters = new ArrayList<>();
+        List<TreeVisitorValidator> treeValidators = new ArrayList<>();
+        List<ProblemReporter> treeReporters = new ArrayList<>();
         for (int i = 0; i < size; i++) {
-            List<Problem> validatorProblems = new ArrayList<>();
-            problems.add(validatorProblems);
-            reporters[i] = new ProblemReporter(validatorProblems::add);
+            final int index = i;
+            reporters[i] = new ProblemReporter(problem -> {
+                List<Problem> validatorProblems = problems[index];
+                if (validatorProblems == null) {
+                    validatorProblems = new ArrayList<>();
+                    problems[index] = validatorProblems;
+                }
+                validatorProblems.add(problem);
+            });
             Validator validator = batch.get(i);
             if (validator instanceof SingleNodeTypeValidator) {
-                ((SingleNodeTypeValidator<?>) validator).validateNode(node, reporters[i]);
+                SingleNodeTypeValidator<?> single = (SingleNodeTypeValidator<?>) validator;
+                single.validateNode(node, reporters[i]);
+                singleValidators.add(single);
+                singleReporters.add(reporters[i]);
+            } else {
+                treeValidators.add((TreeVisitorValidator) validator);
+                treeReporters.add(reporters[i]);
             }
         }
-        walk(node, batch, reporters);
+        walk(node, singleValidators, singleReporters, treeValidators, treeReporters, new HashMap<>());
         for (int i = 0; i < size; i++) {
-            for (Problem problem : problems.get(i)) {
-                problemReporter.report(problem);
+            List<Problem> validatorProblems = problems[i];
+            if (validatorProblems != null) {
+                for (Problem problem : validatorProblems) {
+                    problemReporter.report(problem);
+                }
             }
         }
     }
 
-    private static void walk(Node node, List<Validator> batch, ProblemReporter[] reporters) {
-        for (int i = 0; i < batch.size(); i++) {
-            Validator validator = batch.get(i);
-            if (validator instanceof SingleNodeTypeValidator) {
-                ((SingleNodeTypeValidator<?>) validator).validateNode(node, reporters[i]);
-            } else {
-                ((TreeVisitorValidator) validator).validateNode(node, reporters[i]);
+    private static void walk(
+            Node node,
+            List<SingleNodeTypeValidator<?>> singleValidators,
+            List<ProblemReporter> singleReporters,
+            List<TreeVisitorValidator> treeValidators,
+            List<ProblemReporter> treeReporters,
+            Map<Class<?>, int[]> matchingSingleIndices) {
+        int[] indices = matchingSingleIndices.get(node.getClass());
+        if (indices == null) {
+            int count = 0;
+            for (SingleNodeTypeValidator<?> validator : singleValidators) {
+                if (validator.nodeType().isInstance(node)) {
+                    count++;
+                }
             }
+            indices = new int[count];
+            int position = 0;
+            for (int i = 0; i < singleValidators.size(); i++) {
+                if (singleValidators.get(i).nodeType().isInstance(node)) {
+                    indices[position++] = i;
+                }
+            }
+            matchingSingleIndices.put(node.getClass(), indices);
+        }
+        for (int index : indices) {
+            singleValidators.get(index).validateNode(node, singleReporters.get(index));
+        }
+        for (int i = 0; i < treeValidators.size(); i++) {
+            treeValidators.get(i).validateNode(node, treeReporters.get(i));
         }
         for (Node child : node.getChildNodes()) {
-            walk(child, batch, reporters);
+            walk(child, singleValidators, singleReporters, treeValidators, treeReporters, matchingSingleIndices);
         }
     }
 }

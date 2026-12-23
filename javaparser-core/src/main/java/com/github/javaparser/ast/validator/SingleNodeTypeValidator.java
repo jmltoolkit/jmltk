@@ -31,4 +31,8 @@ public class SingleNodeTypeValidator<N extends Node> implements Validator {
             validator.accept(type.cast(node), problemReporter);
         }
     }
+
+    Class<N> nodeType() {
+        return type;
+    }
 }

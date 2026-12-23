@@ -48,6 +48,27 @@ class CommentsInserterTest {
     }
 
     @Test
+    void attributesCommentsToSiblingDeclarationsAndTrailingLineComments() {
+        CompilationUnit cu = TestParser.parseCompilationUnit("class A {\n"
+                + "    // first field\n"
+                + "    int a;\n"
+                + "    // second field\n"
+                + "    int b;\n"
+                + "    // method\n"
+                + "    void m() {}\n"
+                + "    int c; // trailing\n"
+                + "}\n");
+
+        var fields = cu.findAll(com.github.javaparser.ast.body.FieldDeclaration.class);
+        assertEquals(" first field", fields.get(0).getComment().orElseThrow().getContent());
+        assertEquals(" second field", fields.get(1).getComment().orElseThrow().getContent());
+        assertEquals(" trailing", fields.get(2).getComment().orElseThrow().getContent());
+        var method = cu.findFirst(com.github.javaparser.ast.body.MethodDeclaration.class)
+                .orElseThrow();
+        assertEquals(" method", method.getComment().orElseThrow().getContent());
+    }
+
+    @Test
     void issue200EnumConstantsWithCommentsForceVerticalAlignment() {
         CompilationUnit cu =
                 TestParser.parseCompilationUnit("public enum X {" + LineSeparator.SYSTEM + "    /** const1 javadoc */"

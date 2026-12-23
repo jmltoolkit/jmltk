@@ -11,13 +11,13 @@ import com.github.javaparser.ast.comments.Comment;
 import com.github.javaparser.ast.comments.LineComment;
 import com.github.javaparser.utils.PositionUtils;
 
+import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.TreeSet;
 
 import static com.github.javaparser.ast.Node.NODE_BY_BEGIN_POSITION;
-import static java.util.stream.Collectors.toList;
 
 /**
  * Assigns comments to nodes of the AST.
@@ -70,45 +70,32 @@ class CommentsInserter {
            If they preceed a child they are assigned to it, otherwise they remain "orphans"
         */
         // Never attribute comments to modifiers.
-        List<Node> // Never attribute comments to modifiers.
-                children = node.getChildNodes().stream()
-                        .filter(n -> !(n instanceof Modifier))
-                        .collect(toList());
-        boolean attributeToAnnotation = !(configuration.isIgnoreAnnotationsWhenAttributingComments());
-        for (Node child : children) {
-            // Some child nodes of a compact class declaration may not have a range, so first check that the child
-            // in question does have a range.
-            if (!child.hasRange()) {
-                continue;
+        List<Node> children = new ArrayList<>();
+        for (Node child : node.getChildNodes()) {
+            if (!(child instanceof Modifier)) {
+                children.add(child);
             }
-            TreeSet<Comment> commentsInsideChild = new TreeSet<>(NODE_BY_BEGIN_POSITION);
-            commentsInsideChild.addAll(commentsToAttribute.stream()
-                    .filter(comment -> comment.hasRange())
-                    .filter(comment -> PositionUtils.nodeContains(child, comment, !attributeToAnnotation))
-                    .collect(toList()));
-            commentsToAttribute.removeAll(commentsInsideChild);
-            insertComments(child, commentsInsideChild);
         }
+        boolean ignoreAnnotations = configuration.isIgnoreAnnotationsWhenAttributingComments();
+        distributeCommentsToChildren(children, commentsToAttribute, ignoreAnnotations);
         attributeLineCommentsOnSameLine(commentsToAttribute, children);
         /* if a comment is on the line right before a node it should belong
         to that node*/
         if (!commentsToAttribute.isEmpty()) {
-            if (commentIsOnNextLine(node, commentsToAttribute.first())) {
-                node.setComment(commentsToAttribute.first());
-                commentsToAttribute.remove(commentsToAttribute.first());
+            Comment first = commentsToAttribute.first();
+            if (commentIsOnNextLine(node, first)) {
+                node.setComment(first);
+                commentsToAttribute.remove(first);
             }
         }
         /* at this point I create an ordered list of all remaining comments and
         children */
         Comment previousComment = null;
-        final List<Comment> attributedComments = new LinkedList<>();
-        List<Node> childrenAndComments = new LinkedList<>();
+        List<Node> childrenAndComments = new ArrayList<>(children.size() + commentsToAttribute.size());
         // Avoid attributing comments to a meaningless container.
         childrenAndComments.addAll(children);
-        commentsToAttribute.removeAll(attributedComments);
         childrenAndComments.addAll(commentsToAttribute);
-        PositionUtils.sortByBeginPosition(
-                childrenAndComments, configuration.isIgnoreAnnotationsWhenAttributingComments());
+        PositionUtils.sortByBeginPosition(childrenAndComments, ignoreAnnotations);
         for (Node thing : childrenAndComments) {
             if (thing instanceof Comment) {
                 previousComment = (Comment) thing;
@@ -120,13 +107,12 @@ class CommentsInserter {
                     if (!configuration.isDoNotAssignCommentsPrecedingEmptyLines()
                             || !thereAreLinesBetween(previousComment, thing)) {
                         thing.setComment(previousComment);
-                        attributedComments.add(previousComment);
+                        commentsToAttribute.remove(previousComment);
                         previousComment = null;
                     }
                 }
             }
         }
-        commentsToAttribute.removeAll(attributedComments);
         // all the remaining are orphan nodes
         for (Comment c : commentsToAttribute) {
             if (c.isOrphan()) {
@@ -135,34 +121,141 @@ class CommentsInserter {
         }
     }
 
+    private void distributeCommentsToChildren(
+            List<Node> children, TreeSet<Comment> commentsToAttribute, boolean ignoreAnnotations) {
+        if (children.isEmpty() || commentsToAttribute.isEmpty()) {
+            return;
+        }
+        List<Node> rangedChildren = new ArrayList<>(children.size());
+        for (Node child : children) {
+            if (child.hasRange()) {
+                rangedChildren.add(child);
+            }
+        }
+        if (rangedChildren.isEmpty()) {
+            return;
+        }
+        if (rangedChildren.size() > 1) {
+            PositionUtils.sortByBeginPosition(rangedChildren);
+        }
+        boolean disjoint = true;
+        for (int i = 1; i < rangedChildren.size(); i++) {
+            Position previousEnd = rangedChildren.get(i - 1).getRange().get().end;
+            Position currentBegin = rangedChildren.get(i).getRange().get().begin;
+            if (previousEnd.compareTo(currentBegin) >= 0) {
+                disjoint = false;
+                break;
+            }
+        }
+        if (!disjoint) {
+            distributeCommentsToOverlappingChildren(children, commentsToAttribute, ignoreAnnotations);
+            return;
+        }
+
+        Iterator<Comment> iterator = commentsToAttribute.iterator();
+        int nextChild = 0;
+        int currentChildIndex = -1;
+        TreeSet<Comment> commentsForCurrentChild = null;
+        while (iterator.hasNext()) {
+            Comment comment = iterator.next();
+            if (!comment.hasRange()) {
+                continue;
+            }
+            Position commentBegin = comment.getRange().get().begin;
+            while (nextChild < rangedChildren.size()
+                    && rangedChildren.get(nextChild).getRange().get().end.compareTo(commentBegin) < 0) {
+                nextChild++;
+            }
+            if (nextChild >= rangedChildren.size()) {
+                break;
+            }
+            Node child = rangedChildren.get(nextChild);
+            if (PositionUtils.nodeContains(child, comment, ignoreAnnotations)) {
+                if (commentsForCurrentChild == null) {
+                    commentsForCurrentChild = new TreeSet<>(NODE_BY_BEGIN_POSITION);
+                    currentChildIndex = nextChild;
+                } else if (currentChildIndex != nextChild) {
+                    insertComments(rangedChildren.get(currentChildIndex), commentsForCurrentChild);
+                    commentsForCurrentChild = new TreeSet<>(NODE_BY_BEGIN_POSITION);
+                    currentChildIndex = nextChild;
+                }
+                commentsForCurrentChild.add(comment);
+                iterator.remove();
+            }
+        }
+        if (commentsForCurrentChild != null) {
+            insertComments(rangedChildren.get(currentChildIndex), commentsForCurrentChild);
+        }
+    }
+
+    private void distributeCommentsToOverlappingChildren(
+            List<Node> children, TreeSet<Comment> commentsToAttribute, boolean ignoreAnnotations) {
+        for (Node child : children) {
+            // Some child nodes of a compact class declaration may not have a range, so first check that the child
+            // in question does have a range.
+            if (!child.hasRange()) {
+                continue;
+            }
+            TreeSet<Comment> commentsInsideChild = null;
+            for (Iterator<Comment> iterator = commentsToAttribute.iterator(); iterator.hasNext(); ) {
+                Comment comment = iterator.next();
+                if (comment.hasRange() && PositionUtils.nodeContains(child, comment, ignoreAnnotations)) {
+                    if (commentsInsideChild == null) {
+                        commentsInsideChild = new TreeSet<>(NODE_BY_BEGIN_POSITION);
+                    }
+                    commentsInsideChild.add(comment);
+                    iterator.remove();
+                }
+            }
+            if (commentsInsideChild != null) {
+                insertComments(child, commentsInsideChild);
+            }
+        }
+    }
+
     private void attributeLineCommentsOnSameLine(TreeSet<Comment> commentsToAttribute, List<Node> children) {
+        if (commentsToAttribute.isEmpty() || children.isEmpty()) {
+            return;
+        }
         /* I can attribute in line comments to elements preceeding them, if
         there is something contained in their line */
-        List<Comment> attributedComments = new LinkedList<>();
-        commentsToAttribute.stream()
-                .filter(comment -> comment.hasRange())
-                .filter(Comment::isLineComment)
-                .forEach(comment -> children.stream()
-                        .filter(child -> child.hasRange())
-                        .forEach(child -> {
-                            Range commentRange = comment.getRange().get();
-                            Range childRange = child.getRange().get();
-                            if (childRange.end.line == commentRange.begin.line
-                                    && attributeLineCommentToNodeOrChild(child, comment.asLineComment())) {
-                                attributedComments.add(comment);
-                            }
-                        }));
-        commentsToAttribute.removeAll(attributedComments);
+        for (Iterator<Comment> iterator = commentsToAttribute.iterator(); iterator.hasNext(); ) {
+            Comment comment = iterator.next();
+            if (!comment.hasRange() || !comment.isLineComment()) {
+                continue;
+            }
+            int commentLine = comment.getRange().get().begin.line;
+            LineComment lineComment = null;
+            boolean attributed = false;
+            for (Node child : children) {
+                if (!child.hasRange()) {
+                    continue;
+                }
+                if (child.getRange().get().end.line == commentLine) {
+                    if (lineComment == null) {
+                        lineComment = comment.asLineComment();
+                    }
+                    if (attributeLineCommentToNodeOrChild(child, lineComment)) {
+                        attributed = true;
+                    }
+                }
+            }
+            if (attributed) {
+                iterator.remove();
+            }
+        }
     }
 
     private boolean attributeLineCommentToNodeOrChild(Node node, LineComment lineComment) {
         if (!node.hasRange() || !lineComment.hasRange()) {
             return false;
         }
+        Range nodeRange = node.getRange().get();
+        Range commentRange = lineComment.getRange().get();
+        int commentLine = commentRange.begin.line;
         // The node start and end at the same line as the comment,
         // let's give to it the comment
-        if (node.getBegin().get().line == lineComment.getBegin().get().line
-                && !node.getComment().isPresent()) {
+        if (nodeRange.begin.line == commentLine && !node.getComment().isPresent()) {
             if (!(node instanceof Comment)) {
                 node.setComment(lineComment);
             }
@@ -170,11 +263,21 @@ class CommentsInserter {
         }
         // try with all the children, sorted by reverse position (so the
         // first one is the nearest to the comment
-        List<Node> children = new LinkedList<>();
-        children.addAll(node.getChildNodes());
-        PositionUtils.sortByBeginPosition(children);
-        Collections.reverse(children);
-        for (Node child : children) {
+        List<Node> children = node.getChildNodes();
+        if (children.isEmpty()) {
+            return false;
+        }
+        List<Node> sortedChildren = new ArrayList<>(children);
+        PositionUtils.sortByBeginPosition(sortedChildren);
+        Collections.reverse(sortedChildren);
+        for (Node child : sortedChildren) {
+            if (!child.hasRange()) {
+                continue;
+            }
+            Range childRange = child.getRange().get();
+            if (childRange.begin.line > commentLine || childRange.end.line < commentLine) {
+                continue;
+            }
             if (attributeLineCommentToNodeOrChild(child, lineComment)) {
                 return true;
             }

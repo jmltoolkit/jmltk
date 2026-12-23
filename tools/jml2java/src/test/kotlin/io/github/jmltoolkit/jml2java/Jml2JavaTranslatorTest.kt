@@ -13,6 +13,7 @@ import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.google.common.truth.Truth
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
 import java.net.URI
@@ -209,8 +210,22 @@ internal class Jml2JavaTranslatorTest {
         val method = clazz.getMethod(
             "test", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType
         )
-        Truth.assertThat(method.invoke(null, 3, -1)).isEqualTo(false)
+        Truth.assertThat(method.invoke(null, 3, -1)).isEqualTo(true)
         Truth.assertThat(method.invoke(null, 3, 1)).isEqualTo(true)
+
+        val pointwise = translateParsed(
+            "(\\forall int i; 0 <= i && i < n && i != 2; a[i] > 0)"
+        )
+        val pointwiseSource =
+            "public class Generated { public static boolean test(int n, int[] a) { " +
+                "${statementsOf(pointwise.first)} return ${pointwise.second}; } }"
+        assertCompiles(pointwiseSource)
+        val pointwiseClass = compileAndLoad(pointwiseSource, "Generated")
+        val pointwiseMethod = pointwiseClass.getMethod(
+            "test", Int::class.javaPrimitiveType, IntArray::class.java
+        )
+        Truth.assertThat(pointwiseMethod.invoke(null, 3, intArrayOf(1, 1, 0))).isEqualTo(true)
+        Truth.assertThat(pointwiseMethod.invoke(null, 3, intArrayOf(1, 0, 0))).isEqualTo(false)
     }
 
     @Test
@@ -229,15 +244,89 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
+    @Timeout(10)
     fun inclusiveUpperBoundDoesNotOverflow() {
-        val (block, result) = translateParsed("(\\forall int i; 0 <= i <= n; i < 0)")
+        val (block, result) = translateParsed(
+            "(\\forall int i; 2147483646 <= i <= n; true)"
+        )
+        Truth.assertThat(block.toString()).contains("break;")
         val source =
             "public class Generated { public static boolean test(int n) { " +
                 "${statementsOf(block)} return $result; } }"
         assertCompiles(source)
         val clazz = compileAndLoad(source, "Generated")
         val method = clazz.getMethod("test", Int::class.javaPrimitiveType)
-        Truth.assertThat(method.invoke(null, Int.MAX_VALUE)).isEqualTo(false)
+        Truth.assertThat(method.invoke(null, Int.MAX_VALUE)).isEqualTo(true)
+    }
+
+    @Test
+    fun conditionalPromotesMixedBranchTypesWithJmlPrelude() {
+        val (block, result) = translateParsed("cond ? (\\let int x = 1; x) : 2.5")
+        val source =
+            "public class Generated { public static double test(boolean cond) { " +
+                "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod("test", Boolean::class.javaPrimitiveType)
+        Truth.assertThat(method.invoke(null, true)).isEqualTo(1.0)
+        Truth.assertThat(method.invoke(null, false)).isEqualTo(2.5)
+    }
+
+    @Test
+    fun evaluationOrderPreservedWhenLaterOperandHasJmlPreludes() {
+        val methodCall = translateParsed("getObj().m((\\sum int e : getB(); e))")
+        val arrayAccess = translateParsed("getArr()[(\\sum int e : getB(); e)]")
+        val assignment = translateParsed("a[idx()] = (\\sum int e : getB(); e)")
+        val constructor = translateParsed(
+            "(new Box(tag(), (\\sum int e : getB(); e))).m(0)"
+        )
+        val source = """
+            public class Generated {
+                static StringBuilder log = new StringBuilder();
+                static int idx() { log.append("idx"); return 0; }
+                static int[] getArr() { log.append("arr"); return new int[] { 10, 20 }; }
+                static int[] getB() { log.append("domain"); return new int[] { 1 }; }
+                static Box getObj() { log.append("recv"); return new Box(); }
+                static int tag() { log.append("first"); return 5; }
+                static class Box {
+                    int m(int x) { log.append("m"); return x; }
+                    Box() {}
+                    Box(int a, int b) { log.append("ctor"); }
+                }
+                public static String testMethodCall() {
+                    log.setLength(0); ${statementsOf(methodCall.first)}
+                    final var testResult = (${methodCall.second});
+                    return log.toString() + ":" + testResult;
+                }
+                public static String testArrayAccess() {
+                    log.setLength(0); ${statementsOf(arrayAccess.first)}
+                    final var testResult = (${arrayAccess.second});
+                    return log.toString() + ":" + testResult;
+                }
+                public static String testAssignment(int[] a) {
+                    log.setLength(0); ${statementsOf(assignment.first)}
+                    final var testResult = (${assignment.second});
+                    return log.toString() + ":" + testResult;
+                }
+                public static String testConstructor() {
+                    log.setLength(0); ${statementsOf(constructor.first)}
+                    final var testResult = (${constructor.second});
+                    return log.toString() + ":" + testResult;
+                }
+            }
+        """.trimIndent()
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        Truth.assertThat(clazz.getMethod("testMethodCall").invoke(null))
+            .isEqualTo("recvdomainm:1")
+        Truth.assertThat(clazz.getMethod("testArrayAccess").invoke(null))
+            .isEqualTo("arrdomain:20")
+        Truth.assertThat(
+            clazz.getMethod("testAssignment", IntArray::class.java)
+                .invoke(null, intArrayOf(0, 1))
+        ).isEqualTo("idxdomain:1")
+        Truth.assertThat(clazz.getMethod("testConstructor").invoke(null))
+            .isEqualTo("firstdomainctorm:0")
     }
 
     @Test
@@ -532,8 +621,9 @@ internal class Jml2JavaTranslatorTest {
 
     @Test
     fun preservesArrayAccessIndexQuantifier() {
-        val (_, result) = translateParsed("ary[(\\sum int e : a; e)]")
-        Truth.assertThat(result.toString()).isEqualTo("ary[sum_0]")
+        val (block, result) = translateParsed("ary[(\\sum int e : a; e)]")
+        Truth.assertThat(result.toString()).matches("_gen_\\d+\\[sum_0]")
+        Truth.assertThat(block.toString()).contains("= ary;")
     }
 
     @Test

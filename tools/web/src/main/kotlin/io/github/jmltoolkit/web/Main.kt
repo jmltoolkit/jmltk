@@ -31,6 +31,7 @@ import kotlinx.html.*
 import kotlinx.html.stream.createHTML
 import java.io.StringReader
 
+/** Version of the JML parser displayed by the playground. */
 const val version = JmlTkBuild.PROJECT_VERSION
 
 /** JML parser keys exposed by the playground, in canonical form. */
@@ -47,6 +48,70 @@ internal const val DEFAULT_PORT = 8000
 
 /** Maximum accepted playground source size in UTF-8 bytes (1 MiB). */
 internal const val MAX_INPUT_BYTES = 1024 * 1024
+
+/** CodeMirror version shared by the JavaScript, clike mode and stylesheet CDN assets. */
+internal const val CODEMIRROR_VERSION = "5.65.16"
+
+/** Subresource integrity hash for the CodeMirror core script. */
+internal const val CODEMIRROR_JS_SRI = "sha512-OeZ4Yrb/W7d2W4rAMOO0HQ9Ro/aWLtpW9BUSR2UOWnSV2hprXLkkYnnCGc9NeLUxxE4ZG7zN16UuT1Elqq8Opg=="
+
+/** Subresource integrity hash for the CodeMirror clike mode script. */
+internal const val CODEMIRROR_CLIKE_SRI = "sha512-jcF10R6LSoLddMx32eEitiBfJ8icHBobh0Z7fwVewrKmNBBGM0B09oG3yxxnkIYwilUsXBbIcRN5jfmc6vSt9g=="
+
+/** Subresource integrity hash for the CodeMirror stylesheet. */
+internal const val CODEMIRROR_CSS_SRI = "sha512-uf06llspW44/LZpHzHT6qBOIVODjWtv4MxCricRxkzvopAlSWnTf6hpZTFxuuZcuNE9CBQhqE0Seu1CoRk84nQ=="
+
+/** Default Java/JML example shown in the editor when no source was submitted. */
+private val DEFAULT_SOURCE =
+    """
+    public class JmlTest {
+        /*@
+            requires true;
+            ensures true;
+            assignable \strictly_nothing;
+        */
+        public void foo() {
+
+        }
+    }
+    """.trimIndent()
+
+/**
+ * Starts the local JML parse playground, bound to [serverHost] and [DEFAULT_PORT].
+ *
+ * Example: `main()` serves the form at `http://127.0.0.1:8000`; set `JMLTK_WEB_HOST=0.0.0.0`
+ * only when the server should intentionally be reachable from other machines.
+ */
+fun main() {
+    embeddedServer(Netty, host = serverHost(), port = DEFAULT_PORT, watchPaths = listOf("classes", "resources")) {
+        install(StatusPages) {
+            exception<Throwable> { call, cause ->
+                call.respondText(
+                    "Internal server error: ${cause.message ?: cause::class.simpleName}",
+                    ContentType.Text.Plain,
+                    HttpStatusCode.InternalServerError,
+                )
+            }
+        }
+        routing {
+            get("/") { renderPage() }
+            post("parse") {
+                val contentLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                if (exceedsContentLengthLimit(contentLength)) {
+                    call.respondText(
+                        "Request body too large; limit is $MAX_INPUT_BYTES bytes.",
+                        ContentType.Text.Plain,
+                        HttpStatusCode.PayloadTooLarge,
+                    )
+                    return@post
+                }
+                val params = call.receiveParameters()
+                renderPage(params)
+            }
+            staticResources("assets", "assets")
+        }
+    }.start(wait = true)
+}
 
 /**
  * Returns the host the server binds to, defaulting to [DEFAULT_HOST].
@@ -75,15 +140,52 @@ internal fun exceedsContentLengthLimit(contentLength: Long?, maxBytes: Int = MAX
  * key pass containing `["key", "esc"]`; a present `disableJml` parameter turns JML processing off.
  */
 internal fun buildParserConfiguration(params: Parameters): ParserConfiguration {
-    val selected = SUPPORTED_JML_KEYS.filter { key ->
-        params.names().any { it.equals(key, ignoreCase = true) }
-    }
+    val selected =
+        SUPPORTED_JML_KEYS.filter { key ->
+            params.names().any { it.equals(key, ignoreCase = true) }
+        }
     val config = ParserConfiguration()
     config.jmlKeys.clear()
     config.jmlKeys.add(selected)
     config.isProcessJml = params["disableJml"] == null
     return config
 }
+
+/**
+ * Renders the playground form as an HTML fragment, preserving submitted [params] state.
+ *
+ * Example: `renderForm(parametersOf("key", "on"))` keeps the `KEY` checkbox checked and redraws
+ * the submitted `input` text in the editor text area.
+ */
+internal fun renderForm(
+    params: Parameters? = null,
+    inputText: String? = params?.get("input"),
+): String =
+    createHTML().form(action = "/parse", method = FormMethod.post) {
+        div {
+            spectreCheckBox(
+                name = "disableJml",
+                checked = params.hasFlag("disableJml"),
+                label = "Do not process JML",
+            )
+            span { +" Active keys: " }
+            spectreCheckBox(name = "key", checked = params.hasFlag("key"), label = "KEY")
+            spectreCheckBox(name = "openjml", checked = params.hasFlag("openjml"), label = "OpenJml")
+            spectreCheckBox(name = "esc", checked = params.hasFlag("esc"), label = "ESC")
+            spectreCheckBox(name = "rac", checked = params.hasFlag("rac"), label = "RAC")
+            submitInput(classes = "btn btn-primary") { }
+        }
+        textArea {
+            name = "input"
+            id = "input"
+            rows = "100"
+            cols = "120"
+            +(inputText ?: DEFAULT_SOURCE)
+        }
+    }
+
+private fun Parameters?.hasFlag(name: String): Boolean =
+    this?.names()?.any { it.equals(name, ignoreCase = true) } == true
 
 /**
  * Renders the parse result panels as an HTML fragment.
@@ -145,37 +247,6 @@ internal fun renderResult(
         }
     }
 
-fun main() {
-    embeddedServer(Netty, host = serverHost(), port = DEFAULT_PORT, watchPaths = listOf("classes", "resources")) {
-        install(StatusPages) {
-            exception<Throwable> { call, cause ->
-                call.respondText(
-                    "Internal server error: ${cause.message ?: cause::class.simpleName}",
-                    ContentType.Text.Plain,
-                    HttpStatusCode.InternalServerError,
-                )
-            }
-        }
-        routing {
-            get("/") { renderPage() }
-            post("parse") {
-                val contentLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-                if (exceedsContentLengthLimit(contentLength)) {
-                    call.respondText(
-                        "Request body too large; limit is $MAX_INPUT_BYTES bytes.",
-                        ContentType.Text.Plain,
-                        HttpStatusCode.PayloadTooLarge,
-                    )
-                    return@post
-                }
-                val params = call.receiveParameters()
-                renderPage(params)
-            }
-            staticResources("assets", "assets")
-        }
-    }.start(wait = true)
-}
-
 private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
     val inputText = params?.get("input")
     if (inputText != null && exceedsInputLimit(inputText)) {
@@ -188,7 +259,7 @@ private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
     }
 
     val resultHtml =
-        if (inputText != null && params != null) {
+        if (params != null && inputText != null) {
             withContext(Dispatchers.Default) {
                 val config = buildParserConfiguration(params)
                 val jpb = JavaParser(config)
@@ -207,39 +278,7 @@ private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
     call.respondHtmlTemplate(DefaultPage()) {
         body {
             div("form-group") {
-                form(action = "/parse", method = FormMethod.post) {
-                    div {
-                        spectreCheckBox(name = "disableJml", label = "Do not process JML") {}
-                        span { +" Active keys: " }
-                        spectreCheckBox(name = "key", label = "KEY") {}
-                        spectreCheckBox(name = "openjml", label = "OpenJml") {}
-                        spectreCheckBox(name = "esc", label = "ESC") {}
-                        spectreCheckBox(name = "rac", label = "RAC") {}
-                        submitInput(classes = "btn btn-primary") { }
-                    }
-                    textArea {
-                        name = "input"
-                        id = "input"
-                        rows = "100"
-                        cols = "120"
-                        if (inputText != null) {
-                            +inputText
-                        } else {
-                            +"""
-                                public class JmlTest {
-                                    /*@
-                                        requires true;
-                                        ensures true;
-                                        assignable \strictly_nothing;
-                                    */
-                                    public void foo() {
-
-                                    }
-                                }
-                                """.trimIndent()
-                        }
-                    }
-                }
+                div { unsafe { +renderForm(params, inputText) } }
             }
         }
         right {
@@ -250,7 +289,11 @@ private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
     }
 }
 
-@HtmlTagMarker
+/**
+ * Renders a collapsible Spectre accordion around [block].
+ *
+ * Example: `accordion("AST", isOpen = true) { +"tree" }`.
+ */
 inline fun FlowContent.accordion(
     title: String = "",
     icon: String = "",
@@ -269,22 +312,39 @@ inline fun FlowContent.accordion(
     }
 }
 
-@HtmlTagMarker
-inline fun FlowOrInteractiveOrPhrasingContent.spectreCheckBox(
-    name: String? = null,
+/**
+ * Renders a Spectre checkbox whose label text follows the icon inside the `<label>`.
+ *
+ * Example: `spectreCheckBox(name = "key", checked = true, label = "KEY")` renders a checked
+ * `key` checkbox labelled `KEY`.
+ */
+internal fun FlowOrInteractiveOrPhrasingContent.spectreCheckBox(
+    name: String,
+    checked: Boolean = false,
     label: String = "",
-    crossinline block: INPUT.() -> Unit,
 ) {
+    val isChecked = checked
     label("form-checkbox d-inline-block") {
-        input(type = InputType.checkBox, name = name) { block(this) }
-        i("form-icon") { +label }
+        input(type = InputType.checkBox, name = name) {
+            if (isChecked) this.checked = true
+        }
+        i("form-icon") {}
+        +label
     }
 }
 
-open class DefaultPage : Template<HTML> {
+/**
+ * Base page template for the JML parse playground.
+ *
+ * Example: `respondHtmlTemplate(DefaultPage()) { body { ... }; right { ... } }` fills the
+ * editable form and the rendered parse result.
+ */
+internal class DefaultPage : Template<HTML> {
     val body = Placeholder<FlowContent>()
     val right = Placeholder<FlowContent>()
-    val top = Placeholder<FlowContent>()
+
+    /** Renders the empty page shell as HTML. */
+    internal fun render(): String = createHTML().html { apply() }
 
     override fun HTML.apply() {
         head {
@@ -294,12 +354,22 @@ open class DefaultPage : Template<HTML> {
             styleLink("/assets/spectre-icons.min.css")
             styleLink("/assets/style.css")
 
-            script { src = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.32.0/codemirror.min.js" }
-            script { src = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.62.0/mode/clike/clike.min.js" }
+            script {
+                src = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/$CODEMIRROR_VERSION/codemirror.min.js"
+                attributes["integrity"] = CODEMIRROR_JS_SRI
+                attributes["crossorigin"] = "anonymous"
+            }
+            script {
+                src = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/$CODEMIRROR_VERSION/mode/clike/clike.min.js"
+                attributes["integrity"] = CODEMIRROR_CLIKE_SRI
+                attributes["crossorigin"] = "anonymous"
+            }
 
             link {
                 rel = "stylesheet"
-                href = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.32.0/codemirror.min.css"
+                href = "https://cdnjs.cloudflare.com/ajax/libs/codemirror/$CODEMIRROR_VERSION/codemirror.min.css"
+                attributes["integrity"] = CODEMIRROR_CSS_SRI
+                attributes["crossorigin"] = "anonymous"
             }
         }
 
@@ -313,9 +383,6 @@ open class DefaultPage : Template<HTML> {
             }
 
             div("inner") {
-                div("container") {
-                    div("column col-12") { insert(top) }
-                }
                 div("container") {
                     div("columns") {
                         div("column col-5") { insert(body) }
@@ -370,7 +437,7 @@ private fun UL.printNode(
                     val c1 = it.begin.column
                     val l2 = it.end.line
                     val c2 = it.end.column
-                    onClick = "javascript:select($l1,$c1, $l2, $c2);"
+                    onClick = "select($l1,$c1, $l2, $c2);"
                     +"$l1/$c1 - $l2/$c2"
                 }
             }

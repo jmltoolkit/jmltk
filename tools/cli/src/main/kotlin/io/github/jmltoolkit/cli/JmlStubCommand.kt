@@ -69,6 +69,9 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
         } catch (e: Exception) {
             throw CliktError(e.message ?: "Stub generation failed", statusCode = 1)
         }
+        if (stubs.isEmpty()) {
+            throw CliktError("No stub types generated from the given inputs", statusCode = 1)
+        }
 
         outputDir.createDirectories()
         val outputs = stubs.map { cu ->
@@ -110,6 +113,11 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
             val result = parser.parse(file)
             if (result.problems.isNotEmpty()) failed = true
             result.problems.forEach { echo(it.toString(), err = true) }
+            val unit = result.result.orElse(null)
+            if (result.problems.isEmpty() && (unit == null || unit.types().isEmpty())) {
+                echo("${file.path}: no top-level type declaration found", err = true)
+                failed = true
+            }
         }
         if (failed) {
             throw CliktError("Parsing failed", statusCode = 1)

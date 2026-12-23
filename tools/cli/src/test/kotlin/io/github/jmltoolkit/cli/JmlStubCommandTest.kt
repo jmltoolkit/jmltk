@@ -5,6 +5,8 @@
 package io.github.jmltoolkit.cli
 
 import com.github.ajalt.clikt.core.parse
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -51,6 +53,23 @@ class JmlStubCommandTest {
         val text = stub.readText()
         assertTrue("int a()" in text, text)
         assertTrue("int b()" in text, text)
+    }
+
+    @Test
+    fun `inputs without a top-level type fail clearly`() {
+        val sources = listOf(
+            "Empty.java" to "",
+            "OnlyPackage.java" to "package com.example;\n",
+            "OnlyImport.java" to "import java.util.List;\n",
+        )
+        for ((name, content) in sources) {
+            val file = source("src/$name", content)
+            val out = temp.resolve("out-${name.removeSuffix(".java")}")
+            val result = runCliProcess("stubby", "-o", out.toString(), file.toString())
+            assertNotEquals(0, result.exitCode, "$name: stdout=${result.stdout} stderr=${result.stderr}")
+            assertTrue(result.stderr.contains("no top-level type"), "$name: ${result.stderr}")
+            assertFalse(result.stdout.contains("Successfully generated 0"), "$name: ${result.stdout}")
+        }
     }
 
     @Test

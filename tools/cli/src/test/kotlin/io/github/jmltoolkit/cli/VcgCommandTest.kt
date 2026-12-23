@@ -13,6 +13,7 @@ import io.github.jmltoolkit.vcg.LoopStrategy
 import io.github.jmltoolkit.vcg.VerificationMode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -124,6 +125,25 @@ class VcgCommandTest {
         assertTrue(strict.allowUnrefinedCalls)
         assertFalse(strict.checkUnwinding)
         assertTrue(strict.checkOverflow)
+    }
+
+    @Test
+    fun `verification failure policy pins unknown handling`() {
+        assertNull(VcgCommand.verificationFailureMessage(failed = 0, unknown = 0, failOnUnknown = false))
+        assertNull(VcgCommand.verificationFailureMessage(failed = 0, unknown = 0, failOnUnknown = true))
+        assertNull(VcgCommand.verificationFailureMessage(failed = 0, unknown = 2, failOnUnknown = false))
+        assertEquals(
+            "verification failed: 2 failing condition(s)",
+            VcgCommand.verificationFailureMessage(failed = 2, unknown = 1, failOnUnknown = false)
+        )
+        assertEquals(
+            "verification failed: 3 unknown condition(s)",
+            VcgCommand.verificationFailureMessage(failed = 0, unknown = 3, failOnUnknown = true)
+        )
+        assertEquals(
+            "verification failed: 2 failing condition(s)",
+            VcgCommand.verificationFailureMessage(failed = 2, unknown = 3, failOnUnknown = true)
+        )
     }
 
     @Test

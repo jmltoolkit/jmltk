@@ -179,6 +179,27 @@ class VcgCommandE2eTest {
     }
 
     @Test
+    fun boundedUnknownFailsOnlyWithFailOnUnknown() {
+        assumeTrue(Z3.z3Installed(), "z3 not installed")
+        // BOUNDED 08-Java5 has UNKNOWN conditions: by default the run stays
+        // successful, while --fail-on-unknown turns them into a nonzero exit.
+        val default = runCli(
+            fixture("08-Java5", "For.java").toString(),
+            "--loop-invariant",
+        )
+        assertEquals(0, default.exitCode, default.output)
+        assertTrue(default.nonOkConditions().isNotEmpty(), default.output)
+
+        val strict = runCli(
+            fixture("08-Java5", "For.java").toString(),
+            "--loop-invariant", "--fail-on-unknown",
+        )
+        assertTrue(strict.exitCode != 0, "expected nonzero exit with --fail-on-unknown:\n${strict.output}")
+        assertEquals("9 conditions, 0 failing", strict.summary(), strict.output)
+        assertTrue(strict.output.contains("unknown condition"), strict.output)
+    }
+
+    @Test
     fun reverseArrayGeneratesAndReportsBothMethods() {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         // KeY firstTouch 05-ReverseArray: both methods verify (the shell fixture

@@ -213,11 +213,8 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         }
         cache.save()
         echo("$total conditions, $failed failing")
-        if (failed > 0) {
-            throw CliktError("verification failed: $failed failing condition(s)", statusCode = 1)
-        }
-        if (failOnUnknown && unknown > 0) {
-            throw CliktError("verification failed: $unknown unknown condition(s)", statusCode = 1)
+        verificationFailureMessage(failed, unknown, failOnUnknown)?.let {
+            throw CliktError(it, statusCode = 1)
         }
     }
 
@@ -253,6 +250,21 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
     companion object {
         private val PACKAGE_PATTERN =
             Regex("""(?m)^\s*package\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*;""")
+
+        /**
+         * Decides whether a run fails based on the condition counters: any FAILED
+         * condition fails the run; UNKNOWN conditions only fail it when
+         * [failOnUnknown] is set.
+         */
+        internal fun verificationFailureMessage(
+            failed: Int,
+            unknown: Int,
+            failOnUnknown: Boolean
+        ): String? = when {
+            failed > 0 -> "verification failed: $failed failing condition(s)"
+            failOnUnknown && unknown > 0 -> "verification failed: $unknown unknown condition(s)"
+            else -> null
+        }
 
         /** Maps the CLI options of `vcg` onto the VCG engine options. */
         internal fun mapVcgOptions(

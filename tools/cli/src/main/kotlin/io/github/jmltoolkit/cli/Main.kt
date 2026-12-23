@@ -26,6 +26,12 @@ import com.github.javaparser.ast.CompilationUnit
 import io.github.jmltoolkit.prettyprinting.PpCommand
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.jvm.optionals.getOrNull
 import kotlin.system.exitProcess
 
@@ -64,6 +70,57 @@ class Main : CliktCommand("jmltk") {
     }
 }
 
+/**
+ * Expands the given files and directories into a deterministic, sorted list of `.java` files.
+ *
+ * Directory traversal uses [Files.walkFileTree] without following symlinks, so symlink cycles
+ * terminate. Symbolic links are skipped, and unreadable directories are reported through
+ * [reportError] instead of silently disappearing.
+ *
+ * Example:
+ * ```kotlin
+ * val files = expandInputFiles(listOf(File("src/main/java")))
+ * ```
+ */
+internal fun expandInputFiles(
+    files: List<File>,
+    reportError: (String) -> Unit = { System.err.println(it) }
+): List<File> {
+    val expanded = mutableListOf<File>()
+    for (input in files) {
+        val path = input.toPath()
+        if (Files.isDirectory(path)) {
+            Files.walkFileTree(
+                path,
+                object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (!Files.isReadable(dir)) {
+                        reportError("Cannot read directory: $dir")
+                        return FileVisitResult.SKIP_SUBTREE
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (!Files.isSymbolicLink(file) && file.fileName.toString().endsWith(".java")) {
+                        expanded.add(file.toFile())
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                    reportError("Cannot read $file: ${exc.message}")
+                    return FileVisitResult.CONTINUE
+                }
+            }
+            )
+        } else {
+            expanded.add(input)
+        }
+    }
+    return expanded.sortedBy { it.path }
+}
+
 abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     val activeJmlKeys by option("--jml-key").multiple()
     val disableJml by option("--disable-jml").flag()
@@ -78,19 +135,19 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
         }
     }
 
-    fun parse(files: List<File>, config: ParserConfiguration): Collection<CompilationUnit> {
+    internal fun expandFiles(files: List<File>): List<File> {
         parseFailed = false
-        val expanded: MutableList<File> = ArrayList(files.size * 10)
-        for (f in files) {
-            if (f.isDirectory) {
-                expandDirectory(expanded, f)
-            } else {
-                expanded.add(f)
-            }
+        return expandInputFiles(files) { message ->
+            parseFailed = true
+            echo(message, err = true)
         }
-
-        return expanded.asSequence().map { parse(it, config) }.map { reportOnError(it) }.filterNotNull().toList()
     }
+
+    internal fun parseExpanded(expanded: List<File>, config: ParserConfiguration): Collection<CompilationUnit> =
+        expanded.asSequence().map { parse(it, config) }.map { reportOnError(it) }.filterNotNull().toList()
+
+    fun parse(files: List<File>, config: ParserConfiguration): Collection<CompilationUnit> =
+        parseExpanded(expandFiles(files), config)
 
     private fun reportOnError(it: ParseResult<CompilationUnit>?): CompilationUnit? {
         if (it == null) {
@@ -106,21 +163,6 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
             report(problem)
         }
         return result
-    }
-
-    private fun expandDirectory(target: MutableCollection<File>, dir: File) {
-        val files = dir.listFiles()
-        if (files != null) {
-            for (file in files) {
-                if (file.isDirectory) {
-                    expandDirectory(target, file)
-                } else {
-                    if (file.name.endsWith(".java")) {
-                        target.add(file)
-                    }
-                }
-            }
-        }
     }
 
     internal fun parse(file: File, configuration: ParserConfiguration): ParseResult<CompilationUnit>? {

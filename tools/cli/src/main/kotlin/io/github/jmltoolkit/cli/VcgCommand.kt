@@ -14,9 +14,12 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
 import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.resolution.TypeSolver
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JarTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.vcg.CallStrategy
@@ -27,6 +30,9 @@ import io.github.jmltoolkit.vcg.VcgFacade
 import io.github.jmltoolkit.vcg.VcgOptions
 import io.github.jmltoolkit.vcg.VcgResult
 import io.github.jmltoolkit.vcg.VerificationMode
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.ForkJoinPool
 import java.util.regex.Pattern
 
@@ -116,6 +122,14 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         "--fail-on-unknown",
         help = "exit nonzero when any included condition is UNKNOWN (by default only FAILED conditions fail the run)"
     ).flag()
+    private val sourceRootOptions by option(
+        "--source-root",
+        help = "additional source root for symbol resolution (repeatable)"
+    ).path(mustExist = true, canBeDir = true).multiple()
+    private val classPathOptions by option(
+        "--class-path",
+        help = "jar or class-directory entry for symbol resolution (repeatable)"
+    ).path(mustExist = true).multiple()
 
     override fun help(context: Context): String =
         "Verification condition generation for Java + JML (SMT backend, experimental)."
@@ -130,9 +144,19 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         if (files.isEmpty()) {
             throw CliktError("no input files", statusCode = 1)
         }
+        val expanded = expandFiles(files)
         val config = createParserConfiguration(activeJmlKeys, disableJml)
-            .setSymbolResolver(JavaSymbolSolver(combinedTypeSolvers()))
-        val cus = parse(files, config)
+            .setSymbolResolver(
+                JavaSymbolSolver(
+                    combinedTypeSolvers(
+                        expandedFiles = expanded,
+                        directoryInputs = files,
+                        explicitRoots = sourceRootOptions,
+                        classPath = classPathOptions,
+                    )
+                )
+            )
+        val cus = parseExpanded(expanded, config)
         throwIfParseFailed()
         val cache = cacheFile?.let {
             FileVcgCache(it.toPath()).also { c -> c.load() }
@@ -243,15 +267,72 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         return Pattern.compile(sb.append('$').toString())
     }
 
-    private fun combinedTypeSolvers(): CombinedTypeSolver {
-        val solvers = mutableListOf<com.github.javaparser.resolution.TypeSolver>()
-        solvers.add(ReflectionTypeSolver())
-        files.mapNotNull { it.absoluteFile.parentFile?.absolutePath }.distinct().forEach { parent ->
-            val dir = java.io.File(parent)
-            if (dir.isDirectory) {
-                solvers.add(JavaParserTypeSolver(dir.toPath()))
+    companion object {
+        private val PACKAGE_PATTERN =
+            Regex("""(?m)^\s*package\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*;""")
+
+        /**
+         * Derives symbol-solver source roots from explicit roots, directory inputs and the
+         * package declarations of the expanded source files.
+         */
+        internal fun sourceRoots(
+            expandedFiles: List<File>,
+            directoryInputs: List<File>,
+            explicitRoots: List<Path>
+        ): List<Path> {
+            val roots = linkedSetOf<Path>()
+            explicitRoots.forEach { roots.add(it.toAbsolutePath().normalize()) }
+            directoryInputs.filter { it.isDirectory }.forEach {
+                roots.add(it.toPath().toAbsolutePath().normalize())
             }
+            for (file in expandedFiles) {
+                val abs = file.toPath().toAbsolutePath().normalize()
+                if (!Files.isRegularFile(abs)) continue
+                val parent = abs.parent ?: continue
+                val packageName = readPackageName(abs)
+                if (packageName.isNullOrBlank()) {
+                    roots.add(parent)
+                    continue
+                }
+                var current: Path? = parent
+                var matched = true
+                for (segment in packageName.split('.').reversed()) {
+                    if (current != null && current.fileName?.toString() == segment) {
+                        current = current.parent
+                    } else {
+                        matched = false
+                        break
+                    }
+                }
+                roots.add(if (matched && current != null) current else parent)
+            }
+            return roots.filter { Files.isDirectory(it) }
         }
-        return CombinedTypeSolver(solvers)
+
+        private fun readPackageName(file: Path): String? = try {
+            PACKAGE_PATTERN.find(Files.readString(file))?.groupValues?.get(1)
+        } catch (_: Exception) {
+            null
+        }
+
+        /** Builds the combined type solver used by `vcg` for the given inputs and options. */
+        internal fun combinedTypeSolvers(
+            expandedFiles: List<File>,
+            directoryInputs: List<File>,
+            explicitRoots: List<Path>,
+            classPath: List<Path>
+        ): CombinedTypeSolver {
+            val solvers = mutableListOf<TypeSolver>()
+            solvers.add(ReflectionTypeSolver())
+            sourceRoots(expandedFiles, directoryInputs, explicitRoots)
+                .forEach { solvers.add(JavaParserTypeSolver(it)) }
+            for (entry in classPath) {
+                val abs = entry.toAbsolutePath().normalize()
+                if (Files.exists(abs)) {
+                    solvers.add(JarTypeSolver(abs))
+                }
+            }
+            return CombinedTypeSolver(solvers)
+        }
     }
 }

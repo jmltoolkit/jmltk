@@ -42,7 +42,7 @@ class JPElementTest {
         val xml = XPathFacade.printXml(cu)
         assertTrue(xml.contains("<project>"), xml)
         assertTrue(xml.contains("<ClassOrInterfaceDeclaration "), xml)
-        XPathFacade.query(cu, "//ClassOrInterfaceDeclaration")
+        assertEquals(1, XPathFacade.query(cu, "//ClassOrInterfaceDeclaration").size)
     }
 
     @Test

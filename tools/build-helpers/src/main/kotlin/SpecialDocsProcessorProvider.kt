@@ -6,9 +6,13 @@ package io.github.jmltoolkit.buildhelpers.kdoc
 
 import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.processing.*
+import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
+import com.google.devtools.ksp.symbol.KSDeclarationContainer
 import com.google.devtools.ksp.symbol.KSFile
+import com.google.devtools.ksp.symbol.Modifier
 
 /**
  * KSP processor provider that exports Markdown rule documentation for declarations implementing
@@ -29,47 +33,67 @@ class SpecialDocsProcessorProvider : SymbolProcessorProvider {
     }
 }
 
+/**
+ * Exports the KDoc of every concrete class implementing [targetInterface] as a Markdown resource
+ * under `META-INF/docs/<qualifiedName>.md`.
+ *
+ * For example, a rule class `com.example.MyRule` with KDoc `Checks my rule.` produces
+ * `META-INF/docs/com.example.MyRule.md`.
+ */
 class SpecialDocsProcessor(
     private val codeGenerator: CodeGenerator,
     private val logger: KSPLogger,
-    private val targetInterface: String
+    private val targetInterface: String,
 ) : SymbolProcessor {
     override fun process(resolver: Resolver): List<KSAnnotated> {
-        resolver.getAllFiles().flatMap { file ->
-            file.declarations
-                .filterIsInstance<KSClassDeclaration>()
-                .filter { implementsTarget(it) }
-                .mapNotNull { classDecl ->
-                    val fileName = classDecl.qualifiedName?.asString()
-                    logger.info("Found documentation $fileName")
-                    val str = classDecl.docString?.trim()
-                    if (fileName == null || str == null) {
-                        null
-                    } else {
-                        fileName to (str to classDecl.containingFile)
-                    }
-                }
-        }.toMap()
-            .forEach { n, (s, f) -> store(n, s, f) }
+        val declarations = mutableListOf<KSClassDeclaration>()
+        resolver.getAllFiles().forEach { file ->
+            file.declarations.forEach { collectRules(it, declarations) }
+        }
+        declarations.forEach { classDecl ->
+            val fileName = classDecl.qualifiedName?.asString() ?: return@forEach
+            val file = classDecl.containingFile ?: return@forEach
+            val str = classDecl.docString?.trim() ?: return@forEach
+            logger.info("Found documentation $fileName")
+            store(fileName, str, file)
+        }
 
         return emptyList()
     }
 
-    private fun store(fileName: String, str: String, f: KSFile?) {
+    private fun collectRules(declaration: KSDeclaration, result: MutableList<KSClassDeclaration>) {
+        if (declaration is KSClassDeclaration) {
+            if (declaration.qualifiedName?.asString() == targetInterface) {
+                return
+            }
+            if (isConcreteRule(declaration)) {
+                result += declaration
+            }
+        }
+        if (declaration is KSDeclarationContainer) {
+            declaration.declarations.forEach { collectRules(it, result) }
+        }
+    }
+
+    private fun isConcreteRule(classDecl: KSClassDeclaration): Boolean =
+        classDecl.classKind == ClassKind.CLASS &&
+            Modifier.ABSTRACT !in classDecl.modifiers &&
+            implementsTarget(classDecl)
+
+    private fun store(fileName: String, str: String, f: KSFile) {
         try {
-            codeGenerator.createNewFile(
-                dependencies = Dependencies(aggregating = true, f!!),
-                packageName = "META-INF/docs/",
-                fileName = fileName,
-                extensionName = "md"
+            codeGenerator.createNewFileByPath(
+                dependencies = Dependencies(aggregating = false, f),
+                path = "META-INF/docs/$fileName",
+                extensionName = "md",
             ).writer().use {
                 it.write(str)
             }
-        }catch (e: FileAlreadyExistsException) {
+        } catch (e: FileAlreadyExistsException) {
         }
     }
 
     private fun implementsTarget(classDecl: KSClassDeclaration): Boolean = classDecl.getAllSuperTypes().any { superType ->
-            superType.declaration.qualifiedName?.asString() == targetInterface
-        }
+        superType.declaration.qualifiedName?.asString() == targetInterface
+    }
 }

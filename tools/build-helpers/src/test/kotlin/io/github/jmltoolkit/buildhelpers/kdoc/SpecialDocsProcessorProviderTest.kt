@@ -7,15 +7,27 @@ package io.github.jmltoolkit.buildhelpers.kdoc
 import com.google.devtools.ksp.processing.CodeGenerator
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.KSPLogger
+import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.processing.SymbolProcessorEnvironment
+import com.google.devtools.ksp.symbol.ClassKind
+import com.google.devtools.ksp.symbol.KSAnnotated
+import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFile
+import com.google.devtools.ksp.symbol.KSName
 import com.google.devtools.ksp.symbol.KSNode
+import com.google.devtools.ksp.symbol.KSType
+import com.google.devtools.ksp.symbol.KSTypeReference
+import com.google.devtools.ksp.symbol.Modifier
+import com.google.devtools.ksp.symbol.Nullability
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.OutputStream
+import java.lang.reflect.Proxy
 
 private const val TARGET = "io.example.Rule"
 
@@ -49,6 +61,107 @@ class SpecialDocsProcessorProviderTest {
         )
 
         assertNotNull(processor)
+    }
+
+    @Test
+    fun `top-level and nested concrete rule docs are generated`() {
+        val target = ksClass(TARGET, classKind = ClassKind.INTERFACE)
+        val declarations = mutableListOf<KSDeclaration>()
+        val file = ksFile("/src/Rules.kt") { declarations }
+        val topLevel = ksClass(
+            "io.example.TopLevelRule",
+            docString = "Top level doc",
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        val nested = ksClass(
+            "io.example.Holder.NestedRule",
+            docString = "Nested doc",
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        val holder = ksClass(
+            "io.example.Holder",
+            classKind = ClassKind.OBJECT,
+            declarations = listOf(nested),
+            containingFile = file,
+        )
+        declarations += listOf(topLevel, holder)
+        val codeGenerator = RecordingCodeGenerator()
+        val processor = SpecialDocsProcessorProvider().create(
+            environment(mapOf("specialInterface" to TARGET), codeGenerator),
+        )
+
+        processor.process(resolver(listOf(file)))
+
+        assertEquals(
+            listOf(
+                "META-INF/docs/io.example.TopLevelRule.md" to "Top level doc",
+                "META-INF/docs/io.example.Holder.NestedRule.md" to "Nested doc",
+            ),
+            codeGenerator.files.map { it.path to it.content },
+        )
+        assertTrue(codeGenerator.files.all { it.dependencies.aggregating.not() })
+        assertTrue(codeGenerator.files.all { it.dependencies.originatingFiles == listOf(file) })
+    }
+
+    @Test
+    fun `declaration without containing file is skipped`() {
+        val target = ksClass(TARGET, classKind = ClassKind.INTERFACE)
+        val orphan = ksClass(
+            "io.example.OrphanRule",
+            docString = "Orphan doc",
+            superTypes = listOf(target),
+            containingFile = null,
+        )
+        val file = ksFile("/src/Orphan.kt") { listOf(orphan) }
+        val codeGenerator = RecordingCodeGenerator()
+        val processor = SpecialDocsProcessorProvider().create(
+            environment(mapOf("specialInterface" to TARGET), codeGenerator),
+        )
+
+        processor.process(resolver(listOf(file)))
+
+        assertTrue(codeGenerator.files.isEmpty())
+    }
+
+    @Test
+    fun `only concrete classes implementing target are documented`() {
+        val target = ksClass(TARGET, docString = "Target doc", classKind = ClassKind.INTERFACE)
+        val declarations = mutableListOf<KSDeclaration>()
+        val file = ksFile("/src/Rules.kt") { declarations }
+        val helper = ksClass(
+            "io.example.HelperRule",
+            docString = "Helper doc",
+            modifiers = setOf(Modifier.ABSTRACT),
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        val objectRule = ksClass(
+            "io.example.ObjectRule",
+            docString = "Object doc",
+            classKind = ClassKind.OBJECT,
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        val concrete = ksClass(
+            "io.example.ConcreteRule",
+            docString = "Concrete doc",
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        declarations += listOf(target, helper, objectRule, concrete)
+        val codeGenerator = RecordingCodeGenerator()
+        val processor = SpecialDocsProcessorProvider().create(
+            environment(mapOf("specialInterface" to TARGET), codeGenerator),
+        )
+
+        processor.process(resolver(listOf(file)))
+
+        assertEquals(
+            listOf("META-INF/docs/io.example.ConcreteRule.md" to "Concrete doc"),
+            codeGenerator.files.map { it.path to it.content },
+        )
     }
 }
 
@@ -141,3 +254,107 @@ private fun environment(
     logger: KSPLogger = RecordingLogger(),
 ): SymbolProcessorEnvironment =
     SymbolProcessorEnvironment(options, KotlinVersion.CURRENT, codeGenerator, logger)
+
+private fun resolver(files: List<KSFile>): Resolver = fakeProxy { name, _ ->
+    when (name) {
+        "getAllFiles" -> files.asSequence()
+        "getNewFiles" -> files.asSequence()
+        "getSymbolsWithAnnotation" -> emptySequence<KSAnnotated>()
+        else -> unsupported(name)
+    }
+}
+
+private fun ksName(value: String): KSName = fakeProxy { name, _ ->
+    when (name) {
+        "asString" -> value
+        "getQualifier" -> value.substringBeforeLast('.', "")
+        "getShortName" -> value.substringAfterLast('.')
+        else -> unsupported(name)
+    }
+}
+
+private fun ksClass(
+    qualifiedName: String?,
+    docString: String? = null,
+    classKind: ClassKind = ClassKind.CLASS,
+    modifiers: Set<Modifier> = emptySet(),
+    superTypes: List<KSClassDeclaration> = emptyList(),
+    declarations: List<KSDeclaration> = emptyList(),
+    containingFile: KSFile? = null,
+): KSClassDeclaration = fakeProxy { name, _ ->
+    when (name) {
+        "getSimpleName" -> ksName(qualifiedName?.substringAfterLast('.') ?: "")
+        "getQualifiedName" -> qualifiedName?.let(::ksName)
+        "getPackageName" -> ksName(qualifiedName?.substringBeforeLast('.', "") ?: "")
+        "getContainingFile" -> containingFile
+        "getDocString" -> docString
+        "getClassKind" -> classKind
+        "getModifiers" -> modifiers
+        "getSuperTypes" -> superTypes.map(::ksTypeRef).asSequence()
+        "getDeclarations" -> declarations.asSequence()
+        "getAnnotations" -> emptySequence<KSAnnotation>()
+        "findActuals", "findExpects" -> emptySequence<KSDeclaration>()
+        "isActual", "isExpect" -> false
+        "getParent" -> null
+        "getParentDeclaration" -> null
+        else -> unsupported(name)
+    }
+}
+
+private fun ksFile(
+    path: String,
+    declarations: () -> List<KSDeclaration>,
+): KSFile = fakeProxy { name, _ ->
+    when (name) {
+        "getDeclarations" -> declarations().asSequence()
+        "getPackageName" -> ksName("io.example")
+        "getFileName" -> path.substringAfterLast('/')
+        "getFilePath" -> path
+        "getAnnotations" -> emptySequence<KSAnnotation>()
+        "getParent" -> null
+        else -> unsupported(name)
+    }
+}
+
+private fun ksTypeRef(declaration: KSClassDeclaration): KSTypeReference {
+    val type = fakeProxy<KSType> { name, _ ->
+        when (name) {
+            "getDeclaration" -> declaration
+
+            "getNullability" -> Nullability.NOT_NULL
+
+            "getAnnotations" -> emptySequence<KSAnnotation>()
+
+            "getArguments" -> emptyList<Any>()
+
+            "isAssignableFrom", "isMutabilityFlexible", "isCovarianceFlexible",
+            "isMarkedNullable", "isError", "isFunctionType", "isSuspendFunctionType" -> false
+
+            else -> unsupported(name)
+        }
+    }
+    return fakeProxy { name, _ ->
+        when (name) {
+            "resolve" -> type
+            "getAnnotations" -> emptySequence<KSAnnotation>()
+            "getModifiers" -> emptySet<Modifier>()
+            "getElement" -> null
+            "getParent" -> null
+            else -> unsupported(name)
+        }
+    }
+}
+
+private inline fun <reified T> fakeProxy(noinline handler: (String, Array<out Any?>?) -> Any?): T =
+    @Suppress("UNCHECKED_CAST")
+    Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { proxy, method, args ->
+        when (method.name) {
+            "toString" -> "Fake${T::class.simpleName}"
+            "hashCode" -> System.identityHashCode(proxy)
+            "equals" -> proxy === args?.firstOrNull()
+            else -> handler(method.name, args)
+        }
+    } as T
+
+private fun unsupported(method: String): Nothing =
+    throw UnsupportedOperationException("Unsupported KSP call: $method")

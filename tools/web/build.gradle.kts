@@ -3,7 +3,6 @@ plugins {
 }
 
 dependencies {
-    testImplementation("org.jetbrains.kotlin:kotlin-test")
     api(project(":jmlparser-symbol-solver-core"))
 
     implementation(libs.ktor.core)

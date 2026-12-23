@@ -2,18 +2,19 @@
  * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
  * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
+package io.github.jmltoolkit.web
+
 import com.github.javaparser.JavaParser
 import com.github.javaparser.JmlTkBuild
+import com.github.javaparser.ParseResult
 import com.github.javaparser.ParserConfiguration
-import com.github.javaparser.Problem
+import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.Jmlish
 import com.github.javaparser.ast.Node
 import com.github.javaparser.metamodel.NodeMetaModel
 import com.github.javaparser.metamodel.PropertyMetaModel
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration
-import io.ktor.html.*
-import io.ktor.html.Placeholder
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.engine.*
@@ -22,16 +23,110 @@ import io.ktor.server.http.content.*
 import io.ktor.server.netty.*
 import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.request.*
+import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.html.*
+import kotlinx.html.stream.createHTML
 import java.io.StringReader
-import java.util.*
 
 const val version = JmlTkBuild.PROJECT_VERSION
 
+/** JML parser keys exposed by the playground, in canonical form. */
+internal val SUPPORTED_JML_KEYS = listOf("key", "openjml", "esc", "rac")
+
+/** Maximum AST nesting depth rendered by the playground. */
+internal const val MAX_AST_DEPTH = 128
+
+/** Returns whether [depth] is within the renderable AST depth limit. */
+internal fun astDepthWithinLimit(depth: Int, maxDepth: Int = MAX_AST_DEPTH): Boolean = depth <= maxDepth
+
+/**
+ * Builds a [ParserConfiguration] from the playground form parameters.
+ *
+ * Example: `buildParserConfiguration(parameters)` with `key=on` and `ESC=on` yields a single
+ * key pass containing `["key", "esc"]`; a present `disableJml` parameter turns JML processing off.
+ */
+internal fun buildParserConfiguration(params: Parameters): ParserConfiguration {
+    val selected = SUPPORTED_JML_KEYS.filter { key ->
+        params.names().any { it.equals(key, ignoreCase = true) }
+    }
+    val config = ParserConfiguration()
+    config.jmlKeys.clear()
+    config.jmlKeys.add(selected)
+    config.isProcessJml = params["disableJml"] == null
+    return config
+}
+
+/**
+ * Renders the parse result panels as an HTML fragment.
+ *
+ * Example: a failed parse without a [CompilationUnit] renders the reported problems and a
+ * "No AST" notice instead of throwing.
+ */
+internal fun renderResult(
+    result: ParseResult<CompilationUnit>,
+    config: ParserConfiguration? = null,
+    durationNano: Long? = null,
+): String =
+    createHTML().div {
+        accordion("Processing Information") {
+            ul {
+                if (config != null) {
+                    li { +"Activated keys: ${config.jmlKeys}" }
+                }
+                if (durationNano != null) {
+                    li { +"Parsing took: ${durationNano / 1000.0 / 1000.0} ms     " }
+                }
+                li { if (result.isSuccessful) +"Parsing was successful" else +"Parsing has errors" }
+            }
+        }
+
+        accordion("Parse Issues (${result.problems.size})", isOpen = result.problems.isNotEmpty()) {
+            if (result.problems.isNotEmpty()) {
+                code {
+                    pre {
+                        result.problems.forEach {
+                            +it.toString()
+                            +"\n"
+                        }
+                    }
+                }
+            } else {
+                +"No issues detected"
+            }
+        }
+
+        result.result.ifPresent {
+            val c = DefaultPrinterConfiguration()
+            val v = DefaultPrettyPrinter(c)
+            val pp = v.print(it)
+            accordion("Pretty Printed") {
+                code { pre { +pp } }
+            }
+        }
+
+        accordion("AST", isOpen = true) {
+            if (result.result.isPresent) {
+                ul("ast") {
+                    this.printNode(result.result.get(), "[0]")
+                }
+            } else {
+                div("toast toast-error") { +"No AST available because parsing failed." }
+            }
+        }
+    }
+
 fun main() {
     embeddedServer(Netty, port = 8000, watchPaths = listOf("classes", "resources")) {
-        install(StatusPages)
+        install(StatusPages) {
+            exception<Throwable> { call, cause ->
+                call.respondText(
+                    "Internal server error: ${cause.message ?: cause::class.simpleName}",
+                    ContentType.Text.Plain,
+                    HttpStatusCode.InternalServerError,
+                )
+            }
+        }
         routing {
             get("/") { renderPage() }
             post("parse") {
@@ -45,23 +140,33 @@ fun main() {
 
 private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
     val inputText = params?.get("input")
-    val keyKey = params?.get("keyKey")
-    val keyOpenJml = params?.get("keyOpenJml")
-    val keyESC = params?.get("keyESC")
-    val keyRAC = params?.get("keyRAC")
-    val doNotProcessJml = params?.get("doNotProcessJml") != null
+
+    val resultHtml =
+        if (inputText != null && params != null) {
+            val config = buildParserConfiguration(params)
+            val jpb = JavaParser(config)
+
+            val startTime = System.nanoTime()
+            val result = jpb.parse(StringReader(inputText))
+            val stopTime = System.nanoTime()
+            val durationNano = stopTime - startTime
+
+            renderResult(result, config, durationNano)
+        } else {
+            null
+        }
 
     call.respondHtmlTemplate(DefaultPage()) {
         body {
             div("form-group") {
                 form(action = "/parse", method = FormMethod.post) {
                     div {
-                        spectreCheckBox(name = "doNotProcessJml") { +"Do not process JML" }
+                        spectreCheckBox(name = "disableJml", label = "Do not process JML") {}
                         span { +" Active keys: " }
-                        spectreCheckBox(name = "keyKey") { +"KEY" }
-                        spectreCheckBox(name = "keyOpenJml") { +"OpenJml" }
-                        spectreCheckBox(name = "keyESC") { +"ESC" }
-                        spectreCheckBox(name = "keyRAC") { +"RAC" }
+                        spectreCheckBox(name = "key", label = "KEY") {}
+                        spectreCheckBox(name = "openjml", label = "OpenJml") {}
+                        spectreCheckBox(name = "esc", label = "ESC") {}
+                        spectreCheckBox(name = "rac", label = "RAC") {}
                         submitInput(classes = "btn btn-primary") { }
                     }
                     textArea {
@@ -90,99 +195,8 @@ private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
             }
         }
         right {
-            if (inputText != null) {
-                val config = ParserConfiguration()
-
-                config.isProcessJml = !doNotProcessJml
-
-                if (keyKey != null) {
-                    config.jmlKeys.add(arrayListOf("key"))
-                }
-                if (keyESC != null) {
-                    config.jmlKeys.add(arrayListOf("ESC"))
-                }
-                if (keyOpenJml != null) {
-                    config.jmlKeys.add(arrayListOf("openjml"))
-                }
-                if (keyRAC != null) {
-                    config.jmlKeys.add(arrayListOf("RAC"))
-                }
-
-                val jpb = JavaParser(config)
-
-                val startTime = System.nanoTime()
-                val result = jpb.parse(StringReader(inputText))
-                val stopTime = System.nanoTime()
-                val durationNano = stopTime - startTime
-
-                accordion("Processing Information") {
-                    ul {
-                        li { +"Activated keys: ${config.jmlKeys}" }
-                        li { +"Parsing took: ${durationNano / 1000.0 / 1000.0} ms     " }
-                        li { if (result.isSuccessful) +"Parsing was successful" else +"Parsing has errors" }
-                    }
-                }
-
-                accordion("Parse Issues (${result.problems.size})", isOpen = result.problems.isNotEmpty()) {
-                    if (!result.isSuccessful) {
-                        code {
-                            pre {
-                                result.problems.forEach {
-                                    +it.toString()
-                                }
-                            }
-                        }
-                    } else {
-                        +"No issues detected"
-                    }
-                }
-
-                val problems = Collections.emptyList<Problem>()
-                /*if (result.isSuccessful)
-                    //JmlLintingFacade.lint(JmlLintingConfig(), Collections.singleton(result.result.get()))
-                else
-                    Collections.emptyList()*/
-
-                accordion("Linting Issues (${problems.size})", isOpen = problems.isNotEmpty()) {
-                    if (result.isSuccessful) {
-                        code {
-                            pre {
-                                problems.forEach {
-                                    +it.toString()
-                                }
-                            }
-                        }
-                    } else {
-                        +"Linting issues skipped due to parsing errors."
-                    }
-                }
-
-                result.result.ifPresent {
-                    val c = DefaultPrinterConfiguration()
-                    val v = DefaultPrettyPrinter(c)
-                    val pp = v.print(it)
-                    accordion("Pretty Printed") {
-                        code { pre { +pp } }
-                    }
-                }
-
-                accordion("AST", isOpen = true) {
-                    val cu = result.result.get()
-                    ul("ast") {
-                        this.printNode(cu, "[0]")
-                    }
-                }
-
-                /*accordion("Original sources") {
-                    textArea {
-                        name = "input"
-                        id = "input"
-                        rows = "100"
-                        cols = "120"
-                        +inputText
-                    }
-                    //code { pre { +inputText } }
-                }*/
+            if (resultHtml != null) {
+                div { unsafe { +resultHtml } }
             }
         }
     }
@@ -219,7 +233,7 @@ inline fun FlowOrInteractiveOrPhrasingContent.spectreCheckBox(
     }
 }
 
-open class DefaultPage : io.ktor.server.html.Template<HTML> {
+open class DefaultPage : Template<HTML> {
     val body = Placeholder<FlowContent>()
     val right = Placeholder<FlowContent>()
     val top = Placeholder<FlowContent>()
@@ -229,7 +243,6 @@ open class DefaultPage : io.ktor.server.html.Template<HTML> {
             title("JmlParser -- Playground")
 
             styleLink("/assets/spectre.min.css")
-            // styleLink("/assets/spectre-exp.min.css")
             styleLink("/assets/spectre-icons.min.css")
             styleLink("/assets/style.css")
 
@@ -258,7 +271,7 @@ open class DefaultPage : io.ktor.server.html.Template<HTML> {
                 div("container") {
                     div("columns") {
                         div("column col-5") { insert(body) }
-                        div("divider-vert") { /*attributes["data-content"] = "|"*/ }
+                        div("divider-vert") {}
                         div("column col-5") { insert(right) }
                     }
                 }
@@ -282,7 +295,18 @@ open class DefaultPage : io.ktor.server.html.Template<HTML> {
 private fun UL.printNode(
     n: Node,
     text: String = "",
+    depth: Int = 0,
+    maxDepth: Int = MAX_AST_DEPTH,
 ) {
+    if (!astDepthWithinLimit(depth, maxDepth)) {
+        li {
+            span("attrib-name") { +text }
+            +": "
+            span("value") { +"maximum AST depth $maxDepth exceeded" }
+        }
+        return
+    }
+
     val isJml = n is Jmlish
     val clazz = if (isJml) "jmlish" else ""
 
@@ -334,7 +358,7 @@ private fun UL.printNode(
             for (subNodeMetaModel in subNodes) {
                 val value = subNodeMetaModel.getValue(n) as Node?
                 if (value != null) {
-                    printNode(value, subNodeMetaModel.name)
+                    printNode(value, subNodeMetaModel.name, depth + 1, maxDepth)
                 }
             }
 
@@ -348,7 +372,7 @@ private fun UL.printNode(
                         span("type-name") { +subListMetaModel.typeName }
                         ul {
                             subList.forEachIndexed { idx, it ->
-                                printNode(it, "[$idx]")
+                                printNode(it, "[$idx]", depth + 1, maxDepth)
                             }
                         }
                     }

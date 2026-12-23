@@ -1,15 +1,25 @@
 package java.lang;
 
-import java.util.stream.IntStream;
-import java.nio.charset.CharacterCodingException;
-import java.util.Optional;
+import java.io.ObjectStreamField;
+import java.io.Serializable;
 import java.io.UnsupportedEncodingException;
-import java.util.stream.Stream;
+import java.lang.constant.Constable;
+import java.lang.constant.ConstantDesc;
+import java.lang.invoke.MethodHandles.Lookup;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
-public final class String implements java.io.Serializable, java.lang.Comparable, java.lang.CharSequence, java.lang.constant.Constable, java.lang.constant.ConstantDesc {
+public final class String implements java.io.Serializable, java.lang.Comparable<java.lang.String>, java.lang.CharSequence, java.lang.constant.Constable, java.lang.constant.ConstantDesc {
 
-    public static final java.util.Comparator CASE_INSENSITIVE_ORDER;
+    public static final java.util.Comparator<java.lang.String> CASE_INSENSITIVE_ORDER;
 
     static final boolean COMPACT_STRINGS;
 
@@ -25,97 +35,89 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
 
     private boolean hashIsZero;
 
-    private static final ObjectStreamField[] serialPersistentFields;
+    private static final java.io.ObjectStreamField[] serialPersistentFields;
 
     private static final long serialVersionUID;
 
     private final byte[] value;
 
-    public String();
+    public String() {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0);
+    public String(byte[] arg0) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(char[] arg0);
+    public String(char[] arg0) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(java.lang.String arg0);
+    public String(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(java.lang.StringBuffer arg0);
+    public String(java.lang.StringBuffer arg0) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(java.lang.StringBuilder arg0);
+    public String(java.lang.StringBuilder arg0) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0, int arg1);
+    String(byte[] arg0, byte arg1) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0, java.lang.String arg1);
+    @java.lang.Deprecated(forRemoval = false, since = "1.1")
+    public String(byte[] arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0, java.nio.charset.Charset arg1);
+    public String(byte[] arg0, java.lang.String arg1) throws java.io.UnsupportedEncodingException {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0, int arg1, int arg2);
+    public String(byte[] arg0, java.nio.charset.Charset arg1) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(char[] arg0, int arg1, int arg2);
+    String(java.lang.AbstractStringBuilder arg0, java.lang.Void arg1) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(int[] arg0, int arg1, int arg2);
+    public String(byte[] arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0, int arg1, int arg2, int arg3);
+    public String(char[] arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0, int arg1, int arg2, java.lang.String arg3);
+    public String(int[] arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
-    public String(byte[] arg0, int arg1, int arg2, java.nio.charset.Charset arg3);
+    @java.lang.Deprecated(forRemoval = false, since = "1.1")
+    public String(byte[] arg0, int arg1, int arg2, int arg3) {
+        throw new UnsupportedOperationException();
+    }
 
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public char charAt(int arg0);
+    public String(byte[] arg0, int arg1, int arg2, java.lang.String arg3) throws java.io.UnsupportedEncodingException {
+        throw new UnsupportedOperationException();
+    }
 
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public java.util.stream.IntStream chars();
+    public String(byte[] arg0, int arg1, int arg2, java.nio.charset.Charset arg3) {
+        throw new UnsupportedOperationException();
+    }
 
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    static void checkBoundsBeginEnd(int arg0, int arg1, int arg2);
+    String(char[] arg0, int arg1, int arg2, java.lang.Void arg3) {
+        throw new UnsupportedOperationException();
+    }
 
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    static int checkBoundsOffCount(int arg0, int arg1, int arg2);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    static void checkIndex(int arg0, int arg1);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    static void checkOffset(int arg0, int arg1);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public int codePointAt(int arg0);
+    private String(java.nio.charset.Charset arg0, byte[] arg1, int arg2, int arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -123,7 +125,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int codePointBefore(int arg0);
+    public char charAt(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -131,7 +135,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int codePointCount(int arg0, int arg1);
+    public java.util.stream.IntStream chars() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -139,7 +145,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.util.stream.IntStream codePoints();
+    static void checkBoundsBeginEnd(int arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -147,7 +155,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    byte coder();
+    static int checkBoundsOffCount(int arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -155,7 +165,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int compareTo(java.lang.String arg0);
+    static void checkIndex(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -163,7 +175,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int compareToIgnoreCase(java.lang.String arg0);
+    static void checkOffset(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -171,7 +185,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String concat(java.lang.String arg0);
+    public int codePointAt(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -179,7 +195,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean contains(java.lang.CharSequence arg0);
+    public int codePointBefore(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -187,7 +205,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean contentEquals(java.lang.CharSequence arg0);
+    public int codePointCount(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -195,7 +215,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean contentEquals(java.lang.StringBuffer arg0);
+    public java.util.stream.IntStream codePoints() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -203,7 +225,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String copyValueOf(char[] arg0);
+    byte coder() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -211,7 +235,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String copyValueOf(char[] arg0, int arg1, int arg2);
+    public int compareTo(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -219,7 +245,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static char decode2(int arg0, int arg1);
+    public int compareToIgnoreCase(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -227,7 +255,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static char decode3(int arg0, int arg1, int arg2);
+    public java.lang.String concat(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -235,7 +265,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static int decode4(int arg0, int arg1, int arg2, int arg3);
+    public boolean contains(java.lang.CharSequence arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -243,7 +275,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static int decodeASCII(byte[] arg0, int arg1, char[] arg2, int arg3, int arg4);
+    public boolean contentEquals(java.lang.CharSequence arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -251,22 +285,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static int decodeUTF8_UTF16(byte[] arg0, int arg1, int arg2, byte[] arg3, int arg4, boolean arg5);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    also
-        public exceptional_behavior
-        requires true;
-        ensures true;
-        signals (CharacterCodingException e) true;
-        assignable \everything;
-        
-    */
-    private static int decodeWithDecoder(java.nio.charset.CharsetDecoder arg0, char[] arg1, byte[] arg2, int arg3, int arg4) throws CharacterCodingException;
+    public boolean contentEquals(java.lang.StringBuffer arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -274,7 +295,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.util.Optional<java.lang.String> describeConstable();
+    public static java.lang.String copyValueOf(char[] arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -282,7 +305,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] encode(java.nio.charset.Charset arg0, byte arg1, byte[] arg2);
+    public static java.lang.String copyValueOf(char[] arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -290,7 +315,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] encode8859_1(byte arg0, byte[] arg1);
+    private static char decode2(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -298,7 +325,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] encode8859_1(byte arg0, byte[] arg1, boolean arg2);
+    private static char decode3(int arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -306,7 +335,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] encodeASCII(byte arg0, byte[] arg1);
+    private static int decode4(int arg0, int arg1, int arg2, int arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -314,7 +345,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] encodeUTF8(byte arg0, byte[] arg1, boolean arg2);
+    static int decodeASCII(byte[] arg0, int arg1, char[] arg2, int arg3, int arg4) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -322,71 +355,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] encodeUTF8_UTF16(byte[] arg0, boolean arg1);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    private static byte[] encodeWithEncoder(java.nio.charset.Charset arg0, byte arg1, byte[] arg2, boolean arg3);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public boolean endsWith(java.lang.String arg0);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public boolean equals(java.lang.Object arg0);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public boolean equalsIgnoreCase(java.lang.String arg0);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public static transient java.lang.String format(java.lang.String arg0, java.lang.Object[] arg1);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public static transient java.lang.String format(java.util.Locale arg0, java.lang.String arg1, java.lang.Object[] arg2);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public transient java.lang.String formatted(java.lang.Object[] arg0);
-
-    /*@ public normal_behavior
-        requires true;
-        ensures true;
-        assignable \everything;
-        
-    */
-    public byte[] getBytes();
+    private static int decodeUTF8_UTF16(byte[] arg0, int arg1, int arg2, byte[] arg3, int arg4, boolean arg5) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -397,11 +368,13 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         public exceptional_behavior
         requires true;
         ensures true;
-        signals (UnsupportedEncodingException e) true;
+        signals (java.nio.charset.CharacterCodingException e) true;
         assignable \everything;
         
     */
-    public byte[] getBytes(java.lang.String arg0) throws UnsupportedEncodingException;
+    private static int decodeWithDecoder(java.nio.charset.CharsetDecoder arg0, char[] arg1, byte[] arg2, int arg3, int arg4) throws java.nio.charset.CharacterCodingException {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -409,7 +382,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public byte[] getBytes(java.nio.charset.Charset arg0);
+    public java.util.Optional<java.lang.String> describeConstable() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -417,7 +392,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    void getBytes(byte[] arg0, int arg1, byte arg2);
+    private static byte[] encode(java.nio.charset.Charset arg0, byte arg1, byte[] arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -425,7 +402,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public void getBytes(int arg0, int arg1, byte[] arg2, int arg3);
+    private static byte[] encode8859_1(byte arg0, byte[] arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -433,7 +412,119 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    void getBytes(byte[] arg0, int arg1, int arg2, byte arg3, int arg4);
+    private static byte[] encode8859_1(byte arg0, byte[] arg1, boolean arg2) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    private static byte[] encodeASCII(byte arg0, byte[] arg1) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    private static byte[] encodeUTF8(byte arg0, byte[] arg1, boolean arg2) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    private static byte[] encodeUTF8_UTF16(byte[] arg0, boolean arg1) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    private static byte[] encodeWithEncoder(java.nio.charset.Charset arg0, byte arg1, byte[] arg2, boolean arg3) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public boolean endsWith(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public boolean equals(java.lang.Object arg0) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public boolean equalsIgnoreCase(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public static java.lang.String format(java.lang.String arg0, java.lang.Object... arg1) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public static java.lang.String format(java.util.Locale arg0, java.lang.String arg1, java.lang.Object... arg2) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public java.lang.String formatted(java.lang.Object... arg0) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public byte[] getBytes() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -444,11 +535,13 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         public exceptional_behavior
         requires true;
         ensures true;
-        signals (CharacterCodingException e) true;
+        signals (java.io.UnsupportedEncodingException e) true;
         assignable \everything;
         
     */
-    static byte[] getBytesNoRepl(java.lang.String arg0, java.nio.charset.Charset arg1) throws CharacterCodingException;
+    public byte[] getBytes(java.lang.String arg0) throws java.io.UnsupportedEncodingException {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -456,7 +549,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] getBytesNoRepl1(java.lang.String arg0, java.nio.charset.Charset arg1);
+    public byte[] getBytes(java.nio.charset.Charset arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -464,7 +559,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static byte[] getBytesUTF8NoRepl(java.lang.String arg0);
+    void getBytes(byte[] arg0, int arg1, byte arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -472,7 +569,10 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public void getChars(int arg0, int arg1, char[] arg2, int arg3);
+    @java.lang.Deprecated(forRemoval = false, since = "1.1")
+    public void getBytes(int arg0, int arg1, byte[] arg2, int arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -480,7 +580,26 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int hashCode();
+    void getBytes(byte[] arg0, int arg1, int arg2, byte arg3, int arg4) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    also
+        public exceptional_behavior
+        requires true;
+        ensures true;
+        signals (java.nio.charset.CharacterCodingException e) true;
+        assignable \everything;
+        
+    */
+    static byte[] getBytesNoRepl(java.lang.String arg0, java.nio.charset.Charset arg1) throws java.nio.charset.CharacterCodingException {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -488,7 +607,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String indent(int arg0);
+    private static byte[] getBytesNoRepl1(java.lang.String arg0, java.nio.charset.Charset arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -496,7 +617,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int indexOf(int arg0);
+    static byte[] getBytesUTF8NoRepl(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -504,7 +627,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int indexOf(java.lang.String arg0);
+    public void getChars(int arg0, int arg1, char[] arg2, int arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -512,7 +637,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int indexOf(int arg0, int arg1);
+    public int hashCode() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -520,7 +647,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int indexOf(java.lang.String arg0, int arg1);
+    public java.lang.String indent(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -528,7 +657,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int indexOf(int arg0, int arg1, int arg2);
+    public int indexOf(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -536,7 +667,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int indexOf(java.lang.String arg0, int arg1, int arg2);
+    public int indexOf(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -544,7 +677,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static int indexOf(byte[] arg0, byte arg1, int arg2, java.lang.String arg3, int arg4);
+    public int indexOf(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -552,7 +687,49 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private int indexOfNonWhitespace();
+    public int indexOf(java.lang.String arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public int indexOf(int arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    public int indexOf(java.lang.String arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    static int indexOf(byte[] arg0, byte arg1, int arg2, java.lang.String arg3, int arg4) {
+        throw new UnsupportedOperationException();
+    }
+
+    /*@ public normal_behavior
+        requires true;
+        ensures true;
+        assignable \everything;
+        
+    */
+    private int indexOfNonWhitespace() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -568,7 +745,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static boolean isASCII(byte[] arg0);
+    private static boolean isASCII(byte[] arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -576,7 +755,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean isBlank();
+    public boolean isBlank() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -584,7 +765,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean isEmpty();
+    public boolean isEmpty() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -592,7 +775,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    boolean isLatin1();
+    boolean isLatin1() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -600,7 +785,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static boolean isMalformed3(int arg0, int arg1, int arg2);
+    private static boolean isMalformed3(int arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -608,7 +795,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static boolean isMalformed3_2(int arg0, int arg1);
+    private static boolean isMalformed3_2(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -616,7 +805,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static boolean isMalformed4(int arg0, int arg1, int arg2);
+    private static boolean isMalformed4(int arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -624,7 +815,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static boolean isMalformed4_2(int arg0, int arg1);
+    private static boolean isMalformed4_2(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -632,7 +825,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static boolean isMalformed4_3(int arg0);
+    private static boolean isMalformed4_3(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -640,7 +835,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static boolean isNotContinuation(int arg0);
+    private static boolean isNotContinuation(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -648,7 +845,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static transient java.lang.String join(java.lang.CharSequence arg0, java.lang.CharSequence[] arg1);
+    public static java.lang.String join(java.lang.CharSequence arg0, java.lang.CharSequence... arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -656,7 +855,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String join(java.lang.CharSequence arg0, java.lang.Iterable<? extends java.lang.CharSequence> arg1);
+    public static java.lang.String join(java.lang.CharSequence arg0, java.lang.Iterable<? extends java.lang.CharSequence> arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -664,7 +865,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static java.lang.String join(java.lang.String arg0, java.lang.String arg1, java.lang.String arg2, java.lang.String[] arg3, int arg4);
+    static java.lang.String join(java.lang.String arg0, java.lang.String arg1, java.lang.String arg2, java.lang.String[] arg3, int arg4) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -672,7 +875,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int lastIndexOf(int arg0);
+    public int lastIndexOf(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -680,7 +885,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int lastIndexOf(java.lang.String arg0);
+    public int lastIndexOf(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -688,7 +895,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int lastIndexOf(int arg0, int arg1);
+    public int lastIndexOf(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -696,7 +905,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int lastIndexOf(java.lang.String arg0, int arg1);
+    public int lastIndexOf(java.lang.String arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -704,7 +915,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static int lastIndexOf(byte[] arg0, byte arg1, int arg2, java.lang.String arg3, int arg4);
+    static int lastIndexOf(byte[] arg0, byte arg1, int arg2, java.lang.String arg3, int arg4) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -712,7 +925,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private int lastIndexOfNonWhitespace();
+    private int lastIndexOfNonWhitespace() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -720,7 +935,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int length();
+    public int length() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -728,7 +945,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.util.stream.Stream<java.lang.String> lines();
+    public java.util.stream.Stream<java.lang.String> lines() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -739,11 +958,13 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         public exceptional_behavior
         requires true;
         ensures true;
-        signals (UnsupportedEncodingException e) true;
+        signals (java.io.UnsupportedEncodingException e) true;
         assignable \everything;
         
     */
-    private static java.nio.charset.Charset lookupCharset(java.lang.String arg0) throws UnsupportedEncodingException;
+    private static java.nio.charset.Charset lookupCharset(java.lang.String arg0) throws java.io.UnsupportedEncodingException {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -751,7 +972,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static int malformed3(byte[] arg0, int arg1);
+    private static int malformed3(byte[] arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -759,7 +982,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static int malformed4(byte[] arg0, int arg1);
+    private static int malformed4(byte[] arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -767,7 +992,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean matches(java.lang.String arg0);
+    public boolean matches(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -778,11 +1005,13 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         public exceptional_behavior
         requires true;
         ensures true;
-        signals (CharacterCodingException e) true;
+        signals (java.nio.charset.CharacterCodingException e) true;
         assignable \everything;
         
     */
-    static java.lang.String newStringNoRepl(byte[] arg0, java.nio.charset.Charset arg1) throws CharacterCodingException;
+    static java.lang.String newStringNoRepl(byte[] arg0, java.nio.charset.Charset arg1) throws java.nio.charset.CharacterCodingException {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -790,7 +1019,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static java.lang.String newStringNoRepl1(byte[] arg0, java.nio.charset.Charset arg1);
+    private static java.lang.String newStringNoRepl1(byte[] arg0, java.nio.charset.Charset arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -798,7 +1029,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static java.lang.String newStringUTF8NoRepl(byte[] arg0, int arg1, int arg2, boolean arg3);
+    static java.lang.String newStringUTF8NoRepl(byte[] arg0, int arg1, int arg2, boolean arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -806,7 +1039,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private boolean nonSyncContentEquals(java.lang.AbstractStringBuilder arg0);
+    private boolean nonSyncContentEquals(java.lang.AbstractStringBuilder arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -814,7 +1049,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public int offsetByCodePoints(int arg0, int arg1);
+    public int offsetByCodePoints(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -822,7 +1059,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static int outdent(java.util.List<java.lang.String> arg0);
+    private static int outdent(java.util.List<java.lang.String> arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -830,7 +1069,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static java.lang.Void rangeCheck(char[] arg0, int arg1, int arg2);
+    private static java.lang.Void rangeCheck(char[] arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -838,7 +1079,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean regionMatches(int arg0, java.lang.String arg1, int arg2, int arg3);
+    public boolean regionMatches(int arg0, java.lang.String arg1, int arg2, int arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -846,7 +1089,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean regionMatches(boolean arg0, int arg1, java.lang.String arg2, int arg3, int arg4);
+    public boolean regionMatches(boolean arg0, int arg1, java.lang.String arg2, int arg3, int arg4) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -854,7 +1099,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String repeat(int arg0);
+    public java.lang.String repeat(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -862,7 +1109,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static void repeatCopyRest(byte[] arg0, int arg1, int arg2, int arg3);
+    static void repeatCopyRest(byte[] arg0, int arg1, int arg2, int arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -870,7 +1119,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String replace(char arg0, char arg1);
+    public java.lang.String replace(char arg0, char arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -878,7 +1129,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String replace(java.lang.CharSequence arg0, java.lang.CharSequence arg1);
+    public java.lang.String replace(java.lang.CharSequence arg0, java.lang.CharSequence arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -886,7 +1139,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String replaceAll(java.lang.String arg0, java.lang.String arg1);
+    public java.lang.String replaceAll(java.lang.String arg0, java.lang.String arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -894,7 +1149,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String replaceFirst(java.lang.String arg0, java.lang.String arg1);
+    public java.lang.String replaceFirst(java.lang.String arg0, java.lang.String arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -902,7 +1159,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static void replaceNegatives(byte[] arg0, int arg1);
+    private static void replaceNegatives(byte[] arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -910,7 +1169,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String resolveConstantDesc(java.lang.invoke.MethodHandles$Lookup arg0);
+    public java.lang.String resolveConstantDesc(java.lang.invoke.MethodHandles.Lookup arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -918,7 +1179,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static byte[] safeTrim(byte[] arg0, int arg1, boolean arg2);
+    private static byte[] safeTrim(byte[] arg0, int arg1, boolean arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -926,7 +1189,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static int scale(int arg0, float arg1);
+    private static int scale(int arg0, float arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -934,7 +1199,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String[] split(java.lang.String arg0);
+    public java.lang.String[] split(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -942,7 +1209,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String[] split(java.lang.String arg0, int arg1);
+    public java.lang.String[] split(java.lang.String arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -950,7 +1219,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private java.lang.String[] split(char arg0, int arg1, boolean arg2);
+    private java.lang.String[] split(char arg0, int arg1, boolean arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -958,7 +1229,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private java.lang.String[] split(java.lang.String arg0, int arg1, boolean arg2);
+    private java.lang.String[] split(java.lang.String arg0, int arg1, boolean arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -966,7 +1239,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String[] splitWithDelimiters(java.lang.String arg0, int arg1);
+    public java.lang.String[] splitWithDelimiters(java.lang.String arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -974,7 +1249,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean startsWith(java.lang.String arg0);
+    public boolean startsWith(java.lang.String arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -982,7 +1259,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public boolean startsWith(java.lang.String arg0, int arg1);
+    public boolean startsWith(java.lang.String arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -990,7 +1269,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String strip();
+    public java.lang.String strip() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -998,7 +1279,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String stripIndent();
+    public java.lang.String stripIndent() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1006,7 +1289,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String stripLeading();
+    public java.lang.String stripLeading() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1014,7 +1299,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String stripTrailing();
+    public java.lang.String stripTrailing() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1022,7 +1309,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.CharSequence subSequence(int arg0, int arg1);
+    public java.lang.CharSequence subSequence(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1030,7 +1319,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String substring(int arg0);
+    public java.lang.String substring(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1038,7 +1329,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String substring(int arg0, int arg1);
+    public java.lang.String substring(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1046,7 +1339,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static void throwMalformed(byte[] arg0);
+    private static void throwMalformed(byte[] arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1054,7 +1349,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static void throwMalformed(int arg0, int arg1);
+    private static void throwMalformed(int arg0, int arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1062,7 +1359,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static void throwUnmappable(byte[] arg0);
+    private static void throwUnmappable(byte[] arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1070,7 +1369,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    private static void throwUnmappable(int arg0);
+    private static void throwUnmappable(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1078,7 +1379,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public char[] toCharArray();
+    public char[] toCharArray() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1086,7 +1389,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String toLowerCase();
+    public java.lang.String toLowerCase() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1094,7 +1399,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String toLowerCase(java.util.Locale arg0);
+    public java.lang.String toLowerCase(java.util.Locale arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1102,7 +1409,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String toString();
+    public java.lang.String toString() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1110,7 +1419,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String toUpperCase();
+    public java.lang.String toUpperCase() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1118,7 +1429,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String toUpperCase(java.util.Locale arg0);
+    public java.lang.String toUpperCase(java.util.Locale arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1126,7 +1439,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public R transform(java.util.function.Function<? super java.lang.String, ? extends R> arg0);
+    public <R> R transform(java.util.function.Function<? super java.lang.String, ? extends R> arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1134,7 +1449,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String translateEscapes();
+    public java.lang.String translateEscapes() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1142,7 +1459,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public java.lang.String trim();
+    public java.lang.String trim() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1150,7 +1469,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    byte[] value();
+    byte[] value() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1158,7 +1479,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(boolean arg0);
+    public static java.lang.String valueOf(boolean arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1166,7 +1489,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(char arg0);
+    public static java.lang.String valueOf(char arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1174,7 +1499,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(char[] arg0);
+    public static java.lang.String valueOf(char[] arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1182,7 +1509,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(double arg0);
+    public static java.lang.String valueOf(double arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1190,7 +1519,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(float arg0);
+    public static java.lang.String valueOf(float arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1198,7 +1529,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(int arg0);
+    public static java.lang.String valueOf(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1206,7 +1539,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(java.lang.Object arg0);
+    public static java.lang.String valueOf(java.lang.Object arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1214,7 +1549,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(long arg0);
+    public static java.lang.String valueOf(long arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1222,7 +1559,9 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    public static java.lang.String valueOf(char[] arg0, int arg1, int arg2);
+    public static java.lang.String valueOf(char[] arg0, int arg1, int arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -1230,5 +1569,7 @@ public final class String implements java.io.Serializable, java.lang.Comparable,
         assignable \everything;
         
     */
-    static java.lang.String valueOfCodePoint(int arg0);
+    static java.lang.String valueOfCodePoint(int arg0) {
+        throw new UnsupportedOperationException();
+    }
 }

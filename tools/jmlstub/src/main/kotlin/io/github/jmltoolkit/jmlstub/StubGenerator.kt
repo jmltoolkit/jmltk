@@ -47,12 +47,7 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
         val types = compilationUnits.flatten()
             .map { transform(it) }
             .flatMap { it.types() }
-        val fqdns = types
-            .map { it.fullyQualifiedName.get() }
-            .toSortedSet()
         val byFqdn = types.groupBy { it.fullyQualifiedName.get() }
-
-        print("Found the following types: $fqdns")
 
         val survived = mutableMapOf<String, TypeDeclaration<*>>()
 
@@ -83,7 +78,7 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
     }
 
     private fun generate(files: List<Path>): List<List<CompilationUnit>> =
-        listOf(config.jreClasses.map { Class.forName(it) }.map { createStub(it) }) +
+        listOf(config.jreClasses.map { loadJreClass(it) }.map { createStub(it) }) +
         files.map { rootPath ->
             rootPath.toFile().walkTopDown().mapNotNull { f ->
                 when {
@@ -93,6 +88,14 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
                 }
             }.toList()
         }
+
+    private fun loadJreClass(name: String): Class<*> = try {
+        Class.forName(name)
+    } catch (e: ClassNotFoundException) {
+        throw IllegalArgumentException("JRE class not found: $name", e)
+    } catch (e: LinkageError) {
+        throw IllegalArgumentException("JRE class could not be loaded: $name (${e.message})", e)
+    }
 
     private fun createStub(it: Class<*>) = JREClassStubGenerator(it).generate()
     private fun readJavaFile(it: Path): CompilationUnit = parser.parse(it).result.get()

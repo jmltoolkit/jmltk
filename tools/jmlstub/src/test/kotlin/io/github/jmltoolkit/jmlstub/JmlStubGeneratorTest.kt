@@ -8,14 +8,30 @@ import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
+import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.Parameter
+import com.github.javaparser.ast.expr.AnnotationExpr
+import com.github.javaparser.ast.expr.ArrayInitializerExpr
+import com.github.javaparser.ast.expr.CharLiteralExpr
+import com.github.javaparser.ast.expr.ClassExpr
+import com.github.javaparser.ast.expr.IntegerLiteralExpr
+import com.github.javaparser.ast.expr.NullLiteralExpr
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
 import com.github.javaparser.ast.stmt.ThrowStmt
+import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.PrimitiveType
+import com.github.javaparser.ast.type.TypeParameter
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration
+import com.github.javaparser.symbolsolver.JavaSymbolSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import com.google.common.truth.Truth.assertThat
+import fixture.AnnotatedSample
+import fixture.FixtureAnnotation
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
@@ -288,6 +304,142 @@ class JmlStubGeneratorTest {
         ).isTrue()
         assertThat(matchesPatternForTest("java.lang.String", "java.**")).isTrue()
         assertThat(matchesPatternForTest("javax.servlet.http.HttpServlet", "javax.**.http.*")).isTrue()
+    }
+
+    @Test
+    fun `test annotation conversion handles null char arrays class and enum values`() {
+        val annotation = AnnotatedSample::class.java.getAnnotation(FixtureAnnotation::class.java)
+        val imports = mutableSetOf<String>()
+        val expr = annotation.toJavaParser(imports)
+        assertThat(expr).isInstanceOf(com.github.javaparser.ast.expr.NormalAnnotationExpr::class.java)
+        val pairs = (expr as com.github.javaparser.ast.expr.NormalAnnotationExpr).pairs
+            .associateBy { it.nameAsString }
+        assertThat(pairs["letter"]!!.value).isInstanceOf(CharLiteralExpr::class.java)
+        assertThat(pairs["letter"]!!.value.toString()).isEqualTo("'z'")
+        val numbers = pairs["numbers"]!!.value as ArrayInitializerExpr
+        assertThat(numbers.values.map { it.toString() }).containsExactly("1", "2", "3").inOrder()
+        assertThat(numbers.values[0]).isInstanceOf(IntegerLiteralExpr::class.java)
+        val classValue = pairs["type"]!!.value as ClassExpr
+        assertThat(classValue.typeAsString).isEqualTo("java.lang.String")
+        assertThat(pairs["unit"]!!.value.toString()).isEqualTo("java.util.concurrent.TimeUnit.SECONDS")
+        assertThat(pairs["text"]!!.value.toString()).isEqualTo("\"hello\"")
+        assertThat(imports).contains("java.util.concurrent.TimeUnit")
+
+        val nullValue: Any? = null
+        assertThat(nullValue.toExpression()).isInstanceOf(NullLiteralExpr::class.java)
+    }
+
+    @Test
+    fun `test JRE stub preserves type variables generics arrays varargs and annotations`() {
+        val cu = JREClassStubGenerator(AnnotatedSample::class.java).generate()
+        val output = cu.toString()
+        val reparsed = StaticJavaParser.parse(output)
+        val type = reparsed.types().single() as ClassOrInterfaceDeclaration
+
+        val imports = reparsed.imports.map { it.nameAsString }
+        assertThat(imports).contains("java.io.File")
+        assertThat(imports).contains("java.util.List")
+        assertThat(imports).contains("java.util.Map")
+        assertThat(imports).contains("java.util.concurrent.TimeUnit")
+
+        val filesField = type.fields.single { it.variables.single().nameAsString == "files" }
+        val filesType = filesField.variables.single().type
+        assertThat(filesType).isInstanceOf(ArrayType::class.java)
+        assertThat((filesType as ArrayType).componentType.toString()).isEqualTo("java.io.File")
+        assertThat(filesField.annotations).hasSize(1)
+
+        val lookupField = type.fields.single { it.variables.single().nameAsString == "lookup" }
+        assertThat(lookupField.variables.single().type.toString())
+            .isEqualTo("java.util.Map<java.lang.String, java.util.List<java.lang.Integer>>")
+
+        val process = type.methods.single { it.nameAsString == "process" }
+        assertThat(process.typeParameters.map { it.nameAsString }).containsExactly("T")
+        assertThat(process.type.toString()).isEqualTo("java.util.List<T>")
+        assertThat(process.annotations).hasSize(1)
+        assertThat(process.body.isPresent).isTrue()
+        assertThat(process.body.orElseThrow().statements.single()).isInstanceOf(ThrowStmt::class.java)
+
+        val input = process.parameters[0]
+        assertThat(input.type.toString()).isEqualTo("java.util.Map<java.lang.String, T>")
+        assertThat(input.annotations).hasSize(1)
+        val rest = process.parameters[1]
+        assertThat(rest.isVarArgs).isTrue()
+        assertThat(rest.type.toString()).isEqualTo("java.lang.String")
+    }
+
+    @Test
+    fun `test JRE List stub declares type parameter emits generics and resolves`() {
+        val cu = JREClassStubGenerator(Class.forName("java.util.List")).generate()
+        val output = cu.toString()
+        assertThat(output).doesNotContain("$")
+        val reparsed = StaticJavaParser.parse(output)
+        val type = reparsed.types().single() as ClassOrInterfaceDeclaration
+        assertThat(type.typeParameters.map { it.nameAsString }).containsExactly("E")
+
+        val staticOf = type.methods.single { it.nameAsString == "of" && it.parameters.isEmpty() }
+        assertThat(staticOf.type.toString()).isEqualTo("java.util.List<E>")
+        assertThat(staticOf.body.isPresent).isTrue()
+
+        val get = type.methods.single { it.nameAsString == "get" }
+        assertThat(get.type.toString()).isEqualTo("E")
+        assertThat(get.body.isPresent).isFalse()
+
+        val resolved = parseWithResolver(output)
+        val resolvedType = resolved.types().single() as ClassOrInterfaceDeclaration
+        assertThat(resolvedType.typeParameters.map { it.nameAsString }).containsExactly("E")
+        val resolvedOf = resolvedType.methods.single {
+            it.nameAsString == "of" && it.parameters.isEmpty()
+        }
+        assertThat(resolvedOf.typeAsString).contains("java.util.List")
+    }
+
+    @Test
+    fun `test JRE String stub uses nested canonical names array imports and method type parameters`() {
+        val output = JREClassStubGenerator(Class.forName("java.lang.String")).generate().toString()
+        assertThat(output).doesNotContain("$")
+        val reparsed = StaticJavaParser.parse(output)
+        val type = reparsed.types().single() as ClassOrInterfaceDeclaration
+
+        val transform = type.methods.single { it.nameAsString == "transform" }
+        assertThat(transform.typeParameters.map { it.nameAsString }).containsExactly("R")
+        assertThat(transform.type.toString()).isEqualTo("R")
+
+        val resolveConstantDesc = type.methods.single { it.nameAsString == "resolveConstantDesc" }
+        val lookupParam = resolveConstantDesc.parameters.single()
+        assertThat(lookupParam.type.toString()).isEqualTo("java.lang.invoke.MethodHandles.Lookup")
+
+        val serialPersistentFields = type.fields.single {
+            it.variables.single().nameAsString == "serialPersistentFields"
+        }
+        val fieldType = serialPersistentFields.variables.single().type
+        assertThat(fieldType).isInstanceOf(ArrayType::class.java)
+        assertThat((fieldType as ArrayType).componentType.toString()).isEqualTo("java.io.ObjectStreamField")
+        assertThat(reparsed.imports.map { it.nameAsString }).contains("java.io.ObjectStreamField")
+        assertThat(reparsed.imports.map { it.nameAsString })
+            .contains("java.lang.invoke.MethodHandles.Lookup")
+
+        val charAt = type.methods.single { it.nameAsString == "charAt" }
+        assertThat(charAt.parameters.single().type).isInstanceOf(PrimitiveType::class.java)
+        assertThat(charAt.body.isPresent).isTrue()
+
+        val resolved = parseWithResolver(output)
+        val lookup = resolved.findAll(com.github.javaparser.ast.type.ClassOrInterfaceType::class.java)
+            .single { it.toString() == "java.lang.invoke.MethodHandles.Lookup" }
+        assertThat(lookup.resolve().describe()).isEqualTo("java.lang.invoke.MethodHandles.Lookup")
+    }
+
+    @Test
+    fun `test unknown JRE class produces clear error`() {
+        val error = assertThrowsExactly<IllegalArgumentException> {
+            StubGenerator(StubConfig(jreClasses = listOf("no.such.MissingClass"))).call()
+        }
+        assertThat(error).hasMessageThat().contains("no.such.MissingClass")
+    }
+
+    private fun parseWithResolver(source: String): CompilationUnit {
+        val parserConfig = ParserConfiguration()
+        parserConfig.setSymbolResolver(JavaSymbolSolver(ReflectionTypeSolver(true)))
+        return JavaParser(parserConfig).parse(source).result.orElseThrow()
     }
 
     @TestFactory

@@ -1,6 +1,8 @@
 package java.util;
 
-public abstract interface List extends java.util.SequencedCollection {
+import java.util.function.UnaryOperator;
+
+public abstract interface List<E> extends java.util.SequencedCollection<E> {
 
     /*@ public normal_behavior
         requires true;
@@ -40,7 +42,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public void addFirst(E arg0);
+    public default void addFirst(E arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -48,7 +52,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public void addLast(E arg0);
+    public default void addLast(E arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -80,7 +86,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> copyOf(java.util.Collection<? extends E> arg0);
+    public static <E> java.util.List<E> copyOf(java.util.Collection<? extends E> arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -104,7 +112,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public E getFirst();
+    public default E getFirst() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -112,7 +122,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public E getLast();
+    public default E getLast() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -176,7 +188,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of();
+    public static <E> java.util.List<E> of() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -184,7 +198,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0);
+    public static <E> java.util.List<E> of(E arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -192,7 +208,10 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static transient java.util.List<E> of(E[] arg0);
+    @java.lang.SafeVarargs
+    public static <E> java.util.List<E> of(E... arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -200,7 +219,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1);
+    public static <E> java.util.List<E> of(E arg0, E arg1) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -208,7 +229,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -216,7 +239,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2, E arg3) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -224,7 +249,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -232,7 +259,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -240,7 +269,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -248,7 +279,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -256,7 +289,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7, E arg8);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7, E arg8) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -264,7 +299,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public static java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7, E arg8, E arg9);
+    public static <E> java.util.List<E> of(E arg0, E arg1, E arg2, E arg3, E arg4, E arg5, E arg6, E arg7, E arg8, E arg9) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -296,7 +333,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public E removeFirst();
+    public default E removeFirst() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -304,7 +343,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public E removeLast();
+    public default E removeLast() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -312,7 +353,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public void replaceAll(java.util.function.UnaryOperator<E> arg0);
+    public default void replaceAll(java.util.function.UnaryOperator<E> arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -328,7 +371,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public java.util.List<E> reversed();
+    public default java.util.List<E> reversed() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -352,7 +397,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public void sort(java.util.Comparator<? super E> arg0);
+    public default void sort(java.util.Comparator<? super E> arg0) {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -360,7 +407,9 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public java.util.Spliterator<E> spliterator();
+    public default java.util.Spliterator<E> spliterator() {
+        throw new UnsupportedOperationException();
+    }
 
     /*@ public normal_behavior
         requires true;
@@ -384,5 +433,5 @@ public abstract interface List extends java.util.SequencedCollection {
         assignable \everything;
         
     */
-    public abstract T[] toArray(T[] arg0);
+    public abstract <T> T[] toArray(T[] arg0);
 }

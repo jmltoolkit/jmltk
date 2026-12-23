@@ -25,9 +25,30 @@ import io.github.jmltoolkit.utils.JMLUtils
 import java.math.BigInteger
 
 /**
+ * Symbol-resolution based translator from Java/JML AST expressions to SMT terms.
+ *
+ * Example:
+ * ```
+ * val query = SmtQuery()
+ * val visitor = JmlExpr2Smt(query, IntArithmeticTranslator(query))
+ * val term = expression.accept(visitor, null)
+ * ```
+ *
+ * This is the legacy translation path: it relies on JavaParser symbol resolution
+ * and declares its symbols lazily in the [SmtQuery]. The VCG uses its own
+ * `io.github.jmltoolkit.vcg.ExprTranslator`, which translates against an explicit
+ * SSA environment (including `\old` and local binders) and carries its own
+ * framing/type-hierarchy state. Both encoders share [ArithmeticTranslator],
+ * [SmtQuery] and [SmtTermFactory]; consolidating them into one encoder is a
+ * tracked follow-up to avoid maintaining two expression encoders.
+ *
  * @author Alexander Weigl
  * @version 1 (01.07.22)
  */
+@Deprecated(
+    "Legacy symbol-resolution translator; new verification code should use the VCG ExprTranslator. " +
+        "Consolidation of the two SMT encoders is tracked as follow-up."
+)
 class JmlExpr2Smt(
     private val smtLog: SmtQuery,
     val translator: ArithmeticTranslator,

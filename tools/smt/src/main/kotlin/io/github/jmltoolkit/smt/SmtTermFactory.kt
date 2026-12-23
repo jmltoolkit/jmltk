@@ -18,6 +18,24 @@ import io.github.jmltoolkit.smt.model.SmtType.BitVec
 import java.math.BigInteger
 
 /**
+ * Factory for well-sorted SMT-LIB terms and commands.
+ *
+ * Example:
+ * ```
+ * val x = SmtTermFactory.variable(SmtType.INT, ResolvedPrimitiveType.INT, "x")
+ * val term = SmtTermFactory.add(x, SmtTermFactory.makeInt("1"))
+ * ```
+ *
+ * Negative integer literals are emitted in standard SMT-LIB syntax as `(- n)`
+ * (SMT-LIB has no signed numeral token): e.g. `makeInt("-7")` prints `(- 7)`.
+ *
+ * The `symbol(...)` / `intValue(non-negative)` / `makeBoolean(...)` helpers
+ * return cached atoms that are shared between callers; their [SExpr.javaType]
+ * and [SExpr.smtType] metadata is immutable-by-convention and must not be
+ * mutated. Use [retype] to obtain a re-typed copy, and prefer the typed
+ * constructors (`variable`, `makeInt`, `select`, `command`, ...) over injecting
+ * raw [SAtom]/[SList] instances with hand-written sort metadata.
+ *
  * @author Alexander Weigl
  * @version 1 (07.08.22)
  */
@@ -72,6 +90,11 @@ object SmtTermFactory {
         return SList(smtType, javaType, nargs)
     }
 
+    /**
+     * A cached symbol atom (operators/command names). Symbols are syntactic
+     * building blocks, not typed terms: callers must wrap them in a typed
+     * [SList] via [fnApply]/[command] and must not mutate the shared atom.
+     */
     fun symbol(fn: String): SAtom = symbolAndValueCache.get(fn) { SAtom(SmtType.SYMBOL, null, fn) }
 
     fun forall(variables: List<SExpr>, formula: SExpr): SExpr =
@@ -208,11 +231,26 @@ object SmtTermFactory {
 
     //endregion
     //region integer operations
-    fun intValue(svalue: String): SAtom = symbolAndValueCache.get(svalue) { SAtom(SmtType.INT, INT, svalue) }
+    /**
+     * An integer literal atom for a non-negative decimal string, or the standard
+     * SMT-LIB negation `(- n)` for a negative value (validated to be a decimal
+     * integer).
+     */
+    fun intValue(svalue: String): SExpr {
+        val negative = svalue.startsWith("-")
+        val magnitude = if (negative) svalue.substring(1) else svalue
+        require(magnitude.isNotEmpty() && magnitude.all { it.isDigit() }) {
+            "Invalid integer numeral: $svalue"
+        }
+        if (!negative) {
+            return symbolAndValueCache.get(svalue) { SAtom(SmtType.INT, INT, svalue) }
+        }
+        return SList(SmtType.INT, INT, listOf(symbol("-"), intValue(magnitude)))
+    }
 
-    fun intValue(value: Long): SAtom = intValue("" + value)
+    fun intValue(value: Long): SExpr = intValue(value.toString())
 
-    fun intValue(value: BigInteger): SAtom = intValue("" + value)
+    fun intValue(value: BigInteger): SExpr = intValue(value.toString())
 
     fun iadd(left: SExpr, right: SExpr): SExpr = fnApplyToInt("+", left, right)
 

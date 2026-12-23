@@ -26,7 +26,6 @@ data class ExprTestCase(
     val result: String? = null,
     val resultBv: String? = null,
     val resultInt: String? = null,
-    val disabled: Boolean = false
 ) {
     constructor(m: Map<String, Any?>) :
             this(
@@ -34,7 +33,6 @@ data class ExprTestCase(
         result = m["result"] as String?,
         resultInt = m["resultInt"] as String?,
         resultBv = m["resultBv"] as String?,
-        disabled = m["disabled"] as? Boolean ?: false
     )
 }
 
@@ -66,7 +64,6 @@ class SmtTest {
             val obj: List<Map<String, Any>> = yaml.load(inputStream)
             return obj
                 .map { ExprTestCase(it) }
-                .filter { !it.disabled }
                 .flatMap { case ->
                     val tests = mutableListOf<DynamicTest>()
                     case.resultInt?.let { expected ->

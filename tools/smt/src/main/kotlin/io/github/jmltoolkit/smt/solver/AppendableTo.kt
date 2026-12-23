@@ -7,6 +7,13 @@ package io.github.jmltoolkit.smt.solver
 import java.io.PrintWriter
 
 /**
+ * Writes an SMT-LIB script to the solver's stdin.
+ *
+ * Example:
+ * ```
+ * val query: AppendableTo = AppendableTo { writer -> writer.println("(check-sat)") }
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (08.08.22)
  */

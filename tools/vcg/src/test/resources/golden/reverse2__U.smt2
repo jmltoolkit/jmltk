@@ -78,6 +78,7 @@
 (assert (=> (not (= this null)) (not (= ($arrayref_ArrayIntInt anon_array_0) this))))
 (assert (not (= ($arrayref_ArrayIntInt anon_array_0) ($arrayref_ArrayIntInt p_a))))
 (assert (not (= ($arrayref_ArrayIntInt anon_array_0) ($arrayref_ArrayIntInt this.a))))
+(assert (=> (not (= null null)) (not (= ($arrayref_ArrayIntInt anon_array_0) null))))
 (assert (not (= ($arrayref_ArrayIntInt anon_array_0) ($arrayref_ArrayIntInt $result))))
 (declare-const b (Array Int Int))
 (assert (= b anon_array_0))

@@ -17,6 +17,17 @@ import io.github.jmltoolkit.smt.model.SmtType
 import java.math.BigInteger
 
 /**
+ * BOUNDED-mode arithmetic translator: Java `byte`/`short`/`char`/`int`/`long`
+ * are encoded as bit-vectors of their declared widths (with Java numeric
+ * promotion, wrapping casts and shift-distance masking), and `float`/`double`
+ * as IEEE-754 SMT floating-point sorts.
+ *
+ * Example:
+ * ```
+ * val translator = BitVectorArithmeticTranslator(query)
+ * val term = translator.binary(BinaryExpr.Operator.ADD, translator.makeInt(1L), translator.makeInt(2L))
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (01.07.22)
  */

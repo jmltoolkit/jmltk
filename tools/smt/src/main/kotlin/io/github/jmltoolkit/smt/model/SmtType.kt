@@ -4,6 +4,22 @@
  */
 package io.github.jmltoolkit.smt.model
 
+/**
+ * Sorts of the SMT-LIB encoding, e.g. `Int`, `Bool`, bit-vectors
+ * `(_ BitVec 32)` or arrays `(Array Int Int)`.
+ *
+ * Example:
+ * ```
+ * val arraySort = SmtType.Array(SmtType.getBitVec(32), SmtType.getBitVec(32))
+ * assertEquals("(Array (_ BitVec 32) (_ BitVec 32))", arraySort.toString())
+ * ```
+ *
+ * Parametric sorts compare by value (and bit-vector sorts are interned in a
+ * thread-safe cache), so sort dispatch works across translator calls.
+ *
+ * @author Alexander Weigl
+ * @version 1 (07.08.22)
+ */
 open class SmtType private constructor(private val name: String) {
     class BitVec internal constructor(val width: Int) : SmtType("(_ BitVec $width)") {
         override fun equals(other: Any?): Boolean = other is BitVec && other.width == width

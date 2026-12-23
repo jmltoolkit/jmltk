@@ -8,6 +8,11 @@ import com.github.javaparser.resolution.types.ResolvedType
 import java.io.PrintWriter
 
 /**
+ * A raw SMT atom token, e.g. `x`, `42` or `|quoted sym|`.
+ *
+ * Constructing an atom directly injects the given [stype]/[javaType] metadata
+ * without validation; prefer `SmtTermFactory.variable`, `makeInt`, `symbol`, etc.
+ *
  * @author Alexander Weigl
  * @version 1 (07.08.22)
  */

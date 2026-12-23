@@ -25,9 +25,17 @@ import io.github.jmltoolkit.smt.model.SExpr
  * allocating distinct fresh names. The query therefore carries the complete
  * declaration environment; callers should not declare those symbols separately.
  *
+ * This legacy facade wraps [JmlExpr2Smt]; the VCG path uses its own
+ * `io.github.jmltoolkit.vcg.ExprTranslator` against an explicit environment.
+ * Consolidating both encoders is a tracked follow-up.
+ *
  * @author Alexander Weigl
  * @version 1 (07.08.22)
  */
+@Deprecated(
+    "Legacy symbol-resolution SMT path; new verification code should use the VCG ExprTranslator. " +
+        "Consolidation of the two SMT encoders is tracked as follow-up."
+)
 object SMTFacade {
     /**
      * Translates [expr] into an SMT term, declaring required symbols in [smtLog].

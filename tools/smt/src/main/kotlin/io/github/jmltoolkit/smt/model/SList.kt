@@ -8,6 +8,11 @@ import com.github.javaparser.resolution.types.ResolvedType
 import java.io.PrintWriter
 
 /**
+ * A raw SMT application/list `(op arg …)`.
+ *
+ * Constructing a list directly injects sort metadata without validation; prefer
+ * the `SmtTermFactory` combinators, which derive and check child sorts.
+ *
  * @author Alexander Weigl
  * @version 1 (07.08.22)
  */

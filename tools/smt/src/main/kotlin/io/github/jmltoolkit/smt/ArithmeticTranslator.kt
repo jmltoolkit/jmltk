@@ -13,6 +13,19 @@ import io.github.jmltoolkit.smt.model.SmtType
 import java.math.BigInteger
 
 /**
+ * Encoding-specific Java arithmetic operations shared by the SMT translators and
+ * the VCG's expression translator.
+ *
+ * Example:
+ * ```
+ * val translator = BitVectorArithmeticTranslator(query)
+ * val sum = translator.binary(BinaryExpr.Operator.PLUS, translator.makeInt(1L), translator.makeInt(2L))
+ * ```
+ *
+ * Implementations translate literals, casts, promotions and unary/binary
+ * operations for either UNBOUNDED mathematical integers ([IntArithmeticTranslator])
+ * or BOUNDED bit-vectors ([BitVectorArithmeticTranslator]).
+ *
  * @author Alexander Weigl
  * @version 1 (01.07.22)
  */

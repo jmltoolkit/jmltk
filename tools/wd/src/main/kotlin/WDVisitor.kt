@@ -24,6 +24,7 @@ import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.smt.ArithmeticTranslator
 import io.github.jmltoolkit.smt.JmlExpr2Smt
@@ -95,9 +96,22 @@ class WDVisitorExpr(
     val unsupportedFeatures: List<String>
         get() = unsupported.toList()
 
-    override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr = conj(
-        listOf(wd(n.name, arg), wd(n.index, arg))
-    )
+    override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr {
+        val arrayWd = wd(n.name, arg)
+        val indexWd = wd(n.index, arg)
+        val arrayValue = translateValue(n.name, arg) ?: return conj(listOf(arrayWd, indexWd))
+        val arrayNonNull = nonNullTerm(arrayValue)
+        val indexValue = translateValue(n.index, arg)
+            ?: return conj(listOf(arrayWd, indexWd, arrayNonNull))
+        val indexSort = (arrayValue.smtType as? SmtType.Array)?.from
+            ?: translator.getType(ResolvedPrimitiveType.INT)
+        val index = translator.convert(indexValue, indexSort)
+        val zero = translator.convert(translator.makeInt(BigInteger.ZERO), indexSort)
+        val length = translator.arrayLength(arrayValue)
+        val lowerBound = translator.binary(BinaryExpr.Operator.LESS_EQUALS, zero, index)
+        val upperBound = translator.binary(BinaryExpr.Operator.LESS, index, length)
+        return conj(listOf(arrayWd, indexWd, arrayNonNull, lowerBound, upperBound))
+    }
 
     override fun visit(n: ArrayCreationExpr, arg: Any?): SExpr {
         val dimensionObligations = n.levels
@@ -164,7 +178,9 @@ class WDVisitorExpr(
 
     override fun visit(n: EnclosedExpr, arg: Any?): SExpr = wd(n.inner, arg)
 
-    override fun visit(n: FieldAccessExpr, arg: Any?): SExpr = wd(n.scope, arg)
+    override fun visit(n: FieldAccessExpr, arg: Any?): SExpr = conj(
+        listOf(wd(n.scope, arg), receiverNonNull(n.scope, arg))
+    )
 
     override fun visit(n: InstanceOfExpr, arg: Any?): SExpr = wd(n.expression, arg)
 
@@ -182,19 +198,41 @@ class WDVisitorExpr(
         val scopeWd = n.scope.map { scope -> wd(scope, arg) }
         val name = n.nameAsString
         when (name) {
-            "\\old", "\\pre", "\\past" -> return withScope(
-                scopeWd,
-                wd(n.arguments.firstOrNull() ?: return term.makeFalse(), arg)
-            )
+            "\\old", "\\pre", "\\past" -> {
+                if (!hasValidCallShape(n)) return term.makeFalse()
+                return withScope(scopeWd, wd(n.arguments[0], arg))
+            }
 
-            "\\fresh" -> return withScope(
-                scopeWd,
-                wd(n.arguments.firstOrNull() ?: return term.makeFalse(), arg)
-            )
+            "\\fresh" -> {
+                if (!hasValidCallShape(n)) return term.makeFalse()
+                val argumentWd = wd(n.arguments[0], arg)
+                val argumentNonNull = nonNullObligation(n.arguments[0], arg)
+                return withScope(scopeWd, conj(listOf(argumentWd, argumentNonNull)))
+            }
         }
-        val seq = n.arguments.map { argument -> wd(argument, arg) }
-        val terms = if (scopeWd.isPresent) listOf(scopeWd.get()) + seq else seq
+        val scopeNonNull = n.scope
+            .map { scope -> receiverNonNull(scope, arg) }
+            .orElse(term.makeTrue())
+        val argumentObligations = n.arguments.map { argument -> wd(argument, arg) }
+        val terms = ArrayList<SExpr>()
+        terms.add(scopeNonNull)
+        if (scopeWd.isPresent) terms.add(scopeWd.get())
+        terms.addAll(argumentObligations)
         return conj(terms)
+    }
+
+    private fun receiverNonNull(scope: Expression, arg: Any?): SExpr = when (scope) {
+        is ThisExpr, is SuperExpr, is ClassExpr, is TypeExpr -> term.makeTrue()
+        else -> nonNullObligation(scope, arg)
+    }
+
+    private fun hasValidCallShape(call: MethodCallExpr): Boolean =
+        call.arguments.size in 1..2 && (call.arguments.size < 2 || isValidLabel(call.arguments[1]))
+
+    private fun isValidLabel(expression: Expression): Boolean = when (expression) {
+        is NameExpr -> expression.nameAsString.isNotBlank()
+        is StringLiteralExpr -> expression.asString().isNotBlank()
+        else -> false
     }
 
     override fun visit(n: MethodReferenceExpr, arg: Any?): SExpr = wd(n.scope, arg)

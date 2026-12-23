@@ -101,10 +101,20 @@ public class Name extends Node implements NodeWithIdentifier<Name> {
      * @return the complete qualified name. Only the identifiers and the dots, so no comments or whitespace.
      */
     public String asString() {
-        if (qualifier != null) {
-            return qualifier.asString() + "." + identifier;
+        if (qualifier == null) {
+            return identifier;
         }
-        return identifier;
+        StringBuilder builder = new StringBuilder();
+        appendTo(builder);
+        return builder.toString();
+    }
+
+    private void appendTo(StringBuilder builder) {
+        if (qualifier != null) {
+            qualifier.appendTo(builder);
+            builder.append('.');
+        }
+        builder.append(identifier);
     }
 
     public boolean hasQualifier() {

@@ -32,6 +32,29 @@ class NameTest {
     }
 
     @Test
+    void asStringReflectsQualifierAndIdentifierChanges() {
+        Name name = new Name(new Name("a"), "b");
+        assertEquals("a.b", name.asString());
+
+        name.setIdentifier("c");
+        assertEquals("a.c", name.asString());
+
+        name.getQualifier().orElseThrow().setIdentifier("x");
+        assertEquals("x.c", name.asString());
+    }
+
+    @Test
+    void asStringHandlesDeeplyQualifiedNames() {
+        StringBuilder expected = new StringBuilder("n0");
+        Name name = new Name("n0");
+        for (int i = 1; i < 200; i++) {
+            name = new Name(name, "n" + i);
+            expected.append(".n").append(i);
+        }
+        assertEquals(expected.toString(), name.asString());
+    }
+
+    @Test
     void parsingEmptyNameThrowsException() {
         assertThrows(ParseProblemException.class, () -> parseName(""));
     }

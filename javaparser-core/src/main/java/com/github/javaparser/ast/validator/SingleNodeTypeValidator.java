@@ -22,9 +22,13 @@ public class SingleNodeTypeValidator<N extends Node> implements Validator {
 
     @Override
     public void accept(Node node, ProblemReporter problemReporter) {
+        validateNode(node, problemReporter);
+        node.findAll(type).forEach(n -> validator.accept(n, problemReporter));
+    }
+
+    void validateNode(Node node, ProblemReporter problemReporter) {
         if (type.isInstance(node)) {
             validator.accept(type.cast(node), problemReporter);
         }
-        node.findAll(type).forEach(n -> validator.accept(n, problemReporter));
     }
 }

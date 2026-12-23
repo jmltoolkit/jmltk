@@ -47,4 +47,8 @@ public class ProblemReporter {
     public void report(TokenRange range, String message, Object... args) {
         problemConsumer.accept(new Problem(f(message, args), range, null));
     }
+
+    void report(Problem problem) {
+        problemConsumer.accept(problem);
+    }
 }

@@ -1117,10 +1117,10 @@ public abstract class Node
      */
     public static class PreOrderIterator implements Iterator<Node> {
 
-        private final Stack<Node> stack = new Stack<>();
+        private final ArrayDeque<Node> stack = new ArrayDeque<>();
 
         public PreOrderIterator(Node node) {
-            stack.add(node);
+            stack.push(node);
         }
 
         @Override
@@ -1133,7 +1133,7 @@ public abstract class Node
             Node next = stack.pop();
             List<Node> children = next.getChildNodes();
             for (int i = children.size() - 1; i >= 0; i--) {
-                stack.add(children.get(i));
+                stack.push(children.get(i));
             }
             return next;
         }
@@ -1146,7 +1146,7 @@ public abstract class Node
      */
     public static class PostOrderIterator implements Iterator<Node> {
 
-        private final Stack<Level> stack = new Stack<>();
+        private final ArrayDeque<Level> stack = new ArrayDeque<>();
 
         public PostOrderIterator(Node root) {
             stack.push(new Level(Collections.singletonList(root)));
@@ -1154,7 +1154,7 @@ public abstract class Node
 
         @Override
         public boolean hasNext() {
-            return !stack.empty();
+            return !stack.isEmpty();
         }
 
         @Override

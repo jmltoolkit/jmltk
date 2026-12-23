@@ -65,7 +65,7 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
             if (!merge) {
                 survived[fqdn] = seq.first()
             } else {
-                survived[fqdn] = JmlStubCombiner(config).combine(seq).types.first()
+                survived[fqdn] = JmlStubCombiner().combineTypes(seq).types.first()
             }
         }
         return survived.values

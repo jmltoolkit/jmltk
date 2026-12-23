@@ -161,7 +161,7 @@ class ExprTranslatorTest {
             Arguments.of("'a'", "97"),
             Arguments.of("'\\n'", "10"),
             Arguments.of("'\\\\'", "92"),
-            Arguments.of("\"hi\"", "hi"),
+            Arguments.of("\"hi\"", "strlit_0"),
             Arguments.of("null", "null"),
             Arguments.of("-1", "(- 0 1)"),
         )
@@ -571,11 +571,28 @@ class ExprTranslatorTest {
     }
 
     @Test
-    fun testQuantifiedNonPrimitiveBinderFallsBackToInt() {
-        // a non-primitive, non-array binder type defaults to Int
-        val body = parseExpr("f > 0")
+    fun testQuantifiedReferenceBinderUsesObjectSort() {
+        // reference-typed (and unresolved class) binders use the reference sort U
+        val body = parseExpr("f != null")
         val q = quantified(JmlDefaultBinder.FORALL, listOf(binder("f", ClassOrInterfaceType("Foo"))), listOf(body))
-        assertEquals("(forall ((f Int)) (and true (> f 0)))", trExpr(q).toString())
+        assertEquals("(forall ((f U)) (and true (not (= f null))))", trExpr(q).toString())
+    }
+
+    @Test
+    fun testQuantifiedArrayBinderBitVectorIndexSort() {
+        // array binder in BOUNDED mode uses the BV32 index sort, not Int
+        val q = SmtQuery()
+        val body = parseExpr("arr == arr")
+        val sum = quantified(
+            JmlDefaultBinder.FORALL,
+            listOf(binder("arr", ArrayType(PrimitiveType.intType()))),
+            listOf(body)
+        )
+        val e = ExprTranslator(
+            q, BitVectorArithmeticTranslator(q), emptyMap(), emptyMap(),
+            { term.symbol("call") }, { term.symbol("unk") }
+        )
+        assertEquals("(forall ((arr (Array (_ BitVec 32) (_ BitVec 32)))) (and true (= arr arr)))", e.tr(sum).toString())
     }
 
     @Test
@@ -583,7 +600,7 @@ class ExprTranslatorTest {
         // the bound variable must shadow any outer environment entry
         val range = parseExpr("0 <= j && j < 5")
         val body = parseExpr("a[j] == j")
-        val q = quantified(JmlDefaultBinder.FORALL, listOf(binder("j", ClassOrInterfaceType("Foo"))), listOf(range, body))
+        val q = quantified(JmlDefaultBinder.FORALL, listOf(binder("j", PrimitiveType.intType())), listOf(range, body))
         val env = mapOf("a" to aVar("a"), "j" to iVar("outer_j"))
         assertEquals(
             "(forall ((j Int)) (=> (and (<= 0 j) (< j 5)) (and true (= (select a j) j))))",
@@ -724,6 +741,42 @@ class ExprTranslatorTest {
             trExpr(sum, mapOf("a" to aVar("a"), "lo" to iVar("lo"), "hi" to iVar("hi")))
         }
         assertTrue(ex.message!!.contains("\\sum range must bound"), ex.message)
+    }
+
+    @Test
+    fun testSumBoundsInclusiveAndStrict() {
+        val env = mapOf("a" to aVar("a"), "lo" to iVar("lo"), "hi" to iVar("hi"))
+        fun sumFor(range: String): String = trExpr(
+            quantified(
+                JmlDefaultBinder.SUM,
+                listOf(binder("j", PrimitiveType.intType())),
+                listOf(parseExpr(range), parseExpr("a[j]"))
+            ),
+            env
+        ).toString()
+        assertEquals("(jmlSum a lo hi)", sumFor("lo <= j && j < hi"))
+        assertEquals("(jmlSum a lo (+ hi 1))", sumFor("lo <= j && j <= hi"))
+        assertEquals("(jmlSum a (+ lo 1) hi)", sumFor("lo < j && j < hi"))
+        assertEquals("(jmlSum a (+ lo 1) hi)", sumFor("j > lo && j < hi"))
+        assertEquals("(jmlSum a (+ lo 1) (+ hi 1))", sumFor("lo < j && j <= hi"))
+        assertEquals("(jmlSum a lo hi)", sumFor("j >= lo && hi > j"))
+        assertEquals("(jmlSum a lo (+ hi 1))", sumFor("j >= lo && j <= hi"))
+        assertEquals("(jmlSum a lo hi)", sumFor("j >= lo && hi > j"))
+    }
+
+    @Test
+    fun testSumRejectsContradictoryLiteralRange() {
+        val ex = assertThrows(UnsupportedFeatureException::class.java) {
+            trExpr(
+                quantified(
+                    JmlDefaultBinder.SUM,
+                    listOf(binder("j", PrimitiveType.intType())),
+                    listOf(parseExpr("5 <= j && j < 3"), parseExpr("a[j]"))
+                ),
+                mapOf("a" to aVar("a"))
+            )
+        }
+        assertTrue(ex.message!!.contains("contradictory"), ex.message)
     }
 
     @Test

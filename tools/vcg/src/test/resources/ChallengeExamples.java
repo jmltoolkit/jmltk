@@ -116,7 +116,7 @@ class ChallengeExamples {
     @*/
     public static int echoWithInvariant(int x) {
         int res = 0;
-        //@ loop_invariant 0 <= i && i <= x && res == i;
+        //@ loop_invariant 0 <= i && (x >= 0 ==> i <= x) && (x < 0 ==> i == 0) && res == i;
         for (int i = 0; i < x; i++) {
             res = res + 1;
         }

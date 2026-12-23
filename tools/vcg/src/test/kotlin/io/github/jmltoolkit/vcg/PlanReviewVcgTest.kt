@@ -930,4 +930,130 @@ class PlanReviewVcgTest {
     }
 
     //endregion
+
+    //endregion
+
+    //region Task 7: expression encoding, strings, switches, casts and quantifiers
+
+    private val task7Source = """
+        class Expr7 {
+            static int c;
+
+            //@ assignable c;
+            //@ ensures c == \old(c) + 1 && \result == 1;
+            static int touch() { c = c + 1; return 1; }
+
+            //@ requires x == 2 && c == 0;
+            //@ assignable c;
+            //@ ensures c == 0 && \result == 0;
+            int switchArmNotSelectedRight(int x) {
+                return switch (x) {
+                    case 1 -> touch();
+                    default -> 0;
+                };
+            }
+
+            //@ requires x == 2 && c == 0;
+            //@ assignable c;
+            //@ ensures c == 1;
+            int switchArmNotSelectedWrong(int x) {
+                return switch (x) {
+                    case 1 -> touch();
+                    default -> 0;
+                };
+            }
+
+            //@ ensures \result == "a\tb";
+            String escapedLiteralRight() { return "a\tb"; }
+
+            //@ ensures \result == "a\tb";
+            String escapedLiteralWrong() { return "x"; }
+
+            //@ ensures \result == "true";
+            String literalTrue() { return "true"; }
+
+            //@ ensures \result == "null";
+            String literalNull() { return "null"; }
+
+            //@ ensures (b ? 1 : 2L) == 1L || (b ? 1 : 2L) == 2L;
+            void conditionalSpec(boolean b) { }
+
+            static class CBox { long v; }
+
+            //@ requires o instanceof CBox && ((CBox) o).v == 7L;
+            //@ ensures ((CBox) o).v == 7L;
+            long castFieldLong(Object o) { return ((CBox) o).v; }
+
+            //@ ensures (\forall Object o; o == null; o == null);
+            void forallObject() { }
+
+            //@ requires a != null && a.length == 3 && i == 1;
+            //@ ensures \result == a[1];
+            int byteIndexRight(byte[] a, byte i) { return a[i]; }
+
+            //@ requires a != null && a.length == 3 && i == 1;
+            //@ ensures \result == 0;
+            int byteIndexWrong(byte[] a, byte i) { return a[i]; }
+
+            //@ ensures true;
+            long divideByZero(long x) { return x / 0L; }
+        }
+    """.trimIndent()
+
+    private val task7Cu: CompilationUnit by lazy { parseSource(task7Source, "Expr7.java") }
+
+    @Test
+    fun `task7 unselected switch arm call has no effect`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task7Cu, "switchArmNotSelectedRight", opts), "switchArmRight $opts", opts)
+            assertHasFailed(verify(task7Cu, "switchArmNotSelectedWrong", opts), "switchArmWrong $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task7 string literals use one declared allocator`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task7Cu, "escapedLiteralRight", opts), "escapedRight $opts", opts)
+            assertHasFailed(verify(task7Cu, "escapedLiteralWrong", opts), "escapedWrong $opts", opts)
+            assertAllProven(verify(task7Cu, "literalTrue", opts), "literalTrue $opts", opts)
+            assertAllProven(verify(task7Cu, "literalNull", opts), "literalNull $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task7 conditional in specification promotes numeric branches`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task7Cu, "conditionalSpec", opts), "conditionalSpec $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task7 reference cast preserves field sort`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task7Cu, "castFieldLong", opts), "castFieldLong $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task7 reference quantifier binder uses object sort`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task7Cu, "forallObject", opts), "forallObject $opts", opts)
+        }
+    }
+
+    @Test
+    fun `task7 byte index is promoted and long division zero is falsifiable`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(task7Cu, "byteIndexRight", opts), "byteIndexRight $opts", opts)
+            assertHasFailed(verify(task7Cu, "byteIndexWrong", opts), "byteIndexWrong $opts", opts)
+            val div = verify(task7Cu, "divideByZero", opts)
+            val st = statuses(div, opts)
+            assertTrue(
+                div.conditions.any { it.kind == "divbyzero" && st[it.id] == VcgResult.Status.FAILED },
+                "long division by zero must be a real FAILED obligation: ${describeVerdicts(div, st)}"
+            )
+        }
+    }
+
+    //endregion
 }

@@ -134,25 +134,12 @@ class Issue114CorpusTest {
     }
 
     @Test
-    fun `switch expression binding call without precondition documents the arm-guard gap`() {
-        // Known limitation: call obligations are emitted with the engine's top-level
-        // guard, not the switch arm's match condition. Without `requires o instanceof
-        // String`, the receiver nullcheck on the binding cannot be discharged even
-        // though the arm only runs after the pattern matched.
-        Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        val result = vcg("SwitchExprPattern.java", "noPrecondition")
-        assertTrue(result.conditions.isNotEmpty(), "no VCs generated for SwitchExprPattern.java#noPrecondition")
-        val answer = SolverTimeouts.runQuery(result)
-        var unproven = 0
-        for (vc in result.conditions) {
-            answer.consumeErrors()
-            if (!answer.isSymbol("unsat")) unproven++
-            answer.consume()
-        }
-        assertTrue(
-            unproven > 0,
-            "expected at least one unproven arm-local call obligation\n${result.query}"
-        )
+    fun `switch expression arm call without precondition is guarded by the match condition`() {
+        // Arm expressions are evaluated through the guarded atom path, so the
+        // receiver nullcheck of `s.length()` carries the arm's match condition (which
+        // includes the pattern binding's non-null fact) and discharges without a
+        // separate `requires o instanceof String`.
+        prove("SwitchExprPattern.java", "noPrecondition")
     }
 
     @Test

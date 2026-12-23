@@ -3758,13 +3758,13 @@ class ConstantInitCtor {
 
     //@ invariant count >= 0;
 
-    //@ assignable this.count;
+    //@ assignable this.count, this.cap;
     //@ ensures count == 0;
     public ConstantInitCtor() {
         // intentionally empty: the constant initializer establishes the state
     }
 
-    //@ assignable this.count;
+    //@ assignable this.count, this.cap;
     //@ requires n >= 0;
     //@ ensures count == n;
     public ConstantInitCtor(int n) {

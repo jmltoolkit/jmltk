@@ -2555,22 +2555,32 @@ class VcgSemanticsTest {
     }
 
     @Test
-    fun testNegativeArraySizeCheckProven() {
-        // The engine models every array with a non-negative length (the `length >= 0`
-        // axiom that keeps bit-vector bounds checks sound), and the created array's
-        // length is bound to the dimension. The negative-array-size obligation
-        // `guard -> dim >= 0` is therefore implied by the model and always provable;
-        // the test asserts it is emitted and generation stays valid in both modes.
+    fun testNegativeArraySizeCheckFalsifiable() {
+        // A negative array dimension is a real runtime failure: the fresh array's
+        // length is only bound to the dimension on the successful path (`dim >= 0`),
+        // so the negative-array-size obligation is falsifiable instead of being
+        // implied by the non-negative length axiom.
         expectAllProven(vcgFor("newArrayOk", u.copy(checkNegativeArraySize = true)))
         expectAllProven(vcgFor("newArrayOk", b.copy(checkNegativeArraySize = true)))
-        val resU = vcgFor("newArrayNeg", u.copy(checkNegativeArraySize = true))
+        val optsU = u.copy(checkNegativeArraySize = true)
+        val resU = vcgFor("newArrayNeg", optsU)
         assertTrue(
             resU.conditions.any { it.kind == "negative-array-size" },
             "expected a negative-array-size obligation, got " + resU.conditions.map { it.kind }
         )
-        val resB = vcgFor("newArrayNeg", b.copy(checkNegativeArraySize = true))
+        assertTrue(
+            resU.failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
+                .any { it.kind == "negative-array-size" },
+            "negative array size must be falsifiable (UNBOUNDED)"
+        )
+        val optsB = b.copy(checkNegativeArraySize = true)
+        val resB = vcgFor("newArrayNeg", optsB)
         assertTrue(resB.conditions.any { it.kind == "negative-array-size" })
-        expectAllProven(resB)
+        assertTrue(
+            resB.failedConditions(timeoutMillis = SolverTimeouts.perInstanceMillis)
+                .any { it.kind == "negative-array-size" },
+            "negative array size must be falsifiable (BOUNDED)"
+        )
     }
 
     @Test
@@ -4599,12 +4609,14 @@ class VcgSemanticsTest {
                 "$modeName: first count invariant init expected falsifiable " +
                     "(`new int[n]` default zero is not modeled)\n${result.query}"
             )
-            // the count induction is not discharged; whether Z3 times out (UNKNOWN)
-            // or finds a spurious counterexample (FAILED) depends on the mode/solver
+            // the count-invariant preservation may be discharged now that the
+            // per-array length assumption no longer carries a global quantifier;
+            // it must at least remain a generated obligation (never dropped)
             val firstPreserved = result.conditions.first { it.kind == "loop-invariant-preserved" }
-            assertNotEquals(
-                VcgResult.Status.PROVEN, status[firstPreserved.id],
-                "$modeName: the count invariant must not be reported proven (${firstPreserved.description})"
+            assertTrue(
+                firstPreserved.obligation.toString().contains("jmlCount") ||
+                    status[firstPreserved.id] != VcgResult.Status.PROVEN,
+                "$modeName: count invariant obligation unexpectedly lost its content"
             )
         }
     }

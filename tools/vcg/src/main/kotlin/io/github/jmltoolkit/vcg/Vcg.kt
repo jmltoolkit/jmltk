@@ -190,9 +190,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** Qualified type names whose `T`-sort constant has been declared (mirrors the
      *  hierarchy declared in [setupTypeHierarchy]; extended lazily for library types). */
     private val declaredTypeSorts = LinkedHashSet<String>()
-    /** Source values of string literals -> the declared reference-constant name
-     *  (keyed by value so equal literals alias within one query). */
-    private val stringLiteralConsts = HashMap<String, String>()
+    /** Shared string-literal allocator: contract and body paths emit the same
+     *  declared `strlit_N` constant for an equal decoded literal value. */
+    private val stringLiteralAllocator: StringLiteralAllocator by lazy {
+        StringLiteralAllocator(query, translator) { v, value -> bindStringLiteral(v, value) }
+    }
     private var stringLengthDeclared = false
     /** Pattern-binding names currently installed as a transient environment overlay by
      *  `ExprTranslator.withEnvBindings`. Callee views strip them: a callee field may
@@ -2082,7 +2084,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun stringConcatOperandOf(value: SExpr, type: String): SExpr =
         when (type) {
             "char" -> charStringOf(value)
-            "null" -> literalConst("null")
+            "null" -> stringLiteralAllocator.term("null")
             else -> value
         }
 
@@ -2151,57 +2153,47 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
-     * The declared reference constant for a distinct string literal. A literal is a
-     * *non-null* object (so `--check-null` on literal receivers proves) and, under
-     * `--check-string-index`, its runtime length is bound. The constant is declared
-     * once per literal value — repeated literals alias it instead of re-declaring.
+     * Declares the reference constant for a distinct string literal (the allocator
+     * adds the `declare-const`): the literal is a *non-null* object and, under
+     * `--check-string-index`, its runtime length/content is bound.
      */
-    private fun literalConst(value: String): SExpr {
-        val name = stringLiteralConsts.getOrPut(value) {
-            val n = "strlit_${stringLiteralConsts.size}"
-            query.addCommand(term.command("declare-const", term.symbol(n), term.symbol("U")))
-            val v = term.variable(SmtType.JAVA_OBJECT, null, n)
-            query.addAssert(term.nonNull(v))
-            if (options.checkStringIndex) {
-                if (options.mode == VerificationMode.UNBOUNDED) {
-                    // bind the literal's whole content natively: a unit chain over
-                    // `seq.empty` (a single ground equality, no strval declarations)
-                    var content: SExpr = emptySeqTerm()
-                    for (ch in value) {
-                        content = term.list(
-                            null, stringSeqType, term.symbol("seq.++"),
-                            content,
-                            term.list(
-                                null, stringSeqType, term.symbol("seq.unit"),
-                                translator.makeInt(java.math.BigInteger.valueOf(ch.code.toLong()))
-                            )
+    private fun bindStringLiteral(v: SExpr, value: String) {
+        query.addAssert(term.nonNull(v))
+        if (options.checkStringIndex) {
+            if (options.mode == VerificationMode.UNBOUNDED) {
+                // bind the literal's whole content natively: a unit chain over
+                // `seq.empty` (a single ground equality, no strval declarations)
+                var content: SExpr = emptySeqTerm()
+                for (ch in value) {
+                    content = term.list(
+                        null, stringSeqType, term.symbol("seq.++"),
+                        content,
+                        term.list(
+                            null, stringSeqType, term.symbol("seq.unit"),
+                            translator.makeInt(java.math.BigInteger.valueOf(ch.code.toLong()))
                         )
-                    }
-                    query.addAssert(
-                        equality(strContentOf(v), content)
                     )
-                } else {
-                    query.addAssert(equality(stringLengthOf(v), translator.makeInt(value.length.toLong())))
-                    // bind the literal's per-position content so literal-based proofs
-                    // (`s.startsWith("ab")`, `"ab".charAt(i) == 'a'`, slice reads, ...)
-                    // discharge through the model's char reads
-                    ensureStringModel("charAt")
-                    for ((i, c) in value.withIndex()) {
-                        query.addAssert(
-                            equality(
-                                term.list(
-                                    null, intSort, term.symbol("strval"), v,
-                                    translator.makeInt(java.math.BigInteger.valueOf(i.toLong()))
-                                ),
-                                translator.makeInt(java.math.BigInteger.valueOf(c.code.toLong()))
-                            )
+                }
+                query.addAssert(equality(strContentOf(v), content))
+            } else {
+                query.addAssert(equality(stringLengthOf(v), translator.makeInt(value.length.toLong())))
+                // bind the literal's per-position content so literal-based proofs
+                // (`s.startsWith("ab")`, `"ab".charAt(i) == 'a'`, slice reads, ...)
+                // discharge through the model's char reads
+                ensureStringModel("charAt")
+                for ((i, c) in value.withIndex()) {
+                    query.addAssert(
+                        equality(
+                            term.list(
+                                null, intSort, term.symbol("strval"), v,
+                                translator.makeInt(java.math.BigInteger.valueOf(i.toLong()))
+                            ),
+                            translator.makeInt(java.math.BigInteger.valueOf(c.code.toLong()))
                         )
-                    }
+                    )
                 }
             }
-            n
         }
-        return term.variable(SmtType.JAVA_OBJECT, null, name)
     }
 
     private fun fun2(name: String, a: String, b: String, ret: String) =
@@ -2352,6 +2344,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (key.startsWith("this.") && !assumeInstanceFields) continue
             val slot = env[key] ?: continue
             if (slot.smtType is SmtType.Array) query.addAssert(nonNullArray(slot))
+        }
+        for (v in env.values.toList()) {
+            if (v.smtType is SmtType.Array) assumeLengthNonNeg(v)
         }
         oldEnv.putAll(env)
     }
@@ -2757,6 +2752,29 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         return t
     }
 
+    /** The mode's integer sort used for array indices/dimensions (BV32 in BOUNDED). */
+    private fun modelIntSort(): SmtType = translator.getType(ResolvedPrimitiveType.INT)
+
+    /** Promotes an array index/size expression to the model's int sort (JLS array
+     *  index unary promotion; byte/short/char become BV32 in BOUNDED mode). */
+    private fun promoteToModelInt(v: SExpr): SExpr {
+        val target = modelIntSort()
+        if (v.smtType == target) return v
+        return try {
+            translator.convert(v, target)
+        } catch (e: Exception) {
+            v
+        }
+    }
+
+    /** The zero literal of [like]'s own integer sort, so comparisons with wide
+     *  (long/BV64) or narrow operands stay well-sorted. */
+    private fun zeroLike(like: SExpr): SExpr = when (val t = like.smtType) {
+        is SmtType.BitVec -> term.makeBitvector(t.width, java.math.BigInteger.ZERO)
+        SmtType.INT -> translator.makeInt(java.math.BigInteger.ZERO)
+        else -> translator.makeInt(java.math.BigInteger.ZERO)
+    }
+
     /**
      * Java numeric conversion of [v] to the bit-vector width of [target]
      * (JLS 5.1.2 widening / 5.1.3 narrowing): widening sign-extends — `char`
@@ -2837,6 +2855,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      *  goldens) while names stay unique within the query text. */
     private val anonArrayCounter = java.util.concurrent.atomic.AtomicInteger()
 
+    private val nonNegLengthTerms = HashSet<String>()
+
     /** Declares the array-length function for [arr]'s element sort once per sort,
      *  together with its `length >= 0` axiom. Called eagerly for every array-typed
      *  location so the function precedes any use in the query stream, and on demand
@@ -2861,15 +2881,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 term.type(ret)
             )
         )
-        val lenVar = term.binder(arr, "a")
-        val lenTerm = term.list(null, ret, term.symbol(name), term.variable(arr, null, "a"))
-        val zero = if (unbounded) translator.makeInt(java.math.BigInteger.ZERO) else translator.makeInt(0)
-        query.addCommand(
-            term.command(
-                "assert",
-                term.forall(listOf(lenVar), term.greaterOrEquals(lenTerm, zero, true))
-            )
-        )
+    }
+
+    /** Asserts `length(arr) >= 0` for an existing array value. The former global
+     *  axiom over all array values contradicted a fresh `new T[negativeDim]`
+     *  binding and made every following obligation vacuous; non-negativity is now
+     *  assumed per array location (a fresh creation gets it from its own dimension
+     *  equality only when the dimension is non-negative). */
+    private fun assumeLengthNonNeg(arr: SExpr) {
+        val a = arr.smtType as? SmtType.Array ?: return
+        if (arr.toString().startsWith("fld$")) return
+        val key = arr.toString()
+        if (!nonNegLengthTerms.add(key)) return
+        val zero = if (options.mode == VerificationMode.UNBOUNDED) {
+            translator.makeInt(java.math.BigInteger.ZERO)
+        } else {
+            term.makeBitvector(32, java.math.BigInteger.ZERO)
+        }
+        ensureLengthFn(a)
+        query.addAssert(term.greaterOrEquals(arrayLengthOf(arr), zero, true))
     }
 
     /** Length term of [arr]: `bv$length`/`int$length` on int arrays, the per-sort
@@ -3630,18 +3660,54 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun loopClauses(loop: Any, kinds: Set<JmlClauseKeyword>): List<Expression> =
         loopContracts(loop).flatMap { clauseExprs(it, kinds) }
 
-    /** Create an expression translator against the current environment. */
+    /** Temporarily overlays pattern bindings into the body environment while an
+     *  arm expression is translated through the guarded atom path. */
+    private fun <T> withPatternBindings(bindings: Map<String, SExpr>, body: () -> T): T {
+        if (bindings.isEmpty()) return body()
+        val savedEnv = HashMap<String, SExpr?>()
+        val savedTypes = HashMap<String, SmtType?>()
+        val savedJava = HashMap<String, ResolvedType?>()
+        val savedOverlay = HashSet(patternOverlayKeys)
+        for ((name, value) in bindings) {
+            savedEnv[name] = env[name]
+            savedTypes[name] = envTypes[name]
+            savedJava[name] = envJavaTypes[name]
+            env[name] = value
+            envTypes[name] = value.smtType ?: SmtType.INT
+            envJavaTypes[name] = value.javaType
+            patternOverlayKeys.add(name)
+        }
+        return try {
+            body()
+        } finally {
+            for (name in bindings.keys) {
+                val old = savedEnv[name]
+                if (old == null) env.remove(name) else env[name] = old
+                val oldType = savedTypes[name]
+                if (oldType == null) envTypes.remove(name) else envTypes[name] = oldType
+                val oldJava = savedJava[name]
+                if (oldJava == null) envJavaTypes.remove(name) else envJavaTypes[name] = oldJava
+            }
+            patternOverlayKeys.clear()
+            patternOverlayKeys.addAll(savedOverlay)
+        }
+    }
+
     private fun translatorOf(
         e: Expression? = null, envOverride: Map<String, SExpr>? = null,
                             oldOverride: Map<String, SExpr>? = null,
                             arrayEqualityImpliesContent: Boolean = false,
+                            exprGuard: SExpr? = null,
+                            exprMode: Mode? = null,
     ): ExprTranslator {
         val e1 = envOverride ?: env
         val encoder = datatypeEncoder
+        val callGuard = exprGuard ?: term.makeTrue()
+        val callMode = exprMode ?: Mode.Real
         return ExprTranslator(
             query, translator, e1,
             oldOverride ?: oldEnv,
-            callHandler = { call -> handleCall(call, term.makeTrue(), Mode.Real) },
+            callHandler = { call -> handleCall(call, callGuard, callMode) },
             unknownHandler = { n -> declareUnknown(n.nameAsString) },
             fieldAccessHandler = { active, receiver, field, scopeText -> fieldReadFor(active, receiver, field, scopeText) },
             thisFieldRead = { m, thisVal, field -> fieldReadFor(m, thisVal, field, "this") },
@@ -3668,6 +3734,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 q
             },
             arrayEqualityImpliesContent = arrayEqualityImpliesContent,
+            stringLiteralHandler = { value -> stringLiteralAllocator.term(value) },
+            switchSelectorEvaluator = exprGuard?.let { g ->
+                { sel: Expression -> atom(sel, g, exprMode ?: Mode.Real) }
+            },
+            switchArmEvaluator = exprGuard?.let { g ->
+                { expr: Expression, binds: Map<String, SExpr>, armGuard: SExpr ->
+                    withPatternBindings(binds) {
+                        atom(expr, term.and(g, armGuard), exprMode ?: Mode.Real)
+                    }
+                }
+            },
         )
     }
 
@@ -3704,7 +3781,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val versioned = activeEnv["$scopeText.$field"]
             if (versioned != null) return versioned
             val fn = fieldSelector(field, sType, jType)
-            return term.list(jType, sType, term.symbol(fn), receiver)
+            val read = term.list(jType, sType, term.symbol(fn), receiver)
+            assumeLengthNonNeg(read)
+            return read
         }
         // scalar/object fields of arbitrary receivers: read through the versioned
         // identity-keyed field map (alias-correct). A per-receiver slot (created by
@@ -3908,7 +3987,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** The `$null_array_<sort>` value for an array sort (a typed reference to the
      *  declared constant; declares it in the query on first use). */
-    private fun nullArrayValue(type: SmtType.Array): SExpr = term.variable(type, null, nullArrayConst(type))
+    private fun nullArrayValue(type: SmtType.Array): SExpr {
+        val v = term.variable(type, null, nullArrayConst(type))
+        assumeLengthNonNeg(v)
+        return v
+    }
 
     /** `arr == null` as a real predicate (arrays are nullable references, P4.2). */
     private fun isNullArray(arr: SExpr): SExpr {
@@ -4118,6 +4201,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         val v = term.variable(type, envJavaTypes[key], name)
         env[key] = v
+        if (type is SmtType.Array && !isFieldMapKey(key)) assumeLengthNonNeg(v)
         return v
     }
 
@@ -4178,7 +4262,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } else {
             query.declareConst(name, type)
         }
-        return term.variable(type, javaType, name)
+        val v = term.variable(type, javaType, name)
+        if (type is SmtType.Array) assumeLengthNonNeg(v)
+        return v
     }
 
     private fun flag(key: String): SExpr = env[key] ?: term.makeFalse()
@@ -5204,6 +5290,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     val arrType = envTypes[key] ?: SmtType.Array(SmtType.INT, SmtType.INT)
                     val arr = env[key] ?: run {
                         val slot = freshVersion(key, arrType)
+                        if (arrType is SmtType.Array) assumeLengthNonNeg(slot)
                         // First touch of an array-typed *receiver* field (e.g. `h.vals`):
                         // its current value is the field-selector read, not an
                         // unconstrained fresh array. Without this tie the flat slot and the
@@ -5228,7 +5315,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     preArrKey = key
                     preArrType = arrType
                     preArr = arr
-                    preIdx = atom(t.index, g, mode)
+                    preIdx = promoteToModelInt(atom(t.index, g, mode))
                 }
 
                 is NfField -> {
@@ -5288,7 +5375,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         term.impl(
                             g,
                             term.and(
-                                term.greaterOrEquals(idx, translator.makeInt(java.math.BigInteger.ZERO), true),
+                                term.greaterOrEquals(idx, zeroLike(idx), true),
                                 term.lessThan(idx, arrayLengthOf(arr))
                             )
                         ),
@@ -5998,6 +6085,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     query.declareConst(name, type)
                 }
                 havocEnv[key] = term.variable(type, envJavaTypes[key], name)
+                if (type is SmtType.Array) assumeLengthNonNeg(havocEnv[key]!!)
                 if (key in elementOnly) env[key]?.let { preserveArrayShape(it, havocEnv[key]!!, mode) }
             }
         }
@@ -6111,7 +6199,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         for (v in variants) {
             val d0 = translatorOf(envOverride = loopClauseEnv(havocBefore, s)).tr(v)
             val d1 = translatorOf(envOverride = loopClauseEnv(envAfter, s)).tr(v)
-            val zero = translator.makeInt(java.math.BigInteger.ZERO)
+            val zero = zeroLike(d0)
             addObligation(
                 "variant",
                 "loop variant decreases ${describe(s.loopNode)}",
@@ -6139,6 +6227,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
                 val pre = env[key]
                 env[key] = term.variable(type, envJavaTypes[key], name)
+                if (type is SmtType.Array) assumeLengthNonNeg(env[key]!!)
                 if (key in elementOnly && pre != null) preserveArrayShape(pre, env[key]!!, mode)
                 val frame = framedArrays[key]
                 if (frame != null && pre != null) emitOutsideFrameUnchanged(key, frame, pre, env[key]!!, mode)
@@ -6400,6 +6489,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val seen = HashSet<String>()
         for ((key, v) in env) {
             if (isFieldMapKey(key) || v === arr) continue
+            if ((v as? SAtom)?.value == "null") continue
             val other = when {
                 v.smtType is SmtType.Array -> arrayRef(v)
                 v.smtType === SmtType.JAVA_OBJECT -> v
@@ -6906,8 +6996,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
         is ConditionalExpr -> {
             val c = atom(e.condition, guard, mode)
-            val t = atom(e.thenExpr, term.and(guard, c), mode)
-            val el = atom(e.elseExpr, term.and(guard, term.not(c)), mode)
+            var t = atom(e.thenExpr, term.and(guard, c), mode)
+            var el = atom(e.elseExpr, term.and(guard, term.not(c)), mode)
+            if (isNullLiteral(e.thenExpr) && el.smtType is SmtType.Array) {
+                t = nullArrayValue(el.smtType as SmtType.Array)
+            } else if (isNullLiteral(e.elseExpr) && t.smtType is SmtType.Array) {
+                el = nullArrayValue(t.smtType as SmtType.Array)
+            }
             // JLS 15.25 numeric promotion on the branches: byte/short/char met with
             // int (or long) promote to int/long, so a `b > 0 ? b : 300` ternary over
             // a BV8 variable and a BV32 literal stays well-sorted. A float/double
@@ -6961,8 +7056,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     } else {
                         convertTo(v, jType?.let { translator.getType(it) })
                     }
-                if (jType != null) converted.javaType = jType
-                converted
+                if (jType != null) term.retype(converted, jType, converted.smtType) else converted
             } else if (PatternSupport.isSyntheticPatternCast(e)) {
                 // Keep the record-scope cast as a `cast` term (instead of eliding it
                 // like user-written reference casts) so the match condition, the
@@ -6990,11 +7084,21 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         PatternSupport.resolvedCastType(e.type)
                     }
                 }
-                SList(
+                val castTerm = SList(
                     SmtType.JAVA_OBJECT,
                     jt,
                     listOf(term.symbol("cast"), v, term.symbol(typeSortName(qualified)))
                 )
+                if (e.type.isReferenceType && v.smtType === SmtType.JAVA_OBJECT) {
+                    // a successful reference cast yields a non-null reference (null
+                    // fails the instanceof/type test), connecting cast-check and
+                    // receiver null-check obligations
+                    emit(
+                        mode, guard,
+                        term.impl(typeMatch(v, e.type), term.nonNull(castTerm))
+                    )
+                }
+                castTerm
             } else {
                 v
             }
@@ -7074,13 +7178,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             } else {
                 null
             }
-            val dimTerm = dimension?.let { atom(it, guard, mode) }
+            val dimTerm = dimension?.let { promoteToModelInt(atom(it, guard, mode)) }
             if (options.checkNegativeArraySize && dimTerm != null) {
                 addObligation(
                     "negative-array-size", "negative array size ${describe(e)}",
                     term.impl(
                         guard,
-                        term.greaterOrEquals(dimTerm, translator.makeInt(java.math.BigInteger.ZERO), true)
+                        term.greaterOrEquals(dimTerm, zeroLike(dimTerm), true)
                     ),
                     mode, e
                 )
@@ -7102,7 +7206,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     term.impl(guard, nonNullArray(arrayS)), mode, e
                 )
             }
-            val indexS: SExpr = atom(e.index, guard, mode)
+            val indexS: SExpr = promoteToModelInt(atom(e.index, guard, mode))
             checkIndex(e, arrayS, indexS, guard, mode)
             val elementType = (arrayS.smtType as? SmtType.Array)?.to ?: SmtType.INT
             // Carry the resolved element type so integer promotion can tell an
@@ -7154,17 +7258,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         }
 
-        is StringLiteralExpr -> {
-            // Literal receivers can flow into the receiver-sensitive checks: declare
-            // a non-null reference constant (so `--check-null` on literal receivers
-            // proves) and, under `--check-string-index`, bind its runtime length so
-            // bounds checks on literal receivers are concrete.
-            if (options.checkStringIndex || options.checkNull) {
-                literalConst(e.value)
-            } else {
-                translatorOf().tr(e)
-            }
-        }
+        is StringLiteralExpr -> stringLiteralAllocator.term(e.asString())
 
         // A bare initializer has no type of its own; the supported positions
         // (`new T[]{...}` and `T[] a = {...}` via the normalizer) never reach
@@ -7176,9 +7270,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         )
 
         is NameExpr, is ThisExpr, is LiteralExpr, is JmlExpression ->
-            translatorOf().tr(e)
+            translatorOf(exprGuard = guard, exprMode = mode).tr(e)
 
-        else -> translatorOf().tr(e)
+        else -> translatorOf(exprGuard = guard, exprMode = mode).tr(e)
     }
 
     private fun tempAssign(value: SExpr, guard: SExpr, mode: Mode, e: Expression): SExpr {
@@ -7197,7 +7291,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         addObligation(
             "divbyzero",
             "division by zero ${describe(e)}",
-            term.impl(guard, term.not(equality(divisor, translator.makeInt(java.math.BigInteger.ZERO)))),
+            term.impl(guard, term.not(equality(divisor, zeroLike(divisor)))),
             mode,
             e
         )
@@ -7270,7 +7364,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             term.impl(
                 guard,
                 term.and(
-                    term.greaterOrEquals(index, translator.makeInt(java.math.BigInteger.ZERO), true),
+                    term.greaterOrEquals(index, zeroLike(index), true),
                     term.lessThan(index, arrayLengthOf(array))
                 )
             ),
@@ -7717,27 +7811,35 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     ) {
         val name = call.nameAsString
         val len = stringLengthOf(recv)
-        val zero = translator.makeInt(java.math.BigInteger.ZERO)
+        val a0 = args.getOrNull(0)?.let { promoteToModelInt(it) }
+        val a1 = args.getOrNull(1)?.let { promoteToModelInt(it) }
         val bounds: SExpr? = when (name) {
-            "charAt", "codePointAt" -> if (args.size == 1) {
-                term.and(term.lessOrEquals(zero, args[0], true), term.lessThan(args[0], len))
+            "charAt", "codePointAt" -> if (a0 != null) {
+                val zero = zeroLike(a0)
+                term.and(term.lessOrEquals(zero, a0, true), term.lessThan(a0, len))
             } else {
                 null
             }
 
-            "substring" -> when (args.size) {
-                1 -> term.and(
-                    term.lessOrEquals(zero, args[0], true),
-                    term.lessOrEquals(args[0], len, true)
-                )
-
-                2 -> term.and(
+            "substring" -> when {
+                a0 != null && a1 == null -> {
+                    val zero = zeroLike(a0)
                     term.and(
-                        term.lessOrEquals(zero, args[0], true),
-                        term.lessOrEquals(args[0], args[1], true)
-                    ),
-                    term.lessOrEquals(args[1], len, true)
-                )
+                        term.lessOrEquals(zero, a0, true),
+                        term.lessOrEquals(a0, len, true)
+                    )
+                }
+
+                a0 != null && a1 != null -> {
+                    val zero = zeroLike(a0)
+                    term.and(
+                        term.and(
+                            term.lessOrEquals(zero, a0, true),
+                            term.lessOrEquals(a0, a1, true)
+                        ),
+                        term.lessOrEquals(a1, len, true)
+                    )
+                }
 
                 else -> null
             }

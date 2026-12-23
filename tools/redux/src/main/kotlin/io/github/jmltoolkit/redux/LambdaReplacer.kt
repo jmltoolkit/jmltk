@@ -6,6 +6,7 @@ package io.github.jmltoolkit.redux
 
 import com.github.javaparser.Position
 import com.github.javaparser.StaticJavaParser.parseType
+import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
@@ -60,8 +61,29 @@ class LambdaReplacer(private val nameGenerator: NameGenerator) : Transformer {
         val name = nameGenerator.generate("__GENERATED_", lambdaExpr.range.orElse(null).begin)
         val it = ClassOrInterfaceDeclaration(NodeList(), false, name)
         it.addImplementedType(interfazeName)
+        method.addModifier(Modifier.DefaultKeyword.PUBLIC)
+        method.addAnnotation(Override::class.java)
+        attachLambdaBody(method, lambdaExpr)
         it.addMember(method)
         return it
+    }
+
+    private fun attachLambdaBody(method: MethodDeclaration, lambdaExpr: LambdaExpr) {
+        val body = when (val lambdaBody = lambdaExpr.body) {
+            is BlockStmt -> lambdaBody.clone()
+
+            is ExpressionStmt -> {
+                val expression = lambdaBody.expression.clone()
+                if (method.type is VoidType) {
+                    BlockStmt(NodeList(ExpressionStmt(expression)))
+                } else {
+                    BlockStmt(NodeList(ReturnStmt(expression)))
+                }
+            }
+
+            else -> throw IllegalStateException("Unsupported lambda body: $lambdaBody")
+        }
+        method.setBody(body)
     }
 
     private fun findSingleAbstractInterface(lambdaExpr: LambdaExpr): Pair<String, MethodDeclaration> {
@@ -124,7 +146,14 @@ class LambdaReplacer(private val nameGenerator: NameGenerator) : Transformer {
             else -> throw IllegalStateException("ASM could not be infered")
         }
         for (parameter in lambdaExpr.parameters) {
-            md.addParameter(parameter.clone())
+            val clone = parameter.clone()
+            if (clone.type.isUnknownType) {
+                val resolved = runCatching { parameter.resolve().type.describe() }.getOrNull()
+                if (resolved != null) {
+                    clone.setType(parseType(resolved))
+                }
+            }
+            md.addParameter(clone)
         }
         return Pair(interfaze, md)
     }

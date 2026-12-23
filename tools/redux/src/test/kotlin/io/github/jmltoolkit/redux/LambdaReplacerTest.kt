@@ -6,6 +6,7 @@ package io.github.jmltoolkit.redux
 
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
@@ -86,6 +87,42 @@ internal class LambdaReplacerTest {
         val (_, runnable) = generatedByInterface(generated, "Runnable")
         assertThat(runnable.nameAsString).isEqualTo("run")
         assertThat(runnable.type.asString()).isEqualTo("void")
+    }
+
+    @Test
+    fun generatesCompleteMethodForFunctionExpressionBody() {
+        val generated = transform(
+            """
+            class A {
+                void m() {
+                    java.util.function.Function<String, String> f = s -> s;
+                }
+            }
+            """
+        )
+
+        assertThat(generated).hasSize(1)
+        val method = generated.single().methods.single()
+        assertThat(method.nameAsString).isEqualTo("apply")
+        assertThat(method.modifiers.map { it.keyword }).contains(Modifier.DefaultKeyword.PUBLIC)
+        assertThat(method.annotations.map { it.nameAsString }).contains("Override")
+        assertThat(method.type.asString()).isIn("String", "java.lang.String")
+        assertThat(method.parameters).hasSize(1)
+        assertThat(method.parameters.single().nameAsString).isEqualTo("s")
+        assertThat(method.parameters.single().type.asString()).isIn("String", "java.lang.String")
+        val body = method.body.orElseThrow()
+        assertThat(body.statements).hasSize(1)
+        val ret = body.statements.single() as com.github.javaparser.ast.stmt.ReturnStmt
+        assertThat((ret.expression.orElseThrow() as com.github.javaparser.ast.expr.NameExpr).nameAsString)
+            .isEqualTo("s")
+
+        val reparsed = JavaParser(
+            ParserConfiguration()
+                .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25)
+                .setProcessJml(true)
+        ).parse(generated.single().findCompilationUnit().orElseThrow().toString())
+        reparsed.problems.forEach { System.err.println(it) }
+        assertThat(reparsed.isSuccessful).isTrue()
     }
 
     @Test

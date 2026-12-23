@@ -20,6 +20,9 @@ import java.util.*
  */
 object Jml2JavaFacade {
     fun translate(expression: Expression?): Pair<BlockStmt, Expression?> {
+        if (expression == null) {
+            throw IllegalArgumentException("Expression must not be null")
+        }
         val context = TranslationContext()
         val j2jt = Jml2JavaTranslator(context)
         val e = j2jt.accept(expression, context.output)
@@ -29,6 +32,9 @@ object Jml2JavaFacade {
     fun embeddLoopInvariant(stmt: ForStmt?): BlockStmt? = null
 
     fun containsJmlExpression(expression: Expression?): Boolean {
+        if (expression == null) {
+            throw IllegalArgumentException("Expression must not be null")
+        }
         val search = Stack<Expression?>()
         search.add(expression)
 

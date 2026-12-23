@@ -7,11 +7,13 @@ package io.github.jmltoolkit.jml2java
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.google.common.truth.Truth
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import javax.tools.DiagnosticCollector
@@ -145,6 +147,75 @@ internal class Jml2JavaTranslatorTest {
         Truth.assertThat(count).contains("int high_1; { high_1 = n; }")
         Truth.assertThat(count).contains("pred_2 = x % 2 == 0;")
         Truth.assertThat(count).contains("if (pred_2) ++num_0; x++;")
+    }
+
+    @Test
+    fun translateRejectsNullExpression() {
+        assertThrows<IllegalArgumentException> { Jml2JavaFacade.translate(null) }
+        assertThrows<IllegalArgumentException> { Jml2JavaFacade.containsJmlExpression(null) }
+    }
+
+    @Test
+    fun unboundedQuantifierReportsUnsupportedWithRange() {
+        val failure = assertUnsupported("(\\forall int x; x > 0)")
+        Truth.assertThat(failure.message).contains("range")
+    }
+
+    @Test
+    fun missingUpperBoundQuantifierReportsUnsupportedWithRange() {
+        val failure = assertUnsupported("(\\forall int x; x > 2; x > 5 * z)")
+        Truth.assertThat(failure.message).contains("upper bound")
+    }
+
+    @Test
+    fun nonNumericClassicQuantifierReportsUnsupported() {
+        val failure = assertUnsupported("(\\forall String s; 0 <= s && s < n; true)")
+        Truth.assertThat(failure.message).contains("non-numeric")
+    }
+
+    @Test
+    fun multiVariableClassicQuantifierReportsUnsupported() {
+        val failure = assertUnsupported("(\\forall int x, y; 0 <= x && x < n; x < y)")
+        Truth.assertThat(failure.message).contains("Multi-variable")
+    }
+
+    @Test
+    fun unsupportedBinderReportsUnsupported() {
+        val failure = assertUnsupported("(\\min int x; 0 <= x && x < n; x)")
+        Truth.assertThat(failure.message).contains("binder")
+    }
+
+    @Test
+    fun unsupportedOperatorReportsUnsupported() {
+        val failure = assertUnsupported("a <: b")
+        Truth.assertThat(failure.message).contains("operator")
+    }
+
+    @Test
+    fun findBoundFailureReportsUnsupportedWithRange() {
+        val n = StaticJavaParser.parseJmlExpression("(\\forall int x; true)") as JmlQuantifiedExpr
+        val failure = assertThrows<UnsupportedJmlException> { Jml2JavaTranslator.findBound(n) }
+        Truth.assertThat(failure.message).containsMatch("\\d+:\\d+-\\d+:\\d+")
+    }
+
+    @Test
+    fun failureLeavesCallerBlockUnchanged() {
+        val translator = Jml2JavaTranslator()
+        val block = BlockStmt()
+        block.addAndGetStatement(NameExpr("keep"))
+        val before = block.toString()
+        val bad: Expression = StaticJavaParser.parseJmlExpression(
+            "(\\forall int x; 0 <= x && x < n; (\\min int y; 0 <= y && y < n; y) > 0)"
+        )
+        assertThrows<UnsupportedJmlException> { translator.accept(bad, block) }
+        Truth.assertThat(block.toString()).isEqualTo(before)
+    }
+
+    private fun assertUnsupported(expr: String): UnsupportedJmlException {
+        val parsed: Expression = StaticJavaParser.parseJmlExpression(expr)
+        val failure = assertThrows<UnsupportedJmlException> { Jml2JavaFacade.translate(parsed) }
+        Truth.assertThat(failure.message).containsMatch("\\d+:\\d+-\\d+:\\d+")
+        return failure
     }
 
     @Test

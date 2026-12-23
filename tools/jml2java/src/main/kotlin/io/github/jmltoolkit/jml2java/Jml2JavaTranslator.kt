@@ -10,12 +10,14 @@ import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.*
+import com.github.javaparser.ast.jml.expr.JmlBinaryInfixExpr
 import com.github.javaparser.ast.jml.expr.JmlExpression
 import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedVariable
 import com.github.javaparser.ast.stmt.*
+import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.type.VarType
@@ -100,8 +102,14 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
 
     fun findPredicate(n: JmlQuantifiedExpr): Expression = n.expressions[n.expressions.size - 1]
 
-    fun findUpperBound(n: JmlQuantifiedExpr, variable: String): Expression? {
-        if (n.expressions.size == 3) return n.expressions[1]
+    fun findUpperBound(n: JmlQuantifiedExpr, variable: String): Expression {
+        if (n.expressions.size != 2) {
+            throw UnsupportedJmlException(
+                n,
+                "Unsupported quantifier shape: expected a range clause and a predicate " +
+                    "(found ${n.expressions.size} expressions)"
+            )
+        }
 
         val e = findBound(n)
 
@@ -117,7 +125,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                         BinaryExpr.Operator.PLUS
                     )
                 }
-                throw IllegalStateException()
+                throw UnsupportedJmlException(n, "Unsupported comparison in upper bound for '$variable'")
             }
         }
 
@@ -127,7 +135,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             val pattern = Pattern(be)
             pattern.addPlaceholder(ph, "max")
             val result = pattern.find(e)
-            if (result != null) return result["max"] as Expression?
+            if (result != null) return result["max"] as Expression
         }
 
         run {
@@ -149,7 +157,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             val pattern = Pattern(be)
             pattern.addPlaceholder(ph, "max")
             val result = pattern.find(e)
-            if (result != null) return result["max"] as Expression?
+            if (result != null) return result["max"] as Expression
         }
 
         run {
@@ -166,7 +174,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             }
         }
 
-        return null
+        throw UnsupportedJmlException(n, "Quantifier range clause has no upper bound for variable '$variable'")
     }
 
     private fun newSymbol(prefix: String): String = context.freshName(prefix)
@@ -338,15 +346,19 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                 Translated(statements, AssignExpr(target.expr, value.expr, e.operator))
             }
 
-            is JmlExpression -> throw IllegalArgumentException(
-                "Unsupported JML expression: ${e::class.simpleName}"
+            is JmlBinaryInfixExpr -> throw UnsupportedJmlException(
+                e, "Unsupported JML operator '${e.operator.asString()}'"
+            )
+
+            is JmlExpression -> throw UnsupportedJmlException(
+                e, "Unsupported JML expression: ${e::class.simpleName}"
             )
 
             is NameExpr, is LiteralExpr, is ThisExpr, is SuperExpr, is ClassExpr,
             is TypeExpr -> Translated(emptyList(), e.clone())
 
-            else -> throw IllegalArgumentException(
-                "Unsupported expression containing JML: ${e::class.simpleName}"
+            else -> throw UnsupportedJmlException(
+                e, "Unsupported expression containing JML: ${e::class.simpleName}"
             )
         }
     }
@@ -382,19 +394,53 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             )
 
             BinaryExpr.Operator.SUBTYPE, BinaryExpr.Operator.SUB_LOCK, BinaryExpr.Operator.SUB_LOCKE ->
-                throw IllegalArgumentException("Unsupported operators.")
+                throw UnsupportedJmlException(n, "Unsupported JML operator '${n.operator}'")
+
+            BinaryExpr.Operator.RANGE ->
+                throw UnsupportedJmlException(n, "Unsupported range operator outside a quantifier domain")
 
             else -> Translated(statements, BinaryExpr(left.expr, right.expr, n.operator))
         }
     }
 
     private fun translateQuantified(n: JmlQuantifiedExpr, env: Env): Translated {
+        if (n.variables.isEmpty()) {
+            throw UnsupportedJmlException(n, "Quantifier has no bound variables")
+        }
+        if (n.variables.size > 1) {
+            throw UnsupportedJmlException(
+                n,
+                "Multi-variable quantifier is not supported; nest quantifiers instead"
+            )
+        }
+        if (n.binder !in SUPPORTED_BINDERS) {
+            throw UnsupportedJmlException(n, "Unsupported quantifier binder '${n.binder.jmlSymbol()}'")
+        }
         if (n.variables.size == 1) {
             val binding = n.variables[0]
             if (binding is JmlQuantifiedVariable && binding.iterable.isPresent) {
+                val iterable = binding.iterable.get()
+                if ((
+                    n.binder == JmlQuantifiedExpr.JmlDefaultBinder.SUM ||
+                        n.binder == JmlQuantifiedExpr.JmlDefaultBinder.PRODUCT
+                ) &&
+                    !isNumericType(binding.type)
+                ) {
+                    throw UnsupportedJmlException(
+                        n,
+                        "Quantifier over non-numeric type '${binding.type}' is not supported"
+                    )
+                }
+                if (iterable is BinaryExpr && iterable.operator == BinaryExpr.Operator.RANGE &&
+                    !isNumericType(binding.type)
+                ) {
+                    throw UnsupportedJmlException(
+                        n,
+                        "Range quantifier over non-numeric type '${binding.type}' is not supported"
+                    )
+                }
                 val original = binding.nameAsString
                 val loopName = context.claimBinder(original)
-                val iterable = binding.iterable.get()
                 val loopType = if (iterable is BinaryExpr &&
                     iterable.operator == BinaryExpr.Operator.RANGE &&
                     binding.type is VarType
@@ -407,8 +453,27 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                 return translateElementQuantified(n, binding, loopName, loopType, env, bodyEnv)
             }
         }
-        assert(n.variables.size == 1)
+        if (n.expressions.size == 1) {
+            throw UnsupportedJmlException(
+                n,
+                "Unbounded quantifier is not supported: missing range clause and predicate"
+            )
+        }
+        if (n.expressions.size != 2) {
+            throw UnsupportedJmlException(
+                n,
+                "Unsupported quantifier range clause: expected a range clause and a predicate " +
+                    "(found ${n.expressions.size} expressions)"
+            )
+        }
         val variable = n.variables[0]
+        if (!isNumericType(variable.type)) {
+            throw UnsupportedJmlException(
+                n,
+                "Classic quantifier variable '${variable.nameAsString}' has non-numeric type " +
+                    "'${variable.type}'"
+            )
+        }
         val original = variable.nameAsString
         val loopName = context.claimBinder(original)
         val loopType = variable.type.clone()
@@ -1006,21 +1071,44 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
         return Translated(statements, NameExpr(target.asString()))
     }
 
+    private fun isNumericType(type: Type): Boolean = when (type) {
+        is PrimitiveType -> type.type != PrimitiveType.Primitive.BOOLEAN
+        is VarType -> true
+        is ClassOrInterfaceType -> type.name.asString() in BOXED_NUMERIC_TYPES
+        else -> false
+    }
+
     companion object {
+        private val SUPPORTED_BINDERS = setOf(
+            JmlQuantifiedExpr.JmlDefaultBinder.FORALL,
+            JmlQuantifiedExpr.JmlDefaultBinder.EXISTS,
+            JmlQuantifiedExpr.JmlDefaultBinder.SUM,
+            JmlQuantifiedExpr.JmlDefaultBinder.PRODUCT,
+            JmlQuantifiedExpr.JmlDefaultBinder.NUM_OF
+        )
+        private val BOXED_NUMERIC_TYPES = setOf(
+            "Byte", "Short", "Character", "Integer", "Long", "Float", "Double"
+        )
+
         fun findBound(n: JmlQuantifiedExpr): Expression {
             if (n.expressions.size == 2) {
                 return n.expressions[0]
-            } else {
-                if (n.expressions.size == 1 && n.expressions.first() is BinaryExpr) {
-                    return n.expressions.first()
-                }
             }
-            throw IllegalArgumentException("Could not determine bound.")
+            throw UnsupportedJmlException(
+                n,
+                "Unsupported quantifier shape: expected a range clause and a predicate " +
+                    "(found ${n.expressions.size} expressions)"
+            )
         }
 
-        fun findLowerBound(n: JmlQuantifiedExpr, variable: String): Expression? {
-            if (n.expressions.size == 3) return n.expressions[0]
-
+        fun findLowerBound(n: JmlQuantifiedExpr, variable: String): Expression {
+            if (n.expressions.size != 2) {
+                throw UnsupportedJmlException(
+                    n,
+                    "Unsupported quantifier shape: expected a range clause and a predicate " +
+                        "(found ${n.expressions.size} expressions)"
+                )
+            }
             val e = findBound(n)
 
             if (e is JmlMultiCompareExpr) {
@@ -1033,7 +1121,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                             e.expressions[0], IntegerLiteralExpr("1"), BinaryExpr.Operator.PLUS
                         )
                     }
-                    throw IllegalStateException()
+                    throw UnsupportedJmlException(n, "Unsupported comparison in lower bound for '$variable'")
                 }
             }
 
@@ -1043,7 +1131,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                 val pattern = Pattern(be)
                 pattern.addPlaceholder(ph, "min")
                 val result = pattern.find(e)
-                if (result != null) return result["min"] as Expression?
+                if (result != null) return result["min"] as Expression
             }
 
             run {
@@ -1053,7 +1141,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                 val result = pattern.find(e)
                 if (result != null) {
                     return BinaryExpr(
-                        result["min"] as Expression?,
+                        result["min"] as Expression,
                         IntegerLiteralExpr("1"),
                         BinaryExpr.Operator.PLUS
                     )
@@ -1065,7 +1153,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                 val pattern = Pattern(be)
                 pattern.addPlaceholder(ph, "min")
                 val result = pattern.find(e)
-                if (result != null) return result["min"] as Expression?
+                if (result != null) return result["min"] as Expression
             }
 
             run {
@@ -1075,14 +1163,14 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                 val result = pattern.find(e)
                 if (result != null) {
                     return BinaryExpr(
-                        result["min"] as Expression?,
+                        result["min"] as Expression,
                         IntegerLiteralExpr("1"),
                         BinaryExpr.Operator.PLUS
                     )
                 }
             }
 
-            return null
+            throw UnsupportedJmlException(n, "Quantifier range clause has no lower bound for variable '$variable'")
         }
     }
 }

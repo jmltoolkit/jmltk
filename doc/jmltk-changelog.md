@@ -132,6 +132,9 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] tools/utils: `JMLUtils.unroll(JmlMultiCompareExpr)` returns a detached expression without corrupting the original parent's child list and rejects empty expressions or missing operators (feature branch `fix/tools-review`, commit `67f97a4e8`).
   * [Fixed] tools/utils: `Helper.findAndApply` traverses root and replacement subtrees once, rejects replacements containing the visited node and leaves the original subtree unchanged when a replacement cannot be installed (feature branch `fix/tools-review`, commit `bdf457f96`).
 
+* Area `tools/build-helpers`
+  * [Fixed] build-helpers: the KSP rule-doc processor fails fast on a missing `specialInterface` option, exports only concrete top-level and nested rule classes, is multi-round and collision safe with a warning, and no longer pulls `jmlparser-core` onto its classpath (feature branch `fix/tools-review`, commits `4c73fb725`..`1cde030ac`).
+
 * Area `support/bench`
   * [Added] support/bench: new parse benchmark (`--corpus plain|jml|path:<dir>`, `--mode grammar|full`, `--baseline`, `--verify`) that separates grammar cost from validator cost, reports per-round medians and best-of-N, and verifies per-file AST fingerprints against committed baselines; four baselines live under `support/bench/baseline/` (`da0b05cdb`, PR #106).
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).

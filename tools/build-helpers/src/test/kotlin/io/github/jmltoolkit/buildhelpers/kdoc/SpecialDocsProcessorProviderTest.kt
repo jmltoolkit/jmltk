@@ -9,6 +9,7 @@ import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.KSPLogger
 import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.processing.SymbolProcessorEnvironment
+import com.google.devtools.ksp.processing.SymbolProcessorProvider
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSAnnotation
@@ -28,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.OutputStream
 import java.lang.reflect.Proxy
+import java.util.ServiceLoader
 
 private const val TARGET = "io.example.Rule"
 
@@ -182,6 +184,27 @@ class SpecialDocsProcessorProviderTest {
         )
         assertEquals(1, logger.warnings.size)
         assertTrue(logger.warnings.single().contains("io.example.DuplicateRule"))
+    }
+
+    @Test
+    fun `runtime classpath does not include jmlparser-core`() {
+        assertThrows(ClassNotFoundException::class.java) {
+            Class.forName("com.github.javaparser.JavaParser")
+        }
+    }
+
+    @Test
+    fun `service descriptor is packaged and loads provider`() {
+        val resource = SpecialDocsProcessorProvider::class.java.classLoader.getResourceAsStream(
+            "META-INF/services/com.google.devtools.ksp.processing.SymbolProcessorProvider",
+        )
+        assertNotNull(resource, "service descriptor must be on the runtime classpath")
+        val content = resource.use { it.reader().readText() }
+        assertTrue(content.lineSequence().any { it.trim() == SpecialDocsProcessorProvider::class.java.name })
+        val providers = ServiceLoader.load(SymbolProcessorProvider::class.java)
+            .filterIsInstance<SpecialDocsProcessorProvider>()
+            .toList()
+        assertEquals(1, providers.size)
     }
 
     @Test

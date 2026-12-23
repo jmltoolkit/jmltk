@@ -8,7 +8,6 @@ import com.github.javaparser.ast.Jmlish
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.expr.BinaryExpr
-import com.github.javaparser.ast.expr.BooleanLiteralExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.SimpleName
 import com.github.javaparser.ast.jml.clauses.JmlContract
@@ -43,27 +42,30 @@ object JMLUtils {
 
     inline fun <reified T> Node.findTopMostAncestor(): T? = treeIterator(Node.TreeTraversal.PARENTS).asSequence().lastOrNull { it is T } as T?
 
-    @Suppress("unused")
+    /**
+     * Expands a chained comparison such as `0 <= x < n` into a conjunction of pairwise comparisons
+     * (`0 <= x && x < n`). The returned tree is detached: its parent is unset, and the original expression keeps
+     * its own parent and child-list membership. A single operand is returned as a clone.
+     *
+     * @throws IllegalArgumentException if [n] has no expressions or fewer operators than `expressions.size - 1`.
+     */
     fun unroll(n: JmlMultiCompareExpr): Expression {
-        val r: Expression =
-            if (n.expressions.isEmpty()) {
-                BooleanLiteralExpr(true)
-            } else if (n.expressions.size == 1) {
-                n.expressions[0]
-            } else {
-                var e: Expression? = null
-                for (i in 0 until n.expressions.size - 1) {
-                    val cmp = BinaryExpr(
-                        n.expressions[i].clone(),
-                        n.expressions[i + 1].clone(),
-                        n.operators[i]
-                    )
-                    e = if (e == null) cmp else BinaryExpr(e, cmp, BinaryExpr.Operator.AND)
-                }
-                e!!
-            }
-        r.setParentNode(n.parentNode.orElse(null))
-        return r
+        require(n.expressions.isNotEmpty()) { "JmlMultiCompareExpr has no expressions" }
+        require(n.operators.size >= n.expressions.size - 1) {
+            "JmlMultiCompareExpr has ${n.expressions.size} expressions but only ${n.operators.size} operators"
+        }
+        if (n.expressions.size == 1) return n.expressions[0].clone()
+
+        var e: Expression? = null
+        for (i in 0 until n.expressions.size - 1) {
+            val cmp = BinaryExpr(
+                n.expressions[i].clone(),
+                n.expressions[i + 1].clone(),
+                n.operators[i]
+            )
+            e = if (e == null) cmp else BinaryExpr(e, cmp, BinaryExpr.Operator.AND)
+        }
+        return e!!
     }
 
     fun unroll(old: NodeList<JmlContract>) {

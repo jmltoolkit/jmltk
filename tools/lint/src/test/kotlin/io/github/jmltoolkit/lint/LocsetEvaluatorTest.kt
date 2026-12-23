@@ -83,5 +83,52 @@ class LocsetEvaluatorTest : TestWithJavaParser() {
         assertEquals(1, problems.size, "Expected ghost locset to be provably empty, got: $problems")
     }
 
+    @Test
+    fun `ghost locset environment is scoped per method and declaration order`() {
+        val result = parser.parse(
+            """
+            class A {
+                int x;
+
+                void empty() {
+                    //@ ghost \locset g = \nothing;
+                    /*@ loop_invariant x >= 0;
+                      @ assignable g;
+                      @*/
+                    while (x > 0) {
+                        x--;
+                    }
+                }
+
+                void vacuous() {
+                    //@ ghost \locset g = \everything;
+                    /*@ loop_invariant x >= 0;
+                      @ assignable g;
+                      @*/
+                    while (x > 0) {
+                        x--;
+                    }
+                }
+
+                void declaredAfterClause() {
+                    /*@ loop_invariant x >= 0;
+                      @ assignable g;
+                      @*/
+                    while (x > 0) {
+                        x--;
+                    }
+                    //@ ghost \locset g = \nothing;
+                }
+            }
+            """.trimIndent()
+        )
+        assertTrue(result.isSuccessful, result.problems.toString())
+        val problems = JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get()))
+        val empty = problems.filter { it.ruleId == "JML-LOCSET-1" }
+        val vacuous = problems.filter { it.ruleId == "JML-LOCSET-2" }
+        assertEquals(1, empty.size, "Only method empty() should be provably empty, got: $problems")
+        assertEquals(1, vacuous.size, "Only method vacuous() should be vacuous, got: $problems")
+    }
+
     private fun expr(text: String): Expression = StaticJavaParser.parseExpression<Expression>(text)
 }

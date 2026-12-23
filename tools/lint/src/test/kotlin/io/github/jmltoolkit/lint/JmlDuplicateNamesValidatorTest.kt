@@ -95,6 +95,38 @@ class JmlDuplicateNamesValidatorTest : TestWithJavaParser() {
         assertTrue(problems.isNotEmpty(), "Expected annotation member clash, got: $problems")
     }
 
+    @Test
+    fun `duplicate findings carry artifact uri and category from meta`() {
+        val result = parser.parse(
+            """
+            class A {
+                int count;
+
+                //@ ghost int count;
+
+                void m() {
+                    //@ ghost int q = 0;
+                    int q = 1;
+                }
+            }
+            """.trimIndent()
+        )
+        assertTrue(result.isSuccessful, result.problems.toString())
+        val cu = result.result.get()
+        cu.setStorage(java.nio.file.Paths.get("DuplicateNamesMeta.java"))
+        val problems = JmlLintingFacade(JmlLintingConfig())
+            .lint(listOf(cu))
+            .filter { it.ruleId.startsWith("JML-DUP") }
+        assertTrue(problems.size >= 2, "Expected both duplicate findings, got: $problems")
+        problems.forEach { problem ->
+            assertTrue(
+                problem.artifactUri?.endsWith("DuplicateNamesMeta.java") == true,
+                "Missing artifact URI on $problem",
+            )
+            assertEquals("names", problem.category, "Missing category on $problem")
+        }
+    }
+
     private fun duplicateProblems(code: String): List<LintProblem> {
         val result = parser.parse(code)
         assertTrue(result.isSuccessful, result.problems.toString())

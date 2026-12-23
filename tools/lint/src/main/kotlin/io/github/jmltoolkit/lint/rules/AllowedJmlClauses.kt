@@ -40,8 +40,10 @@ import java.util.*
  *  - **Loop invariants** (`loop_invariant` / `decreases` annotation on a
  *    `for`, `foreach`, `while` or `do` statement, of contract type `LOOP_INV`):
  *    only `loop_invariant` (and its `_redundantly` / `_free` variants),
- *    `maintaining`, `decreases`/`decreasing`, and the frame clauses
- *    `modifies`, `modifiable`, `assignable`, `accessible`. In particular, no
+ *    `maintaining`, `decreases`/`decreasing`, the frame clauses
+ *    `modifies`, `modifiable`, `assignable`, `accessible`, and the
+ *    information-flow clauses `determines`, `separates` and their loop
+ *    variants `loop_determines`/`loop_separates`. In particular, no
  *    `requires`/`ensures` clauses are permitted.
  *
  *  - **Loop contracts** (other annotation on a loop statement, e.g. a

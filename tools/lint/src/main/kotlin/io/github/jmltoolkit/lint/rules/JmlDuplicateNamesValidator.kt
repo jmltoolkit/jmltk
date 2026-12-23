@@ -15,7 +15,6 @@ import com.github.javaparser.ast.nodeTypes.NodeWithTokenRange
 import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.ast.stmt.Statement
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
-import io.github.jmltoolkit.lint.LintProblem
 import io.github.jmltoolkit.lint.LintProblemReporter
 import io.github.jmltoolkit.lint.LintRule
 import io.github.jmltoolkit.lint.LintRuleVisitor
@@ -93,17 +92,13 @@ class JmlDuplicateNamesValidator : LintRuleVisitor() {
     private fun report(n: Node, meta: LintProblemMeta, name: String, arg: LintProblemReporter) {
         @Suppress("UNCHECKED_CAST")
         val node = n as NodeWithTokenRange<Node?>
-        arg.report(
-            LintProblem(
-                meta.level,
-                "The name '$name' is already used by a Java declaration in the same scope. " +
-                    "JML declarations may not use the same names as corresponding Java " +
-                    "declarations: if Java would reject it as a duplicate, JML may not " +
-                    "declare it either.",
-                node.tokenRange.orElse(null),
-                meta.id,
-            )
+        val problem = meta.create(node).copy(
+            message = "The name '$name' is already used by a Java declaration in the same scope. " +
+                "JML declarations may not use the same names as corresponding Java " +
+                "declarations: if Java would reject it as a duplicate, JML may not " +
+                "declare it either.",
         )
+        arg.report(problem)
     }
 
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
@@ -262,11 +257,14 @@ class JmlDuplicateNamesValidator : LintRuleVisitor() {
     }
 
     companion object {
+        const val CATEGORY = "names"
+
         /** A JML declaration duplicates a Java declaration in the same scope. */
         val DUPLICATE_MEMBER: LintProblemMeta = LintProblemMeta(
             "JML-DUP-1",
             "JML declaration duplicates a Java declaration in the same scope",
             LintRule.ERROR,
+            CATEGORY,
         )
 
         /** A Java local variable duplicates a ghost variable. */
@@ -274,6 +272,7 @@ class JmlDuplicateNamesValidator : LintRuleVisitor() {
             "JML-DUP-2",
             "Java local variable duplicates a ghost variable",
             LintRule.ERROR,
+            CATEGORY,
         )
     }
 }

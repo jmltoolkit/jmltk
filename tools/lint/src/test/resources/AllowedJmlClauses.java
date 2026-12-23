@@ -22,6 +22,8 @@ public class AllowedJmlClauses {
     public void loop() {
         /*@ loop_invariant x >= 0;
           @ decreasing_redundantly x;
+          @ loop_determines x \by y;
+          @ loop_separates x \by y;
           @*/
         while (x > 0) {
             x--;

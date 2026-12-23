@@ -190,7 +190,8 @@ internal class LinterTest : TestWithJavaParser() {
         assertTrue(
             messages.none {
                 it.contains("assignable_free clause") || it.contains("determines clause") ||
-                    it.contains("decreasing_redundantly clause")
+                    it.contains("decreasing_redundantly clause") || it.contains("loop_determines clause") ||
+                    it.contains("loop_separates clause")
             },
             "Valid assignable_free, determines and decreasing_redundantly clauses must be accepted, got: $messages"
         )

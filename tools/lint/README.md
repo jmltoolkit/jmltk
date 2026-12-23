@@ -1,6 +1,6 @@
 # JML lint (`tools/lint`)
 
-Static analysis rules for Java Modeling Language (JML) specifications. The module exposes a `ServiceLoader`-based rule API (`io.github.jmltoolkit.lint.LintRule`), a facade that runs all registered rules, and a SARIF 2.1.0 conversion for findings. All bundled rule classes live in `io.github.jmltoolkit.lint.rules`; the old `com.github.jmlparser.lint.rules` service descriptor was removed.
+Static analysis rules for Java Modeling Language (JML) specifications. The module exposes a `ServiceLoader`-based rule API (`io.github.jmltoolkit.lint.LintRule`), a facade that runs all registered rules, and a SARIF 2.1.0 conversion for findings. All bundled rule classes live in `io.github.jmltoolkit.lint.rules`; the old `com.github.jmlparser.lint.rules` service descriptor was removed. See Migration below for the compatibility aliases.
 
 ## Usage
 
@@ -21,9 +21,13 @@ val sarif = facade.asSarif(problems, "file:///Example.java")
 | `topLevelNullity` | `DefaultNullity.NON_NULL` | Default nullity for top-level classes. |
 | `checkJspecifyNullness` | `false` | Enable JSpecify `@NullMarked`, `@NonNullApi`, `@NonNullFields` and `@NullUnmarked` handling. |
 | `checkSpecVisibility` | `true` | Enable `SpecVisibilityValidator`; set to `false` to disable it. |
-| `disabledRules` | empty | Fully qualified `LintRule` class names to skip. |
+| `disabledRules` | empty | Fully qualified `LintRule` class names to skip; legacy `com.github.jmlparser.lint.rules` names of moved rules are accepted as aliases. |
 
-Legacy unused flags `checkNameClashes` and `checkMissingNames` were removed.
+Legacy unused flags `checkNameClashes` and `checkMissingNames` are retained as deprecated no-ops for source compatibility; new code should omit them.
+
+## Migration and breaking changes
+
+`AllowedJmlClauses` and `PurityValidator` moved from `com.github.jmlparser.lint.rules` to `io.github.jmltoolkit.lint.rules`. Existing `disabledRules`/`jmlproject.json` entries naming `com.github.jmlparser.lint.rules.AllowedJmlClauses` or `com.github.jmlparser.lint.rules.PurityValidator` are still honored through compatibility aliases, but Kotlin/Java code importing the old package must update its imports. The stale `com.github.jmlparser.lint.rules` service descriptor was removed; rule discovery uses `META-INF/services/io.github.jmltoolkit.lint.LintRule`.
 
 ## Rules and diagnostics
 

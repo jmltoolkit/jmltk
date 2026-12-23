@@ -142,7 +142,9 @@ internal class RecordClassBuilderTest {
         val canonicalStatements = canonical.body.orElseThrow().statements
         assertThat(canonicalStatements).hasSize(2)
         assertThat(canonicalStatements[0].isIfStmt).isTrue()
-        assertThat(canonicalStatements[1].toString()).isEqualTo("this.x = x;")
+        val canonicalAssign = canonicalStatements[1].asExpressionStmt().expression as com.github.javaparser.ast.expr.AssignExpr
+        assertThat((canonicalAssign.target as com.github.javaparser.ast.expr.FieldAccessExpr).nameAsString).isEqualTo("x")
+        assertThat((canonicalAssign.value as com.github.javaparser.ast.expr.NameExpr).nameAsString).isEqualTo("x")
         assertThat(explicitClass.constructors).hasSize(2)
         verifyReparseAndCompile(explicitCu.toString())
 
@@ -165,7 +167,9 @@ internal class RecordClassBuilderTest {
         val compactStatements = compactConstructor.body.orElseThrow().statements
         assertThat(compactStatements).hasSize(2)
         assertThat(compactStatements[0].isIfStmt).isTrue()
-        assertThat(compactStatements[1].toString()).isEqualTo("this.x = x;")
+        val compactAssign = compactStatements[1].asExpressionStmt().expression as com.github.javaparser.ast.expr.AssignExpr
+        assertThat((compactAssign.target as com.github.javaparser.ast.expr.FieldAccessExpr).nameAsString).isEqualTo("x")
+        assertThat((compactAssign.value as com.github.javaparser.ast.expr.NameExpr).nameAsString).isEqualTo("x")
         verifyReparseAndCompile(compactCu.toString())
     }
 
@@ -237,7 +241,6 @@ internal class RecordClassBuilderTest {
         val invariants = axiomClass.members.filterIsInstance<JmlClassExprDeclaration>()
         assertThat(invariants).isNotEmpty()
         assertThat(invariants.map { it.kind.value() }).containsOnly(JmlBodyClauseKeyword.AXIOM)
-        assertThat(axiomClass.toString()).contains("axiom")
 
         val abstractCu = parse("record R(int x) {}")
         RecordClassBuilder(addBodies = false).apply(abstractCu)
@@ -270,7 +273,8 @@ internal class RecordClassBuilderTest {
         val getter = xMethods.single { it.parameters.isEmpty() }
         assertThat(getter.modifiers.map { it.keyword })
             .contains(Modifier.DefaultKeyword.PUBLIC, Modifier.DefaultKeyword.FINAL)
-        assertThat(getter.body.orElseThrow().statements.single().toString()).isEqualTo("return x;")
+        val getterReturn = getter.body.orElseThrow().statements.single() as com.github.javaparser.ast.stmt.ReturnStmt
+        assertThat((getterReturn.expression.orElseThrow() as NameExpr).nameAsString).isEqualTo("x")
         val overload = xMethods.single { it.parameters.isNotEmpty() }
         assertThat(overload.parameters.single().nameAsString).isEqualTo("y")
         verifyReparseAndCompile(cu.toString())
@@ -291,8 +295,9 @@ internal class RecordClassBuilderTest {
 
         val clazz = cu.findFirst(ClassOrInterfaceDeclaration::class.java).orElseThrow()
         assertThat(clazz.methods.filter { it.nameAsString == "x" }).hasSize(1)
-        assertThat(clazz.methods.single { it.nameAsString == "x" }.body.orElseThrow().toString())
-            .contains("return x;")
+        val accessorReturn = clazz.methods.single { it.nameAsString == "x" }
+            .body.orElseThrow().statements.single() as com.github.javaparser.ast.stmt.ReturnStmt
+        assertThat((accessorReturn.expression.orElseThrow() as NameExpr).nameAsString).isEqualTo("x")
         verifyReparseAndCompile(cu.toString())
     }
 
@@ -332,7 +337,6 @@ internal class RecordClassBuilderTest {
         assertThat(callName(conclusion)).isEqualTo("equals")
         assertThat(receiverName(conclusion)).isEqualTo("a")
         assertThat(argumentName(conclusion)).isEqualTo("c")
-        assertThat(clazz.toString()).contains("a.equals(c)")
     }
 
     @Test

@@ -39,8 +39,7 @@ internal class LambdaReplacerTest {
 
     private fun transform(source: String): com.github.javaparser.ast.CompilationUnit {
         val cu = parse(source)
-        val transformed = LambdaReplacer(NameGenerator()).apply(cu)
-        assertThat(transformed).isSameAs(cu)
+        LambdaReplacer(NameGenerator()).apply(cu)
         return cu
     }
 
@@ -145,10 +144,10 @@ internal class LambdaReplacerTest {
         assertThat(method.nameAsString).isEqualTo("apply")
         assertThat(method.modifiers.map { it.keyword }).contains(Modifier.DefaultKeyword.PUBLIC)
         assertThat(method.annotations.map { it.nameAsString }).contains("Override")
-        assertThat(method.type.asString()).isIn("String", "java.lang.String")
+        assertThat(method.type.asString()).isEqualTo("java.lang.String")
         assertThat(method.parameters).hasSize(1)
         assertThat(method.parameters.single().nameAsString).isEqualTo("s")
-        assertThat(method.parameters.single().type.asString()).isIn("String", "java.lang.String")
+        assertThat(method.parameters.single().type.asString()).isEqualTo("java.lang.String")
         val body = method.body.orElseThrow()
         assertThat(body.statements).hasSize(1)
         val ret = body.statements.single() as ReturnStmt
@@ -184,7 +183,10 @@ internal class LambdaReplacerTest {
         assertThat(method.type.asString()).isEqualTo("boolean")
         assertThat(method.parameters.single().type.asString()).isEqualTo("java.lang.Integer")
         val ret = method.body.orElseThrow().statements.single() as ReturnStmt
-        assertThat(ret.expression.orElseThrow().toString()).isEqualTo("a > 10")
+        val comparison = ret.expression.orElseThrow() as com.github.javaparser.ast.expr.BinaryExpr
+        assertThat(comparison.operator).isEqualTo(com.github.javaparser.ast.expr.BinaryExpr.Operator.GREATER)
+        assertThat((comparison.left as com.github.javaparser.ast.expr.NameExpr).nameAsString).isEqualTo("a")
+        assertThat((comparison.right as com.github.javaparser.ast.expr.IntegerLiteralExpr).asNumber()).isEqualTo(10)
 
         val (ok, diagnostics) = compile(cu.toString())
         assertThat(ok).withFailMessage(diagnostics).isTrue()

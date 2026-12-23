@@ -19,7 +19,6 @@ import com.github.javaparser.ast.body.CompactConstructorDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.RecordDeclaration
-import com.github.javaparser.ast.comments.Comment
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.BinaryExpr.Operator.AND
 import com.github.javaparser.ast.expr.BinaryExpr.Operator.EQUALS
@@ -172,7 +171,7 @@ class RecordClassBuilder(
                         getter.modifiers.add(mod.clone())
                     }
                 }
-                getter.body.get().addStatement(ReturnStmt(parameter.nameAsExpression))
+                getter.body.get().addStatement(ReturnStmt(NameExpr(parameter.nameAsString)))
                 addGenerated(getter, javaClass.simpleName)
             }
         }
@@ -400,7 +399,7 @@ class RecordClassBuilder(
             hashCode.addAnnotation(Override::class.java)
             hashCode.setType(Integer.TYPE)
             if (addBodies) {
-                val args = recordDeclaration.parameters.map { it.nameAsExpression as Expression }
+                val args = recordDeclaration.parameters.map { NameExpr(it.nameAsString) as Expression }
                 hashCode.body.get()
                     .addStatement(ReturnStmt(callObjects("hash", NodeList(args))))
             } else {
@@ -473,7 +472,7 @@ class RecordClassBuilder(
                 body.addStatement("final ${clazz.nameAsString} that = (${clazz.nameAsString}) o;")
 
                 val equalFields = recordDeclaration.parameters
-                    .map { callObjects("equals", it.nameAsExpression, FieldAccessExpr(NameExpr("that"), it.nameAsString)) }
+                    .map { callObjects("equals", NameExpr(it.nameAsString), FieldAccessExpr(NameExpr("that"), it.nameAsString)) }
                     .reduceOrNull { a, b -> BinaryExpr(a, b, AND) }
 
                 body.addStatement(ReturnStmt(equalFields ?: BooleanLiteralExpr(true)))

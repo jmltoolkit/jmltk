@@ -43,6 +43,7 @@ class AddForeachCountVariable : Transformer {
         }
 
     companion object {
+        /** Name of the JML ghost counter variable introduced for each loop. */
         const val VARIABLE_NAME_COUNT: String = "\\count"
         private val TRANSFORMED_KEY: DataKey<Boolean> = object : DataKey<Boolean>() {}
 

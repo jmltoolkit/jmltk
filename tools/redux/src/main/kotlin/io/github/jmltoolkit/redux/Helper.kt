@@ -5,14 +5,18 @@
 package io.github.jmltoolkit.redux
 
 import com.github.javaparser.StaticJavaParser
-import com.github.javaparser.ast.body.BodyDeclaration
-import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.expr.StringLiteralExpr
 import com.github.javaparser.ast.jml.NodeWithContracts
 import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations
 import javax.annotation.processing.Generated
 
 /**
+ * Adds a single-member `@javax.annotation.processing.Generated(text)` annotation to [node].
+ *
+ * ```kotlin
+ * val clazz = ClassOrInterfaceDeclaration()
+ * addGenerated(clazz, "MyTransformer")
+ * ```
  *
  * @author Alexander Weigl
  * @version 1 (02.05.26)
@@ -24,14 +28,15 @@ fun addGenerated(node: NodeWithAnnotations<*>, text: String) {
     )
 }
 
-fun attachTypeSpec(clazz: TypeDeclaration<*>, spec: String?) {
-    if (spec == null) return
-    val specification = StaticJavaParser.parseJmlClassLevel(spec)
-    for (node in specification.children) {
-        clazz.addMember(node as BodyDeclaration<*>)
-    }
-}
-
+/**
+ * Parses the JML method contract [spec] and attaches it to [node]; when [spec] is null nothing
+ * is changed.
+ *
+ * ```kotlin
+ * val method = MethodDeclaration()
+ * attachContract(method, "requires true; ensures true;")
+ * ```
+ */
 fun attachContract(node: NodeWithContracts<*>, spec: String?) {
     if (spec == null) return
     val specification = StaticJavaParser.parseJmlContract(spec)

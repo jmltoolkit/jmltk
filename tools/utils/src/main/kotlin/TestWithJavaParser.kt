@@ -6,19 +6,31 @@ package io.github.jmltoolkit.utils
 
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
-import com.github.javaparser.Problem
-import com.github.javaparser.ast.Node
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver
-import java.util.function.Consumer
 
 /**
+ * Base class for tests that parse Java/JML with a configured symbol solver.
+ *
+ * By default the classpath-root resource `Test.java` is parsed and checked; subclasses in another package still find
+ * the root resource. Pass an explicit resource path to `TestWithJavaParser("path/Test.java")`, or `null` to skip
+ * fixture parsing. A missing or unparsable expected resource fails loudly with an [IllegalStateException].
+ *
+ * Example:
+ * ```kotlin
+ * class MyParserTest : TestWithJavaParser() {
+ *     @Test fun parses() {
+ *         val result = parser.parse("class A {}")
+ *         assert(result.isSuccessful)
+ *     }
+ * }
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (14.10.22)
  */
-open class TestWithJavaParser {
+open class TestWithJavaParser @JvmOverloads constructor(testResource: String? = DEFAULT_TEST_RESOURCE) {
     protected val parser: JavaParser
-    protected var parent: Node? = null
 
     init {
         val config = ParserConfiguration()
@@ -26,16 +38,26 @@ open class TestWithJavaParser {
         config.setSymbolResolver(JavaSymbolSolver(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader())))
         parser = JavaParser(config)
 
-        val resourceAsStream = javaClass.getResourceAsStream("Test.java")
-        if (resourceAsStream != null) {
-            val r = parser.parse(resourceAsStream)
-            if (!r.isSuccessful) {
-                r.problems.forEach(Consumer { x: Problem? -> System.err.println(x) })
-                error("Error during parsing")
+        if (testResource != null) {
+            val resourcePath = testResource.removePrefix("/")
+            val stream = javaClass.classLoader.getResourceAsStream(resourcePath)
+                ?: javaClass.getResourceAsStream("/$resourcePath")
+            if (stream == null) {
+                throw IllegalStateException("Test resource '$testResource' was not found on the classpath")
             }
-            parent = r.result.get().getType(0)
-        } else {
-            parent = null
+            stream.use { input ->
+                val result = parser.parse(input)
+                if (!result.isSuccessful) {
+                    throw IllegalStateException(
+                        "Failed to parse test resource '$testResource': " +
+                            result.problems.joinToString(separator = "; ") { it.toString() }
+                    )
+                }
+            }
         }
+    }
+
+    companion object {
+        const val DEFAULT_TEST_RESOURCE: String = "Test.java"
     }
 }

@@ -4,5 +4,8 @@ plugins {
 
 dependencies {
     api(project(":jmlparser-symbol-solver-core"))
-    testImplementation(libs.snakeyaml)
+}
+
+tasks.named<Test>("test") {
+    systemProperty("jmltk.repositoryRoot", rootProject.projectDir.absolutePath)
 }

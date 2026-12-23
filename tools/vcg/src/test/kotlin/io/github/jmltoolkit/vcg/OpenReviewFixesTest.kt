@@ -452,4 +452,155 @@ class OpenReviewFixesTest {
     }
 
     //endregion
+
+    //region round 2: switch block scope across fall-through and nested throwing calls
+
+    private fun assertKindFailed(result: VcgResult, kind: String, label: String) {
+        val st = statuses(result)
+        assertTrue(
+            result.conditions.any { it.kind == kind && st[it.id] == VcgResult.Status.FAILED },
+            "$label must have a FAILED `$kind` condition: ${describe(result, st)}"
+        )
+    }
+
+    private val switchFallthroughSource = """
+        class SwitchFallthroughScope {
+            int x;
+
+            //@ requires k == 1 || k == 2;
+            //@ requires this.x == 0;
+            //@ ensures this.x == 0;
+            void fallthroughRight(int k) {
+                switch (k) {
+                    case 1: int x = 7;
+                    case 2: x = 3; break;
+                }
+            }
+
+            //@ requires k == 1 || k == 2;
+            //@ requires this.x == 0;
+            //@ ensures this.x == 3;
+            void fallthroughWrong(int k) {
+                switch (k) {
+                    case 1: int x = 7;
+                    case 2: x = 3; break;
+                }
+            }
+
+            //@ requires k == 1 || k == 2;
+            //@ requires this.x == 0;
+            //@ ensures this.x == 3;
+            void afterSwitchWritesField(int k) {
+                switch (k) {
+                    case 1: int x = 7; break;
+                    default: break;
+                }
+                x = 3;
+            }
+        }
+    """.trimIndent()
+
+    private val switchFallthroughCu by lazy {
+        parseSource(switchFallthroughSource, "SwitchFallthroughScope.java")
+    }
+
+    @Test
+    fun `switch fall-through shares one block scope and cleans it after the switch`() {
+        for (opts in listOf(u, b)) {
+            assertAllProven(verify(switchFallthroughCu, "fallthroughRight", opts), "fallthroughRight $opts")
+            assertHasFailed(verify(switchFallthroughCu, "fallthroughWrong", opts), "fallthroughWrong $opts")
+            assertAllProven(verify(switchFallthroughCu, "afterSwitchWritesField", opts), "afterSwitchWritesField $opts")
+        }
+    }
+
+    private val nestedThrowSource = """
+        class LoopNestedThrowFixes {
+            static class Box {
+                //@ ensures true;
+                //@ assignable \nothing;
+                void ping() { }
+            }
+
+            //@ requires true;
+            //@ assignable \nothing;
+            //@ signals (\everything e) true;
+            int throwing() { throw new RuntimeException(); }
+
+            //@ requires true;
+            //@ assignable \nothing;
+            //@ ensures \result == v;
+            int id(int v) { return v; }
+
+            //@ requires true;
+            //@ assignable \nothing;
+            //@ signals (\everything e) true;
+            Box box() { throw new RuntimeException(); }
+
+            /*@ normal_behavior
+              @   requires true;
+              @   assignable \everything;
+              @   ensures true;
+              @*/
+            void loopCallArgument() {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= 1;
+                //@ decreasing 1 - i;
+                while (i < 1) {
+                    id(throwing());
+                    i = i + 1;
+                }
+            }
+
+            /*@ normal_behavior
+              @   requires true;
+              @   assignable \everything;
+              @   ensures true;
+              @*/
+            void loopCallReceiver() {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= 1;
+                //@ decreasing 1 - i;
+                while (i < 1) {
+                    box().ping();
+                    i = i + 1;
+                }
+            }
+
+            /*@ normal_behavior
+              @   requires arr != null && arr.length >= 1;
+              @   assignable arr[*];
+              @   ensures true;
+              @*/
+            void loopAssignTargetIndex(int[] arr) {
+                int i = 0;
+                //@ maintaining 0 <= i && i <= 1;
+                //@ decreasing 1 - i;
+                while (i < 1) {
+                    arr[throwing()] = 1;
+                    i = i + 1;
+                }
+            }
+        }
+    """.trimIndent()
+
+    private val nestedThrowCu by lazy {
+        parseSource(nestedThrowSource, "LoopNestedThrowFixes.java")
+    }
+
+    @Test
+    fun `throwing calls nested in call arguments are loop-exceptional`() {
+        assertKindFailed(verify(nestedThrowCu, "loopCallArgument"), "normal-behavior", "loopCallArgument")
+    }
+
+    @Test
+    fun `throwing calls nested in receivers are loop-exceptional`() {
+        assertKindFailed(verify(nestedThrowCu, "loopCallReceiver"), "normal-behavior", "loopCallReceiver")
+    }
+
+    @Test
+    fun `throwing calls nested in assignment target indices are loop-exceptional`() {
+        assertKindFailed(verify(nestedThrowCu, "loopAssignTargetIndex"), "normal-behavior", "loopAssignTargetIndex")
+    }
+
+    //endregion
 }

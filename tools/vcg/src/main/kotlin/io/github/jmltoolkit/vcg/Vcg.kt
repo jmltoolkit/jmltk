@@ -4667,23 +4667,34 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         guard: SExpr,
         mode: Mode,
         includeExisting: Boolean = true,
-    ): SExpr {
+    ): SExpr = withLocalScope(stmts, includeExisting) { exec(stmts, guard, mode) }
+
+    /** Runs [body] while treating declarations in [scopeStmts] as a lexical scope:
+     *  on exit the declared locals are dropped (or restored to their pre-scope
+     *  environment entry), `declaredLocals`/type tables are restored. */
+    private fun <T> withLocalScope(
+        scopeStmts: List<NfStmt>,
+        includeExisting: Boolean,
+        body: () -> T,
+    ): T {
         val declaredBefore = HashSet(declaredLocals)
         val envBefore = LinkedHashMap(env)
         val typesBefore = HashMap(envTypes)
         val javaBefore = HashMap(envJavaTypes)
-        val exit = exec(stmts, guard, mode)
-        val declared = declaredLocalNames(stmts)
-        val names = if (includeExisting) declared else declared.filterTo(HashSet()) { it !in declaredBefore }
-        for (n in names) {
-            if (envBefore.containsKey(n)) env[n] = envBefore[n]!! else env.remove(n)
-            if (typesBefore.containsKey(n)) envTypes[n] = typesBefore[n]!! else envTypes.remove(n)
-            if (javaBefore.containsKey(n)) envJavaTypes[n] = javaBefore[n] else envJavaTypes.remove(n)
-            arrayComponentTypes.remove(n)
+        try {
+            return body()
+        } finally {
+            val declared = declaredLocalNames(scopeStmts)
+            val names = if (includeExisting) declared else declared.filterTo(HashSet()) { it !in declaredBefore }
+            for (n in names) {
+                if (envBefore.containsKey(n)) env[n] = envBefore[n]!! else env.remove(n)
+                if (typesBefore.containsKey(n)) envTypes[n] = typesBefore[n]!! else envTypes.remove(n)
+                if (javaBefore.containsKey(n)) envJavaTypes[n] = javaBefore[n] else envJavaTypes.remove(n)
+                arrayComponentTypes.remove(n)
+            }
+            declaredLocals.clear()
+            declaredLocals.addAll(declaredBefore)
         }
-        declaredLocals.clear()
-        declaredLocals.addAll(declaredBefore)
-        return exit
     }
 
     /**
@@ -5319,23 +5330,29 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // whole chain (the selector is evaluated once and labels are compile-time
         // constants), so the default group can decide up front whether to fire.
         val anyMatch = selfMatches.fold(term.makeFalse()) { acc, m -> term.or(acc, m) }
-        loopContext.addLast(s.switchId to true)
-        var entered: SExpr = term.makeFalse()
-        for ((i, c) in s.cases.withIndex()) {
-            // labelled group: enters when the selector equals one of its labels or a
-            // previous group already started (fall through); default: enters when no
-            // label matched anywhere
-            val enterNow = if (c.labels.isEmpty()) term.not(anyMatch) else selfMatches[i]
-            val cond = term.or(entered, enterNow)
-            val condG = term.and(g, cond)
-            execScoped(c.body, condG, mode, includeExisting = false)
-            // phi-style: `enteredNext = ite(condG, true, entered)`; folding the guard
-            // in keeps the flag false on paths where the whole switch is dead
-            val enteredNext = freshTemp(SmtType.BOOL)
-            emitPhi(mode, equality(enteredNext, iteTerm(condG, term.makeTrue(), entered)))
-            entered = enteredNext
+        // Java gives all case groups of one switch block a single lexical scope:
+        // a local declared in `case 1` is in scope in a fall-through `case 2` and
+        // is only dropped after the whole switch.
+        val switchBodies = s.cases.flatMap { it.body }
+        withLocalScope(switchBodies, includeExisting = false) {
+            loopContext.addLast(s.switchId to true)
+            var entered: SExpr = term.makeFalse()
+            for ((i, c) in s.cases.withIndex()) {
+                // labelled group: enters when the selector equals one of its labels or a
+                // previous group already started (fall through); default: enters when no
+                // label matched anywhere
+                val enterNow = if (c.labels.isEmpty()) term.not(anyMatch) else selfMatches[i]
+                val cond = term.or(entered, enterNow)
+                val condG = term.and(g, cond)
+                exec(c.body, condG, mode)
+                // phi-style: `enteredNext = ite(condG, true, entered)`; folding the guard
+                // in keeps the flag false on paths where the whole switch is dead
+                val enteredNext = freshTemp(SmtType.BOOL)
+                emitPhi(mode, equality(enteredNext, iteTerm(condG, term.makeTrue(), entered)))
+                entered = enteredNext
+            }
+            loopContext.removeLast()
         }
-        loopContext.removeLast()
         // reset the switch-scoped break flag so it does not leak into the next
         // iteration of an enclosing unrolled loop (this switch node runs unchanged)
         val prevBrk = env[ExprTranslator.BREAK + s.switchId] ?: term.makeFalse()
@@ -6709,9 +6726,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         when (s) {
             is NfThrow -> true
 
-            is NfCall -> callCanThrow(s.call, visited)
+            is NfCall -> exprMayThrow(s.call, visited)
 
-            is NfAssign -> !s.ghost && exprMayThrow(s.rhs, visited)
+            is NfAssign -> !s.ghost && (
+                exprMayThrow(s.rhs, visited) || when (val t = s.target) {
+                is NfArray -> exprMayThrow(t.index, visited)
+                is NfField -> exprMayThrow(t.receiverExpr, visited)
+                else -> false
+            }
+            )
 
             is NfIf -> exprMayThrow(s.cond, visited) ||
                 bodyMayThrow(s.thenStmts, visited) || bodyMayThrow(s.elseStmts, visited)

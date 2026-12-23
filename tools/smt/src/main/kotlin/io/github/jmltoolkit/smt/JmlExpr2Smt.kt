@@ -39,15 +39,23 @@ class JmlExpr2Smt(
 
     override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr {
         val array = n.name.accept(this, arg)
-        val index = n.index.accept(this, arg)
+        val indexRaw = n.index.accept(this, arg)
+        val arraySort = array.smtType as? SmtType.Array
+        val indexSort = arraySort?.from ?: translator.getType(ResolvedPrimitiveType.INT)
+        val index = translator.convert(indexRaw, indexSort)
         val rtype = n.calculateResolvedType()
         val stypes = translator.getType(rtype)
         return termFactory.select(stypes, rtype, array, index)
     }
 
-    override fun visit(n: ArrayCreationExpr, arg: Any?): SExpr? {
+    override fun visit(n: ArrayCreationExpr, arg: Any?): SExpr {
         if (n.initializer.isPresent) {
-            return n.initializer.get().accept(this, arg)
+            val arraySort = try {
+                translator.getType(n.calculateResolvedType()) as? SmtType.Array
+            } catch (e: Exception) {
+                null
+            }
+            return translateArrayInitializer(n.initializer.get(), arraySort, arg)
         }
 
         val name = smtLog.freshName("anon_array_")
@@ -56,65 +64,100 @@ class JmlExpr2Smt(
         smtLog.declareConst(name, type)
         val variable: SExpr = termFactory.variable(type, rType, name)
         val zero: SExpr = translator.makeInt(BigInteger.ZERO)
-        val arrayLength: SExpr = translator.arrayLength(variable)
+        val indexSort = translator.getType(ResolvedPrimitiveType.INT)
 
-        val boundedVars = ArrayList<SExpr>()
+        val boundVariables = ArrayList<SExpr>()
         var accessLevel: SExpr = variable
-        for (i in 0 until n.levels.size) {
+        var accessSort: SmtType = type
+        for (i in n.levels.indices) {
             val level: ArrayCreationLevel = n.levels[i]
-            if (i == 0) {
-                if (level.dimension.isPresent) {
-                    val length: SExpr = level.dimension.get().accept(this, arg)!!
-                    smtLog.addAssert(termFactory.equality(arrayLength, length))
-                } else {
-                    smtLog.addAssert(termFactory.lessOrEquals(zero, arrayLength, true))
-                }
+            val currentArray = accessSort as? SmtType.Array
+            val elementSort = currentArray?.to ?: type
+            val levelIndexSort = currentArray?.from ?: indexSort
+            val assertion = if (level.dimension.isPresent) {
+                val lengthRaw = level.dimension.get().accept(this, arg)
+                val length = translator.convert(lengthRaw, levelIndexSort)
+                termFactory.equality(translator.arrayLength(accessLevel), length)
             } else {
-                if (level.dimension.isPresent) {
-                    val length: SExpr = level.dimension.get().accept(this, arg)!!
-                    smtLog.addAssert(
-                        termFactory.forall(
-                            boundedVars,
-                            termFactory.equality(translator.arrayLength(accessLevel), length)
-                        )
-                    )
-                } else {
-                    smtLog.addAssert(
-                        termFactory.forall(
-                            boundedVars,
-                            termFactory.lessOrEquals(zero, translator.arrayLength(accessLevel), true)
-                        )
-                    )
-                }
+                termFactory.lessOrEquals(zero, translator.arrayLength(accessLevel), true)
             }
-            boundedVars.add(termFactory.binder(SmtType.INT, "idx$i"))
-            accessLevel = termFactory.select(
-                SmtType.JAVA_OBJECT, null, accessLevel,
-                termFactory.variable(SmtType.INT, null, "idx$i")
-            )
+            if (i == 0) {
+                smtLog.addAssert(assertion)
+            } else {
+                smtLog.addAssert(termFactory.forall(boundVariables, assertion))
+            }
+            if (i < n.levels.size - 1) {
+                val indexName = "idx$i"
+                val indexVar = termFactory.variable(levelIndexSort, ResolvedPrimitiveType.INT, indexName)
+                boundVariables.add(termFactory.binder(levelIndexSort, indexName))
+                accessLevel = termFactory.select(elementSort, null, accessLevel, indexVar)
+                accessSort = elementSort
+            }
         }
         return variable
     }
 
     override fun visit(n: ArrayInitializerExpr, arg: Any?): SExpr {
-        val name = smtLog.freshName("anon_array_")
-        val seq = n.values.map { it.accept(this, arg) }
-        val myType: SmtType.Array = SmtType.Array(SmtType.INT, seq.first().smtType!!)
-        smtLog.declareConst(name, myType)
-        val `var`: SExpr = termFactory.variable(myType, null, name)
-        for (i in seq.indices) {
-            smtLog.addAssert( // (store ary idx sub)
-                termFactory.store(`var`, translator.makeInt(i.toLong()), seq[i])
-            )
-        }
-
-        val zero: SExpr = translator.makeInt(0)
-        val length: SExpr = translator.arrayLength(`var`)
-        smtLog.addAssert(termFactory.equality(length, translator.makeInt(n.values.size.toLong())))
-        return `var`
+        val expected = resolveArraySort(n)
+        return translateArrayInitializer(n, expected, arg)
     }
 
-    override fun visit(n: AssignExpr?, arg: Any?): SExpr? = super.visit(n, arg)
+    private fun resolveArraySort(n: ArrayInitializerExpr): SmtType.Array? {
+        val parentType: ResolvedType? = try {
+            when (val parent = n.parentNode.orElse(null)) {
+                is VariableDeclarator -> parent.type.resolve()
+                is ArrayCreationExpr -> parent.calculateResolvedType()
+                else -> n.calculateResolvedType()
+            }
+        } catch (e: Exception) {
+            null
+        }
+        return try {
+            if (parentType != null && parentType.isArray) {
+                translator.getType(parentType) as? SmtType.Array
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun translateArrayInitializer(
+        n: ArrayInitializerExpr,
+        expected: SmtType.Array?,
+        arg: Any?
+    ): SExpr {
+        // Allocate the outer name before visiting nested initializers so the outer
+        // array is always `anon_array_1` and nested arrays follow in source order.
+        val name = smtLog.freshName("anon_array_")
+        val expectedElementSort = expected?.to
+        val rawValues = n.values.map { valueNode ->
+            if (valueNode is ArrayInitializerExpr) {
+                translateArrayInitializer(valueNode, expectedElementSort as? SmtType.Array, arg)
+            } else {
+                valueNode.accept(this, arg)
+            }
+        }
+        val arraySort = expected ?: run {
+            val indexSort = translator.getType(ResolvedPrimitiveType.INT)
+            val elementSort = rawValues.firstOrNull()?.smtType ?: indexSort
+            SmtType.Array(indexSort, elementSort)
+        }
+        val values = rawValues.map { translator.convert(it, arraySort.to) }
+        smtLog.declareConst(name, arraySort)
+        val variable: SExpr = termFactory.variable(arraySort, null, name)
+        val length: SExpr = translator.arrayLength(variable)
+        smtLog.addAssert(termFactory.equality(length, translator.makeInt(n.values.size.toLong())))
+        for (i in values.indices) {
+            val index = translator.makeInt(i.toLong())
+            val access = termFactory.select(arraySort.to, null, variable, index)
+            smtLog.addAssert(termFactory.equality(access, values[i]))
+        }
+        return variable
+    }
+
+    override fun visit(n: AssignExpr, arg: Any?): SExpr = unsupported(n)
 
     override fun visit(n: BinaryExpr, arg: Any?): SExpr {
         val left = n.left.accept(this, arg)
@@ -169,7 +212,9 @@ class JmlExpr2Smt(
 
     override fun visit(n: CharLiteralExpr, arg: Any?): SExpr = translator.makeChar(n)
 
-    override fun visit(n: ClassExpr?, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: ClassExpr, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: EnclosedExpr, arg: Any?): SExpr = n.inner.accept(this, arg)
 
     override fun visit(n: ConditionalExpr, arg: Any?): SExpr {
         val condition = n.condition.accept(this, arg)
@@ -222,12 +267,44 @@ class JmlExpr2Smt(
     }
 
     override fun visit(n: InstanceOfExpr, arg: Any?): SExpr {
-        val leftType = n.expression.calculateResolvedType()
-        val rightType = n.type.resolve()
-
-        // TODO weigl return leftType.asReferenceType()
-        // Pattern matching
-        return termFactory.makeTrue()
+        if (n.expression is NullLiteralExpr) {
+            // `null instanceof T` is always false in Java.
+            return termFactory.makeFalse()
+        }
+        if (n.pattern.isPresent) {
+            throw UnsupportedFeatureException(
+                "Pattern matching instanceof is not supported by the SMT translator: $n",
+                n.range.orElse(null)
+            )
+        }
+        val targetType = try {
+            n.type.resolve()
+        } catch (e: Exception) {
+            throw UnsupportedFeatureException("Unresolved instanceof target type: $n", n.range.orElse(null), e)
+        }
+        val leftType = try {
+            n.expression.calculateResolvedType()
+        } catch (e: Exception) {
+            throw UnsupportedFeatureException("Unresolved instanceof operand type: $n", n.range.orElse(null), e)
+        }
+        if (leftType.isReferenceType && targetType.isReferenceType) {
+            val related = try {
+                val left = leftType.asReferenceType()
+                val target = targetType.asReferenceType()
+                target.isAssignableBy(left) || left.isAssignableBy(target)
+            } catch (e: Exception) {
+                throw UnsupportedFeatureException(
+                    "Cannot decide instance-of compatibility for: $n",
+                    n.range.orElse(null),
+                    e
+                )
+            }
+            if (!related) return termFactory.makeFalse()
+        }
+        throw UnsupportedFeatureException(
+            "Runtime instanceof checks are not modeled by the SMT translator: $n",
+            n.range.orElse(null)
+        )
     }
 
     override fun visit(n: IntegerLiteralExpr, arg: Any?): SExpr = translator.makeInt(n)
@@ -238,9 +315,10 @@ class JmlExpr2Smt(
         datatypeHandler(n)?.let {
             return it
         }
-        val method = n.resolve()
-        val variable: SExpr = translator.makeVar(method.returnType)
-        return variable
+        throw UnsupportedFeatureException(
+            "Unsupported method call '$n': method bodies require a backend-specific encoding",
+            n.range.orElse(null)
+        )
     }
 
     override fun visit(n: ObjectCreationExpr?, arg: Any?): SExpr {
@@ -255,11 +333,13 @@ class JmlExpr2Smt(
 
     override fun visit(n: UnaryExpr, arg: Any?): SExpr = translator.unary(n.operator, n.expression.accept(this, arg))
 
-    override fun visit(n: LambdaExpr?, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: LambdaExpr, arg: Any?): SExpr = unsupported(n)
 
-    override fun visit(n: TypeExpr?, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: TypeExpr, arg: Any?): SExpr = unsupported(n)
 
-    override fun visit(n: SwitchExpr?, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: SwitchExpr, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: MethodReferenceExpr, arg: Any?): SExpr = unsupported(n)
 
     override fun visit(n: TextBlockLiteralExpr, arg: Any?): SExpr = makeString(n.asString())
 
@@ -286,9 +366,9 @@ class JmlExpr2Smt(
         return SAtom(SmtType.STRING, null, sb.toString())
     }
 
-    override fun visit(n: RecordPatternExpr, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: RecordPatternExpr, arg: Any?): SExpr = unsupported(n)
 
-    override fun visit(n: TypePatternExpr, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: TypePatternExpr, arg: Any?): SExpr = unsupported(n)
 
     override fun visit(n: JmlQuantifiedExpr, arg: Any?): SExpr? {
         if (JmlQuantifierDesugarer.isElementQuantifier(n)) {
@@ -361,10 +441,13 @@ class JmlExpr2Smt(
         return boundedVars.bind(translator, n.variables) {
             val vars = mutableListOf<SExpr>()
             for (variable in n.variables.variables) {
+                val initializer = variable.initializer.orElseThrow {
+                    UnsupportedFeatureException("Unsupported \\let variable without initializer: $variable")
+                }
                 vars.add(
                     termFactory.list(
                         null, SmtType.BOOL, variable.nameAsString,
-                        variable.initializer.get().accept(this, arg)
+                        initializer.accept(this, arg)
                     )
                 )
             }
@@ -391,7 +474,7 @@ class JmlExpr2Smt(
         return termFactory.list(null, SmtType.BOOL, n.operator.identifier, left, right)
     }
 
-    override fun visit(n: JmlTypeExpr?, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: JmlTypeExpr, arg: Any?): SExpr = unsupported(n)
 
     override fun visit(n: JmlLemmaDeclaration, arg: Any?): SExpr? {
         // Lemmas are spec-only declarations for the KeY prover; a formula tree
@@ -399,6 +482,12 @@ class JmlExpr2Smt(
         // default) documents that lemmas produce no SMT term.
         return null
     }
+
+    private fun unsupported(n: com.github.javaparser.ast.expr.Expression): Nothing =
+        throw UnsupportedFeatureException(
+            "Unsupported expression in SMT translation: $n",
+            n.range.orElse(null)
+        )
 
     companion object {
         private val termFactory: SmtTermFactory = SmtTermFactory

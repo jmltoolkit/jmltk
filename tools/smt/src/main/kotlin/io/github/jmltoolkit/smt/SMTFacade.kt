@@ -44,6 +44,10 @@ object SMTFacade {
                 BitVectorArithmeticTranslator(smtLog)
             }
         )
-        return expr.accept(visitor, null)
+        val term: SExpr? = expr.accept(visitor, null)
+        return term ?: throw UnsupportedFeatureException(
+            "Unsupported expression in SMT translation: $expr",
+            expr.range.orElse(null)
+        )
     }
 }

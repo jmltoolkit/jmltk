@@ -67,18 +67,39 @@ class SmtTest {
             return obj
                 .map { ExprTestCase(it) }
                 .filter { !it.disabled }
-                .flatMap {
-                    listOf(
-                        DynamicTest.dynamicTest(it.expr + " int") {
-                            it.resultInt?.let { r -> smtTranslation(it.expr, r, true) }
-                        },
-                        DynamicTest.dynamicTest(it.expr + " bv") {
-                            it.resultBv?.let { r -> smtTranslation(it.expr, r, false) }
-                        },
-                        DynamicTest.dynamicTest(it.expr + " _") {
-                            it.result?.let { r -> smtTranslation(it.expr, r, true) }
-                        }
-                    )
+                .flatMap { case ->
+                    val tests = mutableListOf<DynamicTest>()
+                    case.resultInt?.let { expected ->
+                        tests.add(
+                            DynamicTest.dynamicTest(case.expr + " int") {
+                                smtTranslation(case.expr, expected, true)
+                            }
+                        )
+                    }
+                    case.resultBv?.let { expected ->
+                        tests.add(
+                            DynamicTest.dynamicTest(case.expr + " bv") {
+                                smtTranslation(case.expr, expected, false)
+                            }
+                        )
+                    }
+                    case.result?.let { expected ->
+                        tests.add(
+                            DynamicTest.dynamicTest(case.expr + " _") {
+                                smtTranslation(case.expr, expected, true)
+                            }
+                        )
+                    }
+                    if (tests.isEmpty()) {
+                        tests.add(
+                            DynamicTest.dynamicTest(case.expr + " (missing expected result)") {
+                                Assertions.fail<Any>(
+                                    "Enabled fixture '${case.expr}' must declare result, resultInt or resultBv"
+                                )
+                            }
+                        )
+                    }
+                    tests
                 }
         }
     }

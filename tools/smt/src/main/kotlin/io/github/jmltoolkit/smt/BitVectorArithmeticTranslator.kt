@@ -306,9 +306,29 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
     ): String {
         val array = arraySort as? SmtType.Array ?: return base
         if (array.from == indexSort && array.to == canonicalElementSort) return base
-        val tag = arraySort.toString().replace(Regex("[^A-Za-z0-9_]"), "_")
-        return "${base}_$tag"
+        return "${base}_${sortTag(arraySort)}"
     }
+
+    protected fun sortTag(type: SmtType): String = when (type) {
+        is SmtType.Array -> "Array_${sortTag(type.from)}_${sortTag(type.to)}"
+
+        is SmtType.BitVec -> "BV${type.width}"
+
+        is SmtType.Seq -> "Seq_${sortTag(type.of)}"
+
+        is SmtType.Datatype ->
+            if (type.args.isEmpty()) {
+                sanitizeSortTag(type.name)
+            } else {
+                type.name + "_" + type.args.joinToString("_") { sortTag(it) }
+            }
+
+        is SmtType.Uninterpreted -> sanitizeSortTag(type.sortName)
+
+        else -> sanitizeSortTag(type.toString())
+    }
+
+    private fun sanitizeSortTag(text: String): String = text.replace(Regex("[^A-Za-z0-9_]"), "_")
 
     override fun makeInt(i: Long): SExpr = makeInt(BigInteger.valueOf(i))
 
@@ -423,7 +443,10 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
     }
 
     override fun makeVar(rtype: ResolvedType): SExpr {
-        TODO("Not yet implemented")
+        val type = getType(rtype)
+        val name = smtLog.freshName("__var_")
+        smtLog.declareConst(name, type)
+        return term.variable(type, rtype, name)
     }
 
     open fun getPrimitiveType(rType: ResolvedPrimitiveType) =

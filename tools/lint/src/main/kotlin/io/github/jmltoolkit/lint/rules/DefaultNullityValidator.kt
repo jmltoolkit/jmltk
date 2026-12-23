@@ -85,6 +85,8 @@ enum class DefaultNullity(val keyword: String, val jmlAnnotationName: String) {
  * @version 1 (21.09.26)
  */
 class DefaultNullityValidator : LintRuleVisitor() {
+    private data class DeclaredDefault(val value: DefaultNullity?, val conflict: Boolean)
+
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
         get() = object : VoidVisitorAdapter<LintProblemReporter>() {
             override fun visit(n: ClassOrInterfaceDeclaration, arg: LintProblemReporter) {
@@ -96,10 +98,10 @@ class DefaultNullityValidator : LintRuleVisitor() {
                 if (own == null && n.extendedTypes.isNotEmpty()) {
                     val superClass = resolveSuperclass(n.extendedTypes[0])
                     if (superClass != null) {
-                        val parentDefault =
-                            explicitDefault(superClass, superClass.modifiers, superClass.annotations, arg)
+                        val parentDecl = declaredDefault(superClass.modifiers, superClass.annotations)
+                        val parentDefault = parentDecl.value?.takeIf { !parentDecl.conflict }
                         if (parentDefault != null) {
-                            val effective = effectiveDefault(n, arg)
+                            val effective = effectiveDefault(n)
                             arg.hint(
                                 n, CATEGORY, NOT_INHERITED.id,
                                 "Default nullity modifiers are not inherited by derived classes. " +
@@ -113,21 +115,31 @@ class DefaultNullityValidator : LintRuleVisitor() {
             }
 
             override fun visit(n: EnumDeclaration, arg: LintProblemReporter) {
-                checkTypeDeclaration(n, arg, config)
+                checkTypeDeclaration(n, arg)
                 super.visit(n, arg)
             }
 
             override fun visit(n: RecordDeclaration, arg: LintProblemReporter) {
-                checkTypeDeclaration(n, arg, config)
+                checkTypeDeclaration(n, arg)
                 super.visit(n, arg)
             }
 
             override fun visit(n: AnnotationDeclaration, arg: LintProblemReporter) {
-                checkTypeDeclaration(n, arg, config)
+                checkTypeDeclaration(n, arg)
+                super.visit(n, arg)
+            }
+
+            override fun visit(n: ConstructorDeclaration, arg: LintProblemReporter) {
+                checkNoNullityDefaultOnMember(n, n.modifiers, n.annotations, arg)
                 super.visit(n, arg)
             }
 
             override fun visit(n: MethodDeclaration, arg: LintProblemReporter) {
+                checkNoNullityDefaultOnMember(n, n.modifiers, n.annotations, arg)
+                super.visit(n, arg)
+            }
+
+            override fun visit(n: AnnotationMemberDeclaration, arg: LintProblemReporter) {
                 checkNoNullityDefaultOnMember(n, n.modifiers, n.annotations, arg)
                 super.visit(n, arg)
             }
@@ -154,32 +166,37 @@ class DefaultNullityValidator : LintRuleVisitor() {
         annotations: Iterable<AnnotationExpr>,
         arg: LintProblemReporter,
     ): DefaultNullity? {
+        val declared = declaredDefault(modifiers, annotations)
+        if (declared.conflict) reportProblem(n, BOTH_DEFAULT_NULLITY, arg)
+        return declared.value
+    }
+
+    private fun declaredDefault(
+        modifiers: Iterable<Modifier>,
+        annotations: Iterable<AnnotationExpr>,
+    ): DeclaredDefault {
         var found: DefaultNullity? = null
+        var conflict = false
+        fun merge(d: DefaultNullity?) {
+            if (d == null) return
+            if (found == null) {
+                found = d
+            } else if (found != d) {
+                conflict = true
+            }
+        }
         for (modifier in modifiers) {
             val d = when (modifier.keyword) {
                 Modifier.DefaultKeyword.JML_NON_NULL_BY_DEFAULT -> DefaultNullity.NON_NULL
                 Modifier.DefaultKeyword.JML_NULLABLE_BY_DEFAULT -> DefaultNullity.NULLABLE
                 else -> null
             }
-            if (d != null) {
-                if (found == null) {
-                    found = d
-                } else if (found != d) {
-                    reportProblem(n, BOTH_DEFAULT_NULLITY, arg)
-                }
-            }
+            merge(d)
         }
         for (annotation in annotations) {
-            val d = annotationDefault(annotation.nameAsString)
-            if (d != null) {
-                if (found == null) {
-                    found = d
-                } else if (found != d) {
-                    reportProblem(n, BOTH_DEFAULT_NULLITY, arg)
-                }
-            }
+            merge(annotationDefault(annotation.nameAsString))
         }
-        return found
+        return DeclaredDefault(found, conflict)
     }
 
     /**
@@ -187,26 +204,20 @@ class DefaultNullityValidator : LintRuleVisitor() {
      * the JML annotation forms `@NonNullByDefault`/`@NullableByDefault` and, if
      * the `checkJspecifyNullness` option is enabled, the JSpecify default nullness
      * annotations (`@NullMarked`, `@NonNullApi`, `@NonNullFields`, `@NullUnmarked`).
-     * Both simple and qualified names (e.g. `org.jspecify.annotations.NullMarked`) match.
+     * Both simple and qualified names are matched by their exact simple name.
      */
     private fun annotationDefault(name: String): DefaultNullity? {
-        var found: DefaultNullity? = null
+        val simpleName = name.substringAfterLast('.')
         for (d in DefaultNullity.JML_DEFAULT_ANNOTATIONS) {
-            if (name.endsWith(d.jmlAnnotationName)) found = d
+            if (simpleName == d.jmlAnnotationName) return d
         }
         if (checkJspecify) {
-            for ((suffix, d) in DefaultNullity.JSPECIFY_DEFAULT_ANNOTATIONS) {
-                if (name.endsWith(suffix)) found = d
-            }
+            DefaultNullity.JSPECIFY_DEFAULT_ANNOTATIONS[simpleName]?.let { return it }
         }
-        return found
+        return null
     }
 
-    private fun checkTypeDeclaration(
-        n: TypeDeclaration<*>,
-        arg: LintProblemReporter,
-        config: JmlLintingConfig,
-    ) {
+    private fun checkTypeDeclaration(n: TypeDeclaration<*>, arg: LintProblemReporter) {
         explicitDefault(n, n.modifiers, n.annotations, arg)
     }
 
@@ -228,10 +239,8 @@ class DefaultNullityValidator : LintRuleVisitor() {
             }
         }
         for (annotation in annotations) {
-            if (DefaultNullity.JML_DEFAULT_ANNOTATIONS.any {
-                    annotation.nameAsString.endsWith(it.jmlAnnotationName)
-                }
-            ) {
+            val simpleName = annotation.nameAsString.substringAfterLast('.')
+            if (DefaultNullity.JML_DEFAULT_ANNOTATIONS.any { simpleName == it.jmlAnnotationName }) {
                 // Only the JML annotations; the JSpecify default nullness annotations are
                 // also allowed on methods (@NullMarked) and are not checked here.
                 reportProblem(n, NOT_A_CLASS, arg)
@@ -244,27 +253,24 @@ class DefaultNullityValidator : LintRuleVisitor() {
      * closest enclosing class that has one, or the (tool-alterable) top-level default,
      * which is `non_null_by_default` per §3.4.
      */
-    private fun effectiveDefault(n: ClassOrInterfaceDeclaration, arg: LintProblemReporter): DefaultNullity {
+    private fun effectiveDefault(n: ClassOrInterfaceDeclaration): DefaultNullity {
         var enclosing = n.findAncestor(ClassOrInterfaceDeclaration::class.java)
         while (enclosing.isPresent) {
             val c = enclosing.get()
-            val d = explicitDefault(c, c.modifiers, c.annotations, arg)
-            if (d != null) return d
+            val declared = declaredDefault(c.modifiers, c.annotations)
+            if (declared.value != null) return declared.value
             enclosing = c.findAncestor(ClassOrInterfaceDeclaration::class.java)
         }
         return topLevelDefault
     }
 
     /** Top-level default, may be altered by tools. */
-    private var topLevelDefault: DefaultNullity = DefaultNullity.NON_NULL
+    private val topLevelDefault: DefaultNullity
+        get() = config.topLevelNullity
 
     /** Whether the JSpecify nullness annotations should be considered. */
-    private var checkJspecify: Boolean = false
-
-    override fun customInitialization() {
-        topLevelDefault = config.topLevelNullity ?: DefaultNullity.NON_NULL
-        checkJspecify = config.checkJspecifyNullness ?: false
-    }
+    private val checkJspecify: Boolean
+        get() = config.checkJspecifyNullness
 
     private fun resolveSuperclass(type: ClassOrInterfaceType): ClassOrInterfaceDeclaration? {
         // Look up the superclass in the same compilation unit first; this is cheap and

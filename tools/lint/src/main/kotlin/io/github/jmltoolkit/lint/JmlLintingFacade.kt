@@ -6,6 +6,7 @@ package io.github.jmltoolkit.lint
 
 import com.github.javaparser.Position
 import com.github.javaparser.ast.Node
+import io.github.jmltoolkit.lint.rules.SpecVisibilityValidator
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import se.bjurr.violations.lib.model.generated.sarif.*
@@ -154,9 +155,9 @@ class JmlLintingFacade @JvmOverloads constructor(
             val loader: ServiceLoader<LintRule> = ServiceLoader.load(LintRule::class.java)
             val validators: MutableList<LintRule> = ArrayList<LintRule>(64)
             for (lintRule in loader) {
-                if (!config.isDisabled(lintRule)) {
-                    validators.add(lintRule)
-                }
+                if (config.isDisabled(lintRule)) continue
+                if (!config.checkSpecVisibility && lintRule is SpecVisibilityValidator) continue
+                validators.add(lintRule)
             }
             return validators
         }

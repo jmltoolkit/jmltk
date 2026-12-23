@@ -325,9 +325,9 @@ internal class LinterTest : TestWithJavaParser() {
         assertEquals(AbsLoc.EVERYTHING, AbsLoc.EVERYTHING minus AbsLoc.NOTHING)
         // finite minus everything is empty
         assertEquals(AbsLoc.NOTHING, AbsLoc.SINGLE_LOCATION minus AbsLoc.EVERYTHING)
-        // nothing joined with a precise set loses the emptiness information
+        // a definitely non-empty location makes the union definitely non-empty
         assertEquals(
-            AbsLoc(Emptiness.MAYBE, Universality.DEF_NOT_UNIV),
+            AbsLoc(Emptiness.DEF_NONEMPTY, Universality.DEF_NOT_UNIV),
             AbsLoc.ALL_ARRAY_ELEMENTS union AbsLoc.SINGLE_LOCATION,
         )
 

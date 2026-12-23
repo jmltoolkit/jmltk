@@ -7,7 +7,10 @@ package io.github.jmltoolkit.lint.rules
 import com.github.javaparser.ast.AccessSpecifier
 import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.Node
+import com.github.javaparser.ast.body.AnnotationDeclaration
+import com.github.javaparser.ast.body.AnnotationMemberDeclaration
 import com.github.javaparser.ast.body.CallableDeclaration
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
@@ -15,6 +18,8 @@ import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlContract
+import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
+import com.github.javaparser.ast.jml.stmt.JmlGhostStmt
 import com.github.javaparser.ast.nodeTypes.NodeWithTokenRange
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import com.github.javaparser.resolution.declarations.HasAccessSpecifier
@@ -31,7 +36,7 @@ import io.github.jmltoolkit.lint.LintRuleVisitor
  * (JML Reference Manual, §2.5 Privacy Modifiers, "Annotation-context visibility").
  *
  * An expression in a context of a given privacy level may only refer to names at that
- * level or less visible, and only where Java visibility rules also permit it.
+ * level or more visible, and only where Java visibility rules also permit it.
  * For example, a public invariant may not mention a private field.
  *
  * The privacy level of a specification is taken from the privacy modifier of its
@@ -70,6 +75,18 @@ class SpecVisibilityValidator : LintRuleVisitor() {
             override fun visit(n: JmlClassExprDeclaration, arg: LintProblemReporter) {
                 val level = privacyLevel(n.modifiers, n)
                 checkExpression(n.invariant, level, arg)
+                super.visit(n, arg)
+            }
+
+            override fun visit(n: JmlExpressionStmt, arg: LintProblemReporter) {
+                val level = privacyLevel(emptyList(), n)
+                checkExpression(n.expression, level, arg)
+                super.visit(n, arg)
+            }
+
+            override fun visit(n: JmlGhostStmt, arg: LintProblemReporter) {
+                val level = privacyLevel(emptyList(), n)
+                checkExpression(n.statement, level, arg)
                 super.visit(n, arg)
             }
         }
@@ -139,8 +156,19 @@ class SpecVisibilityValidator : LintRuleVisitor() {
         modifierLevel(modifiers)?.let { return it }
         val callable = n.findAncestor(CallableDeclaration::class.java)
         if (callable.isPresent) {
-            // default: the privacy of the annotated member (its Java access level)
-            return modifierLevel(callable.get().modifiers) ?: LEVEL_PACKAGE
+            val member = callable.get()
+            val explicit = modifierLevel(member.modifiers)
+            if (explicit != null) return explicit
+            // Interface and annotation members without an explicit modifier are public.
+            return if (isInterfaceOrAnnotation(member.parentNode.orElse(null))) {
+                LEVEL_PUBLIC
+            } else {
+                LEVEL_PACKAGE
+            }
+        }
+        val annotationMember = n.findAncestor(AnnotationMemberDeclaration::class.java)
+        if (annotationMember.isPresent) {
+            return modifierLevel(annotationMember.get().modifiers) ?: LEVEL_PUBLIC
         }
         val type = n.findAncestor(TypeDeclaration::class.java)
         if (type.isPresent) {
@@ -148,6 +176,10 @@ class SpecVisibilityValidator : LintRuleVisitor() {
         }
         return LEVEL_PUBLIC
     }
+
+    private fun isInterfaceOrAnnotation(node: Node?): Boolean =
+        node is AnnotationDeclaration ||
+            (node is ClassOrInterfaceDeclaration && node.isInterface)
 
     /**
      * The effective visibility of a resolved declaration, as seen by a client of the
@@ -157,15 +189,27 @@ class SpecVisibilityValidator : LintRuleVisitor() {
      */
     private fun effectiveVisibility(d: ResolvedDeclaration): Int? {
         if (d !is HasAccessSpecifier) return null
-        var level = level(d.accessSpecifier())
-        when (d) {
+        val base = level(d.accessSpecifier())
+        return when (d) {
             is JavaParserFieldDeclaration ->
-                modifierLevel(d.wrappedNode.modifiers)?.let { level = maxOf(level, it) }
+                widenVisibility(base, d.wrappedNode.modifiers, d.wrappedNode.parentNode.orElse(null))
 
             is JavaParserMethodDeclaration ->
-                modifierLevel(d.wrappedNode.modifiers)?.let { level = maxOf(level, it) }
+                widenVisibility(base, d.wrappedNode.modifiers, d.wrappedNode.parentNode.orElse(null))
+
+            else -> base
         }
-        return level
+    }
+
+    private fun widenVisibility(
+        base: Int,
+        modifiers: Iterable<Modifier>,
+        owner: Node?,
+    ): Int {
+        val explicit = modifierLevel(modifiers)
+        if (explicit != null) return maxOf(base, explicit)
+        if (isInterfaceOrAnnotation(owner)) return maxOf(base, LEVEL_PUBLIC)
+        return base
     }
 
     private fun level(a: AccessSpecifier): Int = when (a) {

@@ -138,9 +138,7 @@ class FormulaEvaluator {
             BinaryExpr.Operator.EQUALS, BinaryExpr.Operator.NOT_EQUALS -> {
                 val cmp = compareLiterals(left, right)
                 if (cmp != null) {
-                    return BoolAbsValue.of(
-                        if (expr.operator == BinaryExpr.Operator.EQUALS) cmp == 0 else cmp != 0
-                    )
+                    return BoolAbsValue.of(cmp.test(expr.operator))
                 }
                 return if (expr.operator == BinaryExpr.Operator.EQUALS &&
                     isSyntacticallyEqual(left, right) &&
@@ -155,13 +153,7 @@ class FormulaEvaluator {
             BinaryExpr.Operator.LESS, BinaryExpr.Operator.GREATER,
             BinaryExpr.Operator.LESS_EQUALS, BinaryExpr.Operator.GREATER_EQUALS -> {
                 val cmp = compareLiterals(left, right) ?: return BoolAbsValue.UNKNOWN
-                val result = when (expr.operator) {
-                    BinaryExpr.Operator.LESS -> cmp < 0
-                    BinaryExpr.Operator.GREATER -> cmp > 0
-                    BinaryExpr.Operator.LESS_EQUALS -> cmp <= 0
-                    else -> cmp >= 0
-                }
-                BoolAbsValue.of(result)
+                BoolAbsValue.of(cmp.test(expr.operator))
             }
 
             else -> BoolAbsValue.UNKNOWN
@@ -208,39 +200,134 @@ class FormulaEvaluator {
         }
     }
 
-    /**
-     * Compares two primitive literals. Returns a negative/zero/positive integer,
-     * or `null` if either side is not a comparable literal.
-     */
-    private fun compareLiterals(a: Expression, b: Expression): Int? {
-        val left = literalValue(a) ?: return null
-        val right = literalValue(b) ?: return null
-        return when {
-            left is String && right is String -> left.compareTo(right)
+    /** A typed literal value following Java's numeric promotion rules. */
+    private sealed interface LiteralValue
+    private data class StringLiteralValue(val value: String) : LiteralValue
+    private data class IntegralLiteralValue(val value: BigInteger) : LiteralValue
+    private data class FloatLiteralValue(val value: Float) : LiteralValue
+    private data class DoubleLiteralValue(val value: Double) : LiteralValue
 
-            left is String || right is String -> null
+    /** Evaluated comparison supporting the exact Java operator semantics. */
+    private interface LiteralComparison {
+        fun test(operator: BinaryExpr.Operator): Boolean
+    }
 
-            // Follow Java's numeric promotion when an operand is floating-point.
-            left is Double || right is Double ->
-                java.lang.Double.compare((left as Number).toDouble(), (right as Number).toDouble())
-
-            // Integral operands compare exactly, without a detour through Double.
-            else -> toBigInteger(left).compareTo(toBigInteger(right))
+    private class OrderedComparison(private val cmp: Int) : LiteralComparison {
+        override fun test(operator: BinaryExpr.Operator): Boolean = when (operator) {
+            BinaryExpr.Operator.EQUALS -> cmp == 0
+            BinaryExpr.Operator.NOT_EQUALS -> cmp != 0
+            BinaryExpr.Operator.LESS -> cmp < 0
+            BinaryExpr.Operator.GREATER -> cmp > 0
+            BinaryExpr.Operator.LESS_EQUALS -> cmp <= 0
+            BinaryExpr.Operator.GREATER_EQUALS -> cmp >= 0
+            else -> false
         }
     }
 
-    private fun toBigInteger(value: Any): BigInteger = when (value) {
-        is Int -> BigInteger.valueOf(value.toLong())
-        is Long -> BigInteger.valueOf(value)
-        else -> BigInteger.valueOf((value as Number).toLong())
+    private class FloatComparison(private val left: Float, private val right: Float) : LiteralComparison {
+        override fun test(operator: BinaryExpr.Operator): Boolean = when (operator) {
+            BinaryExpr.Operator.EQUALS -> left == right
+            BinaryExpr.Operator.NOT_EQUALS -> left != right
+            BinaryExpr.Operator.LESS -> left < right
+            BinaryExpr.Operator.GREATER -> left > right
+            BinaryExpr.Operator.LESS_EQUALS -> left <= right
+            BinaryExpr.Operator.GREATER_EQUALS -> left >= right
+            else -> false
+        }
     }
 
-    private fun literalValue(expr: Expression): Any? = when (expr) {
-        is IntegerLiteralExpr -> expr.asInt()
-        is LongLiteralExpr -> expr.asLong()
-        is DoubleLiteralExpr -> expr.asDouble()
-        is CharLiteralExpr -> expr.asChar().code
-        is StringLiteralExpr -> expr.asString()
+    private class DoubleComparison(private val left: Double, private val right: Double) : LiteralComparison {
+        override fun test(operator: BinaryExpr.Operator): Boolean = when (operator) {
+            BinaryExpr.Operator.EQUALS -> left == right
+            BinaryExpr.Operator.NOT_EQUALS -> left != right
+            BinaryExpr.Operator.LESS -> left < right
+            BinaryExpr.Operator.GREATER -> left > right
+            BinaryExpr.Operator.LESS_EQUALS -> left <= right
+            BinaryExpr.Operator.GREATER_EQUALS -> left >= right
+            else -> false
+        }
+    }
+
+    /**
+     * Compares two primitive literals using Java's binary numeric promotion.
+     * Returns `null` if either side is not a comparable literal.
+     */
+    private fun compareLiterals(a: Expression, b: Expression): LiteralComparison? {
+        val left = literalValue(a) ?: return null
+        val right = literalValue(b) ?: return null
+        return when {
+            left is StringLiteralValue && right is StringLiteralValue ->
+                OrderedComparison(left.value.compareTo(right.value))
+
+            left is StringLiteralValue || right is StringLiteralValue -> null
+
+            left is DoubleLiteralValue || right is DoubleLiteralValue ->
+                DoubleComparison(toDouble(left), toDouble(right))
+
+            left is FloatLiteralValue || right is FloatLiteralValue ->
+                FloatComparison(toFloat(left), toFloat(right))
+
+            else -> OrderedComparison(
+                (left as IntegralLiteralValue).value.compareTo((right as IntegralLiteralValue).value)
+            )
+        }
+    }
+
+    private fun toFloat(value: LiteralValue): Float = when (value) {
+        is FloatLiteralValue -> value.value
+        is DoubleLiteralValue -> value.value.toFloat()
+        is IntegralLiteralValue -> value.value.toFloat()
+        is StringLiteralValue -> error("not numeric")
+    }
+
+    private fun toDouble(value: LiteralValue): Double = when (value) {
+        is FloatLiteralValue -> value.value.toDouble()
+        is DoubleLiteralValue -> value.value
+        is IntegralLiteralValue -> value.value.toDouble()
+        is StringLiteralValue -> error("not numeric")
+    }
+
+    private fun toBigInteger(value: Number): BigInteger = when (value) {
+        is BigInteger -> value
+        is Int -> BigInteger.valueOf(value.toLong())
+        is Long -> BigInteger.valueOf(value)
+        else -> BigInteger.valueOf(value.toLong())
+    }
+
+    private fun literalValue(expr: Expression): LiteralValue? = when (expr) {
+        is IntegerLiteralExpr -> IntegralLiteralValue(toBigInteger(expr.asNumber()))
+
+        is LongLiteralExpr -> IntegralLiteralValue(toBigInteger(expr.asNumber()))
+
+        is DoubleLiteralExpr -> {
+            val text = expr.value.replace("_", "").trim()
+            if (text.endsWith("f", ignoreCase = true)) {
+                FloatLiteralValue(java.lang.Float.parseFloat(text))
+            } else {
+                DoubleLiteralValue(java.lang.Double.parseDouble(text))
+            }
+        }
+
+        is CharLiteralExpr -> IntegralLiteralValue(BigInteger.valueOf(expr.asChar().code.toLong()))
+
+        is StringLiteralExpr -> StringLiteralValue(expr.asString())
+
+        is UnaryExpr -> {
+            val inner = literalValue(expr.expression) ?: return null
+            when (expr.operator) {
+                UnaryExpr.Operator.MINUS -> when (inner) {
+                    is IntegralLiteralValue -> IntegralLiteralValue(inner.value.negate())
+                    is FloatLiteralValue -> FloatLiteralValue(-inner.value)
+                    is DoubleLiteralValue -> DoubleLiteralValue(-inner.value)
+                    is StringLiteralValue -> null
+                }
+
+                UnaryExpr.Operator.PLUS -> inner
+
+                else -> null
+            }
+        }
+
         else -> null
     }
 }

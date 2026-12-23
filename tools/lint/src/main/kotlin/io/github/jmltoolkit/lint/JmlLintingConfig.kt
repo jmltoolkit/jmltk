@@ -7,12 +7,18 @@ package io.github.jmltoolkit.lint
 import io.github.jmltoolkit.lint.rules.DefaultNullity
 
 /**
+ * Configuration of the JML linter facade and its rules.
+ *
+ * Example:
+ * ```kotlin
+ * val config = JmlLintingConfig(checkSpecVisibility = false, disabledRules = setOf("..."))
+ * val facade = JmlLintingFacade(config)
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (12/29/21)
  */
 data class JmlLintingConfig(
-    val checkNameClashes: Boolean = true,
-    val checkMissingNames: Boolean = true,
     /**
      * The default nullity for a top-level class (JML Reference Manual, §3.4).
      * The standard default is `non_null_by_default`, but it may be altered by tools.

@@ -12,11 +12,14 @@ import com.github.javaparser.ast.jml.body.JmlFieldDeclaration
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
 import com.github.javaparser.ast.jml.stmt.JmlGhostStmt
 import com.github.javaparser.ast.nodeTypes.NodeWithTokenRange
+import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.Statement
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import io.github.jmltoolkit.lint.LintProblem
 import io.github.jmltoolkit.lint.LintProblemReporter
 import io.github.jmltoolkit.lint.LintRule
 import io.github.jmltoolkit.lint.LintRuleVisitor
+import kotlin.jvm.optionals.getOrNull
 
 /**
  * ## Rule: JML declarations must not duplicate Java declarations in the same
@@ -32,36 +35,24 @@ import io.github.jmltoolkit.lint.LintRuleVisitor
  *
  * ### Checked cases
  *
- *  - **Members** (`JML-DUP-1`, ERROR): within a class, interface, enum or
- *    record declaration, a ghost or model field (e.g. `//@ ghost int count;`)
- *    may not share its name with a Java field, and a model method may not
- *    have the same signature as a Java method of the same type.
+ *  - **Members** (`JML-DUP-1`, ERROR): within a class, interface, enum,
+ *    record or annotation declaration, a ghost or model field (e.g.
+ *    `//@ ghost int count;`) may not share its name with a Java field, and a
+ *    model method may not have the same signature as a Java method of the
+ *    same type. Signatures compare the method name and the full parameter
+ *    types, so overloads with different parameter types are not duplicates.
  *
- *  - **Locals** (`JML-DUP-2`, ERROR): within a method body, a Java local
- *    variable may not reuse the name of a ghost variable declared in the same
- *    method. (The reverse direction &mdash; a ghost variable reusing the name
- *    of a Java local &mdash; is checked by the ghost-names rule.)
- *
- * ### How it works
- *
- * Members are partitioned by their `ghost`/`model` modifiers into JML and
- * Java declarations; fields are compared by name, methods by the signature
- * `name/parameter-count`. In method bodies, all ghost declarations are
- * collected first, then every non-ghost local declaration is checked against
- * that set.
+ *  - **Locals** (`JML-DUP-2`, ERROR): within a method or constructor body, a
+ *    Java local variable may not reuse the name of a ghost variable that is
+ *    lexically visible at its declaration (declared earlier in the same or an
+ *    enclosing block). Sibling blocks do not clash, and a ghost variable
+ *    declared after the local is handled by the ghost-names rule instead.
  *
  * ### Known limitations
  *
- *  - Method signatures are compared by name and parameter **count** only;
- *    parameter types are ignored, so two *overloads* with the same number of
- *    parameters (e.g. `m(int)` and `m(String)`) are falsely reported as
- *    duplicates.
- *  - Block scoping is ignored in method bodies: a Java local in a sibling
- *    block of the ghost declaration is reported even though Java scoping
- *    would keep the names apart.
  *  - Duplicates *within* JML (e.g. two model fields with the same name) and
- *  duplicates within Java are not checked; the latter are the Java
- *  compiler's job.
+ *    duplicates within Java are not checked; the latter are the Java
+ *    compiler's job.
  *
  * ### Examples
  *
@@ -117,30 +108,13 @@ class JmlDuplicateNamesValidator : LintRuleVisitor() {
 
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
         get() = object : VoidVisitorAdapter<LintProblemReporter>() {
-            /**
-             * Checks method bodies: a Java local variable may not reuse the name of a ghost
-             * variable declared in the same method.
-             */
             override fun visit(n: MethodDeclaration, arg: LintProblemReporter) {
-                val body = n.body.orElse(null)
-                if (body != null) {
-                    val ghostNames = HashSet<String>()
-                    for (ghost in body.findAll(JmlGhostStmt::class.java)) {
-                        for (v in ghost.findAll(VariableDeclarationExpr::class.java)) {
-                            v.variables.forEach { ghostNames.add(it.nameAsString) }
-                        }
-                    }
-                    if (ghostNames.isNotEmpty()) {
-                        for (local in body.findAll(VariableDeclarationExpr::class.java)) {
-                            if (local.findAncestor(JmlGhostStmt::class.java).isPresent) continue
-                            for (v in local.variables) {
-                                if (v.nameAsString in ghostNames) {
-                                    report(v, DUPLICATE_LOCAL, v.nameAsString, arg)
-                                }
-                            }
-                        }
-                    }
-                }
+                checkLocalGhostDuplicates(n, n.body.orElse(null), arg)
+                super.visit(n, arg)
+            }
+
+            override fun visit(n: ConstructorDeclaration, arg: LintProblemReporter) {
+                checkLocalGhostDuplicates(n, n.body.orElse(null), arg)
                 super.visit(n, arg)
             }
 
@@ -158,17 +132,74 @@ class JmlDuplicateNamesValidator : LintRuleVisitor() {
                 checkType(n, arg)
                 super.visit(n, arg)
             }
+
+            override fun visit(n: AnnotationDeclaration, arg: LintProblemReporter) {
+                checkType(n, arg)
+                super.visit(n, arg)
+            }
         }
+
+    /**
+     * Checks method and constructor bodies: a Java local variable may not reuse the
+     * name of a lexically visible ghost variable.
+     */
+    private fun checkLocalGhostDuplicates(owner: Node, body: BlockStmt?, arg: LintProblemReporter) {
+        if (body == null) return
+        for (local in body.findAll(VariableDeclarationExpr::class.java)) {
+            if (local.findAncestor(JmlGhostStmt::class.java).isPresent) continue
+            if (nearestCallable(local) !== owner) continue
+            for (v in local.variables) {
+                if (isGhostVisibleAt(local, v.nameAsString)) {
+                    report(v, DUPLICATE_LOCAL, v.nameAsString, arg)
+                }
+            }
+        }
+    }
+
+    private fun nearestCallable(node: Node): Node? {
+        var parent = node.parentNode.orElse(null)
+        while (parent != null) {
+            if (parent is MethodDeclaration || parent is ConstructorDeclaration) return parent
+            parent = parent.parentNode.orElse(null)
+        }
+        return null
+    }
+
+    private fun isGhostVisibleAt(local: VariableDeclarationExpr, name: String): Boolean {
+        var child: Node = local
+        var parent: Node? = local.parentNode.orElse(null)
+        while (parent != null) {
+            if (parent is MethodDeclaration || parent is ConstructorDeclaration) return false
+            if (parent is BlockStmt) {
+                val statements = parent.statements
+                val index = statements.indexOfFirst { it === child }
+                if (index > 0) {
+                    for (i in index - 1 downTo 0) {
+                        if (ghostDeclaresName(statements[i], name)) return true
+                    }
+                }
+            }
+            child = parent
+            parent = parent.parentNode.orElse(null)
+        }
+        return false
+    }
+
+    private fun ghostDeclaresName(statement: Statement, name: String): Boolean {
+        if (statement !is JmlGhostStmt) return false
+        return statement.findAll(VariableDeclarationExpr::class.java)
+            .any { v -> v.variables.any { it.nameAsString == name } }
+    }
 
     /**
      * Checks the members of a type declaration for name clashes between JML
      * declarations (ghost/model fields and model methods) and Java declarations.
      */
     private fun checkType(n: TypeDeclaration<*>, arg: LintProblemReporter) {
-        val javaFields = HashMap<String, FieldDeclaration>()
-        val jmlFields = HashMap<String, FieldDeclaration>()
-        val javaMethods = HashMap<String, MethodDeclaration>()
-        val jmlMethods = HashMap<String, MethodDeclaration>()
+        val javaFields = HashMap<String, Node>()
+        val jmlFields = HashMap<String, Node>()
+        val javaMethods = HashMap<String, Node>()
+        val jmlMethods = HashMap<String, Node>()
 
         for (member in n.members) {
             when (member) {
@@ -181,6 +212,9 @@ class JmlDuplicateNamesValidator : LintRuleVisitor() {
 
                 is MethodDeclaration ->
                     collectMethods(member, if (isJmlDeclaration(member)) jmlMethods else javaMethods)
+
+                is AnnotationMemberDeclaration ->
+                    javaMethods.putIfAbsent("${member.nameAsString}()", member)
             }
         }
 
@@ -189,24 +223,31 @@ class JmlDuplicateNamesValidator : LintRuleVisitor() {
                 report(decl, DUPLICATE_MEMBER, name, arg)
             }
         }
-        for ((_, decl) in jmlMethods) {
-            if (javaMethods.containsKey(signature(decl))) {
-                report(decl, DUPLICATE_MEMBER, decl.nameAsString, arg)
+        for ((signature, decl) in jmlMethods) {
+            if (javaMethods.containsKey(signature)) {
+                val name = (decl as? MethodDeclaration)?.nameAsString ?: signature
+                report(decl, DUPLICATE_MEMBER, name, arg)
             }
         }
     }
 
-    private fun collectFields(decl: FieldDeclaration, target: HashMap<String, FieldDeclaration>) {
+    private fun collectFields(decl: FieldDeclaration, target: HashMap<String, Node>) {
         for (v in decl.variables) {
             target.putIfAbsent(v.nameAsString, decl)
         }
     }
 
-    private fun collectMethods(decl: MethodDeclaration, target: HashMap<String, MethodDeclaration>) {
+    private fun collectMethods(decl: MethodDeclaration, target: HashMap<String, Node>) {
         target.putIfAbsent(signature(decl), decl)
     }
 
-    private fun signature(m: MethodDeclaration): String = "${m.nameAsString}/${m.parameters.size}"
+    private fun signature(m: MethodDeclaration): String =
+        "${m.nameAsString}(" + m.parameters.joinToString(",") { parameterType(it) } + ")"
+
+    private fun parameterType(p: Parameter): String {
+        val type = p.type.asString()
+        return if (p.isVarArgs) "$type..." else type
+    }
 
     /**
      * Whether the given declaration is a JML declaration, i.e. carries the `ghost`

@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.lint.rules
 
+import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword.*
@@ -102,34 +103,52 @@ import io.github.jmltoolkit.lint.LintRuleVisitor
 class ResultVarCheck : LintRuleVisitor() {
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
         get() = object : VoidVisitorAdapter<LintProblemReporter>() {
-            private var inMethodWithNonVoidReturnType = false
-            private var inPostCondition = false
+            private val returnTypeStack = ArrayDeque<Boolean>()
+            private val postConditionStack = ArrayDeque<Boolean>()
 
             override fun visit(n: MethodDeclaration, arg: LintProblemReporter) {
-                inMethodWithNonVoidReturnType = !n.type.isVoidType
-                n.contracts.forEach { v -> v.accept(this, arg) }
-                inMethodWithNonVoidReturnType = false
-                n.body.ifPresent { l -> l.accept(this, arg) }
+                returnTypeStack.addLast(!n.type.isVoidType)
+                try {
+                    super.visit(n, arg)
+                } finally {
+                    returnTypeStack.removeLast()
+                }
+            }
+
+            override fun visit(n: ConstructorDeclaration, arg: LintProblemReporter) {
+                returnTypeStack.addLast(false)
+                try {
+                    super.visit(n, arg)
+                } finally {
+                    returnTypeStack.removeLast()
+                }
             }
 
             override fun visit(n: JmlSimpleExprClause, arg: LintProblemReporter?) {
-                inPostCondition =
-            when (n.kind.value) {
-                ENSURES -> true
-                ENSURES_FREE -> true
-                ENSURES_REDUNDANTLY -> true
-                POST -> true
-                POST_REDUNDANTLY -> true
-                else -> false
-            }
-                super.visit(n, arg)
-                inPostCondition = false
+                val isPostCondition = when (n.kind.value) {
+                    ENSURES -> true
+                    ENSURES_FREE -> true
+                    ENSURES_REDUNDANTLY -> true
+                    POST -> true
+                    POST_REDUNDANTLY -> true
+                    else -> false
+                }
+                postConditionStack.addLast(isPostCondition)
+                try {
+                    super.visit(n, arg)
+                } finally {
+                    postConditionStack.removeLast()
+                }
             }
 
             override fun visit(n: NameExpr, arg: LintProblemReporter) {
-                if (n.nameAsString.equals("\\result")) {
-                    if (!inPostCondition) arg.error(n, "", "", "Use of \\result in non-post-conditional clause.")
-                    if (!inMethodWithNonVoidReturnType) arg.error(n, "", "", NO_METHOD_RESULT)
+                if (n.nameAsString == "\\result") {
+                    if (postConditionStack.lastOrNull() != true) {
+                        arg.error(n, "", "", "Use of \\result in non-post-conditional clause.")
+                    }
+                    if (returnTypeStack.lastOrNull() != true) {
+                        arg.error(n, "", "", NO_METHOD_RESULT)
+                    }
                 }
             }
         }

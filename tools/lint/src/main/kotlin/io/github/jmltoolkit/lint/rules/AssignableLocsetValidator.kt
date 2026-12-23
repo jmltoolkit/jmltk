@@ -4,8 +4,13 @@
  */
 package io.github.jmltoolkit.lint.rules
 
+import com.github.javaparser.ast.body.VariableDeclarator
+import com.github.javaparser.ast.jml.body.JmlFieldDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword.*
 import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
+import com.github.javaparser.ast.jml.stmt.JmlGhostStmt
+import com.github.javaparser.ast.jml.type.JmlLogicType
+import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import io.github.jmltoolkit.lint.LintProblemReporter
 import io.github.jmltoolkit.lint.LintRule
@@ -58,8 +63,8 @@ import io.github.jmltoolkit.lint.rules.locset.LocsetEvaluator
  *
  * ### Known limitations
  *
- *  - Unknown names are abstracted as a single location; locset-valued ghost
- *    variables are not tracked (no environment is supplied by this rule).
+ *  - Unknown names are abstracted as a single location; ghost variables of
+ *    locset type are tracked when their initializer can be evaluated.
  *  - The contradictory case is currently unreachable: no transfer function
  *    derives the contradictory abstract value, so `JML-LOCSET-3` is
  *    defensive, reserved for future locset operators.
@@ -96,23 +101,23 @@ class AssignableLocsetValidator : LintRuleVisitor() {
     private object Visitor :  VoidVisitorAdapter<LintProblemReporter>() {
         override fun visit(n: JmlMultiExprClause, arg: LintProblemReporter) {
             if (n.kind.value() !in FRAME_KINDS) return
-            val value = LocsetEvaluator().frame(n.expression.toList())
+            val value = LocsetEvaluator(AssignableLocsetValidator.ghostLocsetEnvironment(n)).frame(n.expression.toList())
             when {
                 value.isBottom -> arg.error(
                     n, CATEGORY, CONTRADICTORY.id,
                     "The locset of this ${n.kind} clause is contradictory: it is provably " +
-                        "empty, yet contains \\\\everything.",
+                        "empty, yet contains \\everything.",
                 )
 
                 value.containsEverything -> arg.warn(
                     n, CATEGORY, VACUOUS.id,
-                    "The locset of this ${n.kind} clause contains \\\\everything. The clause is " +
+                    "The locset of this ${n.kind} clause contains \\everything. The clause is " +
                         "vacuous: it has the same meaning as omitting the clause.",
                 )
 
                 value.alwaysEmpty -> arg.hint(
                     n, CATEGORY, ALWAYS_EMPTY.id,
-                    "The locset of this ${n.kind} clause is provably empty (\\\\nothing): the " +
+                    "The locset of this ${n.kind} clause is provably empty (\\nothing): the " +
                         "method has no effect visible in this frame.",
                 )
             }
@@ -121,6 +126,36 @@ class AssignableLocsetValidator : LintRuleVisitor() {
     }
 
     companion object {
+    private fun ghostLocsetEnvironment(clause: JmlMultiExprClause): Map<String, AbsLoc> {
+        val root = clause.findCompilationUnit().orElse(null) ?: return emptyMap()
+        val declarations = root.findAll(VariableDeclarator::class.java).filter { variable ->
+            isLocsetType(variable.type) &&
+                (
+                    variable.findAncestor(JmlGhostStmt::class.java).isPresent ||
+                    variable.findAncestor(JmlFieldDeclaration::class.java).isPresent
+                )
+        }
+        if (declarations.isEmpty()) return emptyMap()
+        val env = mutableMapOf<String, AbsLoc>()
+        repeat(2) {
+            for (variable in declarations) {
+                val initializer = variable.initializer.orElse(null)
+                env[variable.nameAsString] = if (initializer != null) {
+                    LocsetEvaluator(env).eval(initializer)
+                } else {
+                    AbsLoc.TOP
+                }
+            }
+        }
+        return env
+    }
+
+    private fun isLocsetType(type: Type): Boolean {
+        val text = type.asString().trim()
+        return text == "\\locset" || text == "locset" || text == "\\set" ||
+            (type is JmlLogicType && type.type == JmlLogicType.Primitive.SET)
+    }
+
         const val CATEGORY = "locset"
 
         private val FRAME_KINDS = setOf(

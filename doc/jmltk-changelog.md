@@ -244,6 +244,10 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] tools/jml2java: classic quantifier upper bounds, loop-variable increments and `\forall` result handling are correct, and `\exists` uses dedicated existential loops instead of negated forall (`5c5726974`, PR #190).
 
 * Area `tools/jmlstub`
+  * [Fixed] tools/jmlstub: `.java` stubs strip method, constructor and initializer bodies while preserving parsed JML contracts, and honor `jmlKeys`, `preserveContracts` and `throwUnsupportedForStubs` while dropping the unimplemented `addGeneratedAnnotation` option (feature branch `fix/tools-review`, commit `9146af4fe`).
+  * [Fixed] tools/jmlstub: `JmlStubCombiner` merges duplicate types additively, unions imports and retains contracts from later declarations instead of cloning only the last unit, and drops its unused config parameter (feature branch `fix/tools-review`, commit `813a04afd`).
+  * [Fixed] tools/jmlstub: JRE and class stubs declare type variables, emit canonical nested/array/generic/annotation types and varargs, produce compilable throwing bodies with isolated Javassist pools, and report missing JRE classes clearly (feature branch `fix/tools-review`, commits `edb7e1be2`, `77ac58bc9`).
+  * [Fixed] tools/jmlstub: `matchesPattern` treats `**` as zero or more package segments and escapes literal backslashes, while golden tests write output to temp directories instead of tracked resources (feature branch `fix/tools-review`, commit `1d3a5d1f0`).
   * [Fixed] tools/jmlstub: generated stub contracts use `assignable \everything;` instead of `accessible true;`, with updated JRE stub goldens (`5c5726974`, PR #190).
 
 * Area `tools/prettyprinting`

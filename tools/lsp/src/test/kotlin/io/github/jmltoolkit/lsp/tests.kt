@@ -95,18 +95,6 @@ class CodeActionTests : TestUtilities() {
     }
 }
 
-class FileDiagnosticTests : TestUtilities() {
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Errors.java").toUri)
-        val params = DocumentDiagnosticParams(file)
-        val resp = docService.diagnostic(params).get()
-        resp.left.items.forEach {
-            println(it.message)
-        }
-    }
-}
-
 class DeclarationTests : TestUtilities() {
     @Test
     fun test1() {

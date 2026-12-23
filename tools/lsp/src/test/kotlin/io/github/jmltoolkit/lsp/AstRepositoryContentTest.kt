@@ -9,6 +9,9 @@ import org.eclipse.lsp4j.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.readText
 
 class AstRepositoryContentTest : TestUtilities() {
@@ -85,6 +88,76 @@ class AstRepositoryContentTest : TestUtilities() {
             DidOpenTextDocumentParams(TextDocumentItem(file.toUri().toString(), "key", 1, file.readText()))
         )
         assertThat(client.diagnostics).isEmpty()
+    }
+
+    @Test
+    fun `cache does not reuse an AST for different text with the same CRC32`(@TempDir dir: Path) {
+        val uri = dir.resolve("Collision.java").toUri().toString()
+        docService.didOpen(
+            DidOpenTextDocumentParams(TextDocumentItem(uri, "java", 1, "class plumless {}"))
+        )
+        assertThat(names(uri)).contains("plumless")
+
+        docService.didChange(
+            DidChangeTextDocumentParams(
+                VersionedTextDocumentIdentifier(uri, 2),
+                listOf(TextDocumentContentChangeEvent().apply { text = "class buckeroo {}" })
+            )
+        )
+
+        assertThat(names(uri)).contains("buckeroo")
+        assertThat(names(uri)).doesNotContain("plumless")
+    }
+
+    @Test
+    fun `a stale parse finishing after an edit neither publishes nor is cached`(@TempDir dir: Path) {
+        val client = RecordingClient()
+        languageServer.client = client
+        val uri = dir.resolve("Race.java").toUri().toString()
+        val repo = languageServer.jmlTextDocumentService.repo
+        val firstParseStarted = CountDownLatch(1)
+        val releaseFirstParse = CountDownLatch(1)
+        val calls = AtomicInteger()
+        repo.onBeforeParse = {
+            if (calls.incrementAndGet() == 1) {
+                firstParseStarted.countDown()
+                releaseFirstParse.await(10, TimeUnit.SECONDS)
+            }
+        }
+        try {
+            docService.didOpen(
+                DidOpenTextDocumentParams(TextDocumentItem(uri, "java", 1, "class Broken { void m( }"))
+            )
+            assertThat(firstParseStarted.await(10, TimeUnit.SECONDS)).isTrue()
+            docService.didChange(
+                DidChangeTextDocumentParams(
+                    VersionedTextDocumentIdentifier(uri, 2),
+                    listOf(TextDocumentContentChangeEvent().apply { text = "class Fixed { int a; }" })
+                )
+            )
+            val current = repo.getParseResult(Uri(uri)).get(10, TimeUnit.SECONDS)
+            assertThat(current.isSuccessful).isTrue()
+            assertThat(
+                current.result.get().findFirst(com.github.javaparser.ast.body.ClassOrInterfaceDeclaration::class.java)
+                .get().nameAsString
+            ).isEqualTo("Fixed")
+
+            releaseFirstParse.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (repo.inParsing.isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
+            Thread.sleep(100)
+
+            assertThat(client.diagnostics.lastOrNull { it.uri == uri }?.diagnostics.orEmpty()).isEmpty()
+            val again = repo.getParseResult(Uri(uri)).get(10, TimeUnit.SECONDS)
+            assertThat(again.isSuccessful).isTrue()
+            assertThat(
+                again.result.get().findFirst(com.github.javaparser.ast.body.ClassOrInterfaceDeclaration::class.java)
+                .get().nameAsString
+            ).isEqualTo("Fixed")
+        } finally {
+            releaseFirstParse.countDown()
+            repo.onBeforeParse = null
+        }
     }
 
     @Test

@@ -26,10 +26,6 @@
   "result": |
     { } this.self.self.ary[0] == 1
 - "expr": |
-    this.self.self.ary[0] == 1
-  "result": |
-    { } this.self.self.ary[0] == 1
-- "expr": |
     (new int[] {1,2,3}).length == 3
   "result": |
     { } (new int[] { 1, 2, 3 }).length == 3

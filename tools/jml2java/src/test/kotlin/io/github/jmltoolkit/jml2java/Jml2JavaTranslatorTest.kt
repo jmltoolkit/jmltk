@@ -31,7 +31,7 @@ import javax.tools.ToolProvider
  */
 internal class Jml2JavaTranslatorTest {
     @Test
-    fun test() {
+    fun lowerBoundFromMultiCompare() {
         val n1: JmlQuantifiedExpr =
             com.github.javaparser.StaticJavaParser.parseJmlExpression("(\\forall int x; 0 <= x < a.length; x%2==0)")
         val bound = Jml2JavaTranslator.findLowerBound(n1, "x")
@@ -39,7 +39,7 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
-    fun test2() {
+    fun strictLowerBoundAddsOne() {
         val n1: JmlQuantifiedExpr =
             com.github.javaparser.StaticJavaParser.parseJmlExpression("(\\forall int x; 5 < x < a.length; x%2==0)")
         val bound = Jml2JavaTranslator.findLowerBound(n1, "x")
@@ -47,7 +47,7 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
-    fun test3() {
+    fun strictLowerBoundOfBinaryExpressionAddsOne() {
         val n1: JmlQuantifiedExpr =
             com.github.javaparser.StaticJavaParser.parseJmlExpression("(\\forall int x; 2+1 < x < a.length; x%2==0)")
         val bound = Jml2JavaTranslator.findLowerBound(n1, "x")
@@ -55,7 +55,7 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
-    fun test6() {
+    fun strictLowerBoundOfBinaryExpressionForDifferentVariable() {
         val n1: JmlQuantifiedExpr =
             com.github.javaparser.StaticJavaParser.parseJmlExpression("(\\forall int y; 2+1 < y < a.length; y%2==0)")
         val bound = Jml2JavaTranslator.findLowerBound(n1, "y")
@@ -63,7 +63,7 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
-    fun test4() {
+    fun strictLowerBoundFromConjunctionAddsOne() {
         val n1: JmlQuantifiedExpr =
             com.github.javaparser.StaticJavaParser.parseJmlExpression("(\\forall int x; 0 < x && x < a.length; x%2==0)")
         val bound = Jml2JavaTranslator.findLowerBound(n1, "x")
@@ -71,7 +71,7 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
-    fun test5() {
+    fun inclusiveLowerBoundFromConjunction() {
         val n1: JmlQuantifiedExpr =
             com.github.javaparser.StaticJavaParser.parseJmlExpression("(\\forall int x; 0 <= x && x < a.length; x%2==0)")
         val bound = Jml2JavaTranslator.findLowerBound(n1, "x")
@@ -407,17 +407,13 @@ internal class Jml2JavaTranslatorTest {
     fun sequentialAcceptCallsShareNameScopeAndCompile() {
         val translator = Jml2JavaTranslator()
         val block = BlockStmt()
-        val first = requireNotNull(
-            translator.accept(
-                StaticJavaParser.parseJmlExpression("(\\sum int x; 0 <= x && x < n; x)"),
-                block
-            )
+        val first = translator.accept(
+            StaticJavaParser.parseJmlExpression("(\\sum int x; 0 <= x && x < n; x)"),
+            block
         )
-        val second = requireNotNull(
-            translator.accept(
-                StaticJavaParser.parseJmlExpression("(\\sum int x; 0 <= x && x < n; x + 1)"),
-                block
-            )
+        val second = translator.accept(
+            StaticJavaParser.parseJmlExpression("(\\sum int x; 0 <= x && x < n; x + 1)"),
+            block
         )
         assertUniqueDeclarations(block)
         assertCompiles(
@@ -541,6 +537,66 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
+    fun translationDoesNotMutateInputAst() {
+        val input: Expression = StaticJavaParser.parseJmlExpression(
+            "(\\forall int x; 0 <= x && x < n; x > 0)"
+        )
+        val parent = com.github.javaparser.ast.CompilationUnit()
+        input.setParentNode(parent)
+        val before = input.toString()
+        val actual = Jml2JavaFacade.translate(input)
+        Truth.assertThat(input.toString()).isEqualTo(before)
+        Truth.assertThat(input.parentNode.orElse(null)).isSameInstanceAs(parent)
+        Truth.assertThat(actual.a.parentNode.orElse(null)).isNull()
+        Truth.assertThat(actual.b.parentNode.orElse(null)).isNull()
+        val inputNodes = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<com.github.javaparser.ast.Node, Boolean>()
+        )
+        input.walk { inputNodes.add(it) }
+        val outputNodes = mutableListOf<com.github.javaparser.ast.Node>()
+        actual.a.walk { outputNodes.add(it) }
+        actual.b.walk { outputNodes.add(it) }
+        Truth.assertThat(outputNodes.filter { it in inputNodes }).isEmpty()
+    }
+
+    @Test
+    fun classicQuantifiersEvaluateSemantically() {
+        val forall = translateParsed("(\\forall int i; 0 <= i && i < n; a[i] > 0)")
+        val forallSource = "public class Generated { public static boolean test(int n, int[] a) { " +
+            "${statementsOf(forall.first)} return ${forall.second}; } }"
+        val forallClass = compileAndLoad(forallSource, "Generated")
+        val forallMethod = forallClass.getMethod(
+            "test", Int::class.javaPrimitiveType, IntArray::class.java
+        )
+        Truth.assertThat(forallMethod.invoke(null, 2, intArrayOf(1, 2))).isEqualTo(true)
+        Truth.assertThat(forallMethod.invoke(null, 2, intArrayOf(1, 0))).isEqualTo(false)
+
+        val exists = translateParsed("(\\exists int i; 0 <= i && i < n; a[i] == -1)")
+        val existsSource = "public class Generated { public static boolean test(int n, int[] a) { " +
+            "${statementsOf(exists.first)} return ${exists.second}; } }"
+        val existsClass = compileAndLoad(existsSource, "Generated")
+        val existsMethod = existsClass.getMethod(
+            "test", Int::class.javaPrimitiveType, IntArray::class.java
+        )
+        Truth.assertThat(existsMethod.invoke(null, 2, intArrayOf(1, -1))).isEqualTo(true)
+        Truth.assertThat(existsMethod.invoke(null, 2, intArrayOf(1, 2))).isEqualTo(false)
+
+        val sum = translateParsed("(\\sum int i; 0 <= i && i < n; i)")
+        val sumSource = "public class Generated { public static int test(int n) { " +
+            "${statementsOf(sum.first)} return ${sum.second}; } }"
+        val sumClass = compileAndLoad(sumSource, "Generated")
+        val sumMethod = sumClass.getMethod("test", Int::class.javaPrimitiveType)
+        Truth.assertThat(sumMethod.invoke(null, 4)).isEqualTo(6)
+
+        val count = translateParsed("(\\num_of int i; 0 <= i <= n; i % 2 == 0)")
+        val countSource = "public class Generated { public static int test(int n) { " +
+            "${statementsOf(count.first)} return ${count.second}; } }"
+        val countClass = compileAndLoad(countSource, "Generated")
+        val countMethod = countClass.getMethod("test", Int::class.javaPrimitiveType)
+        Truth.assertThat(countMethod.invoke(null, 3)).isEqualTo(2)
+    }
+
+    @Test
     fun translatesMultiCompareExpressionToConjunction() {
         val (block, result) = translateParsed("a < b < c")
         Truth.assertThat(result.toString()).isEqualTo("a < b && b < c")
@@ -556,7 +612,7 @@ internal class Jml2JavaTranslatorTest {
     private fun translateParsed(expr: String): Pair<com.github.javaparser.ast.stmt.BlockStmt, Expression> {
         val e: Expression = com.github.javaparser.StaticJavaParser.parseJmlExpression(expr)
         val actual = Jml2JavaFacade.translate(e)
-        val result = requireNotNull(actual.b)
+        val result = actual.b
         val source = "class T { Object m() { ${statementsOf(actual.a)} return $result; } }"
         try {
             com.github.javaparser.StaticJavaParser.parse(source)
@@ -569,6 +625,8 @@ internal class Jml2JavaTranslatorTest {
     private fun translate(expr: String): String {
         val e: Expression = com.github.javaparser.StaticJavaParser.parseJmlExpression(expr)
         val actual = Jml2JavaFacade.translate(e)
+        val source = "class T { Object m() { ${statementsOf(actual.a)} return ${actual.b}; } }"
+        StaticJavaParser.parse(source)
         val dpp = DefaultPrettyPrinter()
         val sblock = dpp.print(actual.a)
         val sexpr = dpp.print(actual.b)

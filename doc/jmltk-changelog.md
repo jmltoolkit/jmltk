@@ -248,6 +248,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 
 * Area `tools/jml2java`
   * [Added] tools/jml2java: the contract-embedding translation from JJBMC (PR #65) is now part of the module — `CreateMethodContracts`, `EmbeddContracts`, `Jml2JavaContractFacade` with `TranslationMode`, havoc/nondet and `CProver` emission, quantifier splitting/normalisation, and the `CProver.java` stub — with the three-expression upper-bound bug fixed (feature branch `feat/jml2java-jjbmc-translation`, pre-merge `f8b50a5b7`)
+  * [Fixed] tools/jml2java: JML expression translation preserves enclosing operators, scopes generated identifiers per translation, reports unsupported quantifiers and malformed bounds with token ranges, keeps short-circuit evaluation order, and derives accumulator types, filters, ranges and `\let` initializers from the AST (feature branch `fix/tools-review-jml2java`, pre-merge `6e5554ffd`).
   * [Fixed] tools/jml2java: classic quantifier upper bounds, loop-variable increments and `\forall` result handling are correct, and `\exists` uses dedicated existential loops instead of negated forall (`5c5726974`, PR #190).
 
 * Area `tools/jmlstub`

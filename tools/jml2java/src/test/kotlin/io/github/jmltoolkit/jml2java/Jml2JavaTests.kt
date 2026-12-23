@@ -5,11 +5,9 @@
 package io.github.jmltoolkit.jml2java
 
 import com.github.javaparser.ParseResult
-import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.printer.DefaultPrettyPrinter
-import com.github.javaparser.symbolsolver.JavaSymbolSolver
-import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import com.google.common.truth.Truth
 import io.github.jmltoolkit.utils.TestWithJavaParser
 import org.junit.jupiter.api.DynamicTest
@@ -35,17 +33,12 @@ data class ExprTestCase(
  * @version 1 (04.10.22)
  */
 class Jml2JavaTests : TestWithJavaParser() {
-    val pseudoCompilationUnit = CompilationUnit().also {
-        JavaSymbolSolver(ReflectionTypeSolver(true)).inject(it)
-    }
-
     @TestFactory
     @Throws(IOException::class)
-    fun j2jTranslation(): List<DynamicTest> {
+    fun translatesJmlExpressionsAndGeneratedJavaParses(): List<DynamicTest> {
         javaClass.getResourceAsStream("/expr.yaml").use { inputStream ->
             val yaml = Yaml()
             val obj: List<Map<String, Any>> = yaml.load(inputStream)
-            println(obj)
             return obj.map { ExprTestCase(it) }
                 .filter { !it.disabled }
                 .map { DynamicTest.dynamicTest(it.expr) { jml2JavaTranslation(it) } }
@@ -59,8 +52,12 @@ class Jml2JavaTests : TestWithJavaParser() {
             error("Error during parsing")
         }
         val expr = e.result.get()
-        expr.setParentNode(pseudoCompilationUnit)
         val actual = Jml2JavaFacade.translate(expr)
+
+        val source = "class Generated { Object test() { " +
+            actual.a.statements.joinToString("\n") { it.toString() } +
+            " return ${actual.b}; } }"
+        StaticJavaParser.parse(source)
 
         val dpp = DefaultPrettyPrinter()
         val sblock = dpp.print(actual.a)

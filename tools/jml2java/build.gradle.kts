@@ -3,7 +3,8 @@ plugins {
 }
 
 dependencies {
+    api(project(":jmlparser-core"))
+    api(project(":jmlparser-symbol-solver-core"))
     api(project(":tools:utils"))
-    testImplementation(kotlin("serialization"))
     testImplementation(libs.snakeyaml)
 }

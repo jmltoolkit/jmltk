@@ -12,11 +12,18 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class WorkspaceFoldersTest {
-    private fun server(vararg folders: Path, options: Any? = null): JmlLanguageServer {
+    private fun server(
+        vararg folders: Path,
+        options: Any? = null,
+        rootUri: Path? = null,
+    ): JmlLanguageServer {
         val server = JmlLanguageServer()
         server.connect(RecordingClient())
         val initialize = InitializeParams().apply {
-            workspaceFolders = folders.map { WorkspaceFolder(it.toUri().toString(), it.fileName.toString()) }
+            if (folders.isNotEmpty()) {
+                workspaceFolders = folders.map { WorkspaceFolder(it.toUri().toString(), it.fileName.toString()) }
+            }
+            rootUri?.let { this.rootUri = it.toUri().toString() }
             capabilities = ClientCapabilities()
             initializationOptions = options
         }
@@ -30,7 +37,8 @@ class WorkspaceFoldersTest {
         try {
             assertThat(server.rootFolder).isEqualTo(dir.toAbsolutePath().normalize())
             assertThat(server.config.get(dir.resolve("A.java"))).isNotNull()
-            assertThat(Files.exists(dir.resolve("jmlproject.json"))).isFalse()
+            // declared workspace folders get a default config (PR #198)
+            assertThat(Files.exists(dir.resolve("jmlproject.json"))).isTrue()
         } finally {
             server.shutdown().get()
         }
@@ -38,7 +46,7 @@ class WorkspaceFoldersTest {
 
     @Test
     fun `creating jmlproject json during initialize is opt-in`(@TempDir dir: Path) {
-        val server = server(dir, options = mapOf("createProjectFile" to true))
+        val server = server(options = mapOf("createProjectFile" to true), rootUri = dir)
         try {
             assertThat(Files.exists(dir.resolve("jmlproject.json"))).isTrue()
         } finally {

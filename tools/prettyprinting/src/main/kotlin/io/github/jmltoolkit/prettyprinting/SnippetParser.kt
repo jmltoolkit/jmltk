@@ -78,8 +78,10 @@ class SnippetParser {
 
     private fun parseCompilationUnit(text: String): ParsedSource? {
         val unit = parseCu(text) ?: return null
-        // JavaParser wraps a single member into a synthetic class named $COMPACT_CLASS.
-        if (unit.types.any { it.nameAsString == "\$COMPACT_CLASS" }) return null
+        // JavaParser wraps a compact-class snippet into a synthetic class named $COMPACT_CLASS.
+        if (unit.types.any { it.isClassOrInterfaceDeclaration && it.asClassOrInterfaceDeclaration().isCompact }) {
+            return null
+        }
         return ParsedSource(
             text,
             ParsedKind.COMPILATION_UNIT,

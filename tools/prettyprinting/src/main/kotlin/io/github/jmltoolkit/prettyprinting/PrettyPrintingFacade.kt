@@ -20,33 +20,31 @@ class PrettyPrintingFacade(
             warning("Warning: input could not be parsed; output is not highlighted")
         }
         val source = if (options.prettyPrint) format(parsed, input, options) else input
-        if (options.format == OutputFormat.TEXT) return TextRenderer().render(source)
-
         val highlighted =
             if (options.prettyPrint) {
-                parser.parse(source, options.language, SnippetKind.AUTO)
+                val reparsed = parser.parse(source, options.language, options.snippet)
+                if (reparsed.kind == ParsedKind.PLAIN) {
+                    warning("Warning: formatted input could not be parsed; output is not highlighted")
+                }
+                reparsed
             } else {
                 parsed
             }
-        val spans = highlighter.highlight(highlighted)
 
         return when (options.format) {
             OutputFormat.TEXT -> TextRenderer().render(source)
 
-            OutputFormat.ANSI -> AnsiRenderer(options.color).render(spans)
+            OutputFormat.ANSI -> AnsiRenderer(options.color).render(highlighter.highlight(highlighted))
 
             OutputFormat.HTML -> {
-                val fragment = HtmlRenderer().renderFragment(spans)
+                val fragment = HtmlRenderer().renderFragment(highlighter.highlight(highlighted))
                 if (options.htmlFull) HtmlRenderer().renderDocument(fragment, options.css) else fragment
             }
 
             OutputFormat.LATEX -> {
-                val body = LatexRenderer(raw = options.latexRaw).render(spans)
-                if (!options.latexRaw && options.style != null) {
-                    "\\usemintedstyle{${options.style}}\n$body"
-                } else {
-                    body
-                }
+                val prefix = latexStylePrefix(options) ?: ""
+                val body = LatexRenderer(raw = options.latexRaw).render(highlighter.highlight(highlighted))
+                prefix + body
             }
         }
     }
@@ -65,9 +63,21 @@ class PrettyPrintingFacade(
             val fragments = inputs.map { removeTrailingLineBreak(render(it, options.copy(htmlFull = false))) }
             return HtmlRenderer().renderDocument(fragments.joinToString("\n\n"), options.css)
         }
-        val rendered = inputs.map { render(it, options) }
+        val prefix = latexStylePrefix(options)
+        val effective = if (prefix != null) options.copy(style = null) else options
+        val rendered = inputs.map { render(it, effective) }
         val separator = lineSeparator(rendered)
-        return rendered.joinToString(separator + separator) { removeTrailingLineBreak(it) } + separator
+        val body = rendered.joinToString(separator + separator) { removeTrailingLineBreak(it) } + separator
+        return if (prefix != null) prefix + body else body
+    }
+
+    private fun latexStylePrefix(options: RenderOptions): String? {
+        if (options.format != OutputFormat.LATEX || options.latexRaw || options.style == null) return null
+        return try {
+            mintedStylePrefix(options.style)
+        } catch (e: IllegalArgumentException) {
+            throw PrettyPrintingException(e.message ?: "Invalid minted style name")
+        }
     }
 
     private fun removeTrailingLineBreak(text: String): String =
@@ -83,10 +93,6 @@ class PrettyPrintingFacade(
         return if (hasCrlf && !hasBareLf) "\r\n" else "\n"
     }
 
-    private companion object {
-        val BARE_LF = Regex("(?<!\r)\n")
-    }
-
     private fun format(
         parsed: ParsedSource,
         input: String,
@@ -96,12 +102,136 @@ class PrettyPrintingFacade(
             throw PrettyPrintingException("Cannot pretty-print: the input does not parse")
         }
         return try {
-            when {
-                parsed.kind == ParsedKind.COMPILATION_UNIT -> formatter.pp(input, options.width)
+            when (parsed.kind) {
+                ParsedKind.COMPILATION_UNIT -> formatter.pp(input, options.width)
+                ParsedKind.MEMBER -> formatMember(input, options.width)
+                ParsedKind.STATEMENT -> formatStatement(input, options.width)
+                ParsedKind.EXPRESSION -> formatExpression(input, options.width)
                 else -> parsed.nodes.joinToString("\n") { it.toString().trimEnd() }
             }
+        } catch (e: PrettyPrintingException) {
+            throw e
         } catch (e: Exception) {
             throw PrettyPrintingException("Cannot pretty-print: ${e.message}")
         }
+    }
+
+    private fun formatMember(input: String, width: Int): String {
+        val formatted = formatter.pp("class $SNIPPET_CLASS {\n$input\n}", width)
+        val lines = formatted.trimEnd('\n').split('\n')
+        val open = lines.indexOfFirst { it == "class $SNIPPET_CLASS {" }
+        val close = lines.indexOfLast { it == "}" }
+        check(open >= 0 && close > open) { "Cannot locate formatted member snippet" }
+        return dedent(lines.subList(open + 1, close)).trimEnd()
+    }
+
+    private fun formatStatement(input: String, width: Int): String {
+        val formatted = formatter.pp("class $SNIPPET_CLASS { void __m() {\n$input\n} }", width)
+        val lines = formatted.trimEnd('\n').split('\n')
+        val open = lines.indexOfFirst { it.contains("void __m() {") }
+        val classClose = lines.indexOfLast { it == "}" }
+        check(open >= 0 && classClose > open) { "Cannot locate formatted statement snippet" }
+        var close = classClose - 1
+        while (close > open && lines[close].trim() != "}") close--
+        check(close > open) { "Cannot locate formatted statement snippet body" }
+        return dedent(lines.subList(open + 1, close)).trimEnd()
+    }
+
+    private fun formatExpression(input: String, width: Int): String {
+        val formatted = formatter.pp("class $SNIPPET_CLASS { Object __f = (\n$input\n); }", width)
+        val marker = "Object __f ="
+        val markerAt = formatted.indexOf(marker)
+        check(markerAt >= 0) { "Cannot locate formatted expression snippet" }
+        var open = markerAt + marker.length
+        while (open < formatted.length && formatted[open].isWhitespace()) open++
+        check(open < formatted.length && formatted[open] == '(') {
+            "Cannot locate formatted expression snippet"
+        }
+        val close = matchingCloseParen(formatted, open)
+        return formatted.substring(open + 1, close).trim()
+    }
+
+    private fun dedent(lines: List<String>): String {
+        val indent =
+            lines.filter { it.isNotBlank() }
+                .minOfOrNull { line -> line.indexOfFirst { !it.isWhitespace() } }
+                ?: 0
+        return lines.joinToString("\n") { line ->
+            when {
+                line.isBlank() -> ""
+                line.length >= indent -> line.substring(indent)
+                else -> line.trimStart()
+            }
+        }
+    }
+
+    private fun matchingCloseParen(text: String, start: Int): Int {
+        var depth = 0
+        var i = start
+        var lineComment = false
+        var blockComment = false
+        var quote: Char? = null
+        while (i < text.length) {
+            val c = text[i]
+            if (lineComment) {
+                if (c == '\n') lineComment = false
+                i++
+                continue
+            }
+            if (blockComment) {
+                if (c == '*' && i + 1 < text.length && text[i + 1] == '/') {
+                    blockComment = false
+                    i += 2
+                } else {
+                    i++
+                }
+                continue
+            }
+            val currentQuote = quote
+            if (currentQuote != null) {
+                if (c == '\\' && i + 1 < text.length) {
+                    i += 2
+                } else {
+                    if (c == currentQuote) quote = null
+                    i++
+                }
+                continue
+            }
+            when {
+                c == '/' && i + 1 < text.length && text[i + 1] == '/' -> {
+                    lineComment = true
+                    i += 2
+                }
+
+                c == '/' && i + 1 < text.length && text[i + 1] == '*' -> {
+                    blockComment = true
+                    i += 2
+                }
+
+                c == '"' || c == '\'' -> {
+                    quote = c
+                    i++
+                }
+
+                c == '(' -> {
+                    depth++
+                    i++
+                }
+
+                c == ')' -> {
+                    depth--
+                    if (depth == 0) return i
+                    i++
+                }
+
+                else -> i++
+            }
+        }
+        throw IllegalStateException("Cannot locate formatted expression snippet")
+    }
+
+    private companion object {
+        const val SNIPPET_CLASS = "__JmltkSnippet"
+        val BARE_LF = Regex("(?<!\r)\n")
     }
 }

@@ -15,7 +15,6 @@ Options:
                                        How to interpret Java input
   -w, --width=<int>                    Pretty-print line width
   --style=<text>                       Pygments/minted style name for LaTeX
-  --minted                             LaTeX: emit \PYG body content (default)
   --latex-raw                          LaTeX: emit \jml* macros
   --latex-preamble                     LaTeX raw: print macro/color definitions
   --html-full                          HTML: emit a full document

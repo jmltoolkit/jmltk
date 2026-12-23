@@ -18,7 +18,6 @@ import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.javaparser.JmlTkBuild
-import java.io.File
 import java.io.IOException
 
 open class PpCommand(name: String = "pp") : CliktCommand(name = name) {
@@ -38,7 +37,6 @@ open class PpCommand(name: String = "pp") : CliktCommand(name = name) {
         .default(SnippetKind.AUTO)
     private val width by option("-w", "--width", help = "Pretty-print line width").int().default(100)
     private val style by option("--style", help = "Pygments/minted style name for LaTeX")
-    private val minted by option("--minted", help = "LaTeX: emit \\PYG body content (default)").flag()
     private val latexRaw by option("--latex-raw", help = "LaTeX: emit \\jml* macros").flag()
     private val latexPreamble by option("--latex-preamble", help = "LaTeX raw: print macro/color definitions").flag()
     private val htmlFull by option("--html-full", help = "HTML: emit a full document").flag()
@@ -49,13 +47,7 @@ open class PpCommand(name: String = "pp") : CliktCommand(name = name) {
     override fun help(context: Context): String = "Pretty-print and syntax-highlight Java/JML source."
 
     override fun run() {
-        if (minted && latexRaw) {
-            throw UsageError("--minted and --latex-raw are mutually exclusive")
-        }
-        if (latexPreamble && (format != OutputFormat.LATEX || !latexRaw)) {
-            throw UsageError("--latex-preamble requires --format latex and --latex-raw")
-        }
-
+        validateOptions()
         if (latexPreamble) {
             print(LatexRenderer(raw = true).preamble())
             return
@@ -96,5 +88,27 @@ open class PpCommand(name: String = "pp") : CliktCommand(name = name) {
             }
         print(rendered)
         if (!rendered.endsWith("\n")) println()
+    }
+
+    private fun validateOptions() {
+        val styleName = style
+        if (width <= 0) throw UsageError("--width must be positive")
+        if (format != OutputFormat.HTML) {
+            if (htmlFull) throw UsageError("--html-full requires --format html")
+            if (css != null) throw UsageError("--css requires --format html and --html-full")
+        } else if (css != null && !htmlFull) {
+            throw UsageError("--css requires --html-full")
+        }
+        if (format != OutputFormat.LATEX) {
+            if (latexRaw) throw UsageError("--latex-raw requires --format latex")
+            if (latexPreamble) throw UsageError("--latex-preamble requires --format latex and --latex-raw")
+            if (styleName != null) throw UsageError("--style requires --format latex")
+        } else {
+            if (latexPreamble && !latexRaw) throw UsageError("--latex-preamble requires --latex-raw")
+            if (latexRaw && styleName != null) throw UsageError("--style requires minted LaTeX output")
+        }
+        if (styleName != null && !isValidMintedStyle(styleName)) {
+            throw UsageError("Invalid --style name: $styleName")
+        }
     }
 }

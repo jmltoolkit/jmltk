@@ -4,9 +4,24 @@
  */
 package io.github.jmltoolkit.prettyprinting
 
+/** Returns whether [style] is a safe Pygments/minted style name. */
+internal fun isValidMintedStyle(style: String): Boolean = MINTED_STYLE_NAME.matches(style)
+
+/** Builds the minted style header for [style], rejecting names that could break the LaTeX command. */
+internal fun mintedStylePrefix(style: String): String {
+    require(isValidMintedStyle(style)) { "Invalid minted style name: $style" }
+    return "\\usemintedstyle{$style}\n"
+}
+
+private val MINTED_STYLE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]*")
+
 /**
  * LaTeX renderer. In minted mode it emits Pygments-compatible `\PYG{class}{...}` body content; in
  * raw mode it emits semantic `\jml<class>{...}` macros whose definitions come from [preamble].
+ *
+ * ```latex
+ * \jmlkd{public} \jmlnc{A}
+ * ```
  */
 class LatexRenderer(private val raw: Boolean = false) {
     fun render(spans: List<Span>): String =

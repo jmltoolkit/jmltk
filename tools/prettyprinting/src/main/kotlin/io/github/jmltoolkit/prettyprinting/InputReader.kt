@@ -6,13 +6,15 @@ package io.github.jmltoolkit.prettyprinting
 
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Paths
 
 class InputException(message: String) : RuntimeException(message)
 
 /** Reads code from files and stdin (`-`), rejecting an interactive call with no input. */
 class InputReader(
     private val stdin: () -> String = { System.`in`.reader(Charsets.UTF_8).readText() },
-    private val terminal: () -> Boolean = { System.console() != null },
+    private val terminal: () -> Boolean = { isStdinTerminal() },
 ) {
     fun read(files: List<File>): List<String> {
         if (files.isEmpty()) {
@@ -42,4 +44,33 @@ class InputReader(
         } catch (e: IOException) {
             throw InputException("Cannot read stdin: ${e.message}")
         }
+}
+
+/**
+ * Detects whether stdin is a terminal even when stdout is redirected. `System.console()` becomes
+ * `null` if stdout is not a TTY, so probe the stdin descriptor directly on Linux and fall back to
+ * `test -t 0` elsewhere.
+ */
+internal fun isStdinTerminal(): Boolean {
+    if (System.console() != null) return true
+    try {
+        val fd0 = Paths.get("/proc/self/fd/0")
+        if (Files.isSymbolicLink(fd0)) {
+            val target = Files.readSymbolicLink(fd0).toString()
+            return target.startsWith("/dev/pts/") || target.startsWith("/dev/tty")
+        }
+    } catch (_: Exception) {
+        // Fall through to the portable probe below.
+    }
+    return try {
+        val process =
+            ProcessBuilder("sh", "-c", "test -t 0")
+                .redirectInput(ProcessBuilder.Redirect.INHERIT)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+        process.waitFor() == 0
+    } catch (_: Exception) {
+        false
+    }
 }

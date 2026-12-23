@@ -273,6 +273,69 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
+    fun qualifiedStaticMethodReceiverWithJmlArgumentCompiles() {
+        val math = translateParsed("java.lang.Math.max((\\sum int e : a; e), 1)")
+        val mathSource =
+            "public class Generated { public static int test(int[] a) { " +
+                "${statementsOf(math.first)} return ${math.second}; } }"
+        assertCompiles(mathSource)
+        val mathClass = compileAndLoad(mathSource, "Generated")
+        val mathMethod = mathClass.getMethod("test", IntArray::class.java)
+        Truth.assertThat(mathMethod.invoke(null, intArrayOf(5))).isEqualTo(5)
+
+        val nested = translateParsed("Outer.Inner.m((\\sum int e : a; e), 1)")
+        val nestedSource =
+            "public class Generated { " +
+                "static class Outer { static class Inner { static int m(int x, int y) { " +
+                "return Math.max(x, y); } } } " +
+                "public static int test(int[] a) { " +
+                "${statementsOf(nested.first)} return ${nested.second}; } }"
+        assertCompiles(nestedSource)
+        val nestedClass = compileAndLoad(nestedSource, "Generated")
+        val nestedMethod = nestedClass.getMethod("test", IntArray::class.java)
+        Truth.assertThat(nestedMethod.invoke(null, intArrayOf(6))).isEqualTo(6)
+    }
+
+    @Test
+    fun nestedArrayInitializerWithJmlElementCompiles() {
+        val (block, result) = translateParsed("new int[][] {{1, 2}, {(\\sum int e : a; e)}}")
+        val source =
+            "public class Generated { public static int test(int[] a) { " +
+                "${statementsOf(block)} int[][] value = $result; return value[1][0]; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod("test", IntArray::class.java)
+        Truth.assertThat(method.invoke(null, intArrayOf(3))).isEqualTo(3)
+    }
+
+    @Test
+    fun nonCapturableOperandsWithLaterJmlPreludesCompile() {
+        val lambda = translateParsed("foo((x) -> x + 1, (\\sum int e : a; e))")
+        val lambdaSource =
+            "public class Generated { " +
+                "interface F { int apply(int x); } " +
+                "static int foo(F f, int v) { return f.apply(v); } " +
+                "public static int test(int[] a) { " +
+                "${statementsOf(lambda.first)} return ${lambda.second}; } }"
+        assertCompiles(lambdaSource)
+        val lambdaClass = compileAndLoad(lambdaSource, "Generated")
+        val lambdaMethod = lambdaClass.getMethod("test", IntArray::class.java)
+        Truth.assertThat(lambdaMethod.invoke(null, intArrayOf(4))).isEqualTo(5)
+
+        val methodRef = translateParsed("bar(String::valueOf, (\\sum int e : a; e))")
+        val methodRefSource =
+            "public class Generated { " +
+                "static String bar(java.util.function.Function<Integer, String> f, int v) { " +
+                "return f.apply(v); } " +
+                "public static String test(int[] a) { " +
+                "${statementsOf(methodRef.first)} return ${methodRef.second}; } }"
+        assertCompiles(methodRefSource)
+        val methodRefClass = compileAndLoad(methodRefSource, "Generated")
+        val methodRefMethod = methodRefClass.getMethod("test", IntArray::class.java)
+        Truth.assertThat(methodRefMethod.invoke(null, intArrayOf(7))).isEqualTo("7")
+    }
+
+    @Test
     fun evaluationOrderPreservedWhenLaterOperandHasJmlPreludes() {
         val methodCall = translateParsed("getObj().m((\\sum int e : getB(); e))")
         val arrayAccess = translateParsed("getArr()[(\\sum int e : getB(); e)]")

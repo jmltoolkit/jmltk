@@ -218,8 +218,28 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
         return Pair(statements, results)
     }
 
-    private fun shouldCaptureValue(index: Int, expression: Expression): Boolean =
-        expression !is LiteralExpr && expression !is ThisExpr && expression !is SuperExpr
+    private fun shouldCaptureValue(index: Int, expression: Expression): Boolean = when (
+        unwrapEnclosed(expression)
+    ) {
+        is LiteralExpr, is ThisExpr, is SuperExpr, is ArrayInitializerExpr,
+        is LambdaExpr, is MethodReferenceExpr, is TypeExpr, is VariableDeclarationExpr -> false
+
+        else -> true
+    }
+
+    private fun isDottedNameChain(expression: Expression): Boolean = when (expression) {
+        is NameExpr -> true
+        is FieldAccessExpr -> isDottedNameChain(expression.scope)
+        is EnclosedExpr -> isDottedNameChain(expression.inner)
+        else -> false
+    }
+
+    private fun isCapturableReceiver(expression: Expression): Boolean {
+        val unwrapped = unwrapEnclosed(expression)
+        if (unwrapped is NameExpr) return false
+        if (unwrapped is FieldAccessExpr && isDottedNameChain(unwrapped)) return false
+        return shouldCaptureValue(0, expression)
+    }
 
     private fun captureAssignmentTarget(
         target: Expression,
@@ -237,7 +257,9 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
 
         is FieldAccessExpr -> {
             val scope = target.scope
-            val newScope = if (scope is ThisExpr || scope is SuperExpr || scope is NameExpr) {
+            val newScope = if (scope is ThisExpr || scope is SuperExpr || scope is NameExpr ||
+                isDottedNameChain(scope)
+            ) {
                 scope
             } else {
                 captureExpression(scope, null, statements)
@@ -305,7 +327,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
                 parts.addAll(e.arguments)
                 val (statements, results) = translateOperands(parts, env) { index, original ->
                     if (hasScope && index == 0) {
-                        original !is NameExpr && shouldCaptureValue(index, original)
+                        isCapturableReceiver(original)
                     } else {
                         shouldCaptureValue(index, original)
                     }

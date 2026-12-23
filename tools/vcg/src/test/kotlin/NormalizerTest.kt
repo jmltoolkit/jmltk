@@ -44,7 +44,7 @@ import io.github.jmltoolkit.vcg.ir.NfTryCatch
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -318,11 +318,11 @@ class NormalizerTest {
             ),
             Arguments.of(
                 "foreach this field", "for (int x : this.a) use(x);",
-                "assign(local:\$idx0:int, 0);\nloop(\$idx0 < this.a.length, [assign(local:x:int, this.a[\$idx0]); call(use(x)); assign(local:\$idx0:int, \$idx0 + 1)])"
+                "assign(local:\$arr0, this.a);\nassign(local:\$idx1:int, 0);\nloop(\$idx1 < \$arr0.length, [assign(local:x:int, \$arr0[\$idx1]); call(use(x)); assign(local:\$idx1:int, \$idx1 + 1)])"
             ),
             Arguments.of(
                 "foreach receiver field", "for (int x : b.a) use(x);",
-                "assign(local:\$idx0:int, 0);\nloop(\$idx0 < b.a.length, [assign(local:x:int, b.a[\$idx0]); call(use(x)); assign(local:\$idx0:int, \$idx0 + 1)])"
+                "assign(local:\$arr0, b.a);\nassign(local:\$idx1:int, 0);\nloop(\$idx1 < \$arr0.length, [assign(local:x:int, \$arr0[\$idx1]); call(use(x)); assign(local:\$idx1:int, \$idx1 + 1)])"
             ),
             Arguments.of(
                 "foreach empty body", "for (int x : a);",
@@ -728,8 +728,9 @@ class NormalizerTest {
         val nfLoop = nf.single() as NfLoop
         assertEquals(whileStmt, nfLoop.origin)
         assertEquals(whileStmt, nfLoop.loopNode)
-        // the body is a block: its inner statement carries the block as origin
-        assertEquals(whileStmt.body, nfLoop.body.single().origin)
+        // the body is a block: the child keeps its own statement origin (only a
+        // missing origin falls back to the enclosing block)
+        assertEquals(whileStmt.body.asBlockStmt().statements[0], nfLoop.body.single().origin)
     }
     //endregion
 
@@ -825,15 +826,16 @@ class NormalizerTest {
 
     //region structural semantics
     @Test
-    fun testDoWhileSecondBodyIsClone() {
-        // the second body of a do-while is a *clone* of the first, not the same nodes
+    fun testDoWhileSecondBodyKeepsAttachedBody() {
+        // the prologue and loop body share the attached normal form (no detached AST
+        // clone that would defeat symbol resolution)
         val block = blockOf("do x = 1; while (c);")
         val doStmt = block.getStatement(0).asDoStmt()
         val nf = Normalizer().normalizeStmt(doStmt)
         val loop = nf.single() as NfLoop
         val first = loop.prologue.single()
         val second = loop.body.single()
-        assertNotSame(first, second, "the unrolled body must be a fresh clone, not the original nodes")
+        assertSame(first, second, "the unrolled body must reuse the attached normal form")
     }
 
     @Test

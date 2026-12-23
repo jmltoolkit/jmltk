@@ -15,6 +15,8 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSol
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.smt.Z3
+import io.github.jmltoolkit.vcg.ir.NfIf
+import io.github.jmltoolkit.vcg.ir.NfLoop
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -489,6 +491,223 @@ class PlanReviewVcgTest {
     fun `task3 callee contract field is not shadowed by caller local`() {
         assertAllProven(verify(task3Cu, "callFieldFromLocalShadowRight"), "callFieldFromLocalShadowRight")
         assertHasFailed(verify(task3Cu, "callFieldFromLocalShadowWrong"), "callFieldFromLocalShadowWrong")
+    }
+
+    //endregion
+
+    //endregion
+
+    //region Task 4: attached AST, foreach, patterns, origins and invariant folding
+
+    private val task4Source = """
+        class PatternsAndLoops4 {
+            static class Box { int v; }
+            record BoxString(String value) { }
+            record Pair(Object a, Object b) { }
+            static class Holder { int[] arr; }
+            static class Foo {
+                int v;
+                //@ requires x > 0;
+                //@ ensures v == x;
+                Foo(int x) { this.v = x; }
+            }
+
+            int[] arr;
+
+            //@ ensures true;
+            void forInitCtorRight() {
+                for (Foo f = new Foo(1); false; ) { }
+            }
+
+            //@ ensures true;
+            void forInitCtorWrong() {
+                for (Foo f = new Foo(-1); false; ) { }
+            }
+
+            //@ requires b != null;
+            //@ ensures b.v == 1;
+            void doWhileLocalRight(Box b) {
+                do { Box x = b; x.v = 1; } while (false);
+            }
+
+            //@ requires b != null;
+            //@ ensures b.v == 0;
+            void doWhileLocalWrong(Box b) {
+                do { Box x = b; x.v = 1; } while (false);
+            }
+
+            //@ requires o instanceof Box && ((Box) o).v == 0;
+            //@ ensures ((Box) o).v == 1;
+            void doWhileCastRight(Object o) {
+                do { Box x = (Box) o; x.v = 1; } while (false);
+            }
+
+            static int k;
+
+            //@ assignable k;
+            //@ ensures k == \old(k) + 1 && \result == 1;
+            static int nextOne() { k = k + 1; return 1; }
+
+            //@ requires k == 0;
+            //@ assignable k;
+            //@ ensures k == 1 && \result == 1;
+            int switchCallSelectorRight() {
+                switch (nextOne()) {
+                    case 1: return 1;
+                    default: return 0;
+                }
+            }
+
+            //@ requires k == 0;
+            //@ assignable k;
+            //@ ensures k == 0;
+            int switchCallSelectorWrong() {
+                switch (nextOne()) {
+                    case 1: return 1;
+                    default: return 0;
+                }
+            }
+
+            //@ requires h != null && h.arr != null && h.arr.length == 2 && h.arr[0] == 1 && h.arr[1] == 2;
+            //@ ensures \result == 3;
+            int foreachReceiverField(Holder h) {
+                int s = 0;
+                for (int x : h.arr) {
+                    s = s + x;
+                }
+                return s;
+            }
+
+            //@ requires this.arr != null && this.arr.length == 2 && this.arr[0] == 1 && this.arr[1] == 2;
+            //@ ensures \result == 3;
+            int foreachFieldModified() {
+                int s = 0;
+                for (int x : this.arr) {
+                    s = s + x;
+                    this.arr = new int[0];
+                }
+                return s;
+            }
+
+            //@ requires b != null && b.value == null;
+            //@ ensures \result == false;
+            boolean recordWrongComponent(BoxString b) {
+                return b instanceof BoxString(String s);
+            }
+
+            //@ requires o == null;
+            //@ ensures false;
+            void negatedWhileBreakWrong(Object o) {
+                while (!(o instanceof String s)) {
+                    break;
+                }
+            }
+        }
+    """.trimIndent()
+
+    private val task4Cu: CompilationUnit by lazy { parseSource(task4Source, "PatternsAndLoops4.java") }
+
+    @Test
+    fun `task4 for-init constructor contract resolves`() {
+        assertAllProven(verify(task4Cu, "forInitCtorRight"), "forInitCtorRight")
+        assertHasFailed(verify(task4Cu, "forInitCtorWrong"), "forInitCtorWrong")
+    }
+
+    @Test
+    fun `task4 do-while body keeps attached resolution`() {
+        assertAllProven(verify(task4Cu, "doWhileLocalRight"), "doWhileLocalRight")
+        assertHasFailed(verify(task4Cu, "doWhileLocalWrong"), "doWhileLocalWrong")
+        assertAllProven(verify(task4Cu, "doWhileCastRight"), "doWhileCastRight")
+    }
+
+    @Test
+    fun `task4 switch method call selector resolves`() {
+        assertAllProven(verify(task4Cu, "switchCallSelectorRight"), "switchCallSelectorRight")
+        assertHasFailed(verify(task4Cu, "switchCallSelectorWrong"), "switchCallSelectorWrong")
+    }
+
+    @Test
+    fun `task4 foreach over receiver field captures iterable once`() {
+        assertAllProven(verify(task4Cu, "foreachReceiverField"), "foreachReceiverField")
+        assertAllProven(verify(task4Cu, "foreachFieldModified"), "foreachFieldModified")
+    }
+
+    @Test
+    fun `task4 record pattern expression checks its components`() {
+        assertAllProven(verify(task4Cu, "recordWrongComponent"), "recordWrongComponent")
+    }
+
+    @Test
+    fun `task4 negated while post-loop assumptions are guarded on break`() {
+        assertHasFailed(verify(task4Cu, "negatedWhileBreakWrong"), "negatedWhileBreakWrong")
+    }
+
+    @Test
+    fun `task4 nested statement origins are preserved`() {
+        val cu = parseSource(
+            """
+            class Origins {
+                //@ ensures true;
+                void m(boolean c) {
+                    if (c) {
+                        int x = 1;
+                    }
+                    while (c) {
+                        int y = 2;
+                    }
+                }
+            }
+            """.trimIndent(),
+            "Origins.java",
+        )
+        val method = cu.findAll(MethodDeclaration::class.java).single { it.nameAsString == "m" }
+        val nf = Normalizer().normalize(method.body.get())
+        val nfIf = nf.filterIsInstance<NfIf>().first()
+        val innerIf = nfIf.thenStmts.first()
+        assertEquals(5, innerIf.origin?.range?.orElse(null)?.begin?.line, "if branch inner origin")
+        val nfLoop = nf.filterIsInstance<NfLoop>().first()
+        val innerLoop = nfLoop.body.first()
+        assertEquals(8, innerLoop.origin?.range?.orElse(null)?.begin?.line, "loop body inner origin")
+    }
+
+    @Test
+    fun `task4 inherited invariant resolves across files`() {
+        val dir = Files.createTempDirectory("vcg-invariants")
+        Files.writeString(
+            dir.resolve("Base.java"),
+            """
+            class Base {
+                int x;
+                //@ invariant x >= 0;
+                void baseSet() { x = 0; }
+            }
+            """.trimIndent(),
+        )
+        Files.writeString(
+            dir.resolve("Child.java"),
+            """
+            class Child extends Base {
+                //@ ensures true;
+                void m() { }
+            }
+            """.trimIndent(),
+        )
+        val parser = JavaParser(
+            ParserConfiguration()
+                .setProcessJml(true)
+                .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+                .setSymbolResolver(
+                    JavaSymbolSolver(CombinedTypeSolver(JavaParserTypeSolver(dir), ReflectionTypeSolver()))
+                )
+        )
+        val childCu = parser.parse(dir.resolve("Child.java")).result.orElseThrow()
+        val child = childCu.types.first()
+        val invariants = InvariantFold.invariantsOf(child)
+        assertTrue(invariants.isNotEmpty(), "inherited invariant from another file must be collected")
+        assertTrue(
+            invariants.any { it.expression.toString().contains("x") },
+            "the base invariant must be present: $invariants"
+        )
     }
 
     //endregion

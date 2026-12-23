@@ -4283,7 +4283,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
             }
 
-            is NfAssume -> emit(mode, effectiveGuard(guard, s), translatorOf().tr(s.expr))
+            is NfAssume -> {
+                var g = effectiveGuard(guard, s)
+                s.guardNoBreakLoop?.let { id ->
+                    g = term.and(g, term.not(flag(ExprTranslator.BREAK + id)))
+                }
+                emit(mode, g, translatorOf().tr(s.expr))
+            }
 
             is NfAssert -> addObligation(
                 "assert",
@@ -5355,17 +5361,26 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val capturesArray =
             t is NfLocal && t.declaredType == null && !envTypes.containsKey(key) &&
                 !key.startsWith("this.") && v.smtType is SmtType.Array
+        val local = t as? NfLocal
         val declaredJType =
-            (t as? NfLocal)?.declaredType?.let { dt -> tryResolve(dt) } ?: (if (capturesArray) v.javaType else null)
+            local?.declaredType?.let { dt -> tryResolve(dt) }
+                ?: local?.inferredType
+                ?: (if (capturesArray) v.javaType else null)
         val type = when (t) {
             // A bare write of an inherited field normalizes to an `NfLocal` without a
             // declared type; the hierarchy supplies the sort (it is not in envTypes,
             // which only holds the enclosing type's own fields).
-            is NfLocal ->
-                t.declaredType?.let { dt -> safeType(tryResolve(dt)) }
-                    ?: (if (key.startsWith("this.")) enclosingFieldSmtType(key.removePrefix("this.")) else null)
-                    ?: (if (capturesArray) v.smtType else null)
-                    ?: locType(t)
+            is NfLocal -> {
+                val resolvedDeclared = t.declaredType?.let { dt -> tryResolve(dt) }
+                when {
+                    resolvedDeclared != null -> safeType(resolvedDeclared)
+                    t.inferredType != null -> safeType(t.inferredType)
+                    t.declaredType != null -> safeType(null)
+                    key.startsWith("this.") -> enclosingFieldSmtType(key.removePrefix("this.")) ?: safeType(null)
+                    capturesArray -> v.smtType ?: safeType(null)
+                    else -> locType(t)
+                }
+            }
 
             is NfField -> fieldWriteType(t, key)
 
@@ -6828,6 +6843,26 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 SList(
                     SmtType.JAVA_OBJECT,
                     PatternSupport.resolvedCastType(e.type),
+                    listOf(term.symbol("cast"), v, term.symbol(typeSortName(qualified)))
+                )
+            } else if (e.type !is com.github.javaparser.ast.type.ArrayType) {
+                // preserve the reference cast term: contracts translate `(T) e`
+                // with the same `cast` application, so the cast value keeps its
+                // target Java type for field reads and alias identities
+                val qualified = qualifyType(e.type.toString())
+                ensureTypeSort(qualified)
+                val jt = try {
+                    e.calculateResolvedType()
+                } catch (ex: Exception) {
+                    try {
+                        e.type.resolve()
+                    } catch (ex2: Exception) {
+                        PatternSupport.resolvedCastType(e.type)
+                    }
+                }
+                SList(
+                    SmtType.JAVA_OBJECT,
+                    jt,
                     listOf(term.symbol("cast"), v, term.symbol(typeSortName(qualified)))
                 )
             } else {

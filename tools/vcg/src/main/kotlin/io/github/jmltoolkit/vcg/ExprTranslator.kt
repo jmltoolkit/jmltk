@@ -261,10 +261,21 @@ class ExprTranslator(
         val pattern = PatternSupport.patternOf(n.left)
         if (pattern != null && (n.operator == BinaryExpr.Operator.AND || n.operator == BinaryExpr.Operator.OR)) {
             val instanceOf = n.left as InstanceOfExpr
-            val bindings = PatternSupport.bindings(pattern, instanceOf.expression)
-            val left = PatternSupport.condition(pattern, instanceOf.expression).accept(this, arg)!!
-            val right = PatternSupport.replaceNames(n.right, bindings).accept(this, arg)!!
-            return if (n.operator == BinaryExpr.Operator.AND) term.and(left, right) else term.or(left, right)
+            hintPatternTypes(pattern)
+            val selName = "\$patSc${anonArrayCounter.getAndIncrement()}"
+            val scopeValue = instanceOf.expression.accept(this, arg)!!
+            val selExpr = NameExpr(selName)
+            return withBindings(mapOf(selName to scopeValue)) {
+                val left = PatternSupport.condition(pattern, selExpr).accept(this, arg)!!
+                val values = LinkedHashMap<String, SExpr>()
+                for (binding in PatternSupport.bindings(pattern, selExpr)) {
+                    values[binding.name] = binding.value.accept(this, arg)!!
+                }
+                val right = withBindings(values) {
+                    withEnvBindings { n.right.accept(this, arg)!! }
+                }
+                if (n.operator == BinaryExpr.Operator.AND) term.and(left, right) else term.or(left, right)
+            }
         }
         // `String + …` is a Java string concatenation, not integer addition: the
         // numeric translator would emit an ill-sorted `(bvadd U U)` / `(+ U U)`.
@@ -390,12 +401,22 @@ class ExprTranslator(
     }
 
     override fun visit(n: InstanceOfExpr, arg: Any?): SExpr {
+        val pattern = n.pattern.orElse(null)
+        if (pattern != null) {
+            hintPatternTypes(pattern)
+            val selName = "\$patSc${anonArrayCounter.getAndIncrement()}"
+            val value = n.expression.accept(this, arg)!!
+            return withBindings(mapOf(selName to value)) {
+                // a pattern match includes the record component conditions, not just
+                // the outer `instanceof RecordType` test
+                PatternSupport.condition(pattern, NameExpr(selName)).accept(this, arg)!!
+            }
+        }
         val value = n.expression.accept(this, arg)!!
-        val type = n.pattern.orElse(null)?.let { PatternSupport.typeOf(it) } ?: n.type
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
-            term.symbol(sortName(type))
+            term.symbol(sortName(n.type))
         )
     }
 
@@ -410,7 +431,7 @@ class ExprTranslator(
         val resolved = try {
             type.resolve()
         } catch (e: Exception) {
-            castJavaTypes[type.toString()]
+            PatternSupport.resolvedCastType(type) ?: castJavaTypes[type.toString()]
         }
         val qualified = try {
             (resolved as? ResolvedReferenceType)?.qualifiedName

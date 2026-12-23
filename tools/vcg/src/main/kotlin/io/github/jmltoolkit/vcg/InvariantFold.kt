@@ -4,6 +4,8 @@
  */
 package io.github.jmltoolkit.vcg
 
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
@@ -59,35 +61,81 @@ object InvariantFold {
         seen: MutableSet<String>,
         staticOnly: Boolean,
     ) {
-        val cls = type as? ClassOrInterfaceDeclaration ?: return
-        val id = cls.nameAsString + "@" + cls.range
+        val id = try {
+            type.resolve().qualifiedName
+        } catch (e: Exception) {
+            type.nameAsString + "@" + (type.range.orElse(null)?.toString() ?: System.identityHashCode(type))
+        }
         if (!seen.add(id)) return
         var n = 1
-        for (m in cls.members) {
+        for (m in type.members) {
             if (m !is JmlClassExprDeclaration || m.kind.value != JmlBodyClauseKeyword.INVARIANT) continue
             if (staticOnly && !m.hasModifier(com.github.javaparser.ast.Modifier.DefaultKeyword.STATIC)) continue
-            val label = m.name.orElse(null)?.asString() ?: "inv_${cls.nameAsString}_$n"
+            val label = m.name.orElse(null)?.asString() ?: "inv_${type.nameAsString}_$n"
             n++
             out.add(Invariant(label, m.invariant.clone()))
         }
-        // statically-visible ancestors: superclass and interfaces that live in the
-        // same compilation unit (JML members of a class that was re-parsed without
-        // JML processing would be lost, so resolution goes through the AST).
-        val cu = cls.findAncestor(CompilationUnit::class.java).orElse(null) ?: return
+        // statically-visible ancestors: resolve through the symbol solver so
+        // superclasses/interfaces in other compilation units are included too
+        val cls = type as? ClassOrInterfaceDeclaration ?: return
         for (t in cls.extendedTypes + cls.implementedTypes) {
-            val qn = try {
-                t.resolve().asReferenceType().typeDeclaration.orElse(null)?.qualifiedName
+            val decl = try {
+                t.resolve().asReferenceType().typeDeclaration.orElse(null)
             } catch (e: Exception) {
                 null
             } ?: continue
-            val anc = cu.findAll(ClassOrInterfaceDeclaration::class.java).firstOrNull {
+            val rawAnc = try {
+                decl.toAst().orElse(null) as? TypeDeclaration<*>
+            } catch (e: Exception) {
+                null
+            }
+            val anc = rawAnc?.let { withJmlMembers(it, decl.qualifiedName) }
+            if (anc != null) {
+                collect(anc, out, seen, staticOnly)
+                continue
+            }
+            // fallback for resolvers without an AST view: scan the same CU
+            val qn = try {
+                decl.qualifiedName
+            } catch (e: Exception) {
+                null
+            } ?: continue
+            val cu = cls.findAncestor(CompilationUnit::class.java).orElse(null) ?: continue
+            val fallback = cu.findAll(ClassOrInterfaceDeclaration::class.java).firstOrNull {
                 try {
                     it.resolve().qualifiedName == qn
                 } catch (e: Exception) {
                     false
                 }
             } ?: continue
-            collect(anc, out, seen, staticOnly)
+            collect(fallback, out, seen, staticOnly)
+        }
+    }
+
+    /** A type AST parsed by a symbol-solver type solver may come from a parser
+     *  configuration without JML processing (comments stripped). Reparse its source
+     *  file with JML enabled when the AST has no JML members, so cross-file
+     *  ancestors contribute their invariants too. */
+    private fun withJmlMembers(type: TypeDeclaration<*>, qualifiedName: String): TypeDeclaration<*> {
+        if (type.members.any { it is JmlClassExprDeclaration }) return type
+        val cu = type.findAncestor(CompilationUnit::class.java).orElse(null) ?: return type
+        val path = cu.storage.orElse(null)?.path ?: return type
+        return try {
+            val parser = JavaParser(
+                ParserConfiguration()
+                    .setProcessJml(true)
+                    .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
+            )
+            val reparsed = parser.parse(path).result.orElse(null) ?: return type
+            reparsed.findAll(TypeDeclaration::class.java).firstOrNull { t ->
+                try {
+                    t.resolve().qualifiedName == qualifiedName
+                } catch (e: Exception) {
+                    t.nameAsString == type.nameAsString
+                }
+            } ?: type
+        } catch (e: Exception) {
+            type
         }
     }
 

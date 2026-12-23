@@ -4,7 +4,6 @@
  */
 package io.github.jmltoolkit.vcg
 
-import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.ArrayCreationLevel
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
@@ -14,6 +13,7 @@ import com.github.javaparser.ast.expr.ArrayCreationExpr
 import com.github.javaparser.ast.expr.ArrayInitializerExpr
 import com.github.javaparser.ast.expr.AssignExpr
 import com.github.javaparser.ast.expr.BinaryExpr
+import com.github.javaparser.ast.expr.BooleanLiteralExpr
 import com.github.javaparser.ast.expr.EnclosedExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.InstanceOfExpr
@@ -171,15 +171,18 @@ class Normalizer {
         val direct = instancePattern(stmt.condition)
         if (direct != null) {
             val (instanceOf, pattern) = direct
-            val bindings = PatternSupport.bindings(pattern, instanceOf.expression)
-            val condition = PatternSupport.condition(pattern, instanceOf.expression)
+            val (prefix, scope) = atomizePatternScope(instanceOf.expression, stmt)
+            val bindings = PatternSupport.bindings(pattern, scope)
+            val condition = PatternSupport.condition(pattern, scope)
             stmt.setCondition(condition)
-            return listOf(
+            return (
+                prefix + listOf(
                 NfIf(
                     condition,
-                    normalizeBranch(stmt.thenStmt, bindings, instanceOf.expression),
+                    normalizeBranch(stmt.thenStmt, bindings, scope),
                     elseStmts
                 )
+            )
             ).withOrigin(stmt)
         }
         val negated = stmt.condition as? UnaryExpr
@@ -187,27 +190,28 @@ class Normalizer {
             val inner = instancePattern(negated.expression)
             if (inner != null) {
                 val (instanceOf, pattern) = inner
-                val bindings = PatternSupport.bindings(pattern, instanceOf.expression)
+                val (prefix, scope) = atomizePatternScope(instanceOf.expression, stmt)
+                val bindings = PatternSupport.bindings(pattern, scope)
                 val condition = UnaryExpr(
-                    PatternSupport.condition(pattern, instanceOf.expression),
+                    PatternSupport.condition(pattern, scope),
                     UnaryExpr.Operator.LOGICAL_COMPLEMENT
                 )
                 stmt.setCondition(condition)
-                val result = listOf<NfStmt>(
+                val result = prefix + listOf(
                     NfIf(
                         condition,
                         normalizeStmt(stmt.thenStmt),
-                        normalizeBranch(stmt.elseStmt.orElse(null), bindings, instanceOf.expression)
+                        normalizeBranch(stmt.elseStmt.orElse(null), bindings, scope)
                     )
-                ).withOrigin(stmt)
+                )
                 // `if (!(x instanceof T v)) return;` — when the then-branch cannot
                 // complete normally, `v` is in scope for the statements after the `if`
-                // (JLS 6.3.2.2), exactly as after `while (!(x instanceof T v))`.
-                if (!cannotCompleteNormally(stmt.thenStmt)) return result
-                bindAfter(stmt, bindings)
-                return result +
-                    bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
-                    listOf(NfAssume(PatternSupport.nonNull(instanceOf.expression)))
+                // (JLS 6.3.2.2): declare it as a local after the if (no subtree rewrite)
+                if (!cannotCompleteNormally(stmt.thenStmt)) return result.withOrigin(stmt)
+                return (
+                    result + patternBindingDeclarations(bindings) +
+                    patternAssumptions(bindings, scope)
+                ).withOrigin(stmt)
             }
         }
         val conjunction = stmt.condition as? BinaryExpr
@@ -215,22 +219,17 @@ class Normalizer {
             val inner = instancePattern(conjunction.left)
             if (inner != null) {
                 val (instanceOf, pattern) = inner
-                val bindings = PatternSupport.bindings(pattern, instanceOf.expression)
-                PatternSupport.replaceNamesInPlace(conjunction.right, bindings)
-                val right = conjunction.right
-                val condition = BinaryExpr(
-                    PatternSupport.condition(pattern, instanceOf.expression),
-                    right,
-                    BinaryExpr.Operator.AND
-                )
-                stmt.setCondition(condition)
-                return listOf(
-                    NfIf(
-                        condition,
-                        normalizeBranch(stmt.thenStmt, bindings, instanceOf.expression),
-                        elseStmts
-                    )
-                ).withOrigin(stmt)
+                val (prefix, scope) = atomizePatternScope(instanceOf.expression, stmt)
+                val bindings = PatternSupport.bindings(pattern, scope)
+                val patternCondition = PatternSupport.condition(pattern, scope)
+                val guard = conjunction.right
+                val thenNorm = normalizeStmt(stmt.thenStmt)
+                // evaluate the guard only after the pattern bindings are installed
+                val thenWithGuard = patternBindingDeclarations(bindings) +
+                    bindings.flatMap { b -> b.assumptions.map { NfAssume(it) } } +
+                    listOf(NfAssume(PatternSupport.nonNull(scope))) +
+                    listOf(NfIf(guard, thenNorm, elseStmts)).withOrigin(stmt)
+                return (prefix + listOf(NfIf(patternCondition, thenWithGuard, elseStmts))).withOrigin(stmt)
             }
         }
         return listOf(NfIf(stmt.condition, normalizeStmt(stmt.thenStmt), elseStmts)).withOrigin(stmt)
@@ -257,19 +256,20 @@ class Normalizer {
         }
 
         val (instanceOf, patternExpr) = pattern
-        val bindings = PatternSupport.bindings(patternExpr, instanceOf.expression)
+        val scope = instanceOf.expression
+        val bindings = PatternSupport.bindings(patternExpr, scope)
         val conditionExpr =
             if (direct != null) {
-                PatternSupport.condition(patternExpr, instanceOf.expression)
+                PatternSupport.condition(patternExpr, scope)
             } else {
-                UnaryExpr(PatternSupport.condition(patternExpr, instanceOf.expression), UnaryExpr.Operator.LOGICAL_COMPLEMENT)
+                UnaryExpr(PatternSupport.condition(patternExpr, scope), UnaryExpr.Operator.LOGICAL_COMPLEMENT)
             }
         val id = nextId()
         breakStack.addLast(id)
         continueStack.addLast(id)
         val body =
             if (direct != null) {
-                normalizeSubstitutedBranch(stmt.body, bindings, instanceOf.expression)
+                normalizeBranch(stmt.body, bindings, scope)
             } else {
                 normalizeStmt(stmt.body)
             }
@@ -278,14 +278,44 @@ class Normalizer {
         stmt.setCondition(conditionExpr)
         val loop = listOf(NfLoop(stmt, conditionExpr, body, id)).withOrigin(stmt)
         // In `while (!(x instanceof T v))`, a normal loop exit proves the pattern;
-        // bind the pattern variable for the statements that follow the loop.
+        // bind the pattern variable for the statements that follow the loop. A
+        // `break` inside the loop does not establish the pattern, so the post-loop
+        // assumptions (and bindings) are only valid when the loop cannot break, or
+        // are guarded by `not $break`-style assumptions when it can.
         return if (direct == null && negatedPattern != null) {
-            bindAfter(stmt, bindings)
-            loop +
-                bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
-                listOf(NfAssume(PatternSupport.nonNull(instanceOf.expression)))
+            val mayBreak = bodyContainsBreak(body, id)
+            val guardId = if (mayBreak) id else null
+            val bindingsAfter =
+                if (mayBreak) {
+                    emptyList()
+                } else {
+                    patternBindingDeclarations(bindings)
+                }
+            val assumptions =
+                bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it, guardId) } } +
+                    listOf(NfAssume(PatternSupport.nonNull(scope), guardId))
+            (loop + bindingsAfter + assumptions).withOrigin(stmt)
         } else {
             loop
+        }
+    }
+
+    private fun bodyContainsBreak(stmts: List<NfStmt>, loopId: Int): Boolean = stmts.any { s ->
+        when (s) {
+            is NfBreak -> s.loopId == loopId
+
+            is NfIf -> bodyContainsBreak(s.thenStmts, loopId) || bodyContainsBreak(s.elseStmts, loopId)
+
+            is NfLoop -> bodyContainsBreak(s.prologue, loopId) || bodyContainsBreak(s.body, loopId)
+
+            is NfTryCatch ->
+                bodyContainsBreak(s.tryBody, loopId) ||
+                    s.catches.any { bodyContainsBreak(it.body, loopId) } ||
+                    bodyContainsBreak(s.finallyBody, loopId)
+
+            is NfSwitch -> s.cases.any { bodyContainsBreak(it.body, loopId) }
+
+            else -> false
         }
     }
 
@@ -296,24 +326,45 @@ class Normalizer {
         return instanceOf to pattern
     }
 
-    private fun bindingStmts(bindings: List<PatternSupport.Binding>): List<NfStmt> =
-        bindings.map { NfAssign(NfLocal(it.name, it.type), it.value) }
+    /** Whether evaluating [e] twice is guaranteed side-effect free (a plain name or a
+     *  field chain rooted at one). Everything else (calls, allocations, array/index
+     *  expressions) is atomized into a fresh local before a pattern test so the
+     *  condition and its bindings share one evaluation. */
+    private fun isPurePatternScope(e: Expression): Boolean = when (e) {
+        is NameExpr, is ThisExpr -> true
+        is EnclosedExpr -> isPurePatternScope(e.inner)
+        is FieldAccessExpr -> isPurePatternScope(e.scope)
+        else -> false
+    }
 
-    private fun normalizeSubstitutedBranch(
-        body: Statement?,
+    private fun atomizePatternScope(
+        scope: Expression,
+        origin: Node?,
+    ): Pair<List<NfStmt>, Expression> {
+        if (isPurePatternScope(scope)) return emptyList<NfStmt>() to scope
+        val name = "\$pat${tmpCounter++}"
+        val inferred = try {
+            scope.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        val capture = NfAssign(NfLocal(name, null, inferred), scope)
+        capture.origin = origin
+        return listOf(capture) to NameExpr(name)
+    }
+
+    private fun patternBindingDeclarations(bindings: List<PatternSupport.Binding>): List<NfStmt> =
+        bindings.map {
+            val resolved = PatternSupport.resolvedCastType(it.type)
+            NfAssign(NfLocal(it.name, it.type, resolved), it.value)
+        }
+
+    private fun patternAssumptions(
         bindings: List<PatternSupport.Binding>,
         scope: Expression,
-    ): List<NfStmt> {
-        if (body == null) return emptyList()
-        val statements =
-            if (body is BlockStmt) body.statements else com.github.javaparser.ast.NodeList<Statement>().also { it.add(body) }
-        for (statement in statements) {
-            PatternSupport.replaceNamesInPlace(statement, bindings)
-        }
-        return bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
-            listOf<NfStmt>(NfAssume(PatternSupport.nonNull(scope))) +
-            normalizeStmt(body)
-    }
+    ): List<NfStmt> =
+        bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
+            listOf(NfAssume(PatternSupport.nonNull(scope)))
 
     private fun normalizeBranch(
         body: Statement?,
@@ -340,16 +391,6 @@ class Normalizer {
                 VariableDeclarator(binding.type.clone(), binding.name, binding.value.clone())
             )
         )
-
-    /** Substitutes the pattern [bindings] into the statements following [stmt] in its block. */
-    private fun bindAfter(stmt: Statement, bindings: List<PatternSupport.Binding>) {
-        val parent = stmt.parentNode.orElse(null) as? BlockStmt ?: return
-        val index = parent.statements.indexOf(stmt)
-        if (index < 0) return
-        for (i in index + 1 until parent.statements.size) {
-            PatternSupport.replaceNamesInPlace(parent.statements[i], bindings)
-        }
-    }
 
     /** Conservative syntactic check: [stmt] always completes abruptly (JLS 14.22). */
     private fun cannotCompleteNormally(stmt: Statement?): Boolean = when (stmt) {
@@ -482,9 +523,10 @@ class Normalizer {
         return result
     }
 
-    private fun normalizeExprStmt(stmt: ExpressionStmt): List<NfStmt> {
-        val e = stmt.expression
-        val res = when {
+    private fun normalizeExprStmt(stmt: ExpressionStmt): List<NfStmt> =
+        normalizeExpression(stmt.expression).withOrigin(stmt)
+
+    private fun normalizeExpression(e: Expression): List<NfStmt> = when {
             e is AssignExpr && e.operator != AssignExpr.Operator.ASSIGN && hasImpureIndex(e.target) ->
                 hoistedIndexUpdate(e.target as ArrayAccessExpr) { access -> normalizeAssignValue(e, access) }
 
@@ -509,11 +551,9 @@ class Normalizer {
 
             else -> throw UnsupportedFeatureException(
                 "Expression statement not supported: ${e.javaClass.simpleName}",
-                stmt.range.orElse(null)
+                e.range.orElse(null)
             )
         }
-        return res.withOrigin(stmt)
-    }
 
     private fun isIncDec(e: Expression): Boolean =
         e is UnaryExpr && (
@@ -549,14 +589,23 @@ class Normalizer {
     private fun hoistedIndexUpdate(target: ArrayAccessExpr, value: (ArrayAccessExpr) -> Expression): List<NfStmt> {
         val tmp = "\$ix${tmpCounter++}"
         val capture = NfAssign(NfLocal(tmp, com.github.javaparser.ast.type.PrimitiveType.intType()), target.index)
-        val access = ArrayAccessExpr(target.name.clone(), NameExpr(tmp))
+        val access = ArrayAccessExpr(attachedClone(target.name, target), NameExpr(tmp))
+        access.setParentNode(target.parentNode.orElse(target))
         return listOf(capture, NfAssign(NfArray(key(target.name), NameExpr(tmp)), value(access)))
+    }
+
+    /** A clone kept attached to [anchor]'s parent chain so symbol resolution keeps
+     *  working on synthesized expressions. */
+    private fun attachedClone(expr: Expression, anchor: Node): Expression {
+        val copy = expr.clone()
+        copy.setParentNode(anchor.parentNode.orElse(anchor))
+        return copy
     }
 
     private fun incDec(target: Expression, delta: Int): List<NfStmt> {
         val one = IntegerLiteralExpr(Math.abs(delta).toString())
         val op = if (delta > 0) BinaryExpr.Operator.PLUS else BinaryExpr.Operator.MINUS
-        return listOf(NfAssign(target(target), BinaryExpr(target.clone(), one, op)))
+        return listOf(NfAssign(target(target), BinaryExpr(attachedClone(target, target), one, op)))
     }
 
     private fun normalizeDeclarator(v: VariableDeclarator): List<NfStmt> =
@@ -594,7 +643,7 @@ class Normalizer {
      *  itself (kept attached to its compilation unit), while a compound
      *  assignment must clone the operands, since the synthesized `x op e` tree
      *  re-parents them. */
-    private fun normalizeAssignValue(e: AssignExpr, read: Expression = e.target.clone()): Expression {
+    private fun normalizeAssignValue(e: AssignExpr, read: Expression = attachedClone(e.target, e)): Expression {
         if (e.operator == AssignExpr.Operator.ASSIGN) return e.value
         val value = e.value.clone()
         val op = when (e.operator) {
@@ -619,7 +668,7 @@ class Normalizer {
 
         is FieldAccessExpr -> NfField(t.scope.toString(), key(t), t.scope)
 
-        is ArrayAccessExpr -> NfArray(key(t.name), t.index.clone())
+        is ArrayAccessExpr -> NfArray(key(t.name), t.index)
 
         else -> throw UnsupportedFeatureException(
             "Assignment target: ${t.javaClass.simpleName}",
@@ -647,16 +696,20 @@ class Normalizer {
         val id = nextId()
         val res = mutableListOf<NfStmt>()
         for (init in stmt.initialization) {
-            res.addAll(normalizeStmt(StaticJavaParser.parseStatement("$init;")))
+            val initStmts = when (init) {
+                is VariableDeclarationExpr -> init.variables.flatMap { normalizeDeclarator(it) }
+                else -> normalizeExpression(init)
+            }
+            res.addAll(initStmts.withOrigin(stmt))
         }
-        val cond = stmt.compare.orElse(StaticJavaParser.parseExpression("true"))
+        val cond = stmt.compare.orElse(BooleanLiteralExpr(true))
         breakStack.addLast(id)
         continueStack.addLast(id)
         val body = mutableListOf<NfStmt>()
         body.addAll(normalizeStmt(stmt.body))
         val bodySize = body.size
         for (update in stmt.update) {
-            body.addAll(normalizeStmt(StaticJavaParser.parseStatement("$update;")))
+            body.addAll(normalizeExpression(update).withOrigin(stmt))
         }
         continueStack.removeLast()
         breakStack.removeLast()
@@ -671,11 +724,12 @@ class Normalizer {
         val id = nextId()
         breakStack.addLast(id)
         continueStack.addLast(id)
-        val first = normalizeStmt(stmt.body)
-        val second = normalizeStmt(stmt.body.clone())
+        // normalize the attached body once; the same IR statements are executed as
+        // the prologue and as the loop body (no detached AST clone)
+        val body = normalizeStmt(stmt.body)
         continueStack.removeLast()
         breakStack.removeLast()
-        return listOf(NfLoop(stmt, stmt.condition, second, id, prologue = first)).withOrigin(stmt)
+        return listOf(NfLoop(stmt, stmt.condition, body, id, prologue = body)).withOrigin(stmt)
     }
 
     private fun normalizeForEach(s: ForEachStmt): List<NfStmt> {
@@ -690,12 +744,21 @@ class Normalizer {
         // or a call) the array reference is captured in a fresh local first.
         val res = mutableListOf<NfStmt>()
         val iterable = s.iterable
+        val plainLocal =
+            iterable is NameExpr &&
+                !isFieldNameExpr(iterable) &&
+                !assignsLocation(s.body, key(iterable))
         val iterKey =
-            if ((iterable is NameExpr || iterable is FieldAccessExpr) && !assignsLocation(s.body, key(iterable))) {
+            if (plainLocal) {
                 key(iterable)
             } else {
                 val captured = "\$arr${tmpCounter++}"
-                res.add(NfAssign(NfLocal(captured, null), iterable).apply { origin = s })
+                val inferred = try {
+                    iterable.calculateResolvedType()
+                } catch (e: Exception) {
+                    null
+                }
+                res.add(NfAssign(NfLocal(captured, null, inferred), iterable).apply { origin = s })
                 captured
             }
         val i = "\$idx${tmpCounter++}"
@@ -736,6 +799,12 @@ class Normalizer {
         return res
     }
 
+    private fun isFieldNameExpr(e: NameExpr): Boolean = try {
+        e.resolve() is com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration
+    } catch (ex: Exception) {
+        false
+    }
+
     /** Whether [body] assigns the location [location] (a [key]); `x` and `this.x` match. */
     private fun assignsLocation(body: Statement, location: String): Boolean {
         val norm = location.removePrefix("this.")
@@ -772,7 +841,7 @@ class Normalizer {
                 )
             )
         }
-        return listOf(NfSwitch(s.selector.clone(), cases, switchId)).withOrigin(s)
+        return listOf(NfSwitch(s.selector, cases, switchId)).withOrigin(s)
     }
 
     /**
@@ -798,16 +867,30 @@ class Normalizer {
         // group, so a `break` nested inside a case body (`if (c) break;`) targets
         // this switch — not an enclosing loop — and the engine resets its flag.
         val switchId = nextId()
+        // Atomize the selector once: the switch lowering and every case condition /
+        // binding refer to the same temp, never re-evaluating a selector call.
+        val selName = "\$pat${tmpCounter++}"
+        val inferred = try {
+            s.selector.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        val selectorCapture = NfAssign(NfLocal(selName, null, inferred), s.selector).apply { origin = s }
+        val selectorExpr = NameExpr(selName)
         breakStack.addLast(switchId)
         try {
-            val chain = patternSwitchChain(s)
-            return listOf(NfSwitch(s.selector.clone(), listOf(NfSwitchCase(emptyList(), chain)), switchId)).withOrigin(s)
+            val chain = patternSwitchChain(s, selectorExpr)
+            return (
+                listOf(selectorCapture) +
+                listOf(NfSwitch(selectorExpr, listOf(NfSwitchCase(emptyList(), chain)), switchId))
+            )
+                .withOrigin(s)
         } finally {
             breakStack.removeLast()
         }
     }
 
-    private fun patternSwitchChain(s: SwitchStmt): List<NfStmt> {
+    private fun patternSwitchChain(s: SwitchStmt, selectorExpr: Expression): List<NfStmt> {
         val defaultEntries = s.entries.filter { it.labels.isEmpty() }
         if (defaultEntries.size > 1) {
             throw UnsupportedFeatureException(
@@ -851,28 +934,31 @@ class Normalizer {
             }
             val bindings =
                 if (patterns.size == 1) {
-                    PatternSupport.bindings(patterns[0], s.selector)
+                    PatternSupport.bindings(patterns[0], selectorExpr)
                 } else {
                     rejectMultiPatternBindings(entry, patterns)
                     emptyList()
                 }
-            var condition = PatternSupport.condition(patterns[0], s.selector)
+            var condition = PatternSupport.condition(patterns[0], selectorExpr)
             for (pattern in patterns.drop(1)) {
-                condition = BinaryExpr(condition, PatternSupport.condition(pattern, s.selector), BinaryExpr.Operator.OR)
+                condition = BinaryExpr(condition, PatternSupport.condition(pattern, selectorExpr), BinaryExpr.Operator.OR)
             }
-            entry.guard.orElse(null)?.let { guard ->
-                PatternSupport.replaceNamesInPlace(guard, bindings)
-                condition = BinaryExpr(condition, guard, BinaryExpr.Operator.AND)
+            val header =
+                patternBindingDeclarations(bindings) +
+                    bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
+                    listOf<NfStmt>(NfAssume(PatternSupport.nonNull(selectorExpr)))
+            val body = entry.statements
+                .filterNot { it is BreakStmt }
+                .flatMap { normalizeStmt(it) }
+            val guard = entry.guard.orElse(null)
+            if (guard != null) {
+                // Bindings live in the branch environment before the guard runs; a
+                // false guard falls through to the remaining cases.
+                val guarded = listOf(NfIf(guard, body, otherwise)).withOrigin(entry)
+                otherwise = listOf(NfIf(condition, header + guarded, otherwise)).withOrigin(entry)
+            } else {
+                otherwise = listOf(NfIf(condition, header + body, otherwise)).withOrigin(entry)
             }
-            entry.setGuard(condition)
-            val body =
-                bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } } +
-                    listOf<NfStmt>(NfAssume(PatternSupport.nonNull(s.selector))) +
-                    entry.statements
-                        .filterNot { it is BreakStmt }
-                        .map { st -> PatternSupport.replaceNamesInPlace(st, bindings); st }
-                        .flatMap { normalizeStmt(it) }
-            otherwise = listOf(NfIf(condition, body, otherwise)).withOrigin(entry)
         }
         return otherwise
     }

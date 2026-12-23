@@ -29,7 +29,13 @@ sealed class NfLocation {
     abstract val key: String
 }
 
-data class NfLocal(override val key: String, val declaredType: com.github.javaparser.ast.type.Type?) : NfLocation()
+data class NfLocal(
+    override val key: String,
+    val declaredType: com.github.javaparser.ast.type.Type?,
+    /** Resolved Java type for synthetic locals (pattern/foreach captures) that have
+     *  no source type node. */
+    val inferredType: com.github.javaparser.resolution.types.ResolvedType? = null,
+) : NfLocation()
 
 /**
  * A field of a receiver, e.g. `o.f` ([receiver] is the receiver's source text,
@@ -101,8 +107,13 @@ data class NfBreak(val loopId: Int) : NfStmt()
 
 data class NfContinue(val loopId: Int) : NfStmt()
 
-/** Assume a JML/Java property (part of the context, not checked). */
-data class NfAssume(val expr: Expression) : NfStmt()
+/** Assume a JML/Java property (part of the context, not checked). When
+ *  [guardNoBreakLoop] is set, the assumption only holds on exits of that loop that
+ *  did not leave through `break` (used for post-loop pattern bindings). */
+data class NfAssume(
+    val expr: Expression,
+    val guardNoBreakLoop: Int? = null,
+) : NfStmt()
 
 /** Check a property: emits a verification condition. */
 data class NfAssert(val expr: Expression) : NfStmt()
@@ -152,6 +163,6 @@ data class NfSwitch(
 ) : NfStmt()
 
 fun List<NfStmt>.withOrigin(node: Node): List<NfStmt> {
-    this.forEach { it.origin = node }
+    this.forEach { if (it.origin == null) it.origin = node }
     return this
 }

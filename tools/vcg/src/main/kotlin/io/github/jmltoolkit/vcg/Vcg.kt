@@ -895,6 +895,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // unsound for a forward reference: `int a = this.b + 1; int b = 5;` reads
             // the default 0, not the eventual 5.
             assumeInstanceFieldDefaults()
+            // constructor initializers are part of the constructor's own heap
+            // effects, so their writes are checked against its assignable frame
+            trackHeapWrites = true
             runInstanceInitializers(normalizer)
         }
         val md = ctx.callable as? MethodDeclaration
@@ -908,9 +911,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             else -> throw IllegalArgumentException("Unsupported callable: ${ctx.callable}")
         }
         val nf = normalizer.normalize(body)
-        // Track only the body's direct heap writes: instance initializers
-        // (constructor verification) and inlined callee bodies are not the
-        // verified method's own frame obligations.
+        // Track the verified body's direct heap writes (plus a constructor's
+        // instance-initializer writes, already enabled above); inlined callee
+        // bodies are excluded by inlineDepth in recordHeapWriteAt.
         trackHeapWrites = true
         val endGuard = exec(nf, term.makeTrue(), Mode.Real)
         trackHeapWrites = false
@@ -2897,8 +2900,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** The field-selector function name for an instance field, declaring it lazily. */
     private fun fieldSelector(fieldName: String, retType: SmtType, jType: ResolvedType?): String {
-        instanceFieldSelectors[fieldName]?.let { return it }
-        val fn = "\$field__" + fieldName
+        val qualifier = try {
+            (jType as? ResolvedReferenceType)?.qualifiedName ?: jType?.describe()
+        } catch (e: Exception) {
+            null
+        } ?: retType.toString()
+        val key = "$fieldName|$qualifier|$retType"
+        instanceFieldSelectors[key]?.let { return it }
+        val safeQualifier = qualifier.replace(Regex("[^A-Za-z0-9_]"), "_")
+        val fn = "\$field__${safeQualifier}_$fieldName"
         query.addCommand(
             term.command(
                 "declare-fun", term.symbol(fn),
@@ -2906,7 +2916,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (retType === SmtType.JAVA_OBJECT) term.symbol("U") else term.type(retType)
             )
         )
-        instanceFieldSelectors[fieldName] = fn
+        instanceFieldSelectors[key] = fn
         return fn
     }
 
@@ -3144,14 +3154,20 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * `\everything`.
      */
     private fun checkAssignable() {
-        if (heapWrites.isEmpty()) return
-        for ((i, case) in ctx.contracts.withIndex()) {
+        // Parse and validate every frame unconditionally: unsupported frame shapes
+        // must reject even when the verified body makes no heap writes at all.
+        val preTranslator = translatorOf(envOverride = oldEnv, oldOverride = oldEnv)
+        val frames: List<List<FrameEntry>?> = ctx.contracts.map { case ->
             val clauses = clauseExprs(case, ASSIGNABLE)
-            // no assignable clause: JML's default \everything, no check
-            if (clauses.isEmpty()) continue
-            // JML evaluates a frame's indices and bounds in the pre-state
-            val pre = translatorOf(envOverride = oldEnv, oldOverride = oldEnv)
-            val entries = clauses.map { frameEntry(it, pre) }
+            if (clauses.isEmpty()) {
+                null
+            } else {
+                clauses.map { frameEntry(it, preTranslator) }
+            }
+        }
+        if (heapWrites.isEmpty()) return
+        for ((i, entries0) in frames.withIndex()) {
+            val entries = entries0 ?: continue
             if (entries.any { it is FrameEntry.Everything }) continue
             val requires = entryCaseRequires.getOrElse(i) { emptyList() }
             for (write in heapWrites) {
@@ -3171,34 +3187,104 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /** Parses one frame expression into a [FrameEntry], rejecting shapes the
-     *  self-check cannot reason about. */
-    private fun frameEntry(e: Expression, tr: ExprTranslator = translatorOf()): FrameEntry =
-        when (e) {
+     *  self-check cannot reason about. Casts and parentheses are normalized away;
+     *  a static field `C.f` normalizes to its bare key; nested/conditional receiver
+     *  shapes and local/parameter object names are rejected explicitly. */
+    private fun frameEntry(e: Expression, tr: ExprTranslator = translatorOf()): FrameEntry {
+        val u = unwrapFrameExpr(e)
+        if (u !== e) return frameEntry(u, tr)
+        return when (u) {
             is NameExpr ->
-                when (e.nameAsString) {
+                when (u.nameAsString) {
                     "\\everything" -> FrameEntry.Everything
 
                     "\\nothing", "\\strictly_nothing" -> FrameEntry.Nothing
 
                     else -> {
-                        val name = e.nameAsString
-                        when {
-                            // static fields keep their bare key (no `this.` prefix)
-                            isStaticFieldOfEnclosing(name) -> FrameEntry.Field(setOf(name))
+                        val name = u.nameAsString
+                        if (isLocalOrParameterName(name)) {
+                            val jType = localJavaType(name)
+                            val sType = envTypes[name] ?: jType?.let { safeType(it) }
+                            when {
+                                sType is SmtType.Array || jType?.isArray == true ->
+                                    FrameEntry.ArrayEntry(localKey(name), true, null)
 
-                            isFieldOfEnclosing(name) || env.containsKey("this.$name") ->
-                                FrameEntry.Field(setOf("this.$name"))
+                                jType?.isPrimitive == true || (sType != null && sType !== SmtType.JAVA_OBJECT) ->
+                                    FrameEntry.Nothing
 
-                            else -> throw unsupportedFrame(e, "bare name `$name` is not a field of the enclosing type")
+                                else -> throw unsupportedFrame(
+                                    u,
+                                    "bare name `$name` denotes a local/parameter object, not a heap location"
+                                )
+                            }
+                        } else if (isStaticFieldOfEnclosing(name)) {
+                            FrameEntry.Field(setOf(name))
+                        } else if (isFieldOfEnclosing(name) || env.containsKey("this.$name")) {
+                            FrameEntry.Field(setOf("this.$name"))
+                        } else {
+                            throw unsupportedFrame(u, "bare name `$name` is not a field of the enclosing type")
                         }
                     }
                 }
 
-            is FieldAccessExpr -> FrameEntry.Field(setOf(Normalizer().key(e)))
+            is FieldAccessExpr -> {
+                val scope = unwrapFrameExpr(u.scope)
+                when (scope) {
+                    is ThisExpr -> FrameEntry.Field(setOf("this.${u.nameAsString}"))
+
+                    is NameExpr -> {
+                        val resolved = try {
+                            u.resolve() as? ResolvedFieldDeclaration
+                        } catch (ex: Exception) {
+                            null
+                        }
+                        if (resolved != null && resolved.isStatic()) {
+                            FrameEntry.Field(setOf(u.nameAsString))
+                        } else if (
+                            scope.nameAsString == ctx.enclosingType.nameAsString &&
+                            isStaticFieldOfEnclosing(u.nameAsString)
+                        ) {
+                            FrameEntry.Field(setOf(u.nameAsString))
+                        } else {
+                            FrameEntry.Field(setOf("${scope.nameAsString}.${u.nameAsString}"))
+                        }
+                    }
+
+                    else -> throw unsupportedFrame(
+                        u,
+                        "nested or conditional receiver selector `$u` is not modeled"
+                    )
+                }
+            }
 
             is ArrayAccessExpr -> {
-                val baseKey = localKey(Normalizer().key(e.name))
-                val index = e.index
+                val base = unwrapFrameExpr(u.name)
+                val baseKey = when (base) {
+                    is NameExpr -> {
+                        val n = base.nameAsString
+                        if (isLocalOrParameterName(n)) {
+                            localKey(n)
+                        } else if (isStaticFieldOfEnclosing(n)) {
+                            n
+                        } else if (isFieldOfEnclosing(n) || env.containsKey("this.$n")) {
+                            "this.$n"
+                        } else {
+                            localKey(n)
+                        }
+                    }
+
+                    is FieldAccessExpr -> {
+                        val entry = frameEntry(base, tr)
+                        (entry as? FrameEntry.Field)?.keys?.firstOrNull()
+                            ?: throw unsupportedFrame(u, "array frame base `${u.name}` is not a heap field")
+                    }
+
+                    else -> throw unsupportedFrame(
+                        u,
+                        "array frame base `${u.name}` is not a supported location"
+                    )
+                }
+                val index = u.index
                 val range = rangeOf(index)
                 if (index is NameExpr && index.nameAsString == "*") {
                     FrameEntry.ArrayEntry(baseKey, true, null)
@@ -3209,11 +3295,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 }
             }
 
-            // JML frame expressions are commonly parenthesized; look through the
-            // parentheses so a wrapped unsupported shape is named precisely
-            is EnclosedExpr -> frameEntry(e.inner, tr)
+            else -> throw unsupportedFrame(u, frameShape(u))
+        }
+    }
 
-            else -> throw unsupportedFrame(e, frameShape(e))
+    private fun isLocalOrParameterName(name: String): Boolean =
+        name in declaredLocals || ctx.callable.parameters.any { it.nameAsString == name }
+
+    private fun localJavaType(name: String): ResolvedType? =
+        envJavaTypes[name] ?: env[name]?.javaType ?: try {
+            ctx.callable.parameters.firstOrNull { it.nameAsString == name }?.type?.resolve()
+        } catch (e: Exception) {
+            null
         }
 
     /** Coverage of [write] by one [entry] as a boolean term (may mention the
@@ -5263,9 +5356,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // `this.<field>` write keeps the flat per-path model; a non-`this`
                 // array-typed field has no flat path, and a receiver that is not an
                 // object value is rejected below.
+                var arrayFieldStore = false
                 if (recvTerm != null && recvTerm.smtType === SmtType.JAVA_OBJECT) {
                     val sType = fieldSelectorType(recvTerm, if (t.receiver == "this") "this" else t.receiver, fieldName).second
-                    if (sType !is SmtType.Array && !(t.receiver == "this" && fieldName in ghostFieldSorts)) {
+                    if (sType is SmtType.Array) {
+                        arrayFieldStore = true
+                    } else if (!(t.receiver == "this" && fieldName in ghostFieldSorts)) {
                         fieldMapStore(fieldName, sType, recvTerm, convertTo(v, sType), g, mode)
                     }
                 } else if (t.receiver != "this") {
@@ -5278,7 +5374,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     )
                 }
                 if (t.receiver != "this") {
-                    // only the map keeps the write; the flat slot would go stale
+                    // An array-typed field of a non-`this` receiver keeps its value
+                    // in the per-receiver array slot `receiver.field` (the read
+                    // path's versioned slot); scalar/object fields live in the field map.
+                    if (arrayFieldStore) flatWrite(s, t, g, mode, v)
                     return
                 }
                 // `this`-receiver writes also keep the historical flat per-path slot
@@ -7975,6 +8074,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         if (
             cases.isEmpty() || caseAssignables.any { it.isEmpty() || it.any { e -> isEverythingFrame(e) } }
         ) {
+            // Validate every explicit frame shape even though \everything already
+            // covers the whole caller state: unsupported shapes must reject.
+            for (loc in assignable) {
+                if (isNothingFrame(loc) || isEverythingFrame(loc)) continue
+                if (unwrapFrameExpr(loc) is ArrayAccessExpr) continue
+                havocCalleeAssignable(loc, call, args, decl, receiver, receiverPrefix, mode)
+            }
             // \everything in any case, or no assignable clause at all: havoc all
             // fields and arrays.
             for (key in env.keys.toList()) {
@@ -7993,6 +8099,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val element = unwrapFrameExpr(loc) as? ArrayAccessExpr
                 if (element == null) {
                     havocCalleeAssignable(loc, call, args, decl, receiver, receiverPrefix, mode)
+                    recordCalleeFrameFieldWrites(loc, call, decl, receiverPrefix, guard, mode)
                     continue
                 }
                 val key = arrayBaseCallerKey(element, call, args, decl, receiverPrefix) ?: continue
@@ -8432,9 +8539,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     //region call-site assignable frame resolution
 
-    /** Looks through parentheses (frame expressions are commonly parenthesized). */
-    private fun unwrapFrameExpr(e: Expression): Expression =
-        if (e is EnclosedExpr) unwrapFrameExpr(e.inner) else e
+    /** Looks through parentheses and casts (both denote the same storage). */
+    private fun unwrapFrameExpr(e: Expression): Expression = when (e) {
+        is EnclosedExpr -> unwrapFrameExpr(e.inner)
+        is CastExpr -> unwrapFrameExpr(e.expression)
+        else -> e
+    }
 
     private fun isEverythingFrame(e: Expression): Boolean {
         val u = unwrapFrameExpr(e)
@@ -8487,6 +8597,117 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
 
             else -> throw unsupportedFrame(loc, frameShape(loc))
+        }
+    }
+
+    /** A field location changed by a callee frame entry, expressed in the
+     *  caller's location keys (for the caller's assignable self-check). */
+    private fun calleeFrameFieldKeys(
+        loc: Expression,
+        call: MethodCallExpr,
+        decl: MethodDeclaration,
+        receiverPrefix: String?,
+    ): Set<String> {
+        val u = unwrapFrameExpr(loc)
+        return when (u) {
+            is ThisExpr -> if (decl.isStatic) emptySet() else receiverFrameFieldKeys(decl, receiverPrefix)
+
+            is NameExpr -> {
+                val name = u.nameAsString
+                val pIdx = decl.parameters.indexOfFirst { it.nameAsString == name }
+                if (pIdx >= 0) {
+                    emptySet()
+                } else {
+                    val field = declaringClassOf(decl)?.let { fieldsWithGhosts(it) }
+                        ?.firstOrNull { f -> f.variables.any { it.nameAsString == name } }
+                    when {
+                        field == null -> emptySet()
+                        field.isStatic -> if (isCallerEnclosingType(decl)) setOf(name) else emptySet()
+                        decl.isStatic -> emptySet()
+                        else -> setOf(receiverFieldCallerKey(name, receiverPrefix))
+                    }
+                }
+            }
+
+            is FieldAccessExpr -> {
+                val fname = u.nameAsString
+                val scope = unwrapFrameExpr(u.scope)
+                when (scope) {
+                    is ThisExpr ->
+                        if (decl.isStatic) {
+                            emptySet()
+                        } else {
+                            setOf(receiverFieldCallerKey(fname, receiverPrefix))
+                        }
+
+                    is NameExpr -> {
+                        val pIdx = decl.parameters.indexOfFirst { it.nameAsString == scope.nameAsString }
+                        if (pIdx >= 0) {
+                            val base = call.arguments.getOrNull(pIdx)?.let { callerKeyOf(it) }
+                            if (base != null) setOf("$base.$fname") else emptySet()
+                        } else {
+                            val owner = staticOwnerType(scope, decl)
+                            if (owner != null) {
+                                val fd = owner.fields.firstOrNull {
+                                    it.isStatic && it.variables.any { v -> v.nameAsString == fname }
+                                }
+                                if (fd != null && sameType(owner, ctx.enclosingType)) setOf(fname) else emptySet()
+                            } else if (
+                                scope.nameAsString == ctx.enclosingType.nameAsString &&
+                                isStaticFieldOfEnclosing(fname)
+                            ) {
+                                setOf(fname)
+                            } else {
+                                emptySet()
+                            }
+                        }
+                    }
+
+                    else -> emptySet()
+                }
+            }
+
+            is ArrayAccessExpr -> emptySet()
+
+            else -> emptySet()
+        }
+    }
+
+    private fun receiverFieldCallerKey(name: String, receiverPrefix: String?): String =
+        if (receiverPrefix != null) receiverPrefix + name else "this.$name"
+
+    private fun receiverFrameFieldKeys(decl: MethodDeclaration, receiverPrefix: String?): Set<String> {
+        val names = LinkedHashSet<String>()
+        for (f in declaringClassOf(decl)?.let { fieldsWithGhosts(it) }.orEmpty()) {
+            if (!f.isStatic) f.variables.forEach { names.add(it.nameAsString) }
+        }
+        if (receiverPrefix != null) {
+            for (k in env.keys) {
+                if (!k.startsWith(receiverPrefix)) continue
+                val rest = k.removePrefix(receiverPrefix)
+                if (!rest.contains('.')) names.add(rest)
+            }
+        } else {
+            for (k in env.keys) {
+                if (!k.startsWith("this.")) continue
+                val rest = k.removePrefix("this.")
+                if (!rest.contains('.')) names.add(rest)
+            }
+        }
+        return names.map { receiverFieldCallerKey(it, receiverPrefix) }.toSet()
+    }
+
+    private fun recordCalleeFrameFieldWrites(
+        loc: Expression,
+        call: MethodCallExpr,
+        decl: MethodDeclaration,
+        receiverPrefix: String?,
+        guard: SExpr,
+        mode: Mode,
+    ) {
+        if (!trackHeapWrites || inlineDepth > 0) return
+        for (key in calleeFrameFieldKeys(loc, call, decl, receiverPrefix)) {
+            recordHeapWriteAt(key, isArray = false, index = null, origin = call, guard = guard, mode = mode)
         }
     }
 

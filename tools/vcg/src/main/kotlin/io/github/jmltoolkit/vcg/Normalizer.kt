@@ -578,6 +578,7 @@ class Normalizer {
         is NameExpr, is ThisExpr -> true
         is EnclosedExpr -> isSimpleTargetExpr(e.inner)
         is FieldAccessExpr -> isSimpleTargetExpr(e.scope)
+        is ArrayAccessExpr -> isSimpleTargetExpr(e.name) && !isImpureExpr(e.index)
         else -> false
     }
 

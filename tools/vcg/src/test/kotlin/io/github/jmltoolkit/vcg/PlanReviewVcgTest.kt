@@ -819,4 +819,115 @@ class PlanReviewVcgTest {
     }
 
     //endregion
+
+    //endregion
+
+    //region Task 6: frames for callee fields, initializers and frame syntax
+
+    private val task6Source = """
+        class Frames6 {
+            int f;
+            int g;
+
+            static class ArrHolder { int[] arr; }
+            static class AA { int[] x; }
+            static class BB { long[] x; }
+            static class Inner { int g; }
+            static class Box { Inner f; int[] arr; }
+
+            //@ assignable this.f;
+            //@ ensures true;
+            void setF() { this.f = 1; }
+
+            //@ assignable \nothing;
+            //@ ensures true;
+            void callSetFNothing() { setF(); }
+
+            //@ assignable this.f;
+            //@ ensures true;
+            void callSetFThis() { setF(); }
+
+            static class InitBad {
+                int a = 1;
+                //@ assignable \nothing;
+                //@ ensures true;
+                InitBad() { }
+            }
+
+            static class InitRight {
+                int a = 1;
+                //@ assignable this.a;
+                //@ ensures true;
+                InitRight() { }
+            }
+
+            //@ requires h != null && h.arr != null && h.arr.length == 1 && h.arr[0] == 0;
+            //@ ensures h.arr != null && h.arr.length == 1 && h.arr[0] == 5;
+            void setHolderArrRight(ArrHolder h) { h.arr = new int[]{5}; }
+
+            //@ requires h != null && h.arr != null && h.arr.length == 1 && h.arr[0] == 0;
+            //@ ensures h.arr[0] == 0;
+            void setHolderArrWrong(ArrHolder h) { h.arr = new int[]{5}; }
+
+            //@ requires a != null && b != null && a.x != null && b.x != null
+            //@     && a.x.length == 1 && b.x.length == 1 && a.x[0] == 1 && b.x[0] == 2;
+            //@ ensures \result == 3;
+            long diffSortFields(AA a, BB b) { return a.x[0] + b.x[0]; }
+
+            //@ requires true;
+            //@ assignable p;
+            void badFrameParam(Box p) { }
+
+            //@ requires true;
+            //@ assignable p.f.g;
+            void badFrameNested(Box p) { }
+
+            //@ requires a != null && a.length >= 1;
+            //@ assignable (int[]) a;
+            //@ ensures a[0] == 3;
+            void castedFrameRight(int[] a) { a[0] = 3; }
+        }
+    """.trimIndent()
+
+    private val task6Cu: CompilationUnit by lazy { parseSource(task6Source, "Frames6.java") }
+
+    @Test
+    fun `task6 callee field frame is checked against caller frame`() {
+        assertAllProven(verify(task6Cu, "callSetFThis"), "callSetFThis")
+        assertHasFailed(verify(task6Cu, "callSetFNothing"), "callSetFNothing")
+    }
+
+    @Test
+    fun `task6 constructor initializer writes are checked against constructor frame`() {
+        assertAllProven(verify(task6Cu, "InitRight"), "InitRight")
+        assertHasFailed(verify(task6Cu, "InitBad"), "InitBad")
+    }
+
+    @Test
+    fun `task6 non-this array field store is modeled`() {
+        assertAllProven(verify(task6Cu, "setHolderArrRight"), "setHolderArrRight")
+        assertHasFailed(verify(task6Cu, "setHolderArrWrong"), "setHolderArrWrong")
+    }
+
+    @Test
+    fun `task6 field selector distinguishes same-named fields with different sorts`() {
+        assertAllProven(verify(task6Cu, "diffSortFields", u), "diffSortFields U")
+        assertAllProven(verify(task6Cu, "diffSortFields", b), "diffSortFields B")
+    }
+
+    @Test
+    fun `task6 unsupported frame shapes are rejected without writes`() {
+        for (name in listOf("badFrameParam", "badFrameNested")) {
+            assertThrows(UnsupportedFeatureException::class.java) {
+                verify(task6Cu, name)
+            }
+        }
+    }
+
+    @Test
+    fun `task6 casted frame is accepted`() {
+        assertAllProven(verify(task6Cu, "castedFrameRight"), "castedFrameRight")
+    }
+
+    //endregion
 }

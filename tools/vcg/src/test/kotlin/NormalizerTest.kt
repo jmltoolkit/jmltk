@@ -197,7 +197,7 @@ class NormalizerTest {
             Arguments.of("array index expression", "a[i + 1] = 2;", "assign(array(a, i + 1), 2)"),
             Arguments.of("array of this field", "this.a[0] = 1;", "assign(array(this.a, 0), 1)"),
             Arguments.of("array of receiver field", "b.a[i] = 1;", "assign(array(b.a, i), 1)"),
-            Arguments.of("two-dimensional array", "a[i][j] = 1;", "assign(local:\$arr0, a[i]);\nassign(array(\$arr0, j), 1)"),
+            Arguments.of("two-dimensional array", "a[i][j] = 1;", "assign(array(a[i], j), 1)"),
             Arguments.of("array postfix increment", "a[0]++;", "assign(array(a, 0), a[0] + 1)"),
             Arguments.of("array prefix decrement", "--a[i];", "assign(array(a, i), a[i] - 1)"),
             Arguments.of("array of method result", "f()[0] = 1;", "assign(local:\$arr0, f());\nassign(array(\$arr0, 0), 1)"),

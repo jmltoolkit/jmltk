@@ -150,6 +150,38 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
+    fun implicationGuardsQuantifierPreludeForNullCheck() {
+        val (block, result) = translateParsed(
+            "a != null ==> (\\forall int i : 0..a.length; a[i] > 0)"
+        )
+        val source = "public class Generated { public static boolean test(int[] a) { " +
+            "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod("test", IntArray::class.java)
+        Truth.assertThat(method.invoke(null, null as IntArray?)).isEqualTo(true)
+        Truth.assertThat(method.invoke(null, intArrayOf(1, 2))).isEqualTo(true)
+        Truth.assertThat(method.invoke(null, intArrayOf(1, -2))).isEqualTo(false)
+    }
+
+    @Test
+    fun conditionalGuardsLetPreludeAndPreservesLaziness() {
+        val (block, result) = translateParsed(
+            "cond ? (\\let int x = Integer.parseInt(\"bad\"); x) : 0"
+        )
+        val source = "public class Generated { public static int test(boolean cond) { " +
+            "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod("test", Boolean::class.javaPrimitiveType)
+        Truth.assertThat(method.invoke(null, false)).isEqualTo(0)
+        val failure = assertThrows<java.lang.reflect.InvocationTargetException> {
+            method.invoke(null, true)
+        }
+        Truth.assertThat(failure.cause).isInstanceOf(NumberFormatException::class.java)
+    }
+
+    @Test
     fun translateRejectsNullExpression() {
         assertThrows<IllegalArgumentException> { Jml2JavaFacade.translate(null) }
         assertThrows<IllegalArgumentException> { Jml2JavaFacade.containsJmlExpression(null) }
@@ -270,10 +302,26 @@ internal class Jml2JavaTranslatorTest {
     }
 
     private fun assertCompiles(source: String) {
+        compileToBytes(source)
+    }
+
+    private fun compileAndLoad(source: String, className: String): Class<*> {
+        val classes = compileToBytes(source)
+        val loader = object : ClassLoader(Jml2JavaTranslatorTest::class.java.classLoader) {
+            override fun findClass(name: String): Class<*> {
+                val bytes = classes[name]?.toByteArray() ?: throw ClassNotFoundException(name)
+                return defineClass(name, bytes, 0, bytes.size)
+            }
+        }
+        return loader.loadClass(className)
+    }
+
+    private fun compileToBytes(source: String): Map<String, ByteArrayOutputStream> {
         val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
             "JDK compiler is required for this test"
         }
         val standard = compiler.getStandardFileManager(null, null, null)
+        val classes = mutableMapOf<String, ByteArrayOutputStream>()
         val manager = object : ForwardingJavaFileManager<StandardJavaFileManager>(standard) {
             override fun getJavaFileForOutput(
                 location: JavaFileManager.Location?,
@@ -284,6 +332,7 @@ internal class Jml2JavaTranslatorTest {
                 requireNotNull(className)
                 requireNotNull(kind)
                 val bytes = ByteArrayOutputStream()
+                classes[className] = bytes
                 return object : SimpleJavaFileObject(
                     URI.create("string:///" + className.replace('.', '/') + kind.extension),
                     kind
@@ -307,6 +356,7 @@ internal class Jml2JavaTranslatorTest {
             Truth.assertWithMessage("Compilation failed: %s\n%s", messages, source)
                 .that(success).isTrue()
         }
+        return classes
     }
 
     @Test

@@ -75,7 +75,7 @@ internal class TranslationContext(val output: BlockStmt = BlockStmt()) {
 class Jml2JavaTranslator internal constructor(internal val context: TranslationContext) {
     constructor() : this(TranslationContext())
 
-    private data class Translated(val statements: List<Statement>, val expr: Expression)
+    private data class Translated(val statements: List<Statement>, val expr: Expression, val type: Type? = null)
 
     private data class Env(
         val renames: Map<String, String> = emptyMap(),
@@ -198,7 +198,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
 
     private fun translateExpression(e: Expression, env: Env = Env()): Translated {
         if (!Jml2JavaFacade.containsJmlExpression(e)) {
-            return Translated(emptyList(), renamePlain(e, env))
+            return Translated(emptyList(), renamePlain(e, env), inferType(e, env))
         }
         return when (e) {
             is JmlQuantifiedExpr -> translateQuantified(e, env)
@@ -211,12 +211,16 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
 
             is UnaryExpr -> {
                 val inner = translateExpression(e.expression, env)
-                Translated(inner.statements, UnaryExpr(inner.expr, e.operator))
+                Translated(
+                    inner.statements,
+                    UnaryExpr(inner.expr, e.operator),
+                    inferType(e, env) ?: inner.type
+                )
             }
 
             is EnclosedExpr -> {
                 val inner = translateExpression(e.inner, env)
-                Translated(inner.statements, EnclosedExpr(inner.expr))
+                Translated(inner.statements, EnclosedExpr(inner.expr), inner.type)
             }
 
             is MethodCallExpr -> {
@@ -251,19 +255,10 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
 
             is CastExpr -> {
                 val inner = translateExpression(e.expression, env)
-                Translated(inner.statements, CastExpr(e.type.clone(), inner.expr))
+                Translated(inner.statements, CastExpr(e.type.clone(), inner.expr), e.type.clone())
             }
 
-            is ConditionalExpr -> {
-                val condition = translateExpression(e.condition, env)
-                val thenExpr = translateExpression(e.thenExpr, env)
-                val elseExpr = translateExpression(e.elseExpr, env)
-                val statements = mutableListOf<Statement>()
-                statements.addAll(condition.statements)
-                statements.addAll(thenExpr.statements)
-                statements.addAll(elseExpr.statements)
-                Translated(statements, ConditionalExpr(condition.expr, thenExpr.expr, elseExpr.expr))
-            }
+            is ConditionalExpr -> translateConditional(e, env)
 
             is ArrayAccessExpr -> {
                 val name = translateExpression(e.name, env)
@@ -363,35 +358,154 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
         }
     }
 
+    private fun translateConditional(n: ConditionalExpr, env: Env): Translated {
+        val condition = translateExpression(n.condition, env)
+        val thenExpr = translateExpression(n.thenExpr, env)
+        val elseExpr = translateExpression(n.elseExpr, env)
+        val statements = mutableListOf<Statement>()
+        statements.addAll(condition.statements)
+        if (thenExpr.statements.isEmpty() && elseExpr.statements.isEmpty()) {
+            val type = thenExpr.type ?: elseExpr.type ?: inferType(n, env)
+            return Translated(
+                statements,
+                ConditionalExpr(condition.expr, thenExpr.expr, elseExpr.expr),
+                type
+            )
+        }
+        val type = thenExpr.type ?: elseExpr.type ?: inferType(n, env)
+            ?: throw UnsupportedJmlException(
+                n,
+                "Cannot determine the Java type of a conditional expression with JML preludes"
+            )
+        val resultName = newSymbol("result_")
+        statements.add(
+            ExpressionStmt(VariableDeclarationExpr(VariableDeclarator(type.clone(), resultName)))
+        )
+        val thenBranch = BlockStmt()
+        thenBranch.statements.addAll(thenExpr.statements)
+        thenBranch.addAndGetStatement(
+            ExpressionStmt(AssignExpr(NameExpr(resultName), thenExpr.expr, AssignExpr.Operator.ASSIGN))
+        )
+        val elseBranch = BlockStmt()
+        elseBranch.statements.addAll(elseExpr.statements)
+        elseBranch.addAndGetStatement(
+            ExpressionStmt(AssignExpr(NameExpr(resultName), elseExpr.expr, AssignExpr.Operator.ASSIGN))
+        )
+        statements.add(IfStmt(condition.expr, thenBranch, elseBranch))
+        return Translated(statements, NameExpr(resultName), type)
+    }
+
     private fun translateBinary(n: BinaryExpr, env: Env): Translated {
         val left = translateExpression(n.left, env)
         val right = translateExpression(n.right, env)
         val statements = mutableListOf<Statement>()
         statements.addAll(left.statements)
-        statements.addAll(right.statements)
         return when (n.operator) {
-            BinaryExpr.Operator.IMPLICATION -> Translated(
-                statements,
-                BinaryExpr(
-                    UnaryExpr(EnclosedExpr(left.expr), UnaryExpr.Operator.LOGICAL_COMPLEMENT),
-                    right.expr,
-                    BinaryExpr.Operator.OR
+            BinaryExpr.Operator.AND, BinaryExpr.Operator.OR -> {
+                if (right.statements.isEmpty()) {
+                    return Translated(
+                        statements,
+                        BinaryExpr(left.expr, right.expr, n.operator),
+                        PrimitiveType(PrimitiveType.Primitive.BOOLEAN)
+                    )
+                }
+                val resultName = newSymbol("result_")
+                statements.add(
+                    ExpressionStmt(
+                        VariableDeclarationExpr(
+                            VariableDeclarator(
+                                PrimitiveType(PrimitiveType.Primitive.BOOLEAN),
+                                resultName,
+                                left.expr
+                            )
+                        )
+                    )
                 )
-            )
-
-            BinaryExpr.Operator.RIMPLICATION -> Translated(
-                statements,
-                BinaryExpr(
-                    left.expr,
-                    UnaryExpr(EnclosedExpr(right.expr), UnaryExpr.Operator.LOGICAL_COMPLEMENT),
-                    BinaryExpr.Operator.OR
+                val guard = if (n.operator == BinaryExpr.Operator.AND) {
+                    NameExpr(resultName)
+                } else {
+                    UnaryExpr(NameExpr(resultName), UnaryExpr.Operator.LOGICAL_COMPLEMENT)
+                }
+                val branch = BlockStmt()
+                branch.statements.addAll(right.statements)
+                branch.addAndGetStatement(
+                    ExpressionStmt(
+                        AssignExpr(NameExpr(resultName), right.expr, AssignExpr.Operator.ASSIGN)
+                    )
                 )
-            )
+                statements.add(IfStmt(guard, branch, null))
+                return Translated(
+                    statements,
+                    NameExpr(resultName),
+                    PrimitiveType(PrimitiveType.Primitive.BOOLEAN)
+                )
+            }
 
-            BinaryExpr.Operator.EQUIVALENCE -> Translated(
-                statements,
-                BinaryExpr(left.expr, right.expr, BinaryExpr.Operator.EQUALS)
-            )
+            BinaryExpr.Operator.IMPLICATION, BinaryExpr.Operator.RIMPLICATION -> {
+                val leftNegated = UnaryExpr(
+                    EnclosedExpr(left.expr),
+                    UnaryExpr.Operator.LOGICAL_COMPLEMENT
+                )
+                if (right.statements.isEmpty()) {
+                    val value = if (n.operator == BinaryExpr.Operator.IMPLICATION) {
+                        BinaryExpr(leftNegated, right.expr, BinaryExpr.Operator.OR)
+                    } else {
+                        BinaryExpr(
+                            left.expr,
+                            UnaryExpr(
+                                EnclosedExpr(right.expr),
+                                UnaryExpr.Operator.LOGICAL_COMPLEMENT
+                            ),
+                            BinaryExpr.Operator.OR
+                        )
+                    }
+                    return Translated(
+                        statements,
+                        value,
+                        PrimitiveType(PrimitiveType.Primitive.BOOLEAN)
+                    )
+                }
+                val resultName = newSymbol("result_")
+                val initial = if (n.operator == BinaryExpr.Operator.IMPLICATION) {
+                    leftNegated
+                } else {
+                    left.expr
+                }
+                statements.add(
+                    ExpressionStmt(
+                        VariableDeclarationExpr(
+                            VariableDeclarator(
+                                PrimitiveType(PrimitiveType.Primitive.BOOLEAN),
+                                resultName,
+                                initial
+                            )
+                        )
+                    )
+                )
+                val branch = BlockStmt()
+                branch.statements.addAll(right.statements)
+                val assigned = if (n.operator == BinaryExpr.Operator.IMPLICATION) {
+                    right.expr
+                } else {
+                    UnaryExpr(
+                        EnclosedExpr(right.expr),
+                        UnaryExpr.Operator.LOGICAL_COMPLEMENT
+                    )
+                }
+                branch.addAndGetStatement(
+                    ExpressionStmt(AssignExpr(NameExpr(resultName), assigned, AssignExpr.Operator.ASSIGN))
+                )
+                val guard = UnaryExpr(
+                    NameExpr(resultName),
+                    UnaryExpr.Operator.LOGICAL_COMPLEMENT
+                )
+                statements.add(IfStmt(guard, branch, null))
+                return Translated(
+                    statements,
+                    NameExpr(resultName),
+                    PrimitiveType(PrimitiveType.Primitive.BOOLEAN)
+                )
+            }
 
             BinaryExpr.Operator.SUBTYPE, BinaryExpr.Operator.SUB_LOCK, BinaryExpr.Operator.SUB_LOCKE ->
                 throw UnsupportedJmlException(n, "Unsupported JML operator '${n.operator}'")
@@ -399,7 +513,27 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             BinaryExpr.Operator.RANGE ->
                 throw UnsupportedJmlException(n, "Unsupported range operator outside a quantifier domain")
 
-            else -> Translated(statements, BinaryExpr(left.expr, right.expr, n.operator))
+            else -> {
+                val operator = if (n.operator == BinaryExpr.Operator.EQUIVALENCE) {
+                    BinaryExpr.Operator.EQUALS
+                } else {
+                    n.operator
+                }
+                var leftExpr = left.expr
+                if (right.statements.isNotEmpty()) {
+                    val captured = newSymbol("_gen_")
+                    val type = left.type?.clone() ?: VarType()
+                    val decl = VariableDeclarationExpr(
+                        VariableDeclarator(type, captured, leftExpr)
+                    )
+                    decl.addModifier(Modifier.DefaultKeyword.FINAL)
+                    statements.add(ExpressionStmt(decl))
+                    leftExpr = NameExpr(captured)
+                    statements.addAll(right.statements)
+                }
+                val value = BinaryExpr(leftExpr, right.expr, operator)
+                Translated(statements, value, inferType(n, env))
+            }
         }
     }
 
@@ -567,7 +701,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             )
         )
         emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
-        return Translated(result, NameExpr(rvalue))
+        return Translated(result, NameExpr(rvalue), PrimitiveType(PrimitiveType.Primitive.BOOLEAN))
     }
 
     private fun translateElementExists(
@@ -613,7 +747,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             )
         )
         emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
-        return Translated(result, NameExpr(rvalue))
+        return Translated(result, NameExpr(rvalue), PrimitiveType(PrimitiveType.Primitive.BOOLEAN))
     }
 
     private fun translateElementAccumulate(
@@ -646,7 +780,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             loopBody.addAndGetStatement(assign)
         }
         emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
-        return Translated(result, NameExpr(acc))
+        return Translated(result, NameExpr(acc), PrimitiveType(PrimitiveType.Primitive.INT))
     }
 
     private fun translateElementCount(
@@ -677,7 +811,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
             )
         )
         emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
-        return Translated(result, NameExpr(acc))
+        return Translated(result, NameExpr(acc), PrimitiveType(PrimitiveType.Primitive.INT))
     }
 
     private fun emitElementLoop(
@@ -825,7 +959,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
 
         whileStmt.setBody(body)
         result.add(whileStmt)
-        return Translated(result, NameExpr(rvalue))
+        return Translated(result, NameExpr(rvalue), PrimitiveType(PrimitiveType.Primitive.BOOLEAN))
     }
 
     private fun increment(variable: String): ExpressionStmt =
@@ -922,7 +1056,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
 
         whileStmt.setBody(body)
         result.add(whileStmt)
-        return Translated(result, NameExpr(rvalue))
+        return Translated(result, NameExpr(rvalue), PrimitiveType(PrimitiveType.Primitive.BOOLEAN))
     }
 
     private fun translateClassicAccumulate(
@@ -976,7 +1110,7 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
         )
         whileStmt.setBody(loopBody)
         result.add(whileStmt)
-        return Translated(result, NameExpr(acc))
+        return Translated(result, NameExpr(acc), PrimitiveType(PrimitiveType.Primitive.INT))
     }
 
     private fun translateClassicCount(
@@ -1045,30 +1179,133 @@ class Jml2JavaTranslator internal constructor(internal val context: TranslationC
         )
         whileStmt.setBody(loopBody)
         result.add(whileStmt)
-        return Translated(result, NameExpr(acc))
+        return Translated(result, NameExpr(acc), PrimitiveType(PrimitiveType.Primitive.INT))
     }
 
     private fun translateLet(n: JmlLetExpr, env: Env): Translated {
         val statements = mutableListOf<Statement>()
-        val inner = BlockStmt()
-        val target = newTargetForAssignment()
-        val type: ResolvedType = n.body.calculateResolvedType()
-        statements.add(
-            ExpressionStmt(
-                VariableDeclarationExpr(
-                    JMLUtils.resolvedType2Type(type),
-                    target.asString()
+        var currentEnv = env
+        for (declarator in n.variables.variables) {
+            val original = declarator.nameAsString
+            val initializer = declarator.initializer.orElse(null)
+                ?: throw UnsupportedJmlException(
+                    declarator,
+                    "\\let variable '$original' has no initializer"
                 )
+            val target = newTargetForAssignment().asString()
+            val initExpr = renamePlain(initializer, currentEnv)
+            val type = if (declarator.type is VarType) VarType() else declarator.type.clone()
+            val declaration = VariableDeclarationExpr(
+                VariableDeclarator(type, target, initExpr)
             )
-        )
-        val body = translateExpression(n.body, env)
-        inner.addAndGetStatement(ExpressionStmt((n.variables.clone())))
-        inner.statements.addAll(body.statements)
-        inner.addAndGetStatement(
-            AssignExpr(NameExpr(target.asString()), body.expr, AssignExpr.Operator.ASSIGN)
-        )
-        statements.add(inner)
-        return Translated(statements, NameExpr(target.asString()))
+            declaration.addModifier(Modifier.DefaultKeyword.FINAL)
+            statements.add(ExpressionStmt(declaration))
+            currentEnv = currentEnv.withBinding(
+                original,
+                target,
+                if (declarator.type is VarType) null else declarator.type.clone()
+            )
+        }
+        val body = translateExpression(n.body, currentEnv)
+        statements.addAll(body.statements)
+        return Translated(statements, body.expr, body.type)
+    }
+
+    private fun inferType(e: Expression, env: Env): Type? {
+        if (e is NameExpr) {
+            return env.types[e.nameAsString]?.clone()
+        }
+        if (e is EnclosedExpr) {
+            return inferType(e.inner, env)
+        }
+        if (e is CastExpr) {
+            return e.type.clone()
+        }
+        try {
+            return JMLUtils.resolvedType2Type(e.calculateResolvedType())
+        } catch (_: Throwable) {
+            // Resolution is optional: fall through to syntactic inference.
+        }
+        return when (e) {
+            is BooleanLiteralExpr -> PrimitiveType(PrimitiveType.Primitive.BOOLEAN)
+
+            is CharLiteralExpr -> PrimitiveType(PrimitiveType.Primitive.CHAR)
+
+            is IntegerLiteralExpr -> PrimitiveType(PrimitiveType.Primitive.INT)
+
+            is LongLiteralExpr -> PrimitiveType(PrimitiveType.Primitive.LONG)
+
+            is StringLiteralExpr -> ClassOrInterfaceType(null, "String")
+
+            is DoubleLiteralExpr -> if (e.value.endsWith("f", ignoreCase = true)) {
+                PrimitiveType(PrimitiveType.Primitive.FLOAT)
+            } else {
+                PrimitiveType(PrimitiveType.Primitive.DOUBLE)
+            }
+
+            is UnaryExpr -> when (e.operator) {
+                UnaryExpr.Operator.LOGICAL_COMPLEMENT ->
+                    PrimitiveType(PrimitiveType.Primitive.BOOLEAN)
+
+                else -> inferType(e.expression, env)
+            }
+
+            is BinaryExpr -> when (e.operator) {
+                BinaryExpr.Operator.OR, BinaryExpr.Operator.AND,
+                BinaryExpr.Operator.EQUALS, BinaryExpr.Operator.NOT_EQUALS,
+                BinaryExpr.Operator.LESS, BinaryExpr.Operator.GREATER,
+                BinaryExpr.Operator.LESS_EQUALS, BinaryExpr.Operator.GREATER_EQUALS,
+                BinaryExpr.Operator.IMPLICATION, BinaryExpr.Operator.RIMPLICATION,
+                BinaryExpr.Operator.EQUIVALENCE ->
+                    PrimitiveType(PrimitiveType.Primitive.BOOLEAN)
+
+                else -> numericPromotion(inferType(e.left, env), inferType(e.right, env))
+            }
+
+            is ConditionalExpr -> inferType(e.thenExpr, env) ?: inferType(e.elseExpr, env)
+
+            is AssignExpr -> inferType(e.target, env)
+
+            else -> null
+        }
+    }
+
+    private fun numericPromotion(left: Type?, right: Type?): Type? {
+        val leftName = primitiveName(left)
+        val rightName = primitiveName(right)
+        if (leftName == "double" || rightName == "double") {
+            return PrimitiveType(PrimitiveType.Primitive.DOUBLE)
+        }
+        if (leftName == "float" || rightName == "float") {
+            return PrimitiveType(PrimitiveType.Primitive.FLOAT)
+        }
+        if (leftName == "long" || rightName == "long") {
+            return PrimitiveType(PrimitiveType.Primitive.LONG)
+        }
+        if (leftName != null || rightName != null) {
+            return PrimitiveType(PrimitiveType.Primitive.INT)
+        }
+        if (left is ClassOrInterfaceType && left.name.asString() == "String") {
+            return left.clone()
+        }
+        if (right is ClassOrInterfaceType && right.name.asString() == "String") {
+            return right.clone()
+        }
+        return null
+    }
+
+    private fun primitiveName(type: Type?): String? = when (type) {
+        is PrimitiveType -> type.type.asString()
+
+        is ClassOrInterfaceType -> when (type.name.asString()) {
+            "Double" -> "double"
+            "Float" -> "float"
+            "Long" -> "long"
+            "Integer", "Short", "Byte", "Character" -> "int"
+            else -> null
+        }
+
+        else -> null
     }
 
     private fun isNumericType(type: Type): Boolean = when (type) {

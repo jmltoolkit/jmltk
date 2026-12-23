@@ -12,7 +12,11 @@ import com.github.javaparser.ast.Modifier.DefaultKeyword.JML_GHOST
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.body.AnnotationDeclaration
+import com.github.javaparser.ast.body.EnumDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.RecordDeclaration
+import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassAccessibleDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
@@ -44,13 +48,29 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     }
 
     override fun visit(n: ClassOrInterfaceDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    override fun visit(n: EnumDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    override fun visit(n: AnnotationDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    override fun visit(n: RecordDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    private fun prepareType(n: TypeDeclaration<*>, arg: Statistics): Statistics {
         val s = arg.subStat(n)
         s.inc(StatisticKey.TOTALCLASSES)
         specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
         val usage = ModelMethodUsageAnalyzer.analyze(n)
         s[StatisticKey.MODEL_METHOD_USAGES] = usage.usages
         s[StatisticKey.UNUSED_MODEL_METHODS] = usage.unused
-        super.visit(n, s)
+        return s
     }
 
     override fun visit(n: MethodDeclaration, arg: Statistics) {
@@ -174,7 +194,14 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     }
 
     override fun visit(n: JmlMethodDeclaration, arg: Statistics) {
-        super.visit(n, arg.subStat(n))
+        // The wrapper must not own a separate empty statistic row: the inner method owns the
+        // totals, and the wrapper's contract/tags/annotations are attributed to that method.
+        n.methodDeclaration.accept(this, arg)
+        val methodStats = n.methodDeclaration.getData(DATA_KEY_STATISTICS)
+        n.setData(DATA_KEY_STATISTICS, methodStats)
+        n.contract.ifPresent { it.accept(this, methodStats) }
+        n.jmlTags.forEach { it.accept(this, methodStats) }
+        n.annotations.forEach { it.accept(this, methodStats) }
     }
 
     override fun visit(n: JmlClassExprDeclaration, arg: Statistics) {

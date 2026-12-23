@@ -9,6 +9,7 @@ import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
 import java.io.PrintWriter
 import kotlin.math.max
 
@@ -50,9 +51,16 @@ abstract class StatisticOutput(protected val statSelect: Set<String>?) {
                 .sortedBy { it.nameAsString + it.signature.toString() }
                 .forEach { constr -> report(constr) }
 
-            type.members().filterIsInstance<MethodDeclaration>()
+            type.members()
+                .flatMap { member ->
+                    when (member) {
+                        is MethodDeclaration -> listOf(member)
+                        is JmlMethodDeclaration -> listOf(member.methodDeclaration)
+                        else -> emptyList()
+                    }
+                }
                 .sortedBy { it.nameAsString + it.signature.toString() }
-                .forEach { constr -> report(constr) }
+                .forEach { method -> report(method) }
 
             type.members().filterIsInstance<TypeDeclaration<*>>()
                 .sortedBy { it.nameAsString }

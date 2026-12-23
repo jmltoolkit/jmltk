@@ -80,6 +80,33 @@ class SpecMetricsTest {
         assertThat(stats[StatisticKey.SPEC_NODES]).isGreaterThan(5)
     }
 
+    @Test
+    fun `includes proof script argument expressions`() {
+        val without =
+            stats(
+                """
+                class A {
+                    void m() {
+                        //@ assert x > 0;
+                    }
+                }
+                """.trimIndent()
+            )
+        val withProof =
+            stats(
+                """
+                class A {
+                    void m() {
+                        //@ assert x > 0 \by { auto; instantiate var: "x" with: (\exists int j; j > 0); };
+                    }
+                }
+                """.trimIndent()
+            )
+        assertThat(withProof[StatisticKey.totalQuantifiers]).isEqualTo(1)
+        assertThat(withProof[StatisticKey.SPEC_NODES]).isGreaterThan(without[StatisticKey.SPEC_NODES])
+        assertThat(withProof[StatisticKey.SPEC_COMPLEXITY]).isGreaterThan(without[StatisticKey.SPEC_COMPLEXITY])
+    }
+
     private fun stats(code: String): Statistics {
         val cu = parser.parse(code).result.orElseThrow()
         val statistics = Statistics()

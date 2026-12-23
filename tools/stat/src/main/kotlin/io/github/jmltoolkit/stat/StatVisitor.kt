@@ -11,7 +11,6 @@ import com.github.javaparser.ast.body.*
 import com.github.javaparser.ast.expr.*
 import com.github.javaparser.ast.jml.NodeWithJmlTags
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
-import com.github.javaparser.ast.jml.body.JmlFieldDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
 import com.github.javaparser.ast.jml.body.JmlRepresentsDeclaration
@@ -42,7 +41,11 @@ class StatVisitor(
 ) : VoidVisitorAdapter<Element>() {
     //region Java Stuff
     override fun visit(n: CompilationUnit, arg: Element) {
-        super.visit(n, newJavaContext(arg, n.javaClass.getSimpleName(), n.storage.get().fileName))
+        val name =
+            n.storage.map { it.fileName }.orElse(
+                n.primaryTypeName.orElse("<unknown>")
+            )
+        super.visit(n, newJavaContext(arg, n.javaClass.getSimpleName(), name))
     }
 
     override fun visit(n: MethodDeclaration, arg: Element) {
@@ -211,14 +214,14 @@ class StatVisitor(
 
     override fun visit(n: JmlContract, arg: Element) {
         if (active(n)) {
-            var name = "contract_" + n.range.get().begin.line
+            var name = n.range.map { "contract_" + it.begin.line }.orElse("contract")
             if (n.name.isPresent) {
                 name = n.name.get().identifier
             }
             val e = newJavaContext(arg, n.javaClass.getSimpleName(), name)
             e.setAttribute("type", n.type.toString())
             setModifierAsAttributes(n, e)
-            e.setAttribute("behavior", "" + n.behavior)
+            e.setAttribute("behavior", n.behavior.map { it.value.jmlSymbol() }.orElse(""))
             super.visit(n, e)
         }
     }
@@ -306,26 +309,6 @@ class StatVisitor(
 
     override fun visit(n: JmlConditionalClause, arg: Element) {
         super.visit(n, arg)
-    }
-
-    override fun visit(n: JmlFieldDeclaration, arg: Element) {
-        // update(n, this::update)
-    }
-
-    interface Update<R> {
-        fun fn(parent: Element, node: R)
-    }
-
-    private fun <R : NodeWithJmlTags<*>> update(n: R, update: Update<R>) {
-    }
-
-    private fun update(parent: JmlFieldDeclaration, n: JmlFieldDeclaration) {
-        /*if (n.getDecl().hasModifier(Modifier.DefaultKeyword.JML_GHOST)) {
-            getClassStat(stat, n).addNumOfGhostFields(1);
-        } else if (n.getDecl().hasModifier(Modifier.DefaultKeyword.JML_MODEL)) {
-            getClassStat(stat, n).addNumOfModelFields(1);
-        }
-         */
     }
 
     private fun count(e: Expression): Map<Class<*>, Int> {

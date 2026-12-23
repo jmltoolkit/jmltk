@@ -26,7 +26,9 @@ import com.github.javaparser.ast.jml.clauses.*
 import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
+import com.github.javaparser.ast.jml.proof.JmlProofArg
 import com.github.javaparser.ast.jml.proof.JmlProofCmdStmt
+import com.github.javaparser.ast.jml.proof.JmlProofObtainStmt
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 
@@ -102,13 +104,15 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     }
 
     override fun visit(n: FieldDeclaration, arg: Statistics) {
+        val s = arg.subStat(n)
         val ghost = n.hasModifier(JML_GHOST)
         n.variables().forEach {
-            arg.inc(StatisticKey.TOTAL_FIELDS)
+            s.inc(StatisticKey.TOTAL_FIELDS)
             if (ghost) {
-                arg.inc(StatisticKey.GHOST_FIELDS)
+                s.inc(StatisticKey.GHOST_FIELDS)
             }
         }
+        super.visit(n, s)
     }
 
     override fun visit(n: Modifier, arg: Statistics) {
@@ -213,12 +217,23 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     }
 
     override fun visit(n: JmlRepresentsDeclaration, arg: Statistics) {
+        arg.inc(StatisticKey.JML_BODY_DECLARATION)
         arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlExpressionStmt, arg: Statistics) {
         arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlProofArg, arg: Statistics) {
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlProofObtainStmt, arg: Statistics) {
+        n.value.ifPresent { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
         super.visit(n, arg)
     }
 
@@ -237,6 +252,9 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlClassAccessibleDeclaration, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.variable))
+        n.expressions.forEach { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
+        n.measuredBy.ifPresent { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
         super.visit(n, arg)
     }
 

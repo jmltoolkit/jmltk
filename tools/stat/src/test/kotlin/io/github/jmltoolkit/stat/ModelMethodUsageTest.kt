@@ -65,6 +65,25 @@ class ModelMethodUsageTest {
         assertThat(stats[StatisticKey.UNUSED_MODEL_METHODS]).isEqualTo(1)
     }
 
+    @Test
+    fun `accessible and proof-script expressions count as model usages`() {
+        val stats = stats(
+            """
+            class A {
+                int[] a;
+                /*@ model int m() { return 1; } @*/
+                //@ accessible a : (\forall int i; i >= 0 ==> m() > 0);
+                //@ requires (\forall int i; i >= 0 ==> m() > 0);
+                void f() {
+                    //@ assert m() > 0 \by { auto; instantiate var: "x" with: m() > 0; };
+                }
+            }
+            """.trimIndent()
+        )
+        assertThat(stats[StatisticKey.MODEL_METHOD_USAGES]).isEqualTo(4)
+        assertThat(stats[StatisticKey.UNUSED_MODEL_METHODS]).isEqualTo(0)
+    }
+
     private fun stats(code: String): Statistics {
         val cu = parser.parse(code).result.orElseThrow()
         val statistics = Statistics()

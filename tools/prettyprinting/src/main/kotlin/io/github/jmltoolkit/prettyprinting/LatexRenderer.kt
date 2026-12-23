@@ -7,10 +7,13 @@ package io.github.jmltoolkit.prettyprinting
 /** Returns whether [style] is a safe Pygments/minted style name. */
 internal fun isValidMintedStyle(style: String): Boolean = MINTED_STYLE_NAME.matches(style)
 
-/** Builds the minted style header for [style], rejecting names that could break the LaTeX command. */
-internal fun mintedStylePrefix(style: String): String {
+/** Builds the minted style header for [style] using [lineSeparator], rejecting unsafe names. */
+internal fun mintedStylePrefix(
+    style: String,
+    lineSeparator: String = "\n",
+): String {
     require(isValidMintedStyle(style)) { "Invalid minted style name: $style" }
-    return "\\usemintedstyle{$style}\n"
+    return "\\usemintedstyle{$style}$lineSeparator"
 }
 
 private val MINTED_STYLE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -46,16 +49,35 @@ class LatexRenderer(private val raw: Boolean = false) {
         style: StyleClass,
         text: String,
     ) {
-        text.split("\n").forEachIndexed { index, line ->
-            if (index > 0) result.append('\n')
-            if (line.isEmpty()) return@forEachIndexed
-            if (raw) {
-                result.append("\\jml").append(style.latexMacro).append("{")
-                result.append(escapeLatex(line)).append("}")
+        var start = 0
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '\r' || c == '\n') {
+                appendStyledLine(result, style, text.substring(start, i))
+                val breakStart = i
+                i = if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i + 2 else i + 1
+                result.append(text, breakStart, i)
+                start = i
             } else {
-                result.append("\\PYG{").append(style.cssClass).append("}{")
-                result.append(escapePygments(line)).append("}")
+                i++
             }
+        }
+        appendStyledLine(result, style, text.substring(start))
+    }
+
+    private fun appendStyledLine(
+        result: StringBuilder,
+        style: StyleClass,
+        line: String,
+    ) {
+        if (line.isEmpty()) return
+        if (raw) {
+            result.append("\\jml").append(style.latexMacro).append("{")
+            result.append(escapeLatex(line)).append("}")
+        } else {
+            result.append("\\PYG{").append(style.cssClass).append("}{")
+            result.append(escapePygments(line)).append("}")
         }
     }
 

@@ -37,13 +37,24 @@ class PrettyPrintingFacade(
             OutputFormat.ANSI -> AnsiRenderer(options.color).render(highlighter.highlight(highlighted))
 
             OutputFormat.HTML -> {
-                val fragment = HtmlRenderer().renderFragment(highlighter.highlight(highlighted))
-                if (options.htmlFull) HtmlRenderer().renderDocument(fragment, options.css) else fragment
+                val separator = lineSeparatorFor(listOf(input), listOf(source))
+                val fragment = HtmlRenderer().renderFragment(highlighter.highlight(highlighted), separator)
+                if (options.htmlFull) {
+                    HtmlRenderer().renderDocument(fragment, options.css, separator)
+                } else {
+                    fragment
+                }
             }
 
             OutputFormat.LATEX -> {
-                val prefix = latexStylePrefix(options) ?: ""
                 val body = LatexRenderer(raw = options.latexRaw).render(highlighter.highlight(highlighted))
+                val styleName = latexStyleName(options)
+                val prefix =
+                    if (styleName != null) {
+                        mintedStylePrefix(styleName, lineSeparatorFor(listOf(input), listOf(body)))
+                    } else {
+                        ""
+                    }
                 prefix + body
             }
         }
@@ -61,23 +72,25 @@ class PrettyPrintingFacade(
     ): String {
         if (options.format == OutputFormat.HTML && options.htmlFull) {
             val fragments = inputs.map { removeTrailingLineBreak(render(it, options.copy(htmlFull = false))) }
-            return HtmlRenderer().renderDocument(fragments.joinToString("\n\n"), options.css)
+            val separator = lineSeparatorFor(inputs, fragments)
+            return HtmlRenderer()
+                .renderDocument(fragments.joinToString(separator + separator), options.css, separator)
         }
-        val prefix = latexStylePrefix(options)
-        val effective = if (prefix != null) options.copy(style = null) else options
+        val styleName = latexStyleName(options)
+        val effective = if (styleName != null) options.copy(style = null) else options
         val rendered = inputs.map { render(it, effective) }
-        val separator = lineSeparator(rendered)
+        val separator = lineSeparatorFor(inputs, rendered)
         val body = rendered.joinToString(separator + separator) { removeTrailingLineBreak(it) } + separator
-        return if (prefix != null) prefix + body else body
+        return if (styleName != null) mintedStylePrefix(styleName, separator) + body else body
     }
 
-    private fun latexStylePrefix(options: RenderOptions): String? {
+    private fun latexStyleName(options: RenderOptions): String? {
         if (options.format != OutputFormat.LATEX || options.latexRaw || options.style == null) return null
-        return try {
-            mintedStylePrefix(options.style)
-        } catch (e: IllegalArgumentException) {
-            throw PrettyPrintingException(e.message ?: "Invalid minted style name")
+        val style = options.style
+        if (!isValidMintedStyle(style)) {
+            throw PrettyPrintingException("Invalid minted style name: $style")
         }
+        return style
     }
 
     private fun removeTrailingLineBreak(text: String): String =
@@ -87,9 +100,14 @@ class PrettyPrintingFacade(
             else -> text
         }
 
-    private fun lineSeparator(rendered: List<String>): String {
-        val hasCrlf = rendered.any { it.contains("\r\n") }
-        val hasBareLf = rendered.any { BARE_LF.containsMatchIn(it) }
+    private fun lineSeparatorFor(
+        inputs: List<String>,
+        rendered: List<String>,
+    ): String {
+        val renderedHasBreak = rendered.any { it.contains('\n') || it.contains('\r') }
+        val sample = if (renderedHasBreak) rendered else inputs
+        val hasCrlf = sample.any { it.contains("\r\n") }
+        val hasBareLf = sample.any { BARE_LF.containsMatchIn(it) }
         return if (hasCrlf && !hasBareLf) "\r\n" else "\n"
     }
 

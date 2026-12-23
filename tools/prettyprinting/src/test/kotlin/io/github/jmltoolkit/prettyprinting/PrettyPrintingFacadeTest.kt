@@ -230,4 +230,44 @@ class PrettyPrintingFacadeTest {
         assertThat(facade.renderAll(listOf("a\r\n", "b\r\n"), RenderOptions()))
             .isEqualTo("a\r\n\r\nb\r\n")
     }
+
+    @Test
+    fun `renderAll preserves crlf in ansi latex style and html full`() {
+        val inputs = listOf("class A {}\r\n", "class B {}\r\n")
+
+        val ansi = facade.renderAll(inputs, RenderOptions(format = OutputFormat.ANSI, color = false))
+        assertThat(ansi).isEqualTo("class A {}\r\n\r\nclass B {}\r\n")
+        assertNoBareLf(ansi)
+
+        val latexRaw = facade.renderAll(inputs, RenderOptions(format = OutputFormat.LATEX, latexRaw = true))
+        assertThat(latexRaw).contains("\r\n")
+        assertNoBareLf(latexRaw)
+
+        val latexMinted =
+            facade.renderAll(inputs, RenderOptions(format = OutputFormat.LATEX, style = "monokai"))
+        assertThat(latexMinted).startsWith("\\usemintedstyle{monokai}\r\n")
+        assertThat(latexMinted).containsOnlyOnce("\\usemintedstyle{monokai}")
+        assertNoBareLf(latexMinted)
+
+        val htmlFull = facade.renderAll(inputs, RenderOptions(format = OutputFormat.HTML, htmlFull = true))
+        assertThat(htmlFull).startsWith("<!DOCTYPE html>\r\n")
+        assertThat(htmlFull).endsWith("</html>\r\n")
+        assertNoBareLf(htmlFull)
+    }
+
+    @Test
+    fun `single render uses the input line ending for minted style prefix and html`() {
+        val input = "class A {}\r\n"
+        val latex = facade.render(input, RenderOptions(format = OutputFormat.LATEX, style = "monokai"))
+        assertThat(latex).startsWith("\\usemintedstyle{monokai}\r\n")
+        assertNoBareLf(latex)
+
+        val html = facade.render(input, RenderOptions(format = OutputFormat.HTML, htmlFull = true))
+        assertThat(html).startsWith("<!DOCTYPE html>\r\n")
+        assertNoBareLf(html)
+    }
+
+    private fun assertNoBareLf(text: String) {
+        assertThat(Regex("(?<!\\r)\\n").containsMatchIn(text)).isFalse()
+    }
 }

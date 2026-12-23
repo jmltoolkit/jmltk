@@ -6,7 +6,10 @@ package io.github.jmltoolkit.prettyprinting
 
 /** HTML renderer using Pygments class names. No CSS is bundled. */
 class HtmlRenderer {
-    fun renderFragment(spans: List<Span>): String {
+    fun renderFragment(
+        spans: List<Span>,
+        lineSeparator: String = "\n",
+    ): String {
         val body =
             buildString {
                 for (span in spans) {
@@ -22,28 +25,29 @@ class HtmlRenderer {
                     }
                 }
             }
-        return "<pre class=\"highlight\"><code>$body</code></pre>\n"
+        return "<pre class=\"highlight\"><code>$body</code></pre>$lineSeparator"
     }
 
     fun renderDocument(
         fragment: String,
         css: String?,
+        lineSeparator: String = "\n",
     ): String =
         buildString {
-            append("<!DOCTYPE html>\n")
-            append("<html>\n")
-            append("<head>\n")
-            append("<meta charset=\"utf-8\">\n")
+            append("<!DOCTYPE html>").append(lineSeparator)
+            append("<html>").append(lineSeparator)
+            append("<head>").append(lineSeparator)
+            append("<meta charset=\"utf-8\">").append(lineSeparator)
             if (css != null) {
-                append("<style>\n")
+                append("<style>").append(lineSeparator)
                 append(css)
-                append("\n</style>\n")
+                append(lineSeparator).append("</style>").append(lineSeparator)
             }
-            append("</head>\n")
-            append("<body>\n")
+            append("</head>").append(lineSeparator)
+            append("<body>").append(lineSeparator)
             append(fragment)
-            append("</body>\n")
-            append("</html>\n")
+            append("</body>").append(lineSeparator)
+            append("</html>").append(lineSeparator)
         }
 
     private fun escape(text: String): String =

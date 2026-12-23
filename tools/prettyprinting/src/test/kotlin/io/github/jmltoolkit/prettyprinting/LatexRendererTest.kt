@@ -93,4 +93,23 @@ class LatexRendererTest {
         )
         assertThat(out).isEqualTo("\\PYG{cm}{/* a}\n\\PYG{cm}{b */}")
     }
+
+    @Test
+    fun `minted mode keeps crlf outside macros`() {
+        val out = LatexRenderer(raw = false).render(
+            listOf(Span("/* a\r\nb */", StyleClass.COMMENT_MULTILINE))
+        )
+        assertThat(out).isEqualTo("\\PYG{cm}{/* a}\r\n\\PYG{cm}{b */}")
+        assertThat(out).doesNotContain("\r\\")
+        assertThat(Regex("(?<!\r)\n").containsMatchIn(out)).isFalse()
+    }
+
+    @Test
+    fun `raw mode keeps crlf outside macros`() {
+        val out = LatexRenderer(raw = true).render(
+            listOf(Span("/* a\r\nb */", StyleClass.COMMENT_MULTILINE))
+        )
+        assertThat(out).isEqualTo("\\jmlcm{/* a}\r\n\\jmlcm{b */}")
+        assertThat(Regex("(?<!\r)\n").containsMatchIn(out)).isFalse()
+    }
 }

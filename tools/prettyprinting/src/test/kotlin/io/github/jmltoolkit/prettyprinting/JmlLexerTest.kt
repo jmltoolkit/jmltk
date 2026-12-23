@@ -106,6 +106,7 @@ class JmlLexerTest {
                 "::",
                 "++",
                 "--",
+                "->",
                 "=>",
                 "<-",
                 "<:",
@@ -131,6 +132,17 @@ class JmlLexerTest {
         for (op in operators) {
             assertThat(styled(JmlLexer().lex(op))).containsExactly(op to StyleClass.OPERATOR)
         }
+    }
+
+    @Test
+    fun `lexes lambda arrow as one operator`() {
+        assertThat(styled(JmlLexer().lex("x -> x + 1"))).containsExactly(
+            "x" to StyleClass.NAME,
+            "->" to StyleClass.OPERATOR,
+            "x" to StyleClass.NAME,
+            "+" to StyleClass.OPERATOR,
+            "1" to StyleClass.NUMBER_INTEGER,
+        )
     }
 
     @Test

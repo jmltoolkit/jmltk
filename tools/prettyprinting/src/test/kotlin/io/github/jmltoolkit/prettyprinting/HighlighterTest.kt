@@ -132,6 +132,16 @@ class HighlighterTest {
     }
 
     @Test
+    fun `preserves empty jml block comments`() {
+        val src = "class A { /*@*/ int x; /*+KEY@*/ int y; }"
+        val spans = spans(src)
+        assertThat(spans.joinToString("") { it.text }).isEqualTo(src)
+        assertThat(spans.joinToString("") { it.text }).doesNotContain("@@")
+        assertThat(spans.first { it.text == "/*@" }.style).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(spans.first { it.text == "/*+KEY@" }.style).isEqualTo(StyleClass.COMMENT_MULTILINE)
+    }
+
+    @Test
     fun `falls back to one plain span`() {
         val src = "class {"
         val spans = spans(src)

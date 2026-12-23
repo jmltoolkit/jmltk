@@ -61,8 +61,8 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
         val prefixStyle = if (block) StyleClass.COMMENT_MULTILINE else StyleClass.COMMENT_SINGLE
         val suffix =
             when {
-                block && text.endsWith("@*/") -> "@*/"
-                block && text.endsWith("*/") -> "*/"
+                block && text.endsWith("@*/") && text.length - 3 >= prefix.length -> "@*/"
+                block && text.endsWith("*/") && text.length - 2 >= prefix.length -> "*/"
                 else -> ""
             }
         val innerEnd = text.length - suffix.length

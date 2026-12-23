@@ -162,6 +162,10 @@ class ExprTranslator(
     /** Model methods being expanded on the current path (recursion guard), shared
      *  by every derived translator. */
     val expandingModels: MutableSet<MethodDeclaration> = HashSet(),
+    /** When true, an array equality `a == b` assumed from a callee's postcondition
+     *  also equates the array values (same object at the same post-state), so reads
+     *  through the result observe the aliased array's length and elements. */
+    val arrayEqualityImpliesContent: Boolean = false,
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -182,6 +186,7 @@ class ExprTranslator(
             stringPlusHandler = stringPlusHandler, overlayKeys = overlayKeys,
             typeQualifier = typeQualifier, localBinders = newBinders, seqState = seqState,
             modelMethodLookup = modelMethodLookup, expandingModels = expandingModels,
+            arrayEqualityImpliesContent = arrayEqualityImpliesContent,
         )
 
     /** Pattern binders installed for the current arm/function body. */
@@ -327,7 +332,13 @@ class ExprTranslator(
                 val lr = arrayRefHandler(left)
                 val rr = arrayRefHandler(right)
                 if (lr != null && rr != null) {
-                    return translator.binary(n.operator, lr, rr)
+                    val refEq = translator.binary(n.operator, lr, rr)
+                    if (arrayEqualityImpliesContent && n.operator == BinaryExpr.Operator.EQUALS &&
+                        left.smtType.toString() == right.smtType.toString()
+                    ) {
+                        return term.and(refEq, term.equality(left, right))
+                    }
+                    return refEq
                 }
             }
         }

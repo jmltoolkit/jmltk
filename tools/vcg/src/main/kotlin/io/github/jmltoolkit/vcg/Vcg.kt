@@ -3540,7 +3540,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** Create an expression translator against the current environment. */
     private fun translatorOf(
         e: Expression? = null, envOverride: Map<String, SExpr>? = null,
-                            oldOverride: Map<String, SExpr>? = null
+                            oldOverride: Map<String, SExpr>? = null,
+                            arrayEqualityImpliesContent: Boolean = false,
     ): ExprTranslator {
         val e1 = envOverride ?: env
         val encoder = datatypeEncoder
@@ -3572,7 +3573,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val q = qualifyType(name)
                 ensureTypeSort(q)
                 q
-            }
+            },
+            arrayEqualityImpliesContent = arrayEqualityImpliesContent,
         )
     }
 
@@ -5094,35 +5096,64 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // a JML `set` statement assigns a specification expression (`\seq_concat`,
         // `\seq_def`, ...): it has no runtime checks and is translated as one
         if (s.ghost) requireGhostTarget(s)
+        // Java evaluates the store target (array reference and index, or object
+        // receiver) before the right-hand side (JLS 15.26.1). Evaluate those parts
+        // once here and reuse the same terms for the store and its checks.
+        var preArrKey: String? = null
+        var preArrType: SmtType? = null
+        var preArr: SExpr? = null
+        var preIdx: SExpr? = null
+        var preRecv: SExpr? = null
+        if (!s.ghost) {
+            when (val t = s.target) {
+                is NfArray -> {
+                    val key = localKey(t.key)
+                    val arrType = envTypes[key] ?: SmtType.Array(SmtType.INT, SmtType.INT)
+                    val arr = env[key] ?: run {
+                        val slot = freshVersion(key, arrType)
+                        // First touch of an array-typed *receiver* field (e.g. `h.vals`):
+                        // its current value is the field-selector read, not an
+                        // unconstrained fresh array. Without this tie the flat slot and the
+                        // selector term never meet — the store's index check (default-on
+                        // since P3.3) cannot be discharged from a `requires h.vals.length
+                        // >= n`, and the stored element ignores the previous contents.
+                        val dot = key.lastIndexOf('.')
+                        val recvName = if (dot > 0 && key.substring(0, dot) != "this") key.substring(0, dot) else null
+                        if (recvName != null) {
+                            val ra = env[recvName] ?: env["this.$recvName"]
+                            if (ra != null && ra.smtType === SmtType.JAVA_OBJECT) {
+                                val fname = key.substring(dot + 1)
+                                val (jType, sType) = fieldSelectorType(ra, recvName, fname)
+                                if (sType is SmtType.Array) {
+                                    val fn = fieldSelector(fname, sType, jType)
+                                    emit(mode, g, equality(slot, term.list(jType, sType, term.symbol(fn), ra)))
+                                }
+                            }
+                        }
+                        slot
+                    }
+                    preArrKey = key
+                    preArrType = arrType
+                    preArr = arr
+                    preIdx = atom(t.index, g, mode)
+                }
+
+                is NfField -> {
+                    if (t.receiver != "this") {
+                        preRecv = env[t.receiver] ?: env["this.${t.receiver}"] ?: translateReceiver(s, t, g, mode)
+                    }
+                }
+
+                else -> {}
+            }
+        }
         val v = if (s.ghost) translatorOf().tr(s.rhs) else atom(s.rhs, g, mode)
         if (!s.ghost) updateArrayComponentKnowledge(s.target, s.rhs, g)
         when (val t = s.target) {
             is NfArray -> {
-                val key = localKey(t.key)
-                val arrType = envTypes[key] ?: SmtType.Array(SmtType.INT, SmtType.INT)
-                val arr = env[key] ?: run {
-                    val slot = freshVersion(key, arrType)
-                    // First touch of an array-typed *receiver* field (e.g. `h.vals`):
-                    // its current value is the field-selector read, not an
-                    // unconstrained fresh array. Without this tie the flat slot and the
-                    // selector term never meet — the store's index check (default-on
-                    // since P3.3) cannot be discharged from a `requires h.vals.length
-                    // >= n`, and the stored element ignores the previous contents.
-                    val dot = key.lastIndexOf('.')
-                    val recvName = if (dot > 0 && key.substring(0, dot) != "this") key.substring(0, dot) else null
-                    if (recvName != null) {
-                        val ra = env[recvName] ?: env["this.$recvName"]
-                        if (ra != null && ra.smtType === SmtType.JAVA_OBJECT) {
-                            val fname = key.substring(dot + 1)
-                            val (jType, sType) = fieldSelectorType(ra, recvName, fname)
-                            if (sType is SmtType.Array) {
-                                val fn = fieldSelector(fname, sType, jType)
-                                emit(mode, g, equality(slot, term.list(jType, sType, term.symbol(fn), ra)))
-                            }
-                        }
-                    }
-                    slot
-                }
+                val key = preArrKey!!
+                val arrType = preArrType!!
+                val arr = preArr!!
                 // Java stores wrap the value to the element type: `((_ extract 7 0) v)`
                 // for a byte[] element that was computed at promoted int width.
                 // An array-of-arrays element (`int[][] a; a[0] = (int[]) o`) is
@@ -5130,7 +5161,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 val elementSmtType = (arrType as? SmtType.Array)?.to
                 requireArraySortedArrayStore(elementSmtType, v, s.origin, s.rhs)
                 val vv = convertTo(v, elementSmtType)
-                val idx = atom(t.index, g, mode)
+                val idx = preIdx!!
                 recordHeapWrite(key, isArray = true, index = idx, s = s, guard = g, mode = mode)
                 // P4.2: arrays are ordinary (nullable) references — storing an
                 // element dereferences the array, so the base must be non-null.
@@ -5220,7 +5251,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // translated here instead of dropping the write. Translating it also
                 // emits the receiver's own obligations (e.g. the nullcheck on `a.b`).
                 val recvTerm = if (t.receiver != "this") {
-                    env[t.receiver] ?: env["this.${t.receiver}"] ?: translateReceiver(s, t, g, mode)
+                    preRecv
                 } else {
                     env["this"]
                 }
@@ -7636,33 +7667,29 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         mode: Mode,
         decl: com.github.javaparser.ast.body.MethodDeclaration?
     ): SExpr {
-        val args = call.arguments.map { atom(it, guard, mode) }
         // result variable
         val jRet = decl?.let { try { it.type.resolve() } catch (e: Exception) { null } }
         val sRet = safeType(jRet ?: tryExprType(call))
         val result = freshTemp(sRet, jRet)
 
-        // For `o.m(...)` the callee's `this` denotes the receiver `o`. When any
-        // receiver-sensitive check is enabled the receiver is evaluated up front so
-        // the null / string-index checks and the contract-view binding share a
-        // single translation (no duplicated side effects).
+        // Java evaluates the method's receiver expression before its arguments
+        // (JLS 15.12.4); evaluate it once here so the checks, contract view and
+        // unrefined-call havoc share the same term.
         val scope = call.scope.orElse(null)
         // P4.1: a call to a non-helper instance method is a *visible state*: the
         // receiver's class invariants must hold before the call (checked as an
         // obligation) and may be assumed again afterwards (the callee's own
         // visible-state discipline re-establishes them at its exit, where
-        // `checkPostcondition` folds them). When such a check applies to an
-        // explicit receiver, the receiver is evaluated up front so the check and
-        // the contract view share a single translation.
+        // `checkPostcondition` folds them).
         val callInvariant = callNeedsInvariant(scope, decl)
-        val needsEarlyReceiver = options.checkNull || options.checkStringIndex || callInvariant
         var receiver: SExpr? =
-            if (needsEarlyReceiver && scope != null && scope !is ThisExpr && (decl?.isStatic != true)) {
+            if (scope != null && scope !is ThisExpr && (decl?.isStatic != true)) {
                 atom(scope, guard, mode)
             } else {
                 null
             }
         var receiverPrefix: String? = if (receiver != null) "$scope." else null
+        val args = call.arguments.map { atom(it, guard, mode) }
 
         if (options.checkNull && receiver != null && receiver.smtType === SmtType.JAVA_OBJECT) {
             addObligation(
@@ -7674,13 +7701,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val recvForString = receiver
                 ?: if (scope != null && isStringLike(scope)) term.makeThis() else null
             if (recvForString != null) stringIndexChecker(call, args, recvForString, guard, mode)
-        }
-
-        // bind the receiver for the callee view (and the unrefined-call havoc) even
-        // when no receiver-sensitive check forced it up front
-        if (receiver == null && scope != null && scope !is ThisExpr && decl?.isStatic != true) {
-            receiver = atom(scope, guard, mode)
-            receiverPrefix = "$scope."
         }
 
         // (P4.1) pre-call invariant check: at the visible state before the call, the
@@ -7859,7 +7879,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         fun calleeView(): HashMap<String, SExpr> {
             val m = HashMap<String, SExpr>()
             val keepThis = receiver == null || receiver === env["this"]
-            val declaredStatics = declaringClassOf(decl)?.let { fieldsWithGhosts(it) }.orEmpty()
+            val declaredStatics = (
+                declaringClassOf(decl)?.let { fieldsWithGhosts(it) }.orEmpty() +
+                    fieldsWithGhosts(ctx.enclosingType)
+                )
                 .filter { it.isStatic }
                 .flatMap { f -> f.variables.map { it.nameAsString } }
                 .toSet()
@@ -8056,7 +8079,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // precondition failed before the call commits the callee to nothing. The
         // `ensures` is a *normal-exit* postcondition: a callee with signals clauses
         // may throw, so it is only assumed together with `!$exc`.
-        val trPost = translatorOf(envOverride = calleeView(), oldOverride = preView)
+        val trPost = translatorOf(
+            envOverride = calleeView(),
+            oldOverride = preView,
+            arrayEqualityImpliesContent = true,
+        )
         for ((i, c) in cases.withIndex()) {
             val posts = clauseExprs(c, ENSURES)
             if (posts.isEmpty()) continue
@@ -8274,7 +8301,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (c) assume each case's ensures (same pre-state-requires guard discipline as
         // contractCall), then the constructed class's invariant, which a valid
         // constructor contract guarantees and its verification re-establishes.
-        val trPost = translatorOf(envOverride = ctorView(), oldOverride = ctorPreView)
+        val trPost = translatorOf(
+            envOverride = ctorView(),
+            oldOverride = ctorPreView,
+            arrayEqualityImpliesContent = true,
+        )
         for ((i, c) in cases.withIndex()) {
             val posts = clauseExprs(c, ENSURES)
             if (posts.isEmpty()) continue
@@ -8920,6 +8951,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         rejectBoxedSignature(decl)
         rejectUnsupported(decl.body.get())
         val jRet = checkedReturnType(decl)
+        // Java evaluates the receiver before the arguments (JLS 15.12.4).
+        val scope = call.scope.orElse(null)
+        val receiver = if (scope != null && scope !is ThisExpr && !decl.isStatic) {
+            atom(scope, guard, mode)
+        } else {
+            null
+        }
         val args = call.arguments.map { atom(it, guard, mode) }
         val calleeParams = decl.parameters.map { it.nameAsString }.toSet()
         val calleeEnv = LinkedHashMap(env)
@@ -8938,12 +8976,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
         // For `o.m(...)` the callee's `this` denotes the receiver `o`; alias tracked
         // receiver fields (`o.f`) so reads of `this.f` inside the callee see them.
-        val scope = call.scope.orElse(null)
-        val receiver = if (scope != null && scope !is ThisExpr && !decl.isStatic) {
-            atom(scope, guard, mode)
-        } else {
-            null
-        }
         if (options.checkNull && receiver != null && receiver.smtType === SmtType.JAVA_OBJECT) {
             addObligation(
                 "nullcheck", "dereference ${describe(call)}",

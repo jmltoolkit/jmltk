@@ -174,7 +174,6 @@ class Normalizer {
             val (prefix, scope) = atomizePatternScope(instanceOf.expression, stmt)
             val bindings = PatternSupport.bindings(pattern, scope)
             val condition = PatternSupport.condition(pattern, scope)
-            stmt.setCondition(condition)
             return (
                 prefix + listOf(
                 NfIf(
@@ -196,8 +195,7 @@ class Normalizer {
                     PatternSupport.condition(pattern, scope),
                     UnaryExpr.Operator.LOGICAL_COMPLEMENT
                 )
-                stmt.setCondition(condition)
-                val result = prefix + listOf(
+                    val result = prefix + listOf(
                     NfIf(
                         condition,
                         normalizeStmt(stmt.thenStmt),
@@ -275,7 +273,6 @@ class Normalizer {
             }
         continueStack.removeLast()
         breakStack.removeLast()
-        stmt.setCondition(conditionExpr)
         val loop = listOf(NfLoop(stmt, conditionExpr, body, id)).withOrigin(stmt)
         // In `while (!(x instanceof T v))`, a normal loop exit proves the pattern;
         // bind the pattern variable for the statements that follow the loop. A
@@ -372,25 +369,10 @@ class Normalizer {
         scope: Expression,
     ): List<NfStmt> {
         if (body == null) return emptyList()
-        val block =
-            body as? BlockStmt
-                ?: BlockStmt().also {
-                    body.replace(it)
-                    it.addStatement(body)
-                }
-        for (binding in bindings.asReversed()) {
-            block.statements.addFirst(declaration(binding))
-        }
-        val assumptions = bindings.flatMap { binding -> binding.assumptions.map { NfAssume(it) } }
-        return assumptions + listOf<NfStmt>(NfAssume(PatternSupport.nonNull(scope))) + normalizeStmt(block)
+        return patternBindingDeclarations(bindings) +
+            patternAssumptions(bindings, scope) +
+            normalizeStmt(body)
     }
-
-    private fun declaration(binding: PatternSupport.Binding): Statement =
-        ExpressionStmt(
-            VariableDeclarationExpr(
-                VariableDeclarator(binding.type.clone(), binding.name, binding.value.clone())
-            )
-        )
 
     /** Conservative syntactic check: [stmt] always completes abruptly (JLS 14.22). */
     private fun cannotCompleteNormally(stmt: Statement?): Boolean = when (stmt) {
@@ -527,23 +509,15 @@ class Normalizer {
         normalizeExpression(stmt.expression).withOrigin(stmt)
 
     private fun normalizeExpression(e: Expression): List<NfStmt> = when {
-            e is AssignExpr && e.operator != AssignExpr.Operator.ASSIGN && hasImpureIndex(e.target) ->
-                hoistedIndexUpdate(e.target as ArrayAccessExpr) { access -> normalizeAssignValue(e, access) }
+            e is AssignExpr -> normalizeAssign(e)
 
-            isIncDec(e) && hasImpureIndex((e as UnaryExpr).expression) ->
-                hoistedIndexUpdate(e.expression as ArrayAccessExpr) { access ->
-                    BinaryExpr(access, IntegerLiteralExpr("1"), incDecOperator(e))
-                }
+            e is UnaryExpr && e.operator == UnaryExpr.Operator.POSTFIX_INCREMENT -> normalizeIncDec(e, +1)
 
-            e is AssignExpr -> listOf(NfAssign(target(e.target), normalizeAssignValue(e)))
+            e is UnaryExpr && e.operator == UnaryExpr.Operator.POSTFIX_DECREMENT -> normalizeIncDec(e, -1)
 
-            e is UnaryExpr && e.operator == UnaryExpr.Operator.POSTFIX_INCREMENT -> incDec(e.expression, +1)
+            e is UnaryExpr && e.operator == UnaryExpr.Operator.PREFIX_INCREMENT -> normalizeIncDec(e, +1)
 
-            e is UnaryExpr && e.operator == UnaryExpr.Operator.POSTFIX_DECREMENT -> incDec(e.expression, -1)
-
-            e is UnaryExpr && e.operator == UnaryExpr.Operator.PREFIX_INCREMENT -> incDec(e.expression, +1)
-
-            e is UnaryExpr && e.operator == UnaryExpr.Operator.PREFIX_DECREMENT -> incDec(e.expression, -1)
+            e is UnaryExpr && e.operator == UnaryExpr.Operator.PREFIX_DECREMENT -> normalizeIncDec(e, -1)
 
             e is VariableDeclarationExpr -> e.variables.flatMap { normalizeDeclarator(it) }
 
@@ -562,6 +536,138 @@ class Normalizer {
             e.operator == UnaryExpr.Operator.PREFIX_INCREMENT ||
             e.operator == UnaryExpr.Operator.PREFIX_DECREMENT
         )
+
+    /** Java evaluates the assignment target (array reference/receiver, then array
+     *  index) before the right-hand side. Impure target parts are hoisted into
+     *  fresh locals so the read in a compound assignment and the store share one
+     *  evaluation (JLS 15.26.1/15.26.2). */
+    private fun normalizeAssign(e: AssignExpr): List<NfStmt> {
+        val pre = mutableListOf<NfStmt>()
+        val tgt = hoistTargetForRead(e.target, pre)
+        if (e.operator == AssignExpr.Operator.ASSIGN) {
+            pre += NfAssign(target(tgt), e.value)
+            return pre
+        }
+        val value = e.value.clone()
+        val op = when (e.operator) {
+            AssignExpr.Operator.PLUS -> BinaryExpr.Operator.PLUS
+            AssignExpr.Operator.MINUS -> BinaryExpr.Operator.MINUS
+            AssignExpr.Operator.MULTIPLY -> BinaryExpr.Operator.MULTIPLY
+            AssignExpr.Operator.DIVIDE -> BinaryExpr.Operator.DIVIDE
+            AssignExpr.Operator.REMAINDER -> BinaryExpr.Operator.REMAINDER
+            AssignExpr.Operator.BINARY_AND -> BinaryExpr.Operator.BINARY_AND
+            AssignExpr.Operator.BINARY_OR -> BinaryExpr.Operator.BINARY_OR
+            AssignExpr.Operator.XOR -> BinaryExpr.Operator.XOR
+            AssignExpr.Operator.LEFT_SHIFT -> BinaryExpr.Operator.LEFT_SHIFT
+            AssignExpr.Operator.SIGNED_RIGHT_SHIFT -> BinaryExpr.Operator.SIGNED_RIGHT_SHIFT
+            AssignExpr.Operator.UNSIGNED_RIGHT_SHIFT -> BinaryExpr.Operator.UNSIGNED_RIGHT_SHIFT
+            else -> throw UnsupportedFeatureException("${e.operator}", e.range.orElse(null))
+        }
+        pre += NfAssign(target(tgt), BinaryExpr(tgt, value, op))
+        return pre
+    }
+
+    private fun normalizeIncDec(e: UnaryExpr, delta: Int): List<NfStmt> {
+        val pre = mutableListOf<NfStmt>()
+        val tgt = hoistTargetForRead(e.expression, pre)
+        pre += incDec(tgt, delta)
+        return pre
+    }
+
+    private fun isSimpleTargetExpr(e: Expression): Boolean = when (e) {
+        is NameExpr, is ThisExpr -> true
+        is EnclosedExpr -> isSimpleTargetExpr(e.inner)
+        is FieldAccessExpr -> isSimpleTargetExpr(e.scope)
+        else -> false
+    }
+
+    private fun isImpureExpr(e: Expression?): Boolean {
+        if (e == null) return false
+        if (e is MethodCallExpr || e is ObjectCreationExpr || e is AssignExpr ||
+            (e is UnaryExpr && isIncDec(e))
+        ) {
+            return true
+        }
+        return e.findAll(Expression::class.java).any {
+            it is MethodCallExpr || it is ObjectCreationExpr || it is AssignExpr ||
+                (it is UnaryExpr && isIncDec(it))
+        }
+    }
+
+    private fun hoistTemp(
+        expr: Expression,
+        out: MutableList<NfStmt>,
+        kind: String,
+        intType: Boolean = false,
+    ): Expression {
+        val name = "\$$kind${tmpCounter++}"
+        val declared = if (intType) com.github.javaparser.ast.type.PrimitiveType.intType() else null
+        if (isIncDec(expr)) {
+            val u = expr as UnaryExpr
+            val prefix = u.operator == UnaryExpr.Operator.PREFIX_INCREMENT ||
+                u.operator == UnaryExpr.Operator.PREFIX_DECREMENT
+            val delta = if (
+                u.operator == UnaryExpr.Operator.POSTFIX_INCREMENT ||
+                u.operator == UnaryExpr.Operator.PREFIX_INCREMENT
+            ) {
+                1
+            } else {
+                -1
+            }
+            if (prefix) {
+                out.addAll(incDec(u.expression, delta))
+                val inferred = try { expr.calculateResolvedType() } catch (ex: Exception) { null }
+                out.add(NfAssign(NfLocal(name, declared, inferred), attachedClone(u.expression, u)))
+            } else {
+                val inferred = try { expr.calculateResolvedType() } catch (ex: Exception) { null }
+                out.add(NfAssign(NfLocal(name, declared, inferred), attachedClone(u.expression, u)))
+                out.addAll(incDec(u.expression, delta))
+            }
+            return NameExpr(name)
+        }
+        val inferred = try {
+            expr.calculateResolvedType()
+        } catch (ex: Exception) {
+            null
+        }
+        out.add(NfAssign(NfLocal(name, declared, inferred), expr))
+        return NameExpr(name)
+    }
+
+    private fun hoistTargetForRead(t: Expression, out: MutableList<NfStmt>): Expression =
+        when (t) {
+            is ArrayAccessExpr -> {
+                val base =
+                    if (isSimpleTargetExpr(t.name)) {
+                        t.name
+                    } else {
+                        hoistTemp(t.name, out, "arr")
+                    }
+                val index =
+                    if (isImpureExpr(t.index)) {
+                        hoistTemp(t.index, out, "ix", intType = true)
+                    } else {
+                        t.index
+                    }
+                val access = ArrayAccessExpr(attachedClone(base, t), attachedClone(index, t))
+                access.setParentNode(t.parentNode.orElse(t))
+                access
+            }
+
+            is FieldAccessExpr -> {
+                val recv =
+                    if (isSimpleTargetExpr(t.scope)) {
+                        t.scope
+                    } else {
+                        hoistTemp(t.scope, out, "obj")
+                    }
+                val access = FieldAccessExpr(attachedClone(recv, t), t.nameAsString)
+                access.setParentNode(t.parentNode.orElse(t))
+                access
+            }
+
+            else -> attachedClone(t, t)
+        }
 
     private fun incDecOperator(e: UnaryExpr): BinaryExpr.Operator =
         if (e.operator == UnaryExpr.Operator.POSTFIX_INCREMENT || e.operator == UnaryExpr.Operator.PREFIX_INCREMENT) {

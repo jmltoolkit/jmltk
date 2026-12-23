@@ -711,4 +711,112 @@ class PlanReviewVcgTest {
     }
 
     //endregion
+
+    //endregion
+
+    //region Task 5: Java evaluation order for stores, calls and compound assignments
+
+    private val task5Source = """
+        class EvalOrder {
+            static int k;
+            static Box box;
+            static int[] arr;
+
+            static class Box { int f; }
+            static class M {
+                //@ requires x == k;
+                //@ ensures true;
+                //@ assignable \nothing;
+                int m(int x) { return 0; }
+            }
+            static M mbox;
+
+            //@ assignable k;
+            //@ ensures k == \old(k) + 1 && \result == k;
+            static int next() { k = k + 1; return k; }
+
+            //@ assignable k;
+            //@ ensures k == \old(k) + 1 && \result == box;
+            static Box getBox() { k = k + 1; return box; }
+
+            //@ assignable k;
+            //@ ensures k == \old(k) + 1 && \result == arr;
+            static int[] getArr() { k = k + 1; return arr; }
+
+            //@ assignable k;
+            //@ ensures k == \old(k) + 1 && \result == mbox;
+            static M getM() { k = k + 1; return mbox; }
+
+            //@ requires a != null && a.length == 2 && a[0] == 0 && a[1] == 0;
+            //@ ensures a[0] == 1 && a[1] == 0;
+            static void postIncIndexRight(int[] a) { int i = 0; a[i++] = i; }
+
+            //@ requires a != null && a.length == 2 && a[0] == 0 && a[1] == 0;
+            //@ ensures a[0] == 0 && a[1] == 1;
+            static void postIncIndexWrong(int[] a) { int i = 0; a[i++] = i; }
+
+            //@ requires a != null && a.length == 3 && a[0] == 0 && a[1] == 0 && a[2] == 0 && k == 0;
+            //@ assignable a[*], k;
+            //@ ensures a[1] == 2 && a[0] == 0 && a[2] == 0 && k == 2;
+            static void bothNextRight(int[] a) { a[next()] = next(); }
+
+            //@ requires a != null && a.length == 3 && a[0] == 0 && a[1] == 0 && a[2] == 0 && k == 0;
+            //@ assignable a[*], k;
+            //@ ensures a[2] == 2;
+            static void bothNextWrong(int[] a) { a[next()] = next(); }
+
+            //@ requires box != null && box.f == 0 && k == 0;
+            //@ ensures box.f == 1 && k == 1;
+            static void fieldCompoundOnceRight() { getBox().f += 1; }
+
+            //@ requires box != null && box.f == 0 && k == 0;
+            //@ ensures box.f == 2;
+            static void fieldCompoundOnceWrong() { getBox().f += 1; }
+
+            //@ requires arr != null && arr.length == 2 && arr[0] == 1 && arr[1] == 1 && k == 0;
+            //@ ensures arr[0] == 2 && arr[1] == 1 && k == 1;
+            static void arrCompoundOnceRight() { int i = 0; getArr()[i] += 1; }
+
+            //@ requires arr != null && arr.length == 2 && arr[0] == 1 && arr[1] == 1 && k == 0;
+            //@ ensures arr[0] == 3;
+            static void arrCompoundOnceWrong() { int i = 0; getArr()[i] += 1; }
+
+            //@ requires mbox != null && k == 0;
+            //@ assignable k;
+            //@ ensures k == 2;
+            static void receiverBeforeArgRight() { getM().m(next()); }
+
+            //@ requires mbox != null && k == 0;
+            //@ assignable k;
+            //@ ensures k == 1;
+            static void receiverBeforeArgWrong() { getM().m(next()); }
+        }
+    """.trimIndent()
+
+    private val task5Cu: CompilationUnit by lazy { parseSource(task5Source, "EvalOrder.java") }
+
+    @Test
+    fun `task5 array store evaluates index before rhs`() {
+        assertAllProven(verify(task5Cu, "postIncIndexRight"), "postIncIndexRight")
+        assertHasFailed(verify(task5Cu, "postIncIndexWrong"), "postIncIndexWrong")
+        assertAllProven(verify(task5Cu, "bothNextRight"), "bothNextRight")
+        assertHasFailed(verify(task5Cu, "bothNextWrong"), "bothNextWrong")
+    }
+
+    @Test
+    fun `task5 compound field receiver is evaluated once`() {
+        assertAllProven(verify(task5Cu, "fieldCompoundOnceRight"), "fieldCompoundOnceRight")
+        assertHasFailed(verify(task5Cu, "fieldCompoundOnceWrong"), "fieldCompoundOnceWrong")
+        assertAllProven(verify(task5Cu, "arrCompoundOnceRight"), "arrCompoundOnceRight")
+        assertHasFailed(verify(task5Cu, "arrCompoundOnceWrong"), "arrCompoundOnceWrong")
+    }
+
+    @Test
+    fun `task5 call receiver is evaluated before arguments`() {
+        val opts = u.copy(checkNull = false, checkStringIndex = false)
+        assertAllProven(verify(task5Cu, "receiverBeforeArgRight", opts), "receiverBeforeArgRight", opts)
+        assertHasFailed(verify(task5Cu, "receiverBeforeArgWrong", opts), "receiverBeforeArgWrong", opts)
+    }
+
+    //endregion
 }

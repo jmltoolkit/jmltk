@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.cli
 
 import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
@@ -51,7 +52,12 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
             echo("No input files specified")
             return
         }
-        val config = StubConfig(outputDir = outputDir, files = files, jreClasses = classes)
+        val config = StubConfig(
+            outputDir = outputDir,
+            files = files,
+            jreClasses = classes,
+            mergeClasses = merge,
+        )
         val generator = StubGenerator(config)
 
         echo("Generating stubs for ${files.size} files...")
@@ -59,15 +65,23 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
         val stubs = generator.call()
 
         outputDir.createDirectories()
-        stubs.forEach { cu ->
-            val filename = (cu.primaryType.orElse(null) ?: cu.types().first()).nameAsString
+        val outputs = stubs.map { cu ->
+            val type = cu.primaryType.orElse(null) ?: cu.types().firstOrNull()
+                ?: throw CliktError("Generated stub has no top-level type: ${cu.packageDeclaration.map { it.nameAsString }.orElse("<default package>")}")
+            val filename = type.nameAsString
             val packageName = cu.packageDeclaration.orElse(null)?.nameAsString
-            val outputFile = (if (packageName != null) outputDir.resolve(packageName) else outputDir)
-                .resolve("$filename.java")
-            outputFile.writeText(cu.toString())
+            val packageDir = packageName?.split('.')?.filter { it.isNotEmpty() }
+                ?.fold(outputDir) { dir, segment -> dir.resolve(segment) }
+                ?: outputDir
+            packageDir.resolve("$filename.java") to cu.toString()
+        }.sortedBy { it.first.toString() }
+
+        outputs.forEach { (outputFile, content) ->
+            outputFile.parent?.createDirectories()
+            outputFile.writeText(content)
             echo("Generated: ${outputFile.toAbsolutePath()}")
         }
 
-        echo("Successfully generated ${stubs.size} stub files")
+        echo("Successfully generated ${outputs.size} stub files")
     }
 }

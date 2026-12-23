@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.jml2java
 
 import com.github.javaparser.ast.Jmlish
+import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.stmt.BlockStmt
@@ -35,7 +36,7 @@ object Jml2JavaFacade {
         if (expression == null) {
             throw IllegalArgumentException("Expression must not be null")
         }
-        val search = Stack<Expression?>()
+        val search = Stack<Node>()
         search.add(expression)
 
         while (!search.isEmpty()) {
@@ -54,8 +55,8 @@ object Jml2JavaFacade {
                 if (e.operator == BinaryExpr.Operator.RANGE) return true
             }
 
-            for (childNode in e!!.childNodes) {
-                if (childNode is Expression) search.add(childNode)
+            for (childNode in e.childNodes) {
+                search.add(childNode)
             }
         }
         return false

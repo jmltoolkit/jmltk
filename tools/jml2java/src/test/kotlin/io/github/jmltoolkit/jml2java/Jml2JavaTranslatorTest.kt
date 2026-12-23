@@ -95,9 +95,9 @@ internal class Jml2JavaTranslatorTest {
     @Test
     fun classicForallOverRange() {
         val out = translate("(\\forall int i; 0 <= i < n; a[i] > 0)")
-        Truth.assertThat(out).contains("int high_1; { high_1 = n; }")
+        Truth.assertThat(out).contains("int high_1 = n;")
         Truth.assertThat(out).contains("while (i < high_1 && result_0)")
-        Truth.assertThat(out).contains("result_0 = result_0 && pred_2;")
+        Truth.assertThat(out).contains("result_0 = result_0 && (a[i] > 0);")
         Truth.assertThat(out).contains("i++;")
         Truth.assertThat(out).doesNotContain("if (pred_2)")
         Truth.assertThat(out).endsWith("} result_0")
@@ -107,9 +107,8 @@ internal class Jml2JavaTranslatorTest {
     fun classicForallFalsePredicateMakesResultFalse() {
         val out = translate("(\\forall int i; 0 <= i < n; false)")
         Truth.assertThat(out).contains("boolean result_0 = true;")
-        Truth.assertThat(out).contains("result_0 = result_0 && pred_2;")
+        Truth.assertThat(out).contains("result_0 = result_0 && (false);")
         Truth.assertThat(out).contains("while (i < high_1 && result_0)")
-        Truth.assertThat(out).doesNotContain("if (pred_2)")
     }
 
     @Test
@@ -117,7 +116,7 @@ internal class Jml2JavaTranslatorTest {
         val out = translate("(\\exists int i; 0 <= i < n; a[i] == 42)")
         Truth.assertThat(out).contains("boolean result_0 = false;")
         Truth.assertThat(out).contains("while (i < high_1 && !result_0)")
-        Truth.assertThat(out).contains("result_0 = result_0 || pred_2;")
+        Truth.assertThat(out).contains("result_0 = result_0 || (a[i] == 42);")
         Truth.assertThat(out).contains("i++;")
         Truth.assertThat(out).endsWith("} result_0")
     }
@@ -127,26 +126,169 @@ internal class Jml2JavaTranslatorTest {
         val element = translate("(\\exists int e : a; e > 0)")
         Truth.assertThat(element).contains("boolean result_0 = false;")
         Truth.assertThat(element).contains("for (int e : a)")
-        Truth.assertThat(element).contains("result_0 = result_0 || pred_1;")
+        Truth.assertThat(element).contains("result_0 = result_0 || (e > 0);")
         Truth.assertThat(element).endsWith("} result_0")
 
         val range = translate("(\\exists int i : 0..n; a[i] > 0)")
         Truth.assertThat(range).contains("boolean result_0 = false;")
-        Truth.assertThat(range).contains("for (int i = 0; i < n; i++)")
-        Truth.assertThat(range).contains("result_0 = result_0 || pred_1;")
+        Truth.assertThat(range).contains("int high_1 = n;")
+        Truth.assertThat(range).contains("for (int i = 0; i < high_1; i++)")
+        Truth.assertThat(range).contains("result_0 = result_0 || (a[i] > 0);")
         Truth.assertThat(range).endsWith("} result_0")
     }
 
     @Test
     fun classicSumAndCountIncrementLoopVariable() {
         val sum = translate("(\\sum int x; 0 <= x && x < n; x * x)")
-        Truth.assertThat(sum).contains("int high_1; { high_1 = n; }")
+        Truth.assertThat(sum).contains("int high_1 = n;")
         Truth.assertThat(sum).contains("sum_0 += x * x; x++;")
 
         val count = translate("(\\num_of int x; 0 <= x < n; x % 2 == 0)")
-        Truth.assertThat(count).contains("int high_1; { high_1 = n; }")
-        Truth.assertThat(count).contains("pred_2 = x % 2 == 0;")
-        Truth.assertThat(count).contains("if (pred_2) ++num_0; x++;")
+        Truth.assertThat(count).contains("int high_1 = n;")
+        Truth.assertThat(count).contains("if (x % 2 == 0) ++num_0; x++;")
+    }
+
+    @Test
+    fun accumulatorTypesFollowBoundVariableAndCompile() {
+        val product = translateParsed("(\\product double e : a; e + 1)")
+        val productBlock = product.first.toString()
+        Truth.assertThat(productBlock).containsMatch("double prod_\\d+ = 1\\.0;")
+        assertCompiles(
+            "public class Generated { public static double test(double[] a) { " +
+                "${statementsOf(product.first)} return ${product.second}; } }"
+        )
+        val longSum = translateParsed("(\\sum long e : a; e)")
+        Truth.assertThat(longSum.first.toString()).containsMatch("long sum_\\d+ = 0L;")
+        assertCompiles(
+            "public class Generated { public static long test(long[] a) { " +
+                "${statementsOf(longSum.first)} return ${longSum.second}; } }"
+        )
+        val doubleSum = translateParsed("(\\sum double e : a; e)")
+        Truth.assertThat(doubleSum.first.toString()).containsMatch("double sum_\\d+ = 0\\.0;")
+        assertCompiles(
+            "public class Generated { public static double test(double[] a) { " +
+                "${statementsOf(doubleSum.first)} return ${doubleSum.second}; } }"
+        )
+    }
+
+    @Test
+    fun elementAccumulateTranslatesJmlFilters() {
+        val implication = translateParsed("(\\sum int e : a; e != 0 ==> e > 0; e)")
+        val implicationSource =
+            "public class Generated { public static int test(int[] a) { " +
+                "${statementsOf(implication.first)} return ${implication.second}; } }"
+        assertCompiles(implicationSource)
+        val implicationClass = compileAndLoad(implicationSource, "Generated")
+        val implicationMethod =
+            implicationClass.getMethod("test", IntArray::class.java)
+        Truth.assertThat(implicationMethod.invoke(null, intArrayOf(1, -1, 0, 2))).isEqualTo(3)
+
+        val nested = translateParsed("(\\sum int e : a; (\\forall int j : b; j != e); e)")
+        val nestedSource =
+            "public class Generated { public static int test(int[] a, int[] b) { " +
+                "${statementsOf(nested.first)} return ${nested.second}; } }"
+        assertCompiles(nestedSource)
+        val nestedClass = compileAndLoad(nestedSource, "Generated")
+        val nestedMethod =
+            nestedClass.getMethod("test", IntArray::class.java, IntArray::class.java)
+        Truth.assertThat(
+            nestedMethod.invoke(null, intArrayOf(1, 2), intArrayOf(1))
+        ).isEqualTo(2)
+    }
+
+    @Test
+    fun boundExtractionPreservesResidualRangeConjuncts() {
+        val (block, result) = translateParsed(
+            "(\\forall int i; 0 <= i && i < n && m > 0; true)"
+        )
+        val source =
+            "public class Generated { public static boolean test(int n, int m) { " +
+                "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod(
+            "test", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType
+        )
+        Truth.assertThat(method.invoke(null, 3, -1)).isEqualTo(false)
+        Truth.assertThat(method.invoke(null, 3, 1)).isEqualTo(true)
+    }
+
+    @Test
+    fun boundChoiceIgnoresPredicateAndRejectsMalformedShape() {
+        val n = StaticJavaParser.parseJmlExpression(
+            "(\\forall int i; 0 <= i && i < n; m <= i)"
+        ) as JmlQuantifiedExpr
+        Truth.assertThat(Jml2JavaTranslator.findLowerBound(n, "i").toString()).isEqualTo("0")
+        Truth.assertThat(Jml2JavaTranslator().findUpperBound(n, "i").toString()).isEqualTo("n")
+        assertUnsupported("(\\forall int x; x > 0; x < n; true)")
+        val (block, result) = translateParsed("(\\forall int i; 0 <= i && i < n; m <= i)")
+        assertCompiles(
+            "public class Generated { public static boolean test(int n, int m) { " +
+                "${statementsOf(block)} return $result; } }"
+        )
+    }
+
+    @Test
+    fun inclusiveUpperBoundDoesNotOverflow() {
+        val (block, result) = translateParsed("(\\forall int i; 0 <= i <= n; i < 0)")
+        val source =
+            "public class Generated { public static boolean test(int n) { " +
+                "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod("test", Int::class.javaPrimitiveType)
+        Truth.assertThat(method.invoke(null, Int.MAX_VALUE)).isEqualTo(false)
+    }
+
+    @Test
+    fun parenthesizedRangeDomainIsUnwrappedAndUpperBoundHoisted() {
+        val (block, result) = translateParsed("(\\num_of int i : (0..n); a[i] > 0)")
+        Truth.assertThat(block.toString()).containsMatch("int high_\\d+ = n;")
+        val source =
+            "public class Generated { public static int test(int n, int[] a) { " +
+                "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod("test", Int::class.javaPrimitiveType, IntArray::class.java)
+        Truth.assertThat(method.invoke(null, 3, intArrayOf(1, -1, 2))).isEqualTo(2)
+    }
+
+    @Test
+    fun letTranslatesJmlInitializer() {
+        val (block, result) = translateParsed("(\\let int x = (\\sum int e : a; e); x * 2)")
+        val source =
+            "public class Generated { public static int test(int[] a) { " +
+                "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+        val clazz = compileAndLoad(source, "Generated")
+        val method = clazz.getMethod("test", IntArray::class.java)
+        Truth.assertThat(method.invoke(null, intArrayOf(1, 2, 3))).isEqualTo(12)
+    }
+
+    @Test
+    fun jmlInsideArrayDimensionIsTranslated() {
+        val (block, result) = translateParsed("new int[(\\sum int e : a; e)]")
+        val source =
+            "public class Generated { public static int[] test(int[] a) { " +
+                "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
+    }
+
+    @Test
+    fun rangeOperatorOutsideDomainIsRejected() {
+        val failure = assertUnsupported("1..n")
+        Truth.assertThat(failure.message).contains("range")
+    }
+
+    @Test
+    fun implicitAllowsLetWithJmlInitializer() {
+        val (block, result) = translateParsed(
+            "(\\forall int e : a; (\\let int y = e + 1; y > 0); e > 0)"
+        )
+        val source =
+            "public class Generated { public static boolean test(int[] a) { " +
+                "${statementsOf(block)} return $result; } }"
+        assertCompiles(source)
     }
 
     @Test

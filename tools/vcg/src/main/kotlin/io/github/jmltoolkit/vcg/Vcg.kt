@@ -168,6 +168,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** SSA environment: location key -> current symbol. */
     private var env = LinkedHashMap<String, SExpr>()
+    /** Parameters and locally declared variables currently in scope. A bare name in
+     *  this set always denotes its local slot, never a field of the enclosing class
+     *  (`this.<name>`), even when both share a spelling. */
+    private val declaredLocals = HashSet<String>()
     private val envTypes = HashMap<String, SmtType>()
     private val envJavaTypes = HashMap<String, ResolvedType?>()
     private val oldEnv = HashMap<String, SExpr>()
@@ -2265,6 +2269,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         for (p in callable.parameters) {
             val key = p.nameAsString
+            declaredLocals.add(key)
             val datatypeSort = datatypeSortOrNull(p.type)
             val jType = if (datatypeSort == null) resolveType(p.type) else null
             val sType = datatypeSort ?: safeType(jType)
@@ -4096,10 +4101,72 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** A location key for an [NfLocal]: local variable, or (implicit this-)field. */
     private fun localKey(name: String): String = when {
-        env.containsKey(name) && !envTypes.containsKey("this.$name") -> name
-        env.containsKey("this.$name") -> "this.$name"
+        // a declared local/parameter always owns the bare slot, even if the class
+        // declares a field with the same name
+        name in declaredLocals -> name
+
+        isStaticFieldOfEnclosing(name) -> name
+
         isFieldOfEnclosing(name) -> "this.$name"
+
+        env.containsKey("this.$name") -> "this.$name"
+
         else -> name
+    }
+
+    /** Registers a declaration target as a declared local before it is keyed. */
+    private fun registerDeclaredLocal(l: NfLocation) {
+        if (l is NfLocal && l.declaredType != null) declaredLocals.add(l.key)
+    }
+
+    /** Names of locals/blocks declared inside [stmts] (recursively). */
+    private fun declaredLocalNames(stmts: List<NfStmt>): Set<String> {
+        val out = HashSet<String>()
+        fun loc(l: NfLocation) {
+            if (l is NfLocal && l.declaredType != null) out.add(l.key)
+        }
+        fun go(l: List<NfStmt>) {
+            for (s in l) {
+                when (s) {
+                    is NfAssign -> loc(s.target)
+
+                    is NfHavoc -> loc(s.location)
+
+                    is NfIf -> {
+                        go(s.thenStmts); go(s.elseStmts)
+                    }
+
+                    is NfLoop -> {
+                        go(s.prologue); go(s.body)
+                    }
+
+                    is NfTryCatch -> {
+                        go(s.tryBody); s.catches.forEach { go(it.body) }; go(s.finallyBody)
+                    }
+
+                    is NfSwitch -> s.cases.forEach { go(it.body) }
+
+                    else -> {}
+                }
+            }
+        }
+        go(stmts)
+        return out
+    }
+
+    /** Drops branch/catch-scoped local keys from [map] and the type tables. */
+    private fun dropLocalKeys(
+        names: Set<String>,
+        map: MutableMap<String, SExpr>,
+        typesBefore: Map<String, SmtType>,
+        javaBefore: Map<String, ResolvedType?>,
+    ) {
+        for (n in names) {
+            map.remove(n)
+            if (typesBefore.containsKey(n)) envTypes[n] = typesBefore[n]!! else envTypes.remove(n)
+            if (javaBefore.containsKey(n)) envJavaTypes[n] = javaBefore[n] else envJavaTypes.remove(n)
+            arrayComponentTypes.remove(n)
+        }
     }
 
     /**
@@ -4229,6 +4296,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 // A local declared without initializer must get the sort of its
                 // *declared* type (e.g. BV32 in BOUNDED mode), not the Int fallback —
                 // otherwise later assignments mix Int and bit-vector sorts.
+                registerDeclaredLocal(s.location)
                 val key = locationKey(s.location)
                 // a fresh unconstrained value has an unknown runtime component type
                 arrayComponentTypes.remove(key)
@@ -4387,10 +4455,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun execTryCatch(s: NfTryCatch, guard: SExpr, mode: Mode): SExpr {
         val g = effectiveGuard(guard, s)
         val preTry = LinkedHashMap(env)
+        val declaredBeforeTry = HashSet(declaredLocals)
+        val typesBeforeTry = HashMap(envTypes)
+        val javaBeforeTry = HashMap(envJavaTypes)
 
         // (1) execute the try body
         exec(s.tryBody, g, mode)
         val afterTry = LinkedHashMap(env)
+        val tryDeclared = declaredLocalNames(s.tryBody)
+        dropLocalKeys(tryDeclared, afterTry, typesBeforeTry, javaBeforeTry)
+        env = LinkedHashMap(afterTry)
+        declaredLocals.clear()
+        declaredLocals.addAll(declaredBeforeTry)
         val exc = flag(ExprTranslator.EXC)
         val excval = flag(ExprTranslator.EXCVAL)
         // Each clause records its post-body environment together with its clause
@@ -4435,6 +4511,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 } else {
                     safeType(resolvedCatch)
                 }
+            val declaredBeforeCatch = HashSet(declaredLocals)
+            val typesBeforeCatch = HashMap(envTypes)
+            val javaBeforeCatch = HashMap(envJavaTypes)
+            declaredLocals.add(c.parameter)
             val bound = freshVersion(c.parameter, paramType)
             emit(mode, cg, equality(bound, excval))
             // The body runs *because* this clause caught the exception. Clear `$exc`
@@ -4446,6 +4526,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             emitPhi(mode, equality(bodyExc, iteTerm(cg, term.makeFalse(), exc)))
             env[ExprTranslator.EXC] = bodyExc
             exec(c.body, cg, mode)
+            val catchDeclared = setOf(c.parameter) + declaredLocalNames(c.body)
+            val cleaned = LinkedHashMap(env)
+            dropLocalKeys(catchDeclared, cleaned, typesBeforeCatch, javaBeforeCatch)
+            env = cleaned
+            declaredLocals.clear()
+            declaredLocals.addAll(declaredBeforeCatch)
             // a handled exception's modifications continue past the try; keep every
             // clause's post-body state, selected later by its clause guard
             clauseEnvs += cg to LinkedHashMap(env)
@@ -4566,8 +4652,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val saved = LinkedHashMap<String, SExpr>()
         for (k in keys) env[k]?.let { saved[k] = it }
         val savedExcVal = env[ExprTranslator.EXCVAL]
+        val declaredBefore = HashSet(declaredLocals)
+        val typesBefore = HashMap(envTypes)
+        val javaBefore = HashMap(envJavaTypes)
         for (k in saved.keys) resetFlag(k, g, mode)
         exec(body, g, mode)
+        val finallyDeclared = declaredLocalNames(body)
+        if (finallyDeclared.isNotEmpty()) {
+            dropLocalKeys(finallyDeclared, env, typesBefore, javaBefore)
+            declaredLocals.clear()
+            declaredLocals.addAll(declaredBefore)
+        }
         // the block completed abruptly iff it set one of the (cleared) flags
         var abrupt: SExpr = term.makeFalse()
         for (k in keys) env[k]?.let { abrupt = term.or(abrupt, it) }
@@ -4986,6 +5081,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     private fun execAssign(s: NfAssign, guard: SExpr, mode: Mode) {
         val g = effectiveGuard(guard, s)
+        registerDeclaredLocal(s.target)
         // the stored value is shared by every target kind below (a scalar/object
         // field store and the flat per-path write must observe one translation of
         // the right-hand side — no duplicated side effects/obligations)
@@ -5336,47 +5432,70 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val g = effectiveGuard(guard, s)
         val c = atom(s.cond, g, mode)
         val snapshot = LinkedHashMap(env)
+        val declaredBefore = HashSet(declaredLocals)
+        val typesBefore = HashMap(envTypes)
+        val javaBefore = HashMap(envJavaTypes)
+
+        val thenDeclared = declaredLocalNames(s.thenStmts)
         exec(s.thenStmts, term.and(g, c), mode)
         val thenEnv = LinkedHashMap(env)
-        env = snapshot
+        dropLocalKeys(thenDeclared, thenEnv, typesBefore, javaBefore)
+        declaredLocals.clear()
+        declaredLocals.addAll(declaredBefore)
+
+        val elseDeclared = declaredLocalNames(s.elseStmts)
+        env = LinkedHashMap(snapshot)
         exec(s.elseStmts, term.and(g, term.not(c)), mode)
-        // merge with ite-phis
-        for (key in thenEnv.keys.union(env.keys)) {
-            // A field map first touched inside one branch (e.g. by a call-site havoc)
-            // holds its base, un-versioned map on the other path: adopting the
-            // branch's written version unguarded would leak the write to that path.
+        val elseEnv = LinkedHashMap(env)
+        dropLocalKeys(elseDeclared, elseEnv, typesBefore, javaBefore)
+        declaredLocals.clear()
+        declaredLocals.addAll(declaredBefore)
+        env = LinkedHashMap(snapshot)
+
+        // merge with ite-phis; locals declared inside either branch are out of
+        // scope after the if and were dropped above
+        for (key in thenEnv.keys.union(elseEnv.keys)) {
             val base = fieldMapBase[key]
-            val tv = thenEnv[key] ?: base
-            val ev = env[key] ?: base
-            if (tv != ev && tv != null && ev != null) {
-                val type = envTypes[key] ?: SmtType.INT
-                // read the pre-if value *before* freshVersion: when the else-branch is
-                // empty, `env` aliases `snapshot` (env = snapshot above), so freshVersion
-                // would otherwise write the new phi into snapshot and make the fallback
-                // self-referential (`phi = ite(g, ..., phi)`), leaving `phi` unconstrained
-                // on paths where the if-guard is false.
-                val pre = snapshot[key] ?: base ?: ev
-                val phi = freshVersionFor(key, type)
-                // phi-style merge: `phi = ite(g, ite(c, tv, ev), pre)`. The if-guard
-                // `g` is folded into the binding so a dead branch (guard false — e.g.
-                // a `continue`/`break`/`return` earlier in an unrolled loop body)
-                // keeps the pre-if value instead of leaving `phi` unconstrained;
-                // an unconstrained phi referenced by loop-exit conditions and the
-                // post-loop merge lets the solver invent values for it (spurious
-                // counterexamples for loops combining continue/break/return).
-                emitPhi(mode, equality(phi, phiIt(g, iteTerm(c, tv, ev), pre)))
-                env[key] = phi
-                // alias frames must survive a phi: the merged array's reference
-                // identity is whichever branch was taken.
-                val rp = arrayRef(phi)
-                val rt = arrayRef(tv)
-                val re = arrayRef(ev)
-                val rpre = arrayRef(pre)
-                if (rp != null && rt != null && re != null && rpre != null) {
-                    emitPhi(mode, equality(rp, phiIt(g, iteTerm(c, rt, re), rpre)))
-                }
-            } else if (tv != null && ev == null) {
-                env[key] = tv
+            // abrupt-completion flags introduced inside a branch default to false
+            val implicitPre = if (
+                key == ExprTranslator.RET ||
+                key.startsWith(ExprTranslator.BREAK) ||
+                key.startsWith(ExprTranslator.CONTINUE)
+            ) {
+                term.makeFalse()
+            } else {
+                null
+            }
+            val pre = snapshot[key] ?: base ?: implicitPre
+            val tv0 = thenEnv[key]
+            val ev0 = elseEnv[key]
+            if (tv0 == null && ev0 == null) continue
+            // a key introduced in only one branch has the pre-state (or its base
+            // heap map) on the other branch; it must not be adopted unguarded
+            val tv = tv0 ?: pre
+            val ev = ev0 ?: pre
+            if (tv == null || ev == null) continue
+            if (tv == ev) continue
+            val type = envTypes[key] ?: SmtType.INT
+            val phi = freshVersionFor(key, type)
+            // phi-style merge: `phi = ite(g, ite(c, tv, ev), pre)`. The if-guard
+            // `g` is folded into the binding so a dead branch (guard false — e.g.
+            // a `continue`/`break`/`return` earlier in an unrolled loop body)
+            // keeps the pre-if value instead of leaving `phi` unconstrained;
+            // an unconstrained phi referenced by loop-exit conditions and the
+            // post-loop merge lets the solver invent values for it (spurious
+            // counterexamples for loops combining continue/break/return).
+            val preValue = pre ?: ev
+            emitPhi(mode, equality(phi, phiIt(g, iteTerm(c, tv, ev), preValue)))
+            env[key] = phi
+            // alias frames must survive a phi: the merged array's reference
+            // identity is whichever branch was taken.
+            val rp = arrayRef(phi)
+            val rt = arrayRef(tv)
+            val re = arrayRef(ev)
+            val rpre = arrayRef(preValue)
+            if (rp != null && rt != null && re != null && rpre != null) {
+                emitPhi(mode, equality(rp, phiIt(g, iteTerm(c, rt, re), rpre)))
             }
         }
     }
@@ -7569,41 +7688,51 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         }
 
-        /** Rebinds the callee's `this` (and tracked `this.*` entries) to the receiver. */
+        /** Rebinds the callee's `this` (and its declaring class's instance fields) to
+         *  the receiver. */
         fun bindReceiver(map: HashMap<String, SExpr>) {
-            val recv = receiver ?: return
-            val prefix = receiverPrefix ?: return
+            val calleeDecl = decl ?: return
+            val recv = receiver ?: if (!calleeDecl.isStatic) env["this"] else null
+            if (recv == null) return
             map["this"] = recv
-            for ((k, v) in env) {
-                if (k.startsWith(prefix)) {
-                    map["this." + k.removePrefix(prefix)] = v
+            val prefix = receiverPrefix ?: if (recv === env["this"]) "this." else null
+            if (prefix != null) {
+                for ((k, v) in env) {
+                    if (k.startsWith(prefix)) {
+                        map["this." + k.removePrefix(prefix)] = v
+                    }
                 }
             }
-            // Identity-keyed field maps are shared with the callee; each scalar/object
-            // field of the receiver that lives only in such a map is exposed to the
-            // callee as `select(map, receiver)`, so `requires`/`ensures` clauses act
-            // on the caller-visible map entry.
-            val rt = try {
-                recv.javaType as? com.github.javaparser.resolution.types.ResolvedReferenceType
-            } catch (e: Exception) {
-                null
-            }
-            if (rt != null) {
-                val declared = try { rt.typeDeclaration.orElse(null)?.declaredFields ?: emptyList() } catch (e: Exception) {
-                    emptyList()
-                }
-                for (fd in declared) {
-                    val fname = fd.name
-                    if (map.containsKey("this.$fname")) continue
-                    if (fd.isStatic) continue
-                    val sType = try { fieldSelectorType(recv, prefix.removeSuffix("."), fname).second } catch (e: Exception) {
+            // Identity-keyed field maps are shared with the callee; expose every
+            // instance field of the callee's declaring class as `this.<field>`
+            // (and its map) so bare field names in the callee contract resolve to
+            // the callee class's fields, not caller locals.
+            val declaredFields = declaringClassOf(calleeDecl)?.let { fieldsWithGhosts(it) }.orEmpty()
+            for (fd in declaredFields) {
+                if (fd.isStatic) continue
+                for (v in fd.variables) {
+                    if (v.type is com.github.javaparser.ast.type.ArrayType) continue
+                    val fname = v.nameAsString
+                    val jType = try { resolveType(v.type) } catch (e: Exception) { null }
+                    val sType = jType?.let { safeType(it) } ?: try {
+                        fieldSelectorType(recv, prefix?.removeSuffix(".") ?: "this", fname).second
+                    } catch (e: Exception) {
                         continue
                     }
                     if (sType is SmtType.Array) continue
-                    val mkey = fieldMapKey(fname, sType)
-                    val mv = env[mkey] ?: continue
-                    map[mkey] = mv
-                    map["this.$fname"] = term.select(sType, null, mv, recv)
+                    val mapKey = fieldMapKey(fname, sType)
+                    val liveMap = env[mapKey]
+                    if (liveMap != null) {
+                        map[mapKey] = liveMap
+                        map["this.$fname"] = term.select(sType, jType, liveMap, recv)
+                    } else if (!map.containsKey("this.$fname")) {
+                        // a field of another receiver has no flat caller slot: create
+                        // the shared base map on demand so the read is well-defined
+                        declareFieldMap(mapKey, sType)
+                        val mv = env[mapKey] ?: continue
+                        map[mapKey] = mv
+                        map["this.$fname"] = term.select(sType, jType, mv, recv)
+                    }
                 }
             }
         }
@@ -7690,10 +7819,34 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             return result
         }
 
-        /** The callee view of the environment: current state + params + result + receiver. */
+        /** The callee view of the environment: callee-visible globals/maps, params,
+         *  result and receiver fields — never a copy of caller locals. */
         fun calleeView(): HashMap<String, SExpr> {
-            val m = HashMap(env)
-            m.keys.removeAll(patternOverlayKeys)
+            val m = HashMap<String, SExpr>()
+            val keepThis = receiver == null || receiver === env["this"]
+            val declaredStatics = declaringClassOf(decl)?.let { fieldsWithGhosts(it) }.orEmpty()
+                .filter { it.isStatic }
+                .flatMap { f -> f.variables.map { it.nameAsString } }
+                .toSet()
+            for ((k, v) in env) {
+                when {
+                    isFieldMapKey(k) -> m[k] = v
+
+                    k == "this" -> if (keepThis) m[k] = v
+
+                    k.startsWith("this.") -> {
+                        if (keepThis && k.removePrefix("this.").indexOf('.') < 0) m[k] = v
+                    }
+
+                    k.startsWith("$") -> {}
+
+                    k in declaredLocals -> {}
+
+                    k in declaredStatics -> m[k] = v
+
+                    else -> {}
+                }
+            }
             decl.parameters.forEachIndexed { i, p ->
                 if (i < args.size) {
                     // Reference-typed parameters (arrays/objects) are passed by
@@ -7992,13 +8145,25 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         val cases = ctor.contracts.toList()
         if (cases.isEmpty()) return
 
-        /** The callee view of the creation: current state + params + the fresh `this`. */
+        /** The callee view of the creation: globals/maps + params + the fresh `this`. */
         fun ctorView(): HashMap<String, SExpr> {
-            val m = HashMap(env)
+            val m = HashMap<String, SExpr>()
+            val declaredStatics = ctor.findAncestor(ClassOrInterfaceDeclaration::class.java)
+                .orElse(null)?.let { fieldsWithGhosts(it) }.orEmpty()
+                .filter { it.isStatic }
+                .flatMap { f -> f.variables.map { it.nameAsString } }
+                .toSet()
+            for ((k, v) in env) {
+                when {
+                    isFieldMapKey(k) -> m[k] = v
+                    k.startsWith("$") -> {}
+                    k in declaredLocals -> {}
+                    k in declaredStatics -> m[k] = v
+                    isStaticFieldOfEnclosing(k) && k in declaredStatics -> m[k] = v
+                    else -> {}
+                }
+            }
             m.keys.removeAll(patternOverlayKeys)
-            // drop the enclosing method's own `this.*` flat slots so the clauses'
-            // field reads refer to the constructed object
-            m.keys.removeAll { it.startsWith("this.") }
             m["this"] = obj
             // expose the constructed object's fields: every scalar/object field of
             // the constructor's class reads as `select(map, obj)` in the contract

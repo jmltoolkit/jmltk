@@ -347,4 +347,149 @@ class PlanReviewVcgTest {
     }
 
     //endregion
+
+    //endregion
+
+    //region Task 3: local/field scoping and callee view hygiene
+
+    private val task3Source = """
+        class Scoping {
+            int n;
+            int x;
+            int y;
+            int f;
+
+            //@ requires this.n == 7 && n == 3;
+            //@ ensures this.n == 7 && \result == 4 && n == 4;
+            int paramShadowsField(int n) {
+                n = n + 1;
+                return n;
+            }
+
+            //@ requires this.n == 7 && x == 3;
+            //@ ensures this.n == 7 && \result == 4;
+            int localShadowsField(int x) {
+                int n = x + 1;
+                return n;
+            }
+
+            //@ requires this.x == 0;
+            //@ ensures this.x == 1 && \result == 1;
+            int branchLocalRight(boolean b) {
+                if (b) {
+                    int x = 5;
+                }
+                x = x + 1;
+                return x;
+            }
+
+            //@ requires this.x == 0;
+            //@ ensures this.x == 0;
+            int branchLocalWrong(boolean b) {
+                if (b) {
+                    int x = 5;
+                }
+                x = x + 1;
+                return x;
+            }
+
+            //@ requires this.x == 0;
+            //@ ensures this.x == 1;
+            void catchParamRight() {
+                try {
+                    throw new RuntimeException();
+                } catch (RuntimeException x) {
+                }
+                x = x + 1;
+            }
+
+            //@ requires this.x == 0;
+            //@ ensures this.x == 0;
+            void catchParamWrong() {
+                try {
+                    throw new RuntimeException();
+                } catch (RuntimeException x) {
+                }
+                x = x + 1;
+            }
+
+            //@ requires this.y == 0;
+            //@ ensures this.y == 1;
+            void catchLocalRight() {
+                try {
+                    throw new RuntimeException();
+                } catch (RuntimeException e) {
+                    int y = 5;
+                }
+                y = y + 1;
+            }
+
+            //@ requires this.y == 0;
+            //@ ensures this.y == 0;
+            void catchLocalWrong() {
+                try {
+                    throw new RuntimeException();
+                } catch (RuntimeException e) {
+                    int y = 5;
+                }
+                y = y + 1;
+            }
+
+            //@ assignable this.f;
+            //@ ensures f == 5;
+            void setF() {
+                this.f = 5;
+            }
+
+            //@ ensures this.f == 5;
+            void callFieldFromLocalShadowRight() {
+                int f = 10;
+                setF();
+            }
+
+            //@ ensures this.f == 10;
+            void callFieldFromLocalShadowWrong() {
+                int f = 10;
+                setF();
+            }
+        }
+    """.trimIndent()
+
+    private val task3Cu: CompilationUnit by lazy { parseSource(task3Source, "Scoping.java") }
+
+    @Test
+    fun `task3 parameter shadows field`() {
+        assertAllProven(verify(task3Cu, "paramShadowsField"), "paramShadowsField")
+    }
+
+    @Test
+    fun `task3 local declaration shadows field`() {
+        assertAllProven(verify(task3Cu, "localShadowsField"), "localShadowsField")
+    }
+
+    @Test
+    fun `task3 branch local does not leak after the if`() {
+        assertAllProven(verify(task3Cu, "branchLocalRight"), "branchLocalRight")
+        assertHasFailed(verify(task3Cu, "branchLocalWrong"), "branchLocalWrong")
+    }
+
+    @Test
+    fun `task3 catch parameter does not leak after the catch`() {
+        assertAllProven(verify(task3Cu, "catchParamRight"), "catchParamRight")
+        assertHasFailed(verify(task3Cu, "catchParamWrong"), "catchParamWrong")
+    }
+
+    @Test
+    fun `task3 catch body local does not leak after the catch`() {
+        assertAllProven(verify(task3Cu, "catchLocalRight"), "catchLocalRight")
+        assertHasFailed(verify(task3Cu, "catchLocalWrong"), "catchLocalWrong")
+    }
+
+    @Test
+    fun `task3 callee contract field is not shadowed by caller local`() {
+        assertAllProven(verify(task3Cu, "callFieldFromLocalShadowRight"), "callFieldFromLocalShadowRight")
+        assertHasFailed(verify(task3Cu, "callFieldFromLocalShadowWrong"), "callFieldFromLocalShadowWrong")
+    }
+
+    //endregion
 }

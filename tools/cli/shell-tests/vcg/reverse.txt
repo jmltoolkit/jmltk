@@ -1,5 +1,5 @@
 ---
-# 05-ReverseArray verifies completely (30 conditions, 0 failing): an `assignable b[*]` loop keeps the array's length, so reverse2's store index is in bounds.
+# 05-ReverseArray verifies completely (30 conditions, 0 failing): an `assignable b[*]` loop keeps the array's length, so reverse2's store index is in bounds. Invariant proofs run with --unbounded.
 run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/shell-tests/vcg/fixtures/05-ReverseArray/ReverseArray.java --unbounded --loop-invariant
 ignoreStderr: true
 sortOutput: true
@@ -11,8 +11,8 @@ sortOutput: true
   ok   KeyReverseArray#reverse2(int[])#nullcheck-5@54:20  dereference at line 54
   ok   KeyReverseArray#reverse2(int[])#nullcheck-6@54:24  dereference at line 54
   ok   KeyReverseArray#reverse2(int[])#array-bound-7@54:20  array bound at line 54
-  ok   KeyReverseArray#reverse2(int[])#nullcheck-8@53:32  dereference at line 53
-  ok   KeyReverseArray#reverse2(int[])#array-store-9@53:32  array store bound at line 53
+  ok   KeyReverseArray#reverse2(int[])#nullcheck-8@54:13  dereference at line 54
+  ok   KeyReverseArray#reverse2(int[])#array-store-9@54:13  array store bound at line 54
   ok   KeyReverseArray#reverse2(int[])#loop-invariant-preserved-10@-:-  loop invariant preserved at line 51
   ok   KeyReverseArray#reverse2(int[])#nullcheck-11@53:20  dereference at line 53
   ok   KeyReverseArray#reverse2(int[])#postcondition-12@40:16  postcondition
@@ -24,14 +24,14 @@ sortOutput: true
   ok   KeyReverseArray#reverse()#nullcheck-6@34:20  dereference at line 34
   ok   KeyReverseArray#reverse()#nullcheck-7@34:22  dereference at line 34
   ok   KeyReverseArray#reverse()#array-bound-8@34:20  array bound at line 34
-  ok   KeyReverseArray#reverse()#nullcheck-9@32:28  dereference at line 32
-  ok   KeyReverseArray#reverse()#array-store-10@32:28  array store bound at line 32
+  ok   KeyReverseArray#reverse()#nullcheck-9@34:13  dereference at line 34
+  ok   KeyReverseArray#reverse()#array-store-10@34:13  array store bound at line 34
   ok   KeyReverseArray#reverse()#nullcheck-11@35:15  dereference at line 35
-  ok   KeyReverseArray#reverse()#nullcheck-12@32:28  dereference at line 32
-  ok   KeyReverseArray#reverse()#array-store-13@32:28  array store bound at line 32
+  ok   KeyReverseArray#reverse()#nullcheck-12@35:13  dereference at line 35
+  ok   KeyReverseArray#reverse()#array-store-13@35:13  array store bound at line 35
   ok   KeyReverseArray#reverse()#loop-invariant-preserved-14@-:-  loop invariant preserved at line 30
   ok   KeyReverseArray#reverse()#variant-15@-:-  loop variant decreases at line 30
   ok   KeyReverseArray#reverse()#postcondition-16@14:16  postcondition
-  ok   KeyReverseArray#reverse()#assignable-17@32:28  assignable frame covers write to this.a[...] at line 32
-  ok   KeyReverseArray#reverse()#assignable-18@32:28  assignable frame covers write to this.a[...] at line 32
+  ok   KeyReverseArray#reverse()#assignable-17@34:13  assignable frame covers write to this.a[...] at line 34
+  ok   KeyReverseArray#reverse()#assignable-18@35:13  assignable frame covers write to this.a[...] at line 35
 30 conditions, 0 failing

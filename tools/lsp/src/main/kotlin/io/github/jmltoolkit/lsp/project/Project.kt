@@ -23,6 +23,12 @@ import kotlin.io.path.writeText
 object Project {
     internal const val FILENAME = "jmlproject.json"
 
+    /** The hidden spelling of [FILENAME], read and watched like the visible file. */
+    internal const val HIDDEN_FILENAME = ".jmlproject.json"
+
+    /** The config file names of a folder, most specific (the hidden one) first. */
+    internal val CONFIG_FILENAMES = listOf(HIDDEN_FILENAME, FILENAME)
+
     @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
         prettyPrint = true

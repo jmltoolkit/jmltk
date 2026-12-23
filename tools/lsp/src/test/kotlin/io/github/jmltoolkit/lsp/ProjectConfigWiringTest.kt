@@ -74,6 +74,18 @@ class ProjectConfigWiringTest : TestUtilities() {
     }
 
     @Test
+    fun `a bare rootUri does not get a default config written`(@TempDir dir: Path) {
+        serverOn(dir, withWorkspaceFolders = false)
+        assertThat(Files.exists(dir.resolve("jmlproject.json"))).isFalse()
+    }
+
+    @Test
+    fun `a declared workspace folder gets a default config`(@TempDir dir: Path) {
+        serverOn(dir, withWorkspaceFolders = true)
+        assertThat(Files.exists(dir.resolve("jmlproject.json"))).isTrue()
+    }
+
+    @Test
     fun `disabled code actions are filtered`() {
         val cu = JmlTestSupport.parse("class A { /*@ requires true; @*/ void m() {} }")
         val contract = cu.findAll(JmlContract::class.java).first()

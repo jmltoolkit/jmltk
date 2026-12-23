@@ -16,8 +16,8 @@ import java.nio.file.WatchService
 import java.util.concurrent.TimeUnit
 
 /**
- * Maps documents to the [ProjectDefinition] of the `jmlproject.json` of the workspace folder that
- * contains them.
+ * Maps documents to the [ProjectDefinition] of the `jmlproject.json` (or its hidden spelling
+ * `.jmlproject.json`) of the workspace folder that contains them.
  *
  * The definitions are created (when missing) and loaded for every workspace folder passed to
  * [update]; a daemon watcher reloads or resets a definition when its file changes or disappears.
@@ -35,27 +35,49 @@ class ProjectDefinitionService {
 
     /**
      * Returns the definition of the workspace config that applies to [document], or `null` when the
-     * document is outside every workspace folder.
+     * document is outside every workspace folder. A hidden config outranks the visible one of the
+     * same folder.
      */
     fun get(document: Path): ProjectDefinition? {
         var directory: Path? = document.toAbsolutePath().normalize()
         synchronized(lock) {
             while (directory != null) {
-                val candidate = directory.resolve(Project.FILENAME)
-                if (candidate in configFiles) return config[candidate]
-                if (directory == directory.root) return null
-                directory = directory.parent
+                val dir = directory
+                val registered = Project.CONFIG_FILENAMES
+                    .map { dir.resolve(it) }
+                    .filter { it in configFiles }
+                registered.firstOrNull { Files.exists(it) }?.let { return config[it] }
+                registered.firstOrNull()?.let { return config[it] }
+                if (dir == dir.root) return null
+                directory = dir.parent
             }
         }
         return null
     }
 
-    fun update(workspaceFolders: List<Uri>) {
+    /**
+     * Registers the project config of each folder: its hidden `.jmlproject.json` when present,
+     * otherwise its `jmlproject.json`. With [createMissing] a folder without any config gets a
+     * default file (the client named it a workspace folder); otherwise the missing files are
+     * only watched, so the server does not write into a directory the client never declared
+     * a workspace (a bare `rootUri`/`rootPath`).
+     */
+    fun update(workspaceFolders: List<Uri>, createMissing: Boolean = true) {
         synchronized(lock) {
             removeWatchers()
             rootFolders = workspaceFolders.map { it.path.toAbsolutePath().normalize() }
-            configFiles = rootFolders.map { Project.create(it).toAbsolutePath().normalize() }.toSet()
-            config = configFiles.associateWith { Project.read(it) }.toMutableMap()
+            configFiles = rootFolders.flatMap { folder ->
+                val hidden = folder.resolve(Project.HIDDEN_FILENAME)
+                val visible = folder.resolve(Project.FILENAME)
+                when {
+                    Files.exists(hidden) -> listOf(hidden)
+                    Files.exists(visible) -> listOf(visible)
+                    createMissing -> listOf(Project.create(folder))
+                    else -> listOf(visible, hidden) // watch both; whichever appears is picked up
+                }
+            }.map { it.toAbsolutePath().normalize() }.toSet()
+            config = configFiles.associateWith { if (Files.exists(it)) Project.read(it) else ProjectDefinition() }
+                .toMutableMap()
             newWatchers()
         }
     }

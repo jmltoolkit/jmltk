@@ -50,4 +50,43 @@ class UriTest {
         Assumptions.assumeTrue(File.separatorChar == '\\')
         assertThat(Uri("file://localhost/D:/a/b/Foo.java").path).isEqualTo(Paths.get("D:/a/b/Foo.java"))
     }
+
+    @Test
+    fun `recognises key files case-insensitively`() {
+        assertThat(Uri("file:///d/project.key").isKeyFile).isTrue()
+        assertThat(Uri("file:///d/PROJECT.KEY").isKeyFile).isTrue()
+        assertThat(Uri("file:///d/Project.Key?v=1").isKeyFile).isTrue()
+        assertThat(Uri("file:///d/Foo.java").isKeyFile).isFalse()
+    }
+
+    @Test
+    fun `matches java and jml extensions case-insensitively`() {
+        assertThat(Uri("file:///d/Foo.java").isJavaOrJmlFile).isTrue()
+        assertThat(Uri("file:///d/Foo.JAVA").isJavaOrJmlFile).isTrue()
+        assertThat(Uri("file:///d/Foo.jml").isJavaOrJmlFile).isTrue()
+        assertThat(Uri("file:///d/Foo.JML").isJavaOrJmlFile).isTrue()
+    }
+
+    @Test
+    fun `matches the java and jml extension behind query and fragment`() {
+        assertThat(Uri("file:///d/Foo.java?v=2").isJavaOrJmlFile).isTrue()
+        assertThat(Uri("file:///d/Foo.jml#L3").isJavaOrJmlFile).isTrue()
+        // the suffix must come from the file name, not from a query or fragment
+        assertThat(Uri("file:///d/Foo.txt?x=.java").isJavaOrJmlFile).isFalse()
+        assertThat(Uri("file:///d/Foo.txt#x.java").isJavaOrJmlFile).isFalse()
+    }
+
+    @Test
+    fun `does not match unrelated names`() {
+        assertThat(Uri("file:///d/Foo.txt").isJavaOrJmlFile).isFalse()
+        assertThat(Uri("file:///d/Foo.jav").isJavaOrJmlFile).isFalse()
+        assertThat(Uri("file:///d/Foo.java.txt").isJavaOrJmlFile).isFalse()
+        assertThat(Uri("file:///d/Foo.key").isJavaOrJmlFile).isFalse()
+    }
+
+    @Test
+    fun `matches the java and jml extension behind an authority`() {
+        assertThat(Uri("file://localhost/d/Foo.java").isJavaOrJmlFile).isTrue()
+        assertThat(Uri("file://server/share/Foo.jml").isJavaOrJmlFile).isTrue()
+    }
 }

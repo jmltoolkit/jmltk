@@ -37,17 +37,86 @@ class ProjectDefinitionServiceTest {
     @Test
     fun `reloads the config after it changes`(@TempDir dir: Path) {
         val service = ProjectDefinitionService()
-        service.update(listOf(Uri(dir.toUri().toString())))
-        dir.resolve("jmlproject.json").toFile()
-            .writeText("""{"sourcePaths":[{"path":"src"}]}""")
+        try {
+            service.update(listOf(Uri(dir.toUri().toString())))
+            dir.resolve("jmlproject.json").toFile()
+                .writeText("""{"sourcePaths":[{"path":"src"}]}""")
+            assertThat(awaitDefinition(service, dir.resolve("src/A.java"))?.sourcePaths.orEmpty())
+                .isNotEmpty()
+        } finally {
+            service.close()
+        }
+    }
 
+    /** Polls [service] for a definition of [doc] whose [field] is non-empty, within ten seconds. */
+    private fun awaitDefinition(service: ProjectDefinitionService, doc: Path): ProjectDefinition? {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         var definition: ProjectDefinition? = null
         while (System.nanoTime() < deadline) {
-            definition = service.get(dir.resolve("src/A.java"))
+            definition = service.get(doc)
             if (definition?.sourcePaths?.isNotEmpty() == true) break
             Thread.sleep(100)
         }
-        assertThat(definition?.sourcePaths.orEmpty()).isNotEmpty()
+        return definition
+    }
+
+    @Test
+    fun `uses a hidden config when there is no visible one`(@TempDir dir: Path) {
+        val service = ProjectDefinitionService()
+        try {
+            dir.resolve(".jmlproject.json").toFile()
+                .writeText("""{"sourcePaths":[{"path":"src"}]}""")
+            service.update(listOf(Uri(dir.toUri().toString())))
+            assertThat(service.get(dir.resolve("src/A.java"))?.sourcePaths.orEmpty()).isNotEmpty()
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun `prefers the hidden config when both exist`(@TempDir dir: Path) {
+        val service = ProjectDefinitionService()
+        try {
+            dir.resolve("jmlproject.json").toFile()
+                .writeText("""{"sourcePaths":[{"path":"visible"}]}""")
+            dir.resolve(".jmlproject.json").toFile()
+                .writeText("""{"sourcePaths":[{"path":"hidden"}]}""")
+            service.update(listOf(Uri(dir.toUri().toString())))
+            assertThat(service.get(dir.resolve("src/A.java"))?.sourcePaths.orEmpty().map { it.path })
+                .containsExactly("hidden")
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun `picks up a hidden config created after start`(@TempDir dir: Path) {
+        val service = ProjectDefinitionService()
+        try {
+            // a bare rootUri registers a missing config for watching instead of writing one
+            service.update(listOf(Uri(dir.toUri().toString())), createMissing = false)
+            assertThat(service.get(dir.resolve("src/A.java"))?.sourcePaths.orEmpty()).isEmpty()
+
+            dir.resolve(".jmlproject.json").toFile()
+                .writeText("""{"sourcePaths":[{"path":"src"}]}""")
+            assertThat(awaitDefinition(service, dir.resolve("src/A.java"))?.sourcePaths.orEmpty())
+                .isNotEmpty()
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun `picks up a visible config created after start`(@TempDir dir: Path) {
+        val service = ProjectDefinitionService()
+        try {
+            service.update(listOf(Uri(dir.toUri().toString())), createMissing = false)
+            dir.resolve("jmlproject.json").toFile()
+                .writeText("""{"sourcePaths":[{"path":"src"}]}""")
+            assertThat(awaitDefinition(service, dir.resolve("src/A.java"))?.sourcePaths.orEmpty())
+                .isNotEmpty()
+        } finally {
+            service.close()
+        }
     }
 }

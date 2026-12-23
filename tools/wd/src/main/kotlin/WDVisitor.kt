@@ -21,13 +21,9 @@ import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.ast.stmt.Statement
 import com.github.javaparser.ast.stmt.SwitchEntry
 import com.github.javaparser.ast.stmt.YieldStmt
-import com.github.javaparser.ast.type.ArrayType
-import com.github.javaparser.ast.type.PrimitiveType
-import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
-import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.smt.ArithmeticTranslator
 import io.github.jmltoolkit.smt.JmlExpr2Smt
@@ -264,38 +260,44 @@ class WDVisitorExpr(
             } else {
                 nonNullObligation(iterable, arg)
             }
-            val expressionsWd = conj(n.expressions.map { expression -> wd(expression, arg) })
+            val variables = n.variables
+            val expressionsWd = smtFormula.withBoundVariables(variables) {
+                conj(n.expressions.map { expression -> wd(expression, arg) })
+            }
             return conj(listOf(domainWd, domainNonNull, expressionsWd))
         }
         // A classic generalized quantifier `(\binder T x; F1; ...; Fn)` treats
         // F1..Fn-1 as conjunctive filters and Fn as the body/value.
-        val args: List<SExpr> = n.variables.map { term.binder(binderType(it.type), it.nameAsString) }
+        val args: List<SExpr> = n.variables.map { variable -> binderTerm(variable) }
         val body: Expression = n.expressions.last()
         val filters: List<Expression> = n.expressions.dropLast(1)
-        val bodyWd: SExpr = wd(body, arg)
-        val bodyValue: SExpr by lazy { valueOf(body, arg) }
+        return smtFormula.withBoundVariables(n.variables) {
+            val bodyWd: SExpr = wd(body, arg)
+            val bodyValue: SExpr by lazy { valueOf(body, arg) }
 
-        if (filters.isEmpty()) {
-            val wd = term.forall(args, bodyWd)
-            return if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
-                conj(listOf(wd, term.exists(args, bodyValue)))
+            if (filters.isEmpty()) {
+                val wd = term.forall(args, bodyWd)
+                return@withBoundVariables if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
+                    conj(listOf(wd, term.exists(args, bodyValue)))
+                } else {
+                    wd
+                }
+            }
+
+            val filterWd: SExpr = conj(filters.map { filter -> wd(filter, arg) })
+            val filterValue: SExpr = conj(filters.map { filter -> valueOf(filter, arg) })
+            val wd: SExpr = conj(
+                listOf(
+                    term.forall(args, filterWd),
+                    term.forall(args, term.impl(filterValue, bodyWd))
+                )
+            )
+            if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
+                conj(listOf(wd, term.exists(args, term.and(filterValue, bodyValue))))
             } else {
                 wd
             }
         }
-
-        val filterWd: SExpr = conj(filters.map { filter -> wd(filter, arg) })
-        val filterValue: SExpr = conj(filters.map { filter -> valueOf(filter, arg) })
-        val wd: SExpr = conj(
-            listOf(
-                term.forall(args, filterWd),
-                term.forall(args, term.impl(filterValue, bodyWd))
-            )
-        )
-        if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
-            return conj(listOf(wd, term.exists(args, term.and(filterValue, bodyValue))))
-        }
-        return wd
     }
 
     override fun visit(n: JmlExpressionStmt, arg: Any?): SExpr = wd(n.expression, arg)
@@ -306,7 +308,8 @@ class WDVisitorExpr(
         val initializerObligations = n.variables.variables.mapNotNull { variable ->
             variable.initializer.orElse(null)
         }.map { initializer -> wd(initializer, arg) }
-        return conj(initializerObligations + wd(n.body, arg))
+        val bodyWd = smtFormula.withBoundVariables(n.variables) { wd(n.body, arg) }
+        return conj(initializerObligations + bodyWd)
     }
 
     override fun visit(n: JmlClassExprDeclaration, arg: Any?): SExpr = term.makeTrue()
@@ -406,9 +409,7 @@ class WDVisitorExpr(
 
     private fun declareNullConstant(sort: SmtType, javaType: ResolvedType?): SExpr {
         if (sort == SmtType.JAVA_OBJECT) {
-            smtLog.addCommand(
-                term.command("declare-sort", term.symbol("U"), term.intValue(0L))
-            )
+            ensureObjectSort()
             smtLog.declareConst("null", sort)
             return term.variable(sort, null, "null")
         }
@@ -417,19 +418,14 @@ class WDVisitorExpr(
         return term.variable(sort, javaType, name)
     }
 
-    private fun binderType(t: Type): SmtType = try {
-        when (t) {
-            is PrimitiveType -> translator.getType(ResolvedPrimitiveType.byName(t.type.name))
+    private fun ensureObjectSort() {
+        smtLog.addCommand(term.command("declare-sort", term.symbol("U"), term.intValue(0L)))
+    }
 
-            is ArrayType -> SmtType.Array(
-                translator.getType(ResolvedPrimitiveType.INT),
-                binderType(t.elementType)
-            )
-
-            else -> SmtType.JAVA_OBJECT
-        }
-    } catch (e: Exception) {
-        translator.getType(ResolvedPrimitiveType.INT)
+    private fun binderTerm(variable: com.github.javaparser.ast.body.VariableDeclarator): SExpr {
+        val sort = smtFormula.sortOf(variable.type)
+        if (sort == SmtType.JAVA_OBJECT) ensureObjectSort()
+        return term.binder(sort, variable.nameAsString)
     }
 
     companion object {

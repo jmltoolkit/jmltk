@@ -15,7 +15,12 @@ import com.github.javaparser.ast.key.sv.KeyExpressionSV
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.expr.*
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
+import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.ClassOrInterfaceType
+import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
+import com.github.javaparser.ast.type.UnknownType
+import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
@@ -60,6 +65,79 @@ class JmlExpr2Smt(
 ) : GenericVisitorAdapter<SExpr, Any?>() {
 
     private val boundedVars = VariableStack()
+
+    /**
+     * Translates a declared Java/JML type to the SMT sort of the active
+     * arithmetic translator without requiring a symbol resolver for primitive
+     * and array types.
+     *
+     * Example:
+     * ```
+     * val smt = JmlExpr2Smt(query, BitVectorArithmeticTranslator(query))
+     * val sort = smt.sortOf(ArrayType(PrimitiveType.intType()))
+     * // BOUNDED: (Array (_ BitVec 32) (_ BitVec 32)), UNBOUNDED: (Array Int Int)
+     * ```
+     */
+    fun sortOf(type: Type): SmtType {
+        val resolved = try {
+            type.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved != null) {
+            try {
+                return translator.getType(resolved)
+            } catch (e: Exception) {
+                // Fall through to the syntactic type mapping below.
+            }
+        }
+        return when (type) {
+            is PrimitiveType -> translator.getType(ResolvedPrimitiveType.byName(type.type.name))
+
+            is ArrayType -> SmtType.Array(
+                translator.getType(ResolvedPrimitiveType.INT),
+                sortOf(type.elementType)
+            )
+
+            is ClassOrInterfaceType, is UnknownType -> SmtType.JAVA_OBJECT
+
+            is VarType -> translator.getType(ResolvedPrimitiveType.INT)
+
+            else -> SmtType.JAVA_OBJECT
+        }
+    }
+
+    /**
+     * Evaluates [block] with [variables] pushed on the bound-variable stack, so
+     * translating names resolves them to the binder sort instead of freeing a
+     * constant of the enclosing scope.
+     *
+     * Example:
+     * ```
+     * smt.withBoundVariables(variables) { expression.accept(smt, null) }
+     * ```
+     */
+    fun <T> withBoundVariables(
+        variables: NodeList<VariableDeclarator>,
+        block: () -> T
+    ): T = withBoundVariables(variables, variables.map { sortOf(it.type) }, block)
+
+    /**
+     * Evaluates [block] with [variables] bound at the explicitly supplied [sorts].
+     * The caller must provide one sort per variable; this overload keeps binder
+     * terms and translated name lookups aligned.
+     */
+    fun <T> withBoundVariables(
+        variables: NodeList<VariableDeclarator>,
+        sorts: List<SmtType>,
+        block: () -> T
+    ): T = boundedVars.bind(translator, variables, sorts, block)
+
+    /** Overload for a `\let` declaration's [VariableDeclarationExpr]. */
+    fun <T> withBoundVariables(
+        variables: VariableDeclarationExpr,
+        block: () -> T
+    ): T = withBoundVariables(variables.variables, block)
 
     override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr {
         val array = n.name.accept(this, arg)
@@ -421,7 +499,10 @@ class JmlExpr2Smt(
             n.getParentNode().ifPresent(classic::setParentNode)
             return classic.accept(this, arg)
         }
-        return boundedVars.bind(translator, n.variables) {
+        return withBoundVariables(n.variables) {
+            val binders = n.variables.map {
+                termFactory.binder(sortOf(it.type), it.nameAsString)
+            }
             when (n.binder as JmlDefaultBinder) {
                 JmlDefaultBinder.FORALL -> {
                     val e: Expression =
@@ -436,8 +517,8 @@ class JmlExpr2Smt(
                             n.expressions[0]
                         }
                     e.setParentNode(n)
-                    return@bind termFactory.forall(
-                        translator.getVariable(n.variables),
+                    return@withBoundVariables termFactory.forall(
+                        binders,
                         e.accept(this, arg)
                     )
                 }
@@ -451,8 +532,8 @@ class JmlExpr2Smt(
                             n.expressions[0]
                         }
                     e1.setParentNode(n)
-                    return@bind termFactory.exists(
-                        translator.getVariable(n.variables),
+                    return@withBoundVariables termFactory.exists(
+                        binders,
                         e1.accept(this, arg)
                     )
                 }
@@ -473,8 +554,7 @@ class JmlExpr2Smt(
 
     override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = n.expression.accept(this, arg)
 
-    override fun visit(n: JmlLetExpr, arg: Any?): SExpr {
-        return boundedVars.bind(translator, n.variables) {
+    override fun visit(n: JmlLetExpr, arg: Any?): SExpr = withBoundVariables(n.variables) {
             val vars = mutableListOf<SExpr>()
             for (variable in n.variables.variables) {
                 val initializer = variable.initializer.orElseThrow {
@@ -488,9 +568,8 @@ class JmlExpr2Smt(
                 )
             }
             val body: SExpr = n.body.accept(this, arg)
-            return@bind termFactory.let(vars, body)
+            termFactory.let(vars, body)
         }
-    }
 
     override fun visit(n: JmlMultiCompareExpr, arg: Any?): SExpr {
         val unrolled = JMLUtils.unroll(n)
@@ -538,18 +617,20 @@ internal class VariableStack {
     fun <T> bind(
         translator: ArithmeticTranslator,
         variables: NodeList<VariableDeclarator>,
+        sorts: List<SmtType>,
         block: () -> T
     ): T {
+        require(sorts.size == variables.size) {
+            "Expected ${variables.size} binder sorts but got ${sorts.size}"
+        }
         val curPosition = seq.size
-        for (variable in variables) {
+        for ((index, variable) in variables.withIndex()) {
             val javaType = try {
                 variable.type.resolve()
             } catch (e: Exception) {
                 null
             }
-            val sort = javaType?.let { translator.getType(it) }
-                ?: translator.getType(ResolvedPrimitiveType.INT)
-            seq.add(Binder(variable.nameAsString, sort, javaType))
+            seq.add(Binder(variable.nameAsString, sorts[index], javaType))
         }
         return try {
             block()
@@ -557,12 +638,6 @@ internal class VariableStack {
             truncate(curPosition)
         }
     }
-
-    fun <T> bind(
-        translator: ArithmeticTranslator,
-        variables: VariableDeclarationExpr,
-        block: () -> T
-    ): T = bind(translator, variables.variables, block)
 
     private fun truncate(curPosition: Int) {
         while (seq.size > curPosition) {

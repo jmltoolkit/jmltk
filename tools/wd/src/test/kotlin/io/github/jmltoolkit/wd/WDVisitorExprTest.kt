@@ -54,11 +54,24 @@ internal class WDVisitorExprTest {
         return parsed.result.orElseThrow()
     }
 
-    private fun eval(expr: Expression): Pair<SExpr, SmtQuery> {
+    private fun run(
+        expr: Expression,
+        useInt: Boolean = false
+    ): Triple<SExpr, SmtQuery, WDVisitorExpr> {
         val query = SmtQuery()
-        val translator = BitVectorArithmeticTranslator(query)
+        val translator = if (useInt) {
+            io.github.jmltoolkit.smt.IntArithmeticTranslator(query)
+        } else {
+            BitVectorArithmeticTranslator(query)
+        }
         val visitor = WDVisitorExpr(query, translator)
-        return expr.accept(visitor, null) to query
+        val term = expr.accept(visitor, null)
+        return Triple(term, query, visitor)
+    }
+
+    private fun eval(expr: Expression): Pair<SExpr, SmtQuery> {
+        val (term, query, _) = run(expr)
+        return term to query
     }
 
     private fun wd(expr: String): Pair<SExpr, SmtQuery> = eval(parse(expr))
@@ -213,6 +226,74 @@ internal class WDVisitorExprTest {
     }
 
     @Test
+    fun quantifiedValueTranslationUsesBoundVariables() {
+        val (forallTerm, forallQuery, forallVisitor) =
+            run(parse("(\\forall int i; i != 0; 10 / i > 0)"))
+        assertTrue(forallVisitor.unsupportedFeatures.isEmpty(), forallVisitor.unsupportedFeatures.toString())
+        assertFalse(
+            forallQuery.toString().contains("(declare-const i "),
+            "bound variable must not be declared as a free constant: $forallQuery"
+        )
+        assertTrue(forallTerm.allAtoms().any { it.value == "i" }, "binder/value must reference i: $forallTerm")
+
+        val (chooseTerm, chooseQuery, chooseVisitor) =
+            run(parse("(\\choose int i; true; i > 0)"))
+        assertTrue(chooseVisitor.unsupportedFeatures.isEmpty(), chooseVisitor.unsupportedFeatures.toString())
+        assertFalse(
+            chooseQuery.toString().contains("(declare-const i "),
+            "choose variable must not be declared as a free constant: $chooseQuery"
+        )
+        assertTrue(chooseTerm.allAtoms().any { it.value == "exists" }, "choose needs an exists term: $chooseTerm")
+        assertTrue(chooseTerm.allAtoms().any { it.value == "i" }, "choose body must reference i: $chooseTerm")
+    }
+
+    @Test
+    fun quantifierBinderTypesUseTranslatorSorts() {
+        val (arrayTerm, _) = eval(parse("(\\forall int[] a; true; true)"))
+        assertEquals(
+            "(Array (_ BitVec 32) (_ BitVec 32))",
+            arrayTerm.findBinderSort("a")?.toString(),
+            "bounded array binder must use the active bit-vector index sort: $arrayTerm"
+        )
+
+        val (intArrayTerm, _) = run(parse("(\\forall int[] a; true; true)"), useInt = true).let { it.first to it.second }
+        assertEquals(
+            "(Array Int Int)",
+            intArrayTerm.findBinderSort("a")?.toString(),
+            "unbounded array binder must use Int sorts: $intArrayTerm"
+        )
+
+        val (refTerm, refQuery) = eval(parse("(\\forall String s; true; true)"))
+        assertEquals("U", refTerm.findBinderSort("s")?.toString(), "reference binder uses the object sort: $refTerm")
+        assertTrue(
+            refQuery.toString().contains("(declare-sort U 0)"),
+            "object sort must be declared for reference binders: $refQuery"
+        )
+    }
+
+    @Test
+    fun methodCallInTranslatedValueIsStructuredUnsupported() {
+        val (_, _, filterVisitor) = run(parse("(\\forall int i; x.equals(y) != 0; true)"))
+        assertTrue(
+            filterVisitor.unsupportedFeatures.any { it.contains("equals") },
+            "unsupported method call must be reported as a diagnostic: ${filterVisitor.unsupportedFeatures}"
+        )
+
+        val (_, _, forallVisitor) = run(parse("(\\forall int i; true; foo())"))
+        assertTrue(
+            forallVisitor.unsupportedFeatures.isEmpty(),
+            "\\forall must not translate the body value: ${forallVisitor.unsupportedFeatures}"
+        )
+
+        val (chooseTerm, _, chooseVisitor) = run(parse("(\\choose int i; true; foo())"))
+        assertTrue(
+            chooseVisitor.unsupportedFeatures.any { it.contains("foo") },
+            "\\choose must translate its body value and report unsupported calls: ${chooseVisitor.unsupportedFeatures}"
+        )
+        assertTrue(chooseTerm.toString().isNotEmpty())
+    }
+
+    @Test
     fun implicationLoweringDoesNotMutateInputAst() {
         val parsed = parse("a ==> b") as BinaryExpr
         val left = parsed.left
@@ -235,4 +316,13 @@ internal class WDVisitorExprTest {
     }
 
     private fun SExpr.symbolCount(symbol: String): Int = allAtoms().count { it.value == symbol }
+
+    private fun SExpr.findBinderSort(name: String): SExpr? {
+        if (this !is SList) return null
+        if (elements.size == 2 && (elements[0] as? SAtom)?.value == name) return elements[1]
+        for (element in elements) {
+            element.findBinderSort(name)?.let { return it }
+        }
+        return null
+    }
 }

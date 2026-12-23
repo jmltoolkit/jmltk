@@ -35,10 +35,16 @@ import java.lang.reflect.Modifier as JavaModifier
  * Each call creates an isolated Javassist [ClassPool] and detaches the created [CtClass] afterwards,
  * so generating the same class repeatedly in one JVM does not cause duplicate-definition errors.
  * Generic class/method signatures, type variables, arrays, varargs, exceptions and annotations are
- * reconstructed through the shared [StubAstFactory]. All declared non-synthetic members are emitted
- * (regardless of visibility), bridge/synthetic members and class initializers are skipped, and
- * members are sorted deterministically. Concrete methods and constructors get a throwing body;
- * abstract and native methods have no body. Stub JML contracts are attached to methods.
+ * reconstructed through the shared [StubAstFactory]. All declared non-synthetic fields and methods
+ * are emitted (regardless of visibility), public constructors are emitted consistently,
+ * bridge/synthetic members and class initializers are skipped, and members are sorted
+ * deterministically. Concrete methods and constructors get a throwing body; abstract and native
+ * methods have no body. Stub JML contracts are attached to methods.
+ *
+ * Example:
+ * ```kotlin
+ * val stub = ClassStubGenerator(Path("build/classes/java/main/Foo.class")).generate()
+ * ```
  *
  * @param path path to the `.class` file
  */
@@ -125,7 +131,7 @@ class ClassStubGenerator(private val path: Path) {
             .forEach { field -> addField(type, field, imports) }
 
         ctClass.declaredConstructors
-            .filter { it.isConstructor }
+            .filter { it.isConstructor && JavaModifier.isPublic(it.modifiers) }
             .filterNot { isSyntheticModifiers(it.modifiers) }
             .sortedBy { it.signature }
             .forEach { constructor -> addConstructor(type, constructor, imports) }

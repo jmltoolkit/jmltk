@@ -28,6 +28,11 @@ import com.github.javaparser.ast.jml.body.JmlClassLevelDeclaration
  *   contracts from later declarations are appended to the retained member without exact duplicates.
  * - Imports are unioned across all units.
  *
+ * Example:
+ * ```kotlin
+ * val merged = JmlStubCombiner().combine(listOf(firstUnit, secondUnit))
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (7/19/26)
  */

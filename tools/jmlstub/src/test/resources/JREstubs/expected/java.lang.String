@@ -65,10 +65,6 @@ public final class String implements java.io.Serializable, java.lang.Comparable<
         throw new UnsupportedOperationException();
     }
 
-    String(byte[] arg0, byte arg1) {
-        throw new UnsupportedOperationException();
-    }
-
     @java.lang.Deprecated(forRemoval = false, since = "1.1")
     public String(byte[] arg0, int arg1) {
         throw new UnsupportedOperationException();
@@ -79,10 +75,6 @@ public final class String implements java.io.Serializable, java.lang.Comparable<
     }
 
     public String(byte[] arg0, java.nio.charset.Charset arg1) {
-        throw new UnsupportedOperationException();
-    }
-
-    String(java.lang.AbstractStringBuilder arg0, java.lang.Void arg1) {
         throw new UnsupportedOperationException();
     }
 
@@ -108,14 +100,6 @@ public final class String implements java.io.Serializable, java.lang.Comparable<
     }
 
     public String(byte[] arg0, int arg1, int arg2, java.nio.charset.Charset arg3) {
-        throw new UnsupportedOperationException();
-    }
-
-    String(char[] arg0, int arg1, int arg2, java.lang.Void arg3) {
-        throw new UnsupportedOperationException();
-    }
-
-    private String(java.nio.charset.Charset arg0, byte[] arg1, int arg2, int arg3) {
         throw new UnsupportedOperationException();
     }
 

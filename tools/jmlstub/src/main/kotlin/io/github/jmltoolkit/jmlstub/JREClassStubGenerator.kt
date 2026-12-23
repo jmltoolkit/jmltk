@@ -27,8 +27,14 @@ import java.lang.reflect.ParameterizedType
  * and array types are built as proper JavaParser type nodes, and nested classes use their canonical
  * dotted name (`java.lang.invoke.MethodHandles.Lookup`) instead of the binary `$` name. Concrete
  * methods and constructors receive a throwing body so generated stubs reparse and compile; abstract
- * and native methods keep no body. Deterministic sorting makes output independent of reflection
- * order.
+ * and native methods keep no body. Public constructors are emitted consistently (non-public
+ * constructors are omitted); all non-synthetic fields and methods are included. Deterministic
+ * sorting makes output independent of reflection order.
+ *
+ * Example:
+ * ```kotlin
+ * val stub = JREClassStubGenerator(java.util.List::class.java).generate()
+ * ```
  *
  * @param clazz class to generate a stub for
  */
@@ -82,6 +88,7 @@ class JREClassStubGenerator(private val clazz: Class<*>) {
             .forEach { field -> addField(type, field, imports) }
 
         clazz.declaredConstructors
+            .filter { JavaModifier.isPublic(it.modifiers) }
             .filterNot { it.isSynthetic }
             .sortedWith(constructorComparator)
             .forEach { constructor -> addConstructor(type, constructor, imports) }

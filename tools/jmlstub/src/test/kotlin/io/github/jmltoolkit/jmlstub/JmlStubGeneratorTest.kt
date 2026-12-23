@@ -9,10 +9,7 @@ import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
-import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
-import com.github.javaparser.ast.body.Parameter
-import com.github.javaparser.ast.expr.AnnotationExpr
 import com.github.javaparser.ast.expr.ArrayInitializerExpr
 import com.github.javaparser.ast.expr.CharLiteralExpr
 import com.github.javaparser.ast.expr.ClassExpr
@@ -24,7 +21,6 @@ import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
 import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.PrimitiveType
-import com.github.javaparser.ast.type.TypeParameter
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
@@ -36,12 +32,12 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrowsExactly
-import java.io.File
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.stream.Collectors
 import kotlin.io.path.*
-import kotlin.streams.asSequence
 
 /**
  * Tests for JmlStubGenerator functionality.
@@ -51,6 +47,9 @@ import kotlin.streams.asSequence
  */
 class JmlStubGeneratorTest {
     private val generator = StubGenerator(StubConfig())
+
+    @TempDir
+    lateinit var tempDir: Path
 
     @Test
     fun `test stub generation from source string`() {
@@ -258,24 +257,30 @@ class JmlStubGeneratorTest {
 
     @Test
     fun `test stub generator with directory`() {
-        // Create a temporary test file
-        val tempDir = File.createTempFile("jmlstub_test", "").parentFile
-        val testFile = File(tempDir, "TestClass.java")
-        testFile.writeText(
+        val sourceFile = tempDir.resolve("Sample.java")
+        sourceFile.writeText(
             """
-            public class TestClass {
-                public void test() {}
+            package sample;
+
+            public class Sample {
+                public int value() {
+                    return 42;
+                }
             }
-        """.trimIndent()
+            """.trimIndent()
         )
 
-        try {
-            // val stubs = generator.generateFromDirectory(tempDir)
-            // Truth.assertThat(stubs).isNotEmpty()
-        } finally {
-            testFile.delete()
-            tempDir.delete()
-        }
+        val stubs = StubGenerator(StubConfig(files = listOf(tempDir))).call()
+
+        assertThat(stubs).hasSize(1)
+        val cu = stubs.single()
+        assertThat(cu.packageDeclaration.orElseThrow().nameAsString).isEqualTo("sample")
+        val output = cu.toString()
+        assertThat(output).doesNotContain("return 42")
+        val method = cu.findAll(MethodDeclaration::class.java).single { it.nameAsString == "value" }
+        assertThat(method.body.map { it.statements.size }.orElse(0)).isEqualTo(0)
+        assertThat(Files.exists(tempDir)).isTrue()
+        assertThat(Files.exists(sourceFile)).isTrue()
     }
 
     @Test
@@ -298,11 +303,23 @@ class JmlStubGeneratorTest {
 
     @Test
     fun `test matchesPattern with double wildcard`() {
-        // ** matches anything including dots
+        // ** matches zero or more package segments
         assertThat(matchesPatternForTest("com.example.MyClass", "**.MyClass")).isTrue()
+        assertThat(matchesPatternForTest("MyClass", "**.MyClass")).isTrue()
         assertThat(matchesPatternForTest("com.example.MyClass", "com.**")).isTrue()
+        assertThat(matchesPatternForTest("com", "com.**")).isTrue()
         assertThat(matchesPatternForTest("com.example.subpkg.MyClass", "com.**.MyClass")).isTrue()
+        assertThat(matchesPatternForTest("com.MyClass", "com.**.MyClass")).isTrue()
         assertThat(matchesPatternForTest("com.deep.nested.pkg.MyClass", "**.MyClass")).isTrue()
+    }
+
+    @Test
+    fun `test matchesPattern escapes regex metacharacters including backslash`() {
+        assertThat(matchesPatternForTest("com\\d.MyClass", "com\\d.MyClass")).isTrue()
+        assertThat(matchesPatternForTest("com1.MyClass", "com\\d.MyClass")).isFalse()
+        assertThat(matchesPatternForTest("com.(a+b).MyClass", "com.(a+b).MyClass")).isTrue()
+        assertThat(matchesPatternForTest("com.aab.MyClass", "com.(a+b).MyClass")).isFalse()
+        assertThat(matchesPatternForTest("com.[x].MyClass", "com.[x].MyClass")).isTrue()
     }
 
     @Test
@@ -469,20 +486,21 @@ class JmlStubGeneratorTest {
     }
 
     @TestFactory
-    fun testJREClasses(): Sequence<DynamicTest> {
-        val files = Files.list(Paths.get("src/test/resources/JREstubs/expected"))
-        val target = Paths.get("src/test/resources/JREstubs/actual")
-
-        target.createDirectories()
-
-        return files.asSequence().map {
-            DynamicTest.dynamicTest(it.name) {
-                testJREClass(it, target)
+    fun testJREClasses(): List<DynamicTest> {
+        val expectedDir = Paths.get("src/test/resources/JREstubs/expected")
+        val target = tempDir.resolve("actual")
+        Files.createDirectories(target)
+        val files = Files.list(expectedDir).use { stream ->
+            stream.sorted().collect(Collectors.toList())
+        }
+        return files.map { expected ->
+            DynamicTest.dynamicTest(expected.fileName.toString()) {
+                testJREClass(expected, target)
             }
         }
     }
 
-    val printer = DefaultPrettyPrinter(DefaultPrinterConfiguration())
+    private val printer = DefaultPrettyPrinter(DefaultPrinterConfiguration())
 
     private fun testJREClass(it: Path, target: Path) {
         val name = it.fileName.toString()

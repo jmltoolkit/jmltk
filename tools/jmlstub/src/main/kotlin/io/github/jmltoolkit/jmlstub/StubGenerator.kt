@@ -24,6 +24,11 @@ import kotlin.io.path.Path
  * The generator preserves JML specifications while stripping method, constructor and initializer
  * bodies to empty (or throwing) implementations.
  *
+ * Example:
+ * ```kotlin
+ * val stubs = StubGenerator(StubConfig(files = listOf(Path("src")))).call()
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (7/19/26)
  */
@@ -36,12 +41,23 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
         JavaParser(parserConfig)
     }
 
+    /**
+     * Parses all configured `.java`/`.class` inputs and JRE classes, applies body stripping and
+     * JML options, and returns one compilation unit per surviving type.
+     *
+     * @throws IllegalArgumentException if a configured JRE class cannot be loaded
+     */
     override fun call(): Set<CompilationUnit> {
         val compilationUnits = generate(config.files)
         val types = run(compilationUnits)
         return types.map { it.findCompilationUnit().get() }.toSet()
     }
 
+    /**
+     * Transforms the given compilation units and returns the surviving top-level types in
+     * deterministic fully-qualified-name order. Types matching [StubConfig.excludeClasses] are
+     * dropped; types matching [StubConfig.mergeClasses] are merged with [JmlStubCombiner].
+     */
     fun run(compilationUnits: List<List<CompilationUnit>>): MutableCollection<TypeDeclaration<*>> {
         val types = compilationUnits.flatten()
             .map { transform(it) }
@@ -65,6 +81,10 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
         return survived.values
     }
 
+    /**
+     * Convenience overload that stubs a single compilation unit and returns its first surviving
+     * type.
+     */
     fun run(cu: CompilationUnit) = run(listOf(listOf(cu))).first()
 
     private fun transform(cu: CompilationUnit): CompilationUnit {
@@ -160,50 +180,84 @@ private class StubBodyStripper(private val throwUnsupported: Boolean) : Modifier
 /**
  * Matches a fully qualified name against a Gradle-style pattern.
  *
+ * `*` matches characters within one package segment, `**` as a full segment matches zero or more
+ * package segments, and all other characters (including backslashes and regex metacharacters) are
+ * matched literally.
+ *
  * Examples:
- * - "com.example.MyTest" matches "*.MyTest"
- * - "com.example.MyTest" matches "com.example.*"
- * - "com.example.MyTest" matches "com.**.MyTest"
- * - "com.example.MyTest" matches "**.MyTest"
- * - "com.example.MyTest" matches "com.example.MyTest"
+ * - `com.example.MyTest` matches `*.MyTest`
+ * - `com.example.MyTest` matches `com.example.*`
+ * - `com.example.MyTest` matches `com.**.MyTest` and `com.MyTest` also matches `com.**.MyTest`
+ * - `com.example.MyTest` matches `**.MyTest`
+ * - `MyTest` matches `**.MyTest` (zero segments)
+ * - `com.example.MyTest` matches `com.**` (and `com` does too)
+ * - `com.example.MyTest` matches `com.example.MyTest`
  */
 internal fun matchesPattern(pattern: String): Regex {
-    // Convert Gradle-style pattern to regex
-    // Escape special regex characters first
-    var regexPattern = pattern
-        .replace(".", "\\.")  // Escape dots (package separators)
-        .replace("?", "\\?")  // Escape question marks
-        .replace("+", "\\+")  // Escape plus signs
-        .replace("^", "\\^")  // Escape carets
-        .replace("$", "\\$")  // Escape dollar signs
-        .replace("[", "\\[")  // Escape opening brackets
-        .replace("]", "\\]")  // Escape closing brackets
-        .replace("(", "\\(")  // Escape opening parentheses
-        .replace(")", "\\)")  // Escape closing parentheses
-        .replace("{", "\\{")  // Escape opening braces
-        .replace("}", "\\}")  // Escape closing braces
-        .replace("|", "\\|")  // Escape pipes
+    val segments = pattern.split('.')
+    val regex = StringBuilder("^")
+    var previousSegmentAppended = false
+    var index = 0
+    while (index < segments.size) {
+        val segment = segments[index]
+        if (segment == "**") {
+            while (index < segments.size && segments[index] == "**") {
+                index++
+            }
+            val hasNext = index < segments.size
+            when {
+                !previousSegmentAppended && !hasNext -> regex.append(".*")
 
-    // Replace ** with a placeholder first (matches anything including dots)
-    regexPattern = regexPattern.replace("**", "§DOUBLESTAR§")
+                !previousSegmentAppended && hasNext -> {
+                    regex.append("(?:[^.]+\\.)*")
+                    appendPatternSegment(regex, segments[index])
+                    previousSegmentAppended = true
+                    index++
+                }
 
-    // Replace * with regex that matches anything except dots
-    regexPattern = regexPattern.replace("*", "[^.]*")
+                previousSegmentAppended && hasNext -> {
+                    regex.append("(?:\\.[^.]+)*")
+                    regex.append("\\.")
+                    appendPatternSegment(regex, segments[index])
+                    previousSegmentAppended = true
+                    index++
+                }
 
-    // Replace placeholder back with .* (matches anything including dots)
-    regexPattern = regexPattern.replace("§DOUBLESTAR§", ".*")
+                else -> regex.append("(?:\\.[^.]+)*")
+            }
+            continue
+        }
+        if (previousSegmentAppended) {
+            regex.append("\\.")
+        }
+        appendPatternSegment(regex, segment)
+        previousSegmentAppended = true
+        index++
+    }
+    regex.append("$")
+    return regex.toString().toRegex()
+}
 
-    // Anchor the pattern to match the entire string
-    val anchoredPattern = "^$regexPattern$"
+private fun appendPatternSegment(builder: StringBuilder, segment: String) {
+    for (character in segment) {
+        if (character == '*') {
+            builder.append("[^.]*")
+        } else {
+            builder.append(escapeRegexCharacter(character))
+        }
+    }
+}
 
-    return anchoredPattern.toRegex()
+private fun escapeRegexCharacter(character: Char): String = when (character) {
+    '.', '\\', '?', '+', '^', '$', '(', ')', '[', ']', '{', '}', '|' -> "\\$character"
+    else -> character.toString()
 }
 
 /**
  * Checks if a fully qualified name matches any of the given patterns.
  * Patterns support Gradle-style wildcards:
  * - `*` matches any characters except the dot separator
- * - `**` matches any characters including the dot separator
+ * - `**` matches zero or more package segments
  * - Exact match otherwise
  *
  * @param fqdn the fully qualified name to check (e.g., "com.example.MyClass")

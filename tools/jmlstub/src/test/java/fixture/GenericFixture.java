@@ -24,6 +24,5 @@ public class GenericFixture<T extends Comparable<T>> {
         return null;
     }
 
-    private void hidden() {
-    }
+    private void hidden() {}
 }

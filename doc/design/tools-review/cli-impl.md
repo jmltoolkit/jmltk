@@ -202,3 +202,10 @@ add tests for `jmlstub`/`stat`/`vcg` option mapping.
 - [ ] **Step 3: Run** `./gradlew :tools:cli:test spotlessCheck` and
   `python3 scripts/shelltester.py tools/cli/shell-tests` → PASS.
 - [ ] **Step 4: Commit** `test(cli): assert exit codes and strengthen command coverage`.
+
+## Parallel-review addenda
+
+- Task 4: add regression test that negative/zero `--loop-unroll` (and `--vcg-timeout`) is rejected and
+  cannot produce a vacuous verification result (`VcgCommand.kt:54-56,177-184`).
+- Task 6: updater must avoid leaking credentials on cross-origin redirects and must not write through
+  attacker-controlled symlinks in the install directory; cover both in `test_updater.py`.

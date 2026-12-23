@@ -159,3 +159,9 @@ metacharacters including `\`; KDoc on public generator classes/methods; tests us
 - [ ] **Step 3: Implement** glob fixes, test cleanup, KDoc, remove debug stdout, clean unused fixtures.
 - [ ] **Step 4: Run** `./gradlew :tools:jmlstub:test spotlessCheck` → PASS.
 - [ ] **Step 5: Commit** `fix(jmlstub): harden glob matching and test isolation`.
+
+## Parallel-review addenda
+
+- Task 3/4: `ClassStubGenerator` must not assign `null` bodies to constructors/concrete methods; varargs
+  must keep `...` (not `transient`); generic type variables must be declared on generated types/methods.
+  Add tests asserting reparsed generated Java has those properties.

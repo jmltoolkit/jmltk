@@ -326,3 +326,29 @@ below.
 - XP-M8 shallow tests.
 - XP-L1 missing KDoc; L2 modifier string conversion/always-present; L3 null stringification/reflection;
   L4 DOM stub contract issues; L5 redundant build block/unused import.
+
+## Additional findings from parallel review session (delta requirements)
+
+- cli: negative `--loop-unroll` depth can make VCG vacuous (`VcgCommand.kt:54-56,177-184`); updater
+  has credential redirect exposure and symlink write risks; missing-input must exit nonzero.
+- examples: `tools/examples/ihm/VerifiedIdentityHashMap.java` fails `javac` with 53 errors (missing
+  imports, inaccessible fields, serialization table, `+OPEN_JML` marker typo); out of Gradle build scope.
+- jml2java: classic quantifiers discard residual range conjuncts and inclusive-bound overflow.
+- jmlstub: `ClassStubGenerator` null bodies on constructors/concrete methods, varargs emitted as
+  `transient`, generic variables emitted without declarations.
+- lint: `FormulaEvaluator` FP literal comparisons can produce wrong truth values; duplicate detection
+  ignores lexical scope.
+- lsp: cancellation does not stop async work; CRC32 collisions can reuse stale ASTs; UTF-16 coordinate
+  handling; initialize unexpectedly writes `jmlproject.json`; document contents logged to predictable
+  temp files.
+- prettyprinting: tagged forms such as `//+KEY@` misrecognized (semantic corruption); snippet formatting
+  drops comments; `$COMPACT_CLASS` misclassified; `renderAll` alters trailing whitespace/CRLF.
+- smt: solver process exit status ignored; raw/injectable atom API unsafe.
+- stat: accessible/proof-script expressions and model-method usage for non-class types incomplete.
+- utils: ancestor helper breaks bare-name LSP quantification (`findTopMostAncestorConsecutive` omitted
+  self in consecutive range).
+- vcg: negative array dimensions contradict unconditional nonnegative-length axiom causing vacuous
+  proofs (`Vcg.kt:2843-2864`, `ExprTranslator.kt:1462-1467`; test `VcgSemanticsTest.kt:2557-2573`
+  codifies wrong proof); inline/constructor exception paths; exceptional invariant checks; textual vs
+  pre-state frame identity; contradictory datatype axioms; solver errors misaligned with VCs
+  (`VcgResult.kt:108-136`).

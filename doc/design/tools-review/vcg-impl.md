@@ -329,3 +329,15 @@ Covers VCG-L: silent solver errors, UNKNOWN-accepting negatives, scratch test, K
 - [ ] **Step 2: Tighten negative assertions** and fix resulting fixture issues (link to earlier tasks).
 - [ ] **Step 3: Run** `./gradlew :tools:vcg:test spotlessCheck` → PASS.
 - [ ] **Step 4: Commit** `test(vcg): fail on solver errors and assert real counterexamples`.
+
+## Parallel-review addenda
+
+- Task 7: negative array dimensions currently contradict the unconditional nonnegative length axiom
+  (`Vcg.kt:2843-2864`, `ExprTranslator.kt:1462-1467`), making contexts inconsistent and obligations
+  vacuously provable. Make negative dimensions an explicit failure/check rather than constraining length
+  nonnegative unconditionally, and replace the test at `VcgSemanticsTest.kt:2557-2573` that expects the
+  incorrect proof with a `FAILED`/error assertion.
+- Task 8: cover inline/constructor exception paths, exceptional invariant checks, pre-state frame
+  identity (not textual identity), and contradictory datatype axioms; add tests.
+- Task 9: align solver errors with the specific VC/obligation so an `(error ...)` response cannot be
+  reported as `PROVEN` or attached to the wrong condition (`VcgResult.kt:108-136`); add a regression test.

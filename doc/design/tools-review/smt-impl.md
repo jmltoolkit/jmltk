@@ -200,3 +200,9 @@ Covers SMT-M10, SMT-M13, SMT-L3, SMT-L5, SMT-L6.
   `(- n)` (update goldens after checking VCG compatibility).
 - [ ] **Step 3: Run** `./gradlew :tools:smt:test :tools:wd:test spotlessCheck` → PASS.
 - [ ] **Step 4: Commit** `test(smt): require real assertions and clean up dead preamble/build`.
+
+## Parallel-review addenda
+
+- Task 5: check solver process exit status and surface non-zero exits distinctly from valid responses.
+- Task 6: audit/document raw/injectable atom APIs (`SmtTermFactory`/`SExpr`) so callers cannot bypass
+  type metadata unsafely, or validate them; add tests.

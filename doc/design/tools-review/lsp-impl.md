@@ -225,3 +225,15 @@ content; no duplicated capability JSON blocks unless used.
   split/shrink `EglotIntegrationTest`.
 - [ ] **Step 3: Run** `./gradlew :tools:lsp:test spotlessCheck` → PASS.
 - [ ] **Step 4: Commit** `test(lsp): clean up watcher lifecycle and assert real protocol results`.
+
+## Parallel-review addenda
+
+- Task 1: verification cancellation must stop the underlying async work (not just set a flag); test with
+  a cancellable/long-running task.
+- Task 2: range conversion must handle UTF-16 code units (positions are UTF-16 columns), including
+  non-BMP characters.
+- Task 3: cache key must not rely solely on CRC32 (collisions can reuse stale AST); verify full content
+  equality or use a collision-resistant hash.
+- Task 5: creating `jmlproject.json` during initialize must be opt-in/configurable (do not unexpectedly
+  write into workspaces); logging must not dump document contents to predictable temp files (redact/
+  secure permissions or disable by default).

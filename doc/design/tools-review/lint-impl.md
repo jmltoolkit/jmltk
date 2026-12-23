@@ -216,3 +216,9 @@ Covers LINT-M12, LINT-L1, LINT-L2, LINT-L3, LINT-L4, LINT-L5, LINT-L6.
 - [ ] **Step 2: Remove dead code/stale resource; fix escaping; add missing tests and README.**
 - [ ] **Step 3: Run** `./gradlew :tools:lint:test spotlessCheck` → PASS.
 - [ ] **Step 4: Commit** `test(lint): assert exact findings and remove stale dead code`.
+
+## Parallel-review addenda
+
+- Task 7: add `FormulaEvaluator` tests/fixes for floating-point literal comparisons producing wrong
+  truth values (`FormulaEvaluator.kt:223-244`); duplicate-name detection must respect lexical scope as
+  well as parameter signatures.

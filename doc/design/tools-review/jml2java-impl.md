@@ -184,3 +184,8 @@ contract.
 - [ ] **Step 3: Run** `./gradlew :tools:jml2java:test :tools:smt:test spotlessCheck` → PASS (smt uses
   jml2java? check dependency; run all affected).
 - [ ] **Step 4: Commit** `test(jml2java): assert generated Java semantics and clean up dead paths`.
+
+## Parallel-review addenda
+
+- Task 5: bound extraction must preserve all residual range conjuncts (e.g. `0 <= i && i < n && P` keeps
+  `P`) and guard against inclusive-bound overflow in generated loops; add tests.

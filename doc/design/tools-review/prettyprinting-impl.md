@@ -171,3 +171,11 @@ Covers PP-M13, PP-L16, PP-L18, PP-L21.
   clarify `--no-color`, fix duplicate H1, mention `textcomp`); validate `--style`.
 - [ ] **Step 3: Run** `./gradlew :tools:prettyprinting:test spotlessCheck` → PASS.
 - [ ] **Step 4: Commit** `docs(prettyprinting): correct option docs and expand regression tests`.
+
+## Parallel-review addenda
+
+- Task 1: `renderAll` must preserve trailing whitespace and must not mix CRLF/LF; add tests.
+- Task 2: recognize tagged JML comments such as `//+KEY@` (and `/*+KEY@ ... @*/`) without corrupting
+  them via ordinary comment formatting; add semantic tests.
+- Task 4: snippet formatting must not drop comments (`PrettyPrintingFacade.kt:77-81`); fix
+  `$COMPACT_CLASS` declaration classification in `SnippetParser.kt:79-88` and test both.

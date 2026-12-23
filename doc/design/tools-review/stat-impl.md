@@ -173,3 +173,7 @@ Covers STAT-M7, STAT-L2, STAT-L3, STAT-L4, STAT-L5.
   KDoc on public stat APIs.
 - [ ] **Step 4: Run** `./gradlew :tools:stat:test spotlessCheck` → PASS.
 - [ ] **Step 5: Commit** `fix(stat): harden outputs and make metric tests exact`.
+
+## Parallel-review addenda
+
+- Task 2/4: cover model-method usage for non-class types and accessible/proof-script expressions.

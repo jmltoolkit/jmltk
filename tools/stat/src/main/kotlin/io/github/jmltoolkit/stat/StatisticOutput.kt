@@ -133,7 +133,7 @@ abstract class CollectingStatisticOutput(statSelect: Set<String>?) : StatisticOu
         statSelect == null || statSelect.isEmpty() || statSelect.any { it.equals(name, ignoreCase = true) }
 
     protected fun textValue(key: String, value: Any): String =
-        StatisticKeys.keys[key]?.toString(value) ?: value.toString()
+        StatisticKeys.find(key)?.format(value) ?: value.toString()
 
     protected fun jsonValue(value: Any?): String =
         when (value) {

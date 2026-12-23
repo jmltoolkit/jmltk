@@ -8,6 +8,7 @@ import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.ast.expr.SwitchExpr
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
 
@@ -105,5 +106,26 @@ class ExpressionComplexityTest {
         val costs = ExpressionCosts(name = 3, comparison = 5)
         // 0 <= x < y
         assertThat(cost("0 <= x < y", costs)).isEqualTo(5 * 2 + 3 + 3)
+    }
+
+    @Test
+    fun `switch expressions count each label once`() {
+        val cu =
+            parser.parse(
+                """
+                class A {
+                    int m(int x) {
+                        return switch (x) {
+                            case 1, 2 -> true;
+                            default -> false;
+                        };
+                    }
+                }
+                """.trimIndent()
+            ).result.orElseThrow()
+        val switchExpr = cu.findFirst(SwitchExpr::class.java).get()
+        val costs = ExpressionCosts(name = 0, integerLiteral = 5, switchEntry = 7)
+        // selector x (0) + labels 1,2 (5 + 5) + two entries (7 + 7); boolean arms cost 0
+        assertThat(switchExpr.accept(ExpressionComplexity(), costs)).isEqualTo(5 * 2 + 7 * 2)
     }
 }

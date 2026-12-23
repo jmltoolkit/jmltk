@@ -478,11 +478,7 @@ internal class ExpressionComplexity : GenericVisitorAdapter<Int, ExpressionCosts
 
     override fun visit(n: SwitchExpr, arg: ExpressionCosts): Int =
         n.selector.accept(this, arg) +
-            n.entries.sumOf { entry ->
-                entry.labels.sumOf { it.accept(this, arg) } +
-                    nestedExpressions(entry, arg) +
-                    arg.switchEntry
-            }
+            n.entries.sumOf { entry -> nestedExpressions(entry, arg) + arg.switchEntry }
 
     override fun visit(n: LambdaExpr, arg: ExpressionCosts): Int =
         arg.lambda + nestedExpressions(n, arg)

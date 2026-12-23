@@ -6,18 +6,45 @@ package io.github.jmltoolkit.stat
 
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import java.nio.file.Paths
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class StatisticsTest {
     @Test
-    fun `fresh statistics exposes built-in defaults through string lookup`() {
+    fun `statistics exposes built-in defaults through normalized string lookup`() {
         val stats = Statistics()
         assertThat(stats["TOTAL_METHODS"]).isEqualTo(0)
         assertThat(stats["total_methods"]).isEqualTo(0)
         assertThat(stats["Spec_Lines"]).isEqualTo(0)
         assertThat(stats["\\REQUIRES"]).isEqualTo(0)
         assertThat(stats["NOT_A_STATISTIC"]).isNull()
+    }
+
+    @Test
+    fun `fresh JVM exposes defaults through string lookup and has eager registry`() {
+        val java = Paths.get(System.getProperty("java.home"), "bin", "java").toString()
+        val process =
+            ProcessBuilder(
+                java,
+                "-cp",
+                System.getProperty("java.class.path"),
+                FreshJvmProbe::class.java.name,
+            )
+                .redirectErrorStream(true)
+                .start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        val finished = process.waitFor(30, TimeUnit.SECONDS)
+        if (!finished) process.destroyForcibly()
+        assertThat(finished).isTrue()
+        assertThat(process.exitValue()).isEqualTo(0)
+        assertThat(output).contains("lookup=0")
+        assertThat(output).contains("caseInsensitive=0")
+        assertThat(output).contains("backslash=0")
+        assertThat(output).contains("notFound=null")
+        assertThat(output).contains("eager=true")
+        assertThat(output).contains("noEmptyKey=true")
     }
 
     @Test
@@ -104,5 +131,20 @@ class StatisticsTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+}
+
+object FreshJvmProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val stats = Statistics()
+        println("lookup=" + stats["TOTAL_METHODS"])
+        println("caseInsensitive=" + stats["total_methods"])
+        println("backslash=" + stats["\\REQUIRES"])
+        println("notFound=" + stats["NOT_A_STATISTIC"])
+        val keys = StatisticKeys.keys
+        val expected = listOf("TOTAL_METHODS", "totalModelMethods", "SPEC_LINES", "MODEL_METHOD_USAGES")
+        println("eager=" + expected.all { keys.containsKey(StatisticKeys.normalize(it)) })
+        println("noEmptyKey=" + !keys.containsKey(""))
     }
 }

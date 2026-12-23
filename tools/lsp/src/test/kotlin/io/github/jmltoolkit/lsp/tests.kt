@@ -5,28 +5,28 @@
 package io.github.jmltoolkit.lsp
 
 import com.google.common.truth.Truth
-import io.github.jmltoolkit.lsp.hover.JmlDocumentationIndex
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.services.LanguageClient
-import org.junit.jupiter.api.Disabled
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DynamicTest
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import java.io.File
 import java.util.concurrent.CompletableFuture
-import kotlin.test.assertTrue
+import java.util.concurrent.TimeUnit
 
 open class TestUtilities {
     internal val File.toUri: String
         get() = toPath().toUri().toString()
 
-    val workspace = File("workspace")
+    /** Absolute path to the module's `workspace/` fixture directory. */
+    val workspace: File = lspWorkspace()
+
     val languageServer = JmlLanguageServer().also {
         val params = InitializeParams()
         val workspaceFolder = WorkspaceFolder(workspace.toUri, "Test Bed")
         params.workspaceFolders = arrayListOf(workspaceFolder)
         params.rootUri = workspace.toUri
-        params.rootPath = workspace.absolutePath.toString()
+        params.rootPath = workspace.absolutePath
 
         params.capabilities = ClientCapabilities(
             WorkspaceClientCapabilities(),
@@ -49,6 +49,12 @@ open class TestUtilities {
 
     val docService = languageServer.textDocumentService
 
+    /** Shuts down the server and its watcher service after every test. */
+    @AfterEach
+    fun shutDownLanguageServer() {
+        runCatching { languageServer.shutdown().get(5, TimeUnit.SECONDS) }
+    }
+
     class EmptyLanguageClient : LanguageClient {
         override fun telemetryEvent(`object`: Any?) {
         }
@@ -62,47 +68,28 @@ open class TestUtilities {
         override fun showMessageRequest(requestParams: ShowMessageRequestParams?): CompletableFuture<MessageActionItem> =
             CompletableFuture.completedFuture(MessageActionItem("Test!"))
 
-        override fun logMessage(message: MessageParams?) {
+        override fun logMessage(messageParams: MessageParams?) {
         }
     }
 }
 
-class CodeActionTests : TestUtilities() {
-    @Test
-    @Disabled
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Example.java").toUri)
-        val params = CodeActionParams(
-            file, Range(Position(6, 35), Position(6, 35)),
-            CodeActionContext(listOf(), null)
-        )
-        val resp = docService.codeAction(params).get()
-        println(resp)
-        with(Truth.assertThat(resp)) {
-            isNotNull()
-            isNotEmpty()
-        }
-    }
-}
-
+/**
+ * Document symbols against the committed `.symbols` fixtures.
+ */
 class DocumentSymbolTests : TestUtilities() {
     private fun testDocumentSymbols(javaFile: File, symbolsTruth: File) {
         val params = DocumentSymbolParams(TextDocumentIdentifier(javaFile.toUri))
         val result = docService.documentSymbol(params).get()
-        val sb = toCsv(result.map { it.right }, javaFile.name)
+        val sb = toCsv(result.mapNotNull { it.right }, javaFile.name)
         // Normalize line endings: expected fixtures may be checked out with CRLF on Windows
         Truth.assertThat(sb.toString().replace("\r\n", "\n"))
             .isEqualTo(symbolsTruth.readText().replace("\r\n", "\n"))
     }
 
     @TestFactory
-    fun documentSymbols(): List<DynamicTest> {
-        println(workspace.absoluteFile)
-
-        return workspace.absoluteFile.walkTopDown().asSequence()
-            .filter {
-                File("$it.symbols").exists()
-            }
+    fun documentSymbols(): List<DynamicTest> =
+        workspace.walkTopDown().asSequence()
+            .filter { File("$it.symbols").exists() }
             .filter { it.name.endsWith(".java") }
             .map { file ->
                 DynamicTest.dynamicTest(file.name) {
@@ -110,7 +97,6 @@ class DocumentSymbolTests : TestUtilities() {
                 }
             }
             .toList()
-    }
 
     private fun toCsv(
         result: List<DocumentSymbol>,

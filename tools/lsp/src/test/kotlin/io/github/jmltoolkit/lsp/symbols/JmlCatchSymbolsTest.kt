@@ -6,6 +6,7 @@ package io.github.jmltoolkit.lsp.symbols
 
 import com.google.common.truth.Truth.assertThat
 import io.github.jmltoolkit.lsp.JmlTestSupport
+import io.github.jmltoolkit.lsp.lspWorkspace
 import org.eclipse.lsp4j.DocumentSymbol
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -73,13 +74,13 @@ class JmlCatchSymbolsTest {
 
     @Test
     fun `collects symbols from workspace fixtures`() {
-        val stack = symbolsOfFile(File("workspace/Stack.java"))
+        val stack = symbolsOfFile(File(lspWorkspace(), "Stack.java"))
         val stackNames = allNames(stack)
         assertThat(stackNames).contains("Stack.java")
         assertThat(stackNames)
             .containsAtLeast("Stack", "push", "pop", "peek", "isEmpty", "isFull", "getSize")
 
-        val declarations = symbolsOfFile(File("workspace/Declarations.java"))
+        val declarations = symbolsOfFile(File(lspWorkspace(), "Declarations.java"))
         val declarationNames = allNames(declarations)
         assertThat(declarationNames).containsAtLeast("Declarations.java", "foo", "abc")
     }

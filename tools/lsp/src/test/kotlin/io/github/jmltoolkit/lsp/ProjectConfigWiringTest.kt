@@ -52,15 +52,19 @@ class ProjectConfigWiringTest : TestUtilities() {
         Files.copy(File(workspace, "Errors.java").toPath(), dir.resolve("Errors.java"))
         disableAllRules(dir)
         val server = serverOn(dir, withWorkspaceFolders)
-        val uri = dir.resolve("Errors.java").toUri().toString()
+        try {
+            val uri = dir.resolve("Errors.java").toUri().toString()
 
-        val cu = server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.get()
-        // Control: the fixture does produce findings when no rule is disabled.
-        assertThat(JmlLintingFacade(JmlLintingConfig()).lint(listOf(cu))).isNotEmpty()
+            val cu = server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.get()
+            // Control: the fixture does produce findings when no rule is disabled.
+            assertThat(JmlLintingFacade(JmlLintingConfig()).lint(listOf(cu))).isNotEmpty()
 
-        val report = server.jmlTextDocumentService
-            .diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).get()
-        assertThat(report.left.items).isEmpty()
+            val report = server.jmlTextDocumentService
+                .diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).get()
+            assertThat(report.left.items).isEmpty()
+        } finally {
+            server.shutdown().get()
+        }
     }
 
     @Test

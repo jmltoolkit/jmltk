@@ -15,15 +15,19 @@ class ServerCapabilitiesTest {
     fun `advertises only implemented capabilities`(@TempDir dir: Path) {
         val server = JmlLanguageServer()
         server.connect(TestUtilities.EmptyLanguageClient())
-        val capabilities = server.initialize(
-            InitializeParams().apply {
-                rootUri = dir.toUri().toString()
-                capabilities = ClientCapabilities()
-            }
-        ).get().capabilities
+        try {
+            val capabilities = server.initialize(
+                InitializeParams().apply {
+                    rootUri = dir.toUri().toString()
+                    capabilities = ClientCapabilities()
+                }
+            ).get().capabilities
 
-        assertThat(capabilities.foldingRangeProvider).isNull()
-        assertThat(capabilities.workspaceSymbolProvider).isNull()
+            assertThat(capabilities.foldingRangeProvider).isNull()
+            assertThat(capabilities.workspaceSymbolProvider).isNull()
+        } finally {
+            server.shutdown().get()
+        }
     }
 
     @Test

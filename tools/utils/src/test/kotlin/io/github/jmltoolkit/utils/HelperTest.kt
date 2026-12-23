@@ -7,6 +7,7 @@ package io.github.jmltoolkit.utils
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.comments.LineComment
 import com.github.javaparser.ast.expr.BinaryExpr
+import com.github.javaparser.ast.expr.LambdaExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.stmt.BlockStmt
@@ -79,11 +80,13 @@ internal class HelperTest {
     @Test
     fun `root match still visits descendants`() {
         val cu = StaticJavaParser.parse("class A { void m() { Runnable r = () -> { Runnable s = () -> {}; }; } }")
+        val outerLambda = cu.findFirst(LambdaExpr::class.java).get()
         var seen = 0
-        Helper.findAndApply(com.github.javaparser.ast.expr.LambdaExpr::class.java, cu) {
+        val result = Helper.findAndApply(LambdaExpr::class.java, outerLambda) {
             seen++
             it
         }
+        assertThat(result).isSameAs(outerLambda)
         assertThat(seen).isEqualTo(2)
     }
 

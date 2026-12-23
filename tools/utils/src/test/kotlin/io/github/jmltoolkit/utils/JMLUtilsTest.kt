@@ -26,6 +26,8 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
+import io.github.jmltoolkit.utils.JMLUtils.findTopMostAncestorConsecutive
+import io.github.jmltoolkit.utils.JMLUtils.isInJML
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -82,6 +84,48 @@ internal class JMLUtilsTest {
         val convertedMap = JMLUtils.resolvedType2Type(mapType.resolve())
         assertThat(convertedMap.toString()).isEqualTo(mapType.resolve().describe())
         assertThat((convertedMap as ClassOrInterfaceType).typeArguments.get()).hasSize(2)
+    }
+
+    @Test
+    fun `findTopMostAncestorConsecutive includes a bare clause expression`() {
+        val result = parserWithJml().parse(
+            """
+            class A {
+                int size;
+                /*@ requires size; @*/
+                void m() {}
+            }
+            """.trimIndent()
+        )
+        assertThat(result.isSuccessful).isTrue()
+        val cu = result.result.get()
+        val name = cu.findAll(NameExpr::class.java).first { it.nameAsString == "size" && it.isInJML() }
+
+        val rangeExpression = name.findTopMostAncestorConsecutive<Expression>()
+
+        assertThat(rangeExpression).isSameAs(name)
+        assertThat(rangeExpression?.range).isPresent
+    }
+
+    @Test
+    fun `findTopMostAncestorConsecutive returns the top-level clause expression`() {
+        val result = parserWithJml().parse(
+            """
+            class A {
+                int size;
+                /*@ requires size > 0; @*/
+                void m() {}
+            }
+            """.trimIndent()
+        )
+        assertThat(result.isSuccessful).isTrue()
+        val cu = result.result.get()
+        val name = cu.findAll(NameExpr::class.java).first { it.nameAsString == "size" && it.isInJML() }
+
+        val rangeExpression = name.findTopMostAncestorConsecutive<Expression>()
+
+        assertThat(rangeExpression).isInstanceOf(BinaryExpr::class.java)
+        assertThat(rangeExpression?.toString()).isEqualTo("size > 0")
     }
 
     @Test
@@ -223,6 +267,13 @@ internal class JMLUtilsTest {
 
     private fun parser(): JavaParser {
         val config = ParserConfiguration()
+        config.setSymbolResolver(JavaSymbolSolver(ReflectionTypeSolver(true)))
+        return JavaParser(config)
+    }
+
+    private fun parserWithJml(): JavaParser {
+        val config = ParserConfiguration()
+        config.setProcessJml(true)
         config.setSymbolResolver(JavaSymbolSolver(ReflectionTypeSolver(true)))
         return JavaParser(config)
     }

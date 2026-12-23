@@ -33,8 +33,19 @@ object JMLUtils {
             else -> parentNode.getOrNull()?.isInJML() ?: false
         }
 
-    /* */
-    inline fun <reified T> Node.findTopMostAncestorConsecutive(): T? = treeIterator(Node.TreeTraversal.PARENTS).asSequence()
+    /**
+     * Returns the highest node of type [T] reachable by walking up consecutive parents of type [T], including this
+     * node itself. A bare node that is itself a [T] and whose parent is not a [T] therefore returns itself, which is
+     * the intended range expression for a bare JML clause expression such as `requires size;`.
+     *
+     * Example:
+     * ```kotlin
+     * val name = StaticJavaParser.parseExpression("size")
+     * name.findTopMostAncestorConsecutive<Expression>() // name itself when its parent is a clause
+     * ```
+     */
+    inline fun <reified T> Node.findTopMostAncestorConsecutive(): T? = sequenceOf<Node>(this)
+            .plus(treeIterator(Node.TreeTraversal.PARENTS).asSequence())
             .takeWhile { it is T }
             .lastOrNull() as T?
 

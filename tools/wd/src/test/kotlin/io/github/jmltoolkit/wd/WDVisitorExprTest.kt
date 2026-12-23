@@ -32,10 +32,12 @@ import io.github.jmltoolkit.smt.SmtTermFactory
 import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SList
-import org.junit.jupiter.api.Assertions.assertEquals
+import io.github.jmltoolkit.smt.model.SmtType
+import io.github.jmltoolkit.smt.solver.SExprParser
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.StringReader
 
 /**
  * Solver-free coverage tests for [WDVisitorExpr]: every expression node kind must
@@ -94,17 +96,17 @@ internal class WDVisitorExprTest {
         )
         for (text in expressions) {
             val (term, _) = wd(text)
-            assertEquals(SmtTermFactory.makeTrue(), term, "WD of literal $text")
+            assertTrueTerm(term, "WD of literal $text")
         }
         val (boolean, _) = eval(BooleanLiteralExpr(true))
-        assertEquals(SmtTermFactory.makeTrue(), boolean)
+        assertTrueTerm(boolean)
     }
 
     @Test
     fun comparisonAndNullExpressionsDoNotThrow() {
         for (text in listOf("x == null", "this.x > 0", "s.equals(\"a\")", "x / 2L")) {
             val (term, _) = wd(text)
-            assertTrue(term.toString().isNotEmpty(), "no term for $text")
+            assertTrue(term.allAtoms().isNotEmpty(), "no term for $text")
         }
         val (division, _) = wd("x / 2L")
         assertTrue(division.symbolCount("not") >= 1, "division must check non-zero divisor: $division")
@@ -136,7 +138,7 @@ internal class WDVisitorExprTest {
             null
         )
         val (term, _) = eval(withoutInitializer)
-        assertEquals(SmtTermFactory.makeTrue(), term)
+        assertTrueTerm(term)
     }
 
     @Test
@@ -196,11 +198,11 @@ internal class WDVisitorExprTest {
             BinaryExpr(NameExpr("x"), IntegerLiteralExpr("0"), BinaryExpr.Operator.GREATER)
         )
         val (term, _) = eval(let)
-        assertFalse(term == SmtTermFactory.makeTrue(), "\\let initializer 1/0 is not well-defined: $term")
+        assertFalse(term.structuralEquals(SmtTermFactory.makeTrue()), "\\let initializer 1/0 is not well-defined: $term")
         assertTrue(term.symbolCount("not") >= 1, "division by zero in initializer must be checked: $term")
 
         val (parsed, _) = wd("(\\let int x = 1 / 0; x > 0)")
-        assertFalse(parsed == SmtTermFactory.makeTrue(), "parsed \\let initializer must be checked: $parsed")
+        assertFalse(parsed.structuralEquals(SmtTermFactory.makeTrue()), "parsed \\let initializer must be checked: $parsed")
     }
 
     @Test
@@ -215,14 +217,17 @@ internal class WDVisitorExprTest {
     @Test
     fun elementDomainQuantifierRequiresNonNullDomain() {
         val (arrayDomain, _) = wd("(\\forall int e : ary; e > 0)")
-        assertFalse(arrayDomain == SmtTermFactory.makeTrue(), "array domain must carry a non-null obligation: $arrayDomain")
+        assertFalse(
+            arrayDomain.structuralEquals(SmtTermFactory.makeTrue()),
+            "array domain must carry a non-null obligation: $arrayDomain"
+        )
         assertTrue(
             arrayDomain.allAtoms().any { atom -> atom.value.startsWith("null") },
             "non-null obligation must compare the domain against null: $arrayDomain"
         )
 
         val (rangeDomain, _) = wd("(\\forall int i : 0..n; i > 0)")
-        assertEquals(SmtTermFactory.makeTrue(), rangeDomain)
+        assertTrueTerm(rangeDomain)
     }
 
     @Test
@@ -231,7 +236,7 @@ internal class WDVisitorExprTest {
             run(parse("(\\forall int i; i != 0; 10 / i > 0)"))
         assertTrue(forallVisitor.unsupportedFeatures.isEmpty(), forallVisitor.unsupportedFeatures.toString())
         assertFalse(
-            forallQuery.toString().contains("(declare-const i "),
+            declaresConst(forallQuery, "i"),
             "bound variable must not be declared as a free constant: $forallQuery"
         )
         assertTrue(forallTerm.allAtoms().any { it.value == "i" }, "binder/value must reference i: $forallTerm")
@@ -240,7 +245,7 @@ internal class WDVisitorExprTest {
             run(parse("(\\choose int i; true; i > 0)"))
         assertTrue(chooseVisitor.unsupportedFeatures.isEmpty(), chooseVisitor.unsupportedFeatures.toString())
         assertFalse(
-            chooseQuery.toString().contains("(declare-const i "),
+            declaresConst(chooseQuery, "i"),
             "choose variable must not be declared as a free constant: $chooseQuery"
         )
         assertTrue(chooseTerm.allAtoms().any { it.value == "exists" }, "choose needs an exists term: $chooseTerm")
@@ -250,25 +255,32 @@ internal class WDVisitorExprTest {
     @Test
     fun quantifierBinderTypesUseTranslatorSorts() {
         val (arrayTerm, _) = eval(parse("(\\forall int[] a; true; true)"))
-        assertEquals(
-            "(Array (_ BitVec 32) (_ BitVec 32))",
-            arrayTerm.findBinderSort("a")?.toString(),
+        val boundedArraySort = arrayTerm.findBinderSort("a")
+        assertTrue(
+            boundedArraySort != null &&
+                boundedArraySort.structuralEquals(
+                    SmtTermFactory.type(SmtType.Array(SmtType.BV32, SmtType.BV32))
+                ),
             "bounded array binder must use the active bit-vector index sort: $arrayTerm"
         )
 
         val (intArrayTerm, _) = run(parse("(\\forall int[] a; true; true)"), useInt = true).let { it.first to it.second }
-        assertEquals(
-            "(Array Int Int)",
-            intArrayTerm.findBinderSort("a")?.toString(),
+        val unboundedArraySort = intArrayTerm.findBinderSort("a")
+        assertTrue(
+            unboundedArraySort != null &&
+                unboundedArraySort.structuralEquals(
+                    SmtTermFactory.type(SmtType.Array(SmtType.INT, SmtType.INT))
+                ),
             "unbounded array binder must use Int sorts: $intArrayTerm"
         )
 
         val (refTerm, refQuery) = eval(parse("(\\forall String s; true; true)"))
-        assertEquals("U", refTerm.findBinderSort("s")?.toString(), "reference binder uses the object sort: $refTerm")
+        val refSort = refTerm.findBinderSort("s")
         assertTrue(
-            refQuery.toString().contains("(declare-sort U 0)"),
-            "object sort must be declared for reference binders: $refQuery"
+            refSort != null && refSort.structuralEquals(SmtTermFactory.type(SmtType.JAVA_OBJECT)),
+            "reference binder uses the object sort: $refTerm"
         )
+        assertTrue(declaresSort(refQuery, "U", 0), "object sort must be declared for reference binders: $refQuery")
     }
 
     @Test
@@ -290,7 +302,7 @@ internal class WDVisitorExprTest {
             chooseVisitor.unsupportedFeatures.any { it.contains("foo") },
             "\\choose must translate its body value and report unsupported calls: ${chooseVisitor.unsupportedFeatures}"
         )
-        assertTrue(chooseTerm.toString().isNotEmpty())
+        assertTrue(chooseTerm.allAtoms().isNotEmpty())
     }
 
     @Test
@@ -309,10 +321,28 @@ internal class WDVisitorExprTest {
         assertTrue(right.parentNode.orElse(null) === parsed, "right operand was reparented")
     }
 
+    private fun assertTrueTerm(term: SExpr, message: String = "") {
+        assertTrue(
+            term.structuralEquals(SmtTermFactory.makeTrue()),
+            if (message.isEmpty()) "expected true but got $term" else "$message: $term"
+        )
+    }
+
     private fun SExpr.allAtoms(): List<SAtom> = when (this) {
         is SAtom -> listOf(this)
         is SList -> elements.flatMap { it.allAtoms() }
         else -> emptyList()
+    }
+
+    private fun SExpr.structuralEquals(other: SExpr): Boolean = when (this) {
+        is SAtom -> other is SAtom && value == other.value
+
+        is SList ->
+            other is SList &&
+            elements.size == other.elements.size &&
+            elements.indices.all { index -> elements[index].structuralEquals(other.elements[index]) }
+
+        else -> false
     }
 
     private fun SExpr.symbolCount(symbol: String): Int = allAtoms().count { it.value == symbol }
@@ -325,4 +355,24 @@ internal class WDVisitorExprTest {
         }
         return null
     }
+
+    private fun commands(query: SmtQuery): List<SExpr> =
+        SExprParser.parseAll(StringReader(query.toString()))
+
+    private fun declaresConst(query: SmtQuery, name: String): Boolean =
+        commands(query).any { command ->
+            command is SList &&
+                command.elements.size >= 2 &&
+                (command.elements[0] as? SAtom)?.value == "declare-const" &&
+                (command.elements[1] as? SAtom)?.value == name
+        }
+
+    private fun declaresSort(query: SmtQuery, name: String, arity: Int): Boolean =
+        commands(query).any { command ->
+            command is SList &&
+                command.elements.size == 3 &&
+                (command.elements[0] as? SAtom)?.value == "declare-sort" &&
+                (command.elements[1] as? SAtom)?.value == name &&
+                (command.elements[2] as? SAtom)?.value == arity.toString()
+        }
 }

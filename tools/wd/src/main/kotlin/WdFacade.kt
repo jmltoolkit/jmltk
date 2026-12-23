@@ -155,6 +155,15 @@ object WdFacade {
         requireBoolean(check(parser, expr, options))
 
     /**
+     * Boolean convenience wrapper over [check].
+     *
+     * @throws WdCheckException when the result is [WellDefinedness.UNKNOWN]
+     */
+    @JvmOverloads
+    fun isWellDefined(expression: Expression, options: WdOptions = WdOptions()): Boolean =
+        requireBoolean(check(expression, options))
+
+    /**
      * Legacy boolean spelling kept for callers of the original API. Prefer
      * [check] or [isWellDefined]; a solver error throws [WdCheckException].
      */

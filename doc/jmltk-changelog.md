@@ -237,6 +237,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] tools/smt: `\exists` is encoded with `exists` instead of `forall`, Java integer literals are emitted as decimal SMT-LIB values, and string literals are escaped for SMT-LIB (`5c5726974`, PR #190).
 
 * Area `tools/wd`
+  * [Fixed] tools/wd: expression well-definedness covers all expression nodes, binds quantified values, checks dereference/index/non-null obligations and `\old`/`\fresh` arity, and the facade returns a three-state result with solver diagnostics instead of collapsing errors into a boolean (`e6f322eaa`, feature branch `fix/tools-review-wd`).
   * [Fixed] tools/wd: quantified well-definedness binds all declared variables and separates filters from the body, and method-call well-definedness includes receiver scope checks (`5c5726974`, PR #190).
 
 * Area `tools/stat`

@@ -222,7 +222,13 @@ class WDVisitorExpr(
     }
 
     private fun receiverNonNull(scope: Expression, arg: Any?): SExpr = when (scope) {
-        is ThisExpr, is SuperExpr, is ClassExpr, is TypeExpr -> term.makeTrue()
+        is ThisExpr,
+        is SuperExpr,
+        is ClassExpr,
+        is TypeExpr,
+        is ObjectCreationExpr,
+        is ArrayCreationExpr -> term.makeTrue()
+
         else -> nonNullObligation(scope, arg)
     }
 
@@ -298,10 +304,7 @@ class WDVisitorExpr(
             } else {
                 nonNullObligation(iterable, arg)
             }
-            val variables = n.variables
-            val expressionsWd = smtFormula.withBoundVariables(variables) {
-                conj(n.expressions.map { expression -> wd(expression, arg) })
-            }
+            val expressionsWd = conj(n.expressions.map { expression -> wd(expression, arg) })
             return conj(listOf(domainWd, domainNonNull, expressionsWd))
         }
         // A classic generalized quantifier `(\binder T x; F1; ...; Fn)` treats

@@ -4,16 +4,20 @@
  */
 package io.github.jmltoolkit.wd
 
+import io.github.jmltoolkit.smt.SmtTermFactory
 import io.github.jmltoolkit.smt.Z3
+import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.model.SExpr
+import io.github.jmltoolkit.smt.model.SList
+import io.github.jmltoolkit.smt.model.SmtType
 import io.github.jmltoolkit.smt.solver.AppendableTo
 import io.github.jmltoolkit.smt.solver.SExprParser
 import io.github.jmltoolkit.smt.solver.Solver
 import io.github.jmltoolkit.smt.solver.SolverAnswer
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -55,6 +59,36 @@ internal class WdFacadeTest {
 
     private fun check(expr: String, solver: Solver, timeoutMillis: Long = 0L): WdResult =
         WdFacade.check(expr, WdOptions(solver = solver, timeoutMillis = timeoutMillis))
+
+    private fun parseCommands(query: String): List<SExpr> =
+        SExprParser.parseAll(StringReader(query))
+
+    private fun List<SExpr>.declaredSort(name: String): SExpr? =
+        firstNotNullOfOrNull { command ->
+            if (command is SList &&
+                command.elements.size == 3 &&
+                (command.elements[0] as? SAtom)?.value == "declare-const" &&
+                (command.elements[1] as? SAtom)?.value == name
+            ) {
+                command.elements[2]
+            } else {
+                null
+            }
+        }
+
+    private fun SExpr.structuralEquals(other: SExpr): Boolean = when (this) {
+        is SAtom -> other is SAtom && value == other.value
+
+        is SList ->
+            other is SList &&
+            elements.size == other.elements.size &&
+            elements.indices.all { index -> elements[index].structuralEquals(other.elements[index]) }
+
+        else -> false
+    }
+
+    private fun SExpr.containsSubterm(target: SExpr): Boolean =
+        structuralEquals(target) || (this is SList && elements.any { it.containsSubterm(target) })
 
     @Test
     fun constantTrueIsWellDefinedWithoutSolver() {
@@ -126,9 +160,16 @@ internal class WdFacadeTest {
             val result = check("x $operator y", solver)
             assertEquals(WellDefinedness.WELL_DEFINED, result.wellDefinedness, result.diagnostics.toString())
             val query = solver.lastQuery!!
-            assertTrue(query.contains("(declare-const y (_ BitVec 32))"), query)
-            assertTrue(query.contains("((_ int2bv 32) 0)"), query)
-            assertFalse(query.contains("(declare-const y Int)"), query)
+            val commands = parseCommands(query)
+            val ySort = commands.declaredSort("y")
+            assertTrue(
+                ySort != null && ySort.structuralEquals(SmtTermFactory.type(SmtType.BV32)),
+                "y must be declared at BV32 in BOUNDED mode: $query"
+            )
+            assertTrue(
+                commands.any { it.containsSubterm(SmtTermFactory.makeBitvector(32, 0L)) },
+                "zero divisor comparison must use BV32 zero: $query"
+            )
         }
 
         val intSolver = FakeSolver(answer("unsat"))
@@ -137,12 +178,22 @@ internal class WdFacadeTest {
             WdOptions(solver = intSolver, useIntArithmetic = true)
         )
         assertEquals(WellDefinedness.WELL_DEFINED, intResult.wellDefinedness)
-        assertTrue(intSolver.lastQuery!!.contains("(declare-const y Int)"), intSolver.lastQuery)
+        val intQuery = intSolver.lastQuery!!
+        val intCommands = parseCommands(intQuery)
+        val intYSort = intCommands.declaredSort("y")
+        assertTrue(
+            intYSort != null && intYSort.structuralEquals(SmtTermFactory.type(SmtType.INT)),
+            "y must be declared at Int in UNBOUNDED mode: $intQuery"
+        )
+        assertTrue(
+            intCommands.any { it.containsSubterm(SmtTermFactory.makeInt("0")) },
+            "zero divisor comparison must use Int zero: $intQuery"
+        )
     }
 
     @Test
     fun variableDenominatorIsRejectedSemanticallyWhenZ3Available() {
-        if (!Z3.z3Installed()) return
+        Assumptions.assumeTrue(Z3.z3Installed(), "z3 is not installed")
         for (operator in listOf("/", "%")) {
             val result = WdFacade.check("x $operator y")
             assertEquals(WellDefinedness.NOT_WELL_DEFINED, result.wellDefinedness, result.diagnostics.toString())
@@ -190,6 +241,7 @@ internal class WdFacadeTest {
     }
 
     @Test
+    @Suppress("DEPRECATION")
     fun oldBooleanApiIsKeptForCompat() {
         assertEquals(true, WdFacade.isWelldefined("true"))
     }

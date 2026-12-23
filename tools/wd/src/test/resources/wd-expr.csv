@@ -6,10 +6,11 @@ false
 """a"" + 'c'"
 x - 2 == 3
 'x' == 65
-
-
 'x' != 65
-'x' != 65
-(\forall int e : ary; e > 0)
-(\forall int i : 0..n; a[i] > 0)
-(\forall int e : ary; e % 2 == 0)
+String.class != null
+true ? 1 : 2
+x / 2L
+0 < x < 10
+(\let int x = 1; x > 0)
+(\forall int i : 0..n; i >= 0)
+(\choose int i; true; i > 0)

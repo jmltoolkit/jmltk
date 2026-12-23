@@ -48,9 +48,9 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
     override fun makeLong(i: BigInteger): SExpr = term.makeInt(i.toString())
 
     override fun makeIntVar(): SExpr {
-        val name = "__RAND_" + (++cnt)
-        smtLog.declareConst(name, SmtType.BV32)
-        return term.symbol(name)
+        val name = smtLog.freshName("__RAND_")
+        smtLog.declareConst(name, SmtType.INT)
+        return term.variable(SmtType.INT, ResolvedPrimitiveType.INT, name)
     }
 
     override fun getPrimitiveType(rType: ResolvedPrimitiveType) = when (rType) {
@@ -93,5 +93,10 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
         )
     }
 
-    override fun arrayLength(obj: SExpr): SExpr = term.list(ResolvedPrimitiveType.INT, SmtType.INT, term.symbol("int\$length"), obj)
+    override fun arrayLength(obj: SExpr): SExpr {
+        val arraySort = obj.smtType
+        val name = lengthFunctionName("int\$length", arraySort, SmtType.INT, SmtType.INT)
+        if (arraySort != null) smtLog.declareFun(name, listOf(arraySort), SmtType.INT)
+        return term.list(ResolvedPrimitiveType.INT, SmtType.INT, term.symbol(name), obj)
+    }
 }

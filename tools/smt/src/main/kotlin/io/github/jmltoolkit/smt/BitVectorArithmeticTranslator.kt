@@ -21,8 +21,6 @@ import java.math.BigInteger
  * @version 1 (01.07.22)
  */
 open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTranslator {
-    var cnt: Int = 0
-
     override fun binary(operator: BinaryExpr.Operator, left: SExpr, right: SExpr): SExpr {
         // Java binary numeric promotion (JLS 5.6.2) / unary promotion for shifts
         // (JLS 5.6.1): byte/short/char operands are widened to int (long wins)
@@ -212,7 +210,7 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
     override fun makeInt(i: BigInteger) = term.makeBitvector(32, i)
 
     override fun makeIntVar(): SExpr {
-        val name = "__RAND_" + (++cnt)
+        val name = smtLog.freshName("__RAND_")
         smtLog.declareConst(name, SmtType.BV32)
         return term.symbol(name)
     }
@@ -244,7 +242,24 @@ open class BitVectorArithmeticTranslator(val smtLog: SmtQuery) : ArithmeticTrans
         throw RuntimeException("Unsupported type")
     }
 
-    override fun arrayLength(obj: SExpr): SExpr = term.list(INT, SmtType.BV32, term.symbol("bv\$length"), obj)
+    override fun arrayLength(obj: SExpr): SExpr {
+        val arraySort = obj.smtType
+        val name = lengthFunctionName("bv\$length", arraySort, SmtType.BV32, SmtType.BV32)
+        if (arraySort != null) smtLog.declareFun(name, listOf(arraySort), SmtType.BV32)
+        return term.list(INT, SmtType.BV32, term.symbol(name), obj)
+    }
+
+    protected fun lengthFunctionName(
+        base: String,
+        arraySort: SmtType?,
+        indexSort: SmtType,
+        canonicalElementSort: SmtType
+    ): String {
+        val array = arraySort as? SmtType.Array ?: return base
+        if (array.from == indexSort && array.to == canonicalElementSort) return base
+        val tag = arraySort.toString().replace(Regex("[^A-Za-z0-9_]"), "_")
+        return "${base}_$tag"
+    }
 
     override fun makeInt(i: Long): SExpr = makeInt(BigInteger.valueOf(i))
 

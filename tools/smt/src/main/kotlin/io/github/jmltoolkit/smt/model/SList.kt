@@ -22,4 +22,8 @@ class SList(stype: SmtType?, javaType: ResolvedType?, private val value: List<SE
     }
 
     fun get(i: Int): SExpr = value[i]
+
+    /** Number of elements in this list, e.g. `3` for `(a b c)`. */
+    val size: Int
+        get() = value.size
 }

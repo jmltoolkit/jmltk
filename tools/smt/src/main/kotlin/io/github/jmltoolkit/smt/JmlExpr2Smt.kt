@@ -48,7 +48,7 @@ class JmlExpr2Smt(
             return n.initializer.get().accept(this, arg)
         }
 
-        val name = "anon_array_" + (++anonCnt)
+        val name = smtLog.freshName("anon_array_")
         val rType = n.calculateResolvedType()
         val type = translator.getType(rType)
         smtLog.declareConst(name, type)
@@ -95,7 +95,7 @@ class JmlExpr2Smt(
     }
 
     override fun visit(n: ArrayInitializerExpr, arg: Any?): SExpr {
-        val name = "anon_array_" + (++anonCnt)
+        val name = smtLog.freshName("anon_array_")
         val seq = n.values.map { it.accept(this, arg) }
         val myType: SmtType.Array = SmtType.Array(SmtType.INT, seq.first().smtType!!)
         smtLog.declareConst(name, myType)
@@ -173,6 +173,8 @@ class JmlExpr2Smt(
             return translator.arrayLength(obj)
         }
 
+        val scopeTypeSort = translator.getType(scopeType)
+        smtLog.declareFun(n.nameAsString, listOf(scopeTypeSort), stype)
         return termFactory.fieldAccess(javaType, stype, n.nameAsString, obj)
     }
 
@@ -198,10 +200,8 @@ class JmlExpr2Smt(
         return variable
     }
 
-    private var anonCnt: Int = 0
-
     override fun visit(n: ObjectCreationExpr?, arg: Any?): SExpr {
-        val name = "anon" + (++anonCnt)
+        val name = smtLog.freshName("anon")
         smtLog.declareConst(name, SmtType.JAVA_OBJECT)
         val `var`: SExpr = termFactory.variable(SmtType.JAVA_OBJECT, null, name)
         smtLog.addAssert(termFactory.nonNull(`var`))

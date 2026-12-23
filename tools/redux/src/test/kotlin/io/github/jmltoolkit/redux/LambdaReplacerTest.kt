@@ -431,6 +431,63 @@ internal class LambdaReplacerTest {
     }
 
     @Test
+    fun qualifiesOuterReferencesWithDeclaringEnclosingType() {
+        val cu = transform(
+            """
+            class A {
+                int x = 1;
+                int foo() { return x + 1; }
+                class B {
+                    void m() {
+                        Runnable r = () -> System.out.println(x + foo());
+                    }
+                }
+            }
+            """
+        )
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
+    fun doesNotRewriteThisOrCallsInsideAnonymousAndLocalClassesInLambda() {
+        val cu = transform(
+            """
+            class A {
+                void use(Object value) { }
+                void m() {
+                    Runnable r = () -> {
+                        Runnable anon = new Runnable() {
+                            int own = 1;
+                            void helper() { }
+                            @Override
+                            public void run() {
+                                helper();
+                                use(this);
+                                System.out.println(this.own);
+                            }
+                        };
+                        class Local {
+                            void helper() { }
+                            void run() {
+                                helper();
+                                use(this);
+                            }
+                        }
+                        anon.run();
+                        new Local().run();
+                    };
+                }
+            }
+            """
+        )
+        val generated = generatedClasses(cu)
+        assertThat(generated).isNotEmpty()
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
     fun interfaceDefaultLambdaBindsOuterInstanceAndTypeVariable() {
         val cu = transform(
             """

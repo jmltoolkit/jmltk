@@ -13,10 +13,12 @@ import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
+import com.github.javaparser.ast.body.EnumDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.ast.body.InitializerDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.Parameter
+import com.github.javaparser.ast.body.RecordDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.AssignExpr
@@ -211,7 +213,8 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
     ) {
         if (!nonStaticInner && !captureOuter) return
         val body = method.body.orElseThrow()
-        for (thisExpr in body.findAll(ThisExpr::class.java)) {
+        val thisExprs = body.findAll(ThisExpr::class.java).filter { inLambdaScope(it, body) }
+        for (thisExpr in thisExprs) {
             if (nonStaticInner) {
                 if (!thisExpr.typeName.isPresent) {
                     thisExpr.setTypeName(Name(enclosingType.nameAsString))
@@ -225,7 +228,8 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
                 }
             }
         }
-        for (superExpr in body.findAll(SuperExpr::class.java)) {
+        val superExprs = body.findAll(SuperExpr::class.java).filter { inLambdaScope(it, body) }
+        for (superExpr in superExprs) {
             if (nonStaticInner) {
                 if (!superExpr.typeName.isPresent) {
                     superExpr.setTypeName(Name(enclosingType.nameAsString))
@@ -234,27 +238,28 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
                 superExpr.replace(NameExpr(OUTER_FIELD))
             }
         }
-        if (outerReferences.methodNames.isNotEmpty()) {
-            for (call in body.findAll(MethodCallExpr::class.java)) {
+        if (outerReferences.methodOwners.isNotEmpty()) {
+            val calls = body.findAll(MethodCallExpr::class.java).filter { inLambdaScope(it, body) }
+            for (call in calls) {
                 if (call.scope.isPresent) continue
-                if (call.nameAsString in outerReferences.methodNames) {
-                    call.setScope(outerScopeExpression(enclosingType, nonStaticInner))
-                }
+                val owner = outerReferences.methodOwners[call.nameAsString] ?: continue
+                call.setScope(outerScopeExpression(owner, nonStaticInner))
             }
         }
-        if (outerReferences.fieldNames.isNotEmpty()) {
-            for (nameExpr in body.findAll(NameExpr::class.java)) {
-                if (nameExpr.nameAsString !in outerReferences.fieldNames) continue
+        if (outerReferences.fieldOwners.isNotEmpty()) {
+            val names = body.findAll(NameExpr::class.java).filter { inLambdaScope(it, body) }
+            for (nameExpr in names) {
+                val owner = outerReferences.fieldOwners[nameExpr.nameAsString] ?: continue
                 nameExpr.replace(
-                    FieldAccessExpr(outerScopeExpression(enclosingType, nonStaticInner), nameExpr.nameAsString)
+                    FieldAccessExpr(outerScopeExpression(owner, nonStaticInner), nameExpr.nameAsString)
                 )
             }
         }
     }
 
-    private fun outerScopeExpression(enclosingType: TypeDeclaration<*>, nonStaticInner: Boolean): Expression =
+    private fun outerScopeExpression(owner: TypeDeclaration<*>, nonStaticInner: Boolean): Expression =
         if (nonStaticInner) {
-            ThisExpr(Name(enclosingType.nameAsString))
+            ThisExpr(Name(owner.nameAsString))
         } else {
             NameExpr(OUTER_FIELD)
         }
@@ -281,8 +286,8 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
     private data class TypeVariableInfo(val name: String, val bounds: List<String>)
 
     private data class OuterReferences(
-        val methodNames: Set<String>,
-        val fieldNames: Set<String>
+        val methodOwners: Map<String, TypeDeclaration<*>>,
+        val fieldOwners: Map<String, TypeDeclaration<*>>
     )
 
     private fun resolveFunctionalTarget(lambdaExpr: LambdaExpr): FunctionalTarget {
@@ -731,13 +736,13 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
     }
 
     private fun usesEnclosingInstance(lambdaExpr: LambdaExpr, enclosingType: TypeDeclaration<*>): Boolean {
-        val enclosingTypes = generateSequence(lambdaExpr.parentNode.orElse(null)) { it.parentNode.orElse(null) }
-            .filterIsInstance<TypeDeclaration<*>>()
-            .toList()
+        val enclosingTypes = lexicalEnclosingTypes(lambdaExpr)
         if (enclosingTypes.isEmpty()) return false
         val paramNames = lambdaExpr.parameters.map { it.nameAsString }.toSet()
         val body = lambdaExpr.body
-        if (body.findAll(ThisExpr::class.java).isNotEmpty() || body.findAll(SuperExpr::class.java).isNotEmpty()) {
+        if (body.findAll(ThisExpr::class.java).any { inLambdaScope(it, body) } ||
+            body.findAll(SuperExpr::class.java).any { inLambdaScope(it, body) }
+        ) {
             return true
         }
         for (nameExpr in body.findAll(NameExpr::class.java)) {
@@ -745,12 +750,14 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
             if (name in paramNames) continue
             val resolved = runCatching { nameExpr.resolve() }.getOrNull()
             if (resolved != null) {
-                if (resolved.isField && !resolved.asField().isStatic) {
+                if (resolved.isField && !resolved.asField().isStatic &&
+                    enclosingOwnerMatches(resolved.asField().declaringType().qualifiedName, enclosingTypes)
+                ) {
                     return true
                 }
                 continue
             }
-            if (enclosingTypes.any { type ->
+            if (inLambdaScope(nameExpr, body) && enclosingTypes.any { type ->
                     type.fields.any { field ->
                         !field.isStatic && field.variables.any { it.nameAsString == name }
                     }
@@ -763,10 +770,14 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
             if (call.scope.isPresent) continue
             val resolved = runCatching { call.resolve() }.getOrNull()
             if (resolved != null) {
-                if (!resolved.isStatic) return true
+                if (!resolved.isStatic &&
+                    enclosingOwnerMatches(resolved.declaringType().qualifiedName, enclosingTypes)
+                ) {
+                    return true
+                }
                 continue
             }
-            if (enclosingTypes.any { type ->
+            if (inLambdaScope(call, body) && enclosingTypes.any { type ->
                     type.methods.any { method -> method.nameAsString == call.nameAsString && !method.isStatic }
                 }
             ) {
@@ -777,38 +788,125 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
     }
 
     private fun analyzeOuterReferences(lambdaExpr: LambdaExpr, enclosingType: TypeDeclaration<*>): OuterReferences {
+        val ancestors = lexicalEnclosingTypes(lambdaExpr)
         val paramNames = lambdaExpr.parameters.map { it.nameAsString }.toSet()
         val body = lambdaExpr.body
         val localNames = LinkedHashSet<String>(paramNames)
         body.findAll(VariableDeclarator::class.java).forEach { localNames.add(it.nameAsString) }
-        val methodNames = LinkedHashSet<String>()
+        val methodOwners = LinkedHashMap<String, TypeDeclaration<*>>()
         for (call in body.findAll(MethodCallExpr::class.java)) {
-            if (call.scope.isPresent) continue
+            if (!inLambdaScope(call, body) || call.scope.isPresent) continue
             val resolved = runCatching { call.resolve() }.getOrNull()
             if (resolved != null) {
-                if (!resolved.isStatic) methodNames.add(call.nameAsString)
-            } else if (enclosingType is ClassOrInterfaceDeclaration &&
-                enclosingType.methods.any { it.nameAsString == call.nameAsString && !it.isStatic }
-            ) {
-                methodNames.add(call.nameAsString)
+                if (!resolved.isStatic) {
+                    val owner = findEnclosingOwner(
+                        resolved.declaringType().qualifiedName,
+                        ancestors,
+                        call.nameAsString,
+                        isMethod = true
+                    )
+                    if (owner != null) methodOwners.putIfAbsent(call.nameAsString, owner)
+                }
+            } else {
+                val owner = ancestors.firstOrNull { type ->
+                    type.methods.any { it.nameAsString == call.nameAsString && !it.isStatic }
+                }
+                if (owner != null) methodOwners.putIfAbsent(call.nameAsString, owner)
             }
         }
-        val fieldNames = LinkedHashSet<String>()
+        val fieldOwners = LinkedHashMap<String, TypeDeclaration<*>>()
         for (nameExpr in body.findAll(NameExpr::class.java)) {
+            if (!inLambdaScope(nameExpr, body)) continue
             val name = nameExpr.nameAsString
             if (name in paramNames) continue
             val resolved = runCatching { nameExpr.resolve() }.getOrNull()
             if (resolved != null) {
-                if (resolved.isField && !resolved.asField().isStatic) fieldNames.add(name)
-            } else if (name !in localNames && enclosingType is ClassOrInterfaceDeclaration &&
-                enclosingType.fields.any { field ->
-                    !field.isStatic && field.variables.any { it.nameAsString == name }
+                if (resolved.isField && !resolved.asField().isStatic) {
+                    val owner = findEnclosingOwner(
+                        resolved.asField().declaringType().qualifiedName,
+                        ancestors,
+                        name,
+                        isMethod = false
+                    )
+                    if (owner != null) fieldOwners.putIfAbsent(name, owner)
                 }
-            ) {
-                fieldNames.add(name)
+            } else if (name !in localNames) {
+                val owner = ancestors.firstOrNull { type ->
+                    type.fields.any { field ->
+                        !field.isStatic && field.variables.any { it.nameAsString == name }
+                    }
+                }
+                if (owner != null) fieldOwners.putIfAbsent(name, owner)
             }
         }
-        return OuterReferences(methodNames, fieldNames)
+        return OuterReferences(methodOwners, fieldOwners)
+    }
+
+    private fun lexicalEnclosingTypes(lambdaExpr: LambdaExpr): List<TypeDeclaration<*>> =
+        generateSequence(lambdaExpr.parentNode.orElse(null)) { it.parentNode.orElse(null) }
+            .filterIsInstance<TypeDeclaration<*>>()
+            .toList()
+
+    private fun enclosingOwnerMatches(declaringQualifiedName: String?, ancestors: List<TypeDeclaration<*>>): Boolean {
+        if (declaringQualifiedName == null) return false
+        return ancestors.any { typeMatches(it, declaringQualifiedName) }
+    }
+
+    private fun typeMatches(type: TypeDeclaration<*>, qualifiedName: String): Boolean {
+        val fullyQualified = runCatching { type.fullyQualifiedName.orElse(null) }.getOrNull()
+        if (fullyQualified == qualifiedName) return true
+        val simpleNames = generateSequence<Node>(type) { node ->
+            node.parentNode.orElse(null)?.let { parent -> if (parent is TypeDeclaration<*>) parent else null }
+        }
+            .filterIsInstance(TypeDeclaration::class.java)
+            .map { it.nameAsString }
+            .toList()
+            .reversed()
+            .joinToString(".")
+        return qualifiedName == simpleNames || qualifiedName.endsWith(".$simpleNames") ||
+            qualifiedName == type.nameAsString
+    }
+
+    private fun findEnclosingOwner(
+        declaringQualifiedName: String?,
+        ancestors: List<TypeDeclaration<*>>,
+        memberName: String,
+        isMethod: Boolean
+    ): TypeDeclaration<*>? {
+        if (declaringQualifiedName != null) {
+            val exact = ancestors.firstOrNull { typeMatches(it, declaringQualifiedName) }
+            if (exact != null) return exact
+        }
+        val handling = ancestors.firstOrNull { ancestorSupportsMember(it, memberName, isMethod) }
+        return handling ?: ancestors.firstOrNull()
+    }
+
+    private fun ancestorSupportsMember(type: TypeDeclaration<*>, memberName: String, isMethod: Boolean): Boolean =
+        runCatching {
+            val resolved = when (type) {
+                is ClassOrInterfaceDeclaration -> type.resolve()
+                is RecordDeclaration -> type.resolve()
+                is EnumDeclaration -> type.resolve()
+                else -> return@runCatching false
+            }
+            if (isMethod) {
+                resolved.allMethods.any { it.name == memberName }
+            } else {
+                resolved.hasField(memberName)
+            }
+        }.getOrDefault(false)
+
+    private fun inLambdaScope(node: Node, body: Node): Boolean {
+        if (node === body) return true
+        var current: Node? = node.parentNode.orElse(null)
+        while (current != null && current !== body) {
+            if (current is TypeDeclaration<*>) return false
+            if (current is ObjectCreationExpr && current.anonymousClassBody.isPresent) {
+                if (current.anonymousClassBody.get().any { isInside(node, it) }) return false
+            }
+            current = current.parentNode.orElse(null)
+        }
+        return current === body
     }
 
     private fun collectCaptures(lambdaExpr: LambdaExpr): List<Capture> {

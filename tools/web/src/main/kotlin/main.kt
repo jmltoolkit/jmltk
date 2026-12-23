@@ -25,6 +25,8 @@ import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.html.*
 import kotlinx.html.stream.createHTML
 import java.io.StringReader
@@ -37,8 +39,34 @@ internal val SUPPORTED_JML_KEYS = listOf("key", "openjml", "esc", "rac")
 /** Maximum AST nesting depth rendered by the playground. */
 internal const val MAX_AST_DEPTH = 128
 
+/** Default loopback host used when `JMLTK_WEB_HOST` is unset. */
+internal const val DEFAULT_HOST = "127.0.0.1"
+
+/** Default port used by the local development server. */
+internal const val DEFAULT_PORT = 8000
+
+/** Maximum accepted playground source size in UTF-8 bytes (1 MiB). */
+internal const val MAX_INPUT_BYTES = 1024 * 1024
+
+/**
+ * Returns the host the server binds to, defaulting to [DEFAULT_HOST].
+ *
+ * Example: `serverHost(mapOf("JMLTK_WEB_HOST" to "localhost"))` returns `"localhost"`, while an
+ * unset or blank value returns `"127.0.0.1"`.
+ */
+internal fun serverHost(env: Map<String, String> = System.getenv()): String =
+    env["JMLTK_WEB_HOST"]?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_HOST
+
 /** Returns whether [depth] is within the renderable AST depth limit. */
 internal fun astDepthWithinLimit(depth: Int, maxDepth: Int = MAX_AST_DEPTH): Boolean = depth <= maxDepth
+
+/** Returns whether [input] exceeds [maxBytes] when encoded as UTF-8. */
+internal fun exceedsInputLimit(input: String, maxBytes: Int = MAX_INPUT_BYTES): Boolean =
+    input.toByteArray(Charsets.UTF_8).size > maxBytes
+
+/** Returns whether a declared request `Content-Length` exceeds [maxBytes]. */
+internal fun exceedsContentLengthLimit(contentLength: Long?, maxBytes: Int = MAX_INPUT_BYTES): Boolean =
+    contentLength != null && contentLength > maxBytes
 
 /**
  * Builds a [ParserConfiguration] from the playground form parameters.
@@ -67,6 +95,7 @@ internal fun renderResult(
     result: ParseResult<CompilationUnit>,
     config: ParserConfiguration? = null,
     durationNano: Long? = null,
+    maxDepth: Int = MAX_AST_DEPTH,
 ): String =
     createHTML().div {
         accordion("Processing Information") {
@@ -108,7 +137,7 @@ internal fun renderResult(
         accordion("AST", isOpen = true) {
             if (result.result.isPresent) {
                 ul("ast") {
-                    this.printNode(result.result.get(), "[0]")
+                    this.printNode(result.result.get(), "[0]", maxDepth = maxDepth)
                 }
             } else {
                 div("toast toast-error") { +"No AST available because parsing failed." }
@@ -117,7 +146,7 @@ internal fun renderResult(
     }
 
 fun main() {
-    embeddedServer(Netty, port = 8000, watchPaths = listOf("classes", "resources")) {
+    embeddedServer(Netty, host = serverHost(), port = DEFAULT_PORT, watchPaths = listOf("classes", "resources")) {
         install(StatusPages) {
             exception<Throwable> { call, cause ->
                 call.respondText(
@@ -130,6 +159,15 @@ fun main() {
         routing {
             get("/") { renderPage() }
             post("parse") {
+                val contentLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                if (exceedsContentLengthLimit(contentLength)) {
+                    call.respondText(
+                        "Request body too large; limit is $MAX_INPUT_BYTES bytes.",
+                        ContentType.Text.Plain,
+                        HttpStatusCode.PayloadTooLarge,
+                    )
+                    return@post
+                }
                 val params = call.receiveParameters()
                 renderPage(params)
             }
@@ -140,18 +178,28 @@ fun main() {
 
 private suspend fun RoutingContext.renderPage(params: Parameters? = null) {
     val inputText = params?.get("input")
+    if (inputText != null && exceedsInputLimit(inputText)) {
+        call.respondText(
+            "Source too large; limit is $MAX_INPUT_BYTES bytes.",
+            ContentType.Text.Plain,
+            HttpStatusCode.PayloadTooLarge,
+        )
+        return
+    }
 
     val resultHtml =
         if (inputText != null && params != null) {
-            val config = buildParserConfiguration(params)
-            val jpb = JavaParser(config)
+            withContext(Dispatchers.Default) {
+                val config = buildParserConfiguration(params)
+                val jpb = JavaParser(config)
 
-            val startTime = System.nanoTime()
-            val result = jpb.parse(StringReader(inputText))
-            val stopTime = System.nanoTime()
-            val durationNano = stopTime - startTime
+                val startTime = System.nanoTime()
+                val result = jpb.parse(StringReader(inputText))
+                val stopTime = System.nanoTime()
+                val durationNano = stopTime - startTime
 
-            renderResult(result, config, durationNano)
+                renderResult(result, config, durationNano)
+            }
         } else {
             null
         }

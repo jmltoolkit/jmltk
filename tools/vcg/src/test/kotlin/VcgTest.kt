@@ -70,14 +70,7 @@ class VcgTest {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
-            // Z3 interleaves `(error "line … unknown constant …")` warnings with the
-            // verdicts when BOUNDED `\sum` queries use implicit length constants; skip
-            // errors before each verdict so the answers stay aligned.
-            try {
-                answer.consumeErrors()
-            } catch (e: Exception) {
-                Assertions.fail<Any>("solver answer not parseable: $answer\n${result.query}")
-            }
+            SolverTimeouts.assertNoSolverErrors(answer, result)
             Assertions.assertTrue(
                 answer.isSymbol("unsat"),
                 "VC ${vc.id} (${vc.description}) not proven\n${result.query}"
@@ -92,14 +85,11 @@ class VcgTest {
         val answer = SolverTimeouts.runQuery(result)
         var sat = 0
         for (vc in result.conditions) {
-            try {
-                answer.consumeErrors()
-                if (answer.isSymbol("sat")) sat++
-            } catch (e: Exception) {
-                Assertions.fail<Any>("solver answer not parseable: $answer\n${result.query}")
-            }
+            SolverTimeouts.assertNoSolverErrors(answer, result)
+            if (answer.isSymbol("sat")) sat++
             answer.consume()
         }
+        SolverTimeouts.assertNoSolverErrors(answer, result)
         Assertions.assertTrue(sat > 0, "expected at least one falsifiable VC\n${result.query}")
     }
 
@@ -201,7 +191,7 @@ class VcgTest {
         // the buggy method should surface a FAILED postcondition via the reporting API
         val m = method("buggy")
         val res = Vcg(VcgContext.of(m), VcgOptions(mode = VerificationMode.UNBOUNDED)).verify()
-        val status = res.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
+        val status = SolverTimeouts.checkedStatuses(res)
         Assertions.assertTrue(
             status.values.any { it == VcgResult.Status.FAILED },
             "expected at least one failed VC, got $status"
@@ -254,7 +244,9 @@ class VcgTest {
     @Test
     fun testCheckIsMemoized() {
         val result = vcgFor("countUp", VcgOptions(mode = VerificationMode.UNBOUNDED))
-        val solver = StubSolver(listOf(SExprParser.parse("unsat")!!))
+        // every condition must be answered: a result containing UNKNOWN is
+        // intentionally not memoized so a later run can retry it
+        val solver = StubSolver(List(result.conditions.size) { SExprParser.parse("unsat")!! })
         val status = result.check(solver)
         val again = result.check(solver)
         val failed = result.failedConditions(solver)

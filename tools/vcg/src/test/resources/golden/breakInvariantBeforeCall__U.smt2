@@ -78,7 +78,6 @@
 (declare-const this.counter$1 Int)
 (assert (= this.counter$1 $t1))
 (declare-const $t2 Int)
-(declare-fun strContent (U) (Seq Int))
 (declare-const $t3 Int)
 (declare-const fld$int.counter$2 (Array U Int))
 (assert (= fld$int.counter$2 (store fld$int.counter$1 this $t3)))

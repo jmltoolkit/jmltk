@@ -118,14 +118,7 @@ class VcgSemanticsTest {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
-            // Z3 interleaves `(error "line … unknown constant …")` warnings with the
-            // verdicts when BOUNDED `\sum` queries use implicit length constants; skip
-            // errors before each verdict so the answers stay aligned.
-            try {
-                answer.consumeErrors()
-            } catch (e: Exception) {
-                throw AssertionError("solver answer not parseable: $answer\n${result.query}")
-            }
+            SolverTimeouts.assertNoSolverErrors(answer, result)
             assertTrue(answer.isSymbol("unsat"), "VC ${vc.id} (${vc.description}) not proven\n${result.query}")
             answer.consume()
         }
@@ -137,14 +130,11 @@ class VcgSemanticsTest {
         val answer = SolverTimeouts.runQuery(result)
         var sat = 0
         for (vc in result.conditions) {
-            try {
-                answer.consumeErrors()
-                if (answer.isSymbol("sat")) sat++
-            } catch (e: Exception) {
-                throw AssertionError("solver answer not parseable: $answer\n${result.query}")
-            }
+            SolverTimeouts.assertNoSolverErrors(answer, result)
+            if (answer.isSymbol("sat")) sat++
             answer.consume()
         }
+        SolverTimeouts.assertNoSolverErrors(answer, result)
         assertTrue(sat > 0, "expected at least one falsifiable VC\n${result.query}")
     }
 
@@ -2416,7 +2406,7 @@ class VcgSemanticsTest {
             "expected an array-store type-match obligation: " +
                 result.conditions.map { "${it.kind}: ${it.description}" }
         )
-        val status = result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
+        val status = SolverTimeouts.checkedStatuses(result)
         assertTrue(
             stores.any { status[it.id] == VcgResult.Status.FAILED },
             "the covariant store must be a falsifiable ArrayStoreException: $status"
@@ -2612,7 +2602,7 @@ class VcgSemanticsTest {
             "expected a `store non-null into $key` nullcheck: " +
                 result.conditions.map { "${it.kind}: ${it.description}" }
         )
-        val status = result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
+        val status = SolverTimeouts.checkedStatuses(result)
         for (vc in stores) {
             assertEquals(
                 VcgResult.Status.FAILED, status[vc.id],
@@ -4457,7 +4447,7 @@ class VcgSemanticsTest {
         timeoutMillis: Long = SolverTimeouts.perInstanceMillis,
     ): Map<String, VcgResult.Status> {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
-        return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
+        return SolverTimeouts.checkedStatusesPartial(result, timeoutMillis)
     }
 
     @Test

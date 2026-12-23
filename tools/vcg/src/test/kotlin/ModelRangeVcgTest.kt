@@ -58,7 +58,7 @@ class ModelRangeVcgTest {
         timeoutMillis: Long = SolverTimeouts.perInstanceMillis,
     ) = Vcg(VcgContext.of(c), VcgOptions(mode = VerificationMode.UNBOUNDED, defaultLoopStrategy = LoopStrategy.INVARIANT))
         .verify()
-        .checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
+        .let { SolverTimeouts.checkedStatuses(it, timeoutMillis) }
 
     @Test
     fun correctContractsVerify() {
@@ -74,8 +74,10 @@ class ModelRangeVcgTest {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val wrong = callables().filter { it.nameAsString.endsWith("Wrong") }
         assertEquals(8, wrong.size, wrong.map { it.nameAsString }.toString())
-        val proven = wrong.filter { c -> statuses(c, timeoutMillis = 5_000).values.all { it == VcgResult.Status.PROVEN } }
-        assertTrue(proven.isEmpty(), "false contracts proven: ${proven.map { it.nameAsString }}")
+        val unfailed = wrong.filter { c ->
+            statuses(c, timeoutMillis = 5_000).values.none { it == VcgResult.Status.FAILED }
+        }
+        assertTrue(unfailed.isEmpty(), "false contracts without a real counterexample: ${unfailed.map { it.nameAsString }}")
     }
 
     @Test

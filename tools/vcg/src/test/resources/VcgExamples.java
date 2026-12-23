@@ -2435,8 +2435,8 @@ public class VcgExamples {
         NoSuchType t = 42;
     }
 
-    // inlining a callee that contains a switch: rejected by the engine, but the
-    // declared-local collection still walks the switch (reached before the check)
+    // inlining a callee that contains a switch: the switch itself is modeled, and
+    // the declared-local collection walks it
     //@ requires true;
     //@ ensures true;
     public int callInlineSwitch(int x) {
@@ -3298,9 +3298,9 @@ public class VcgExamples {
     // ---- JML `signals` / `signals_only` self-verification ----
     //
     // The verified method's *own* exceptional postconditions are checked at exit,
-    // guarded by the abrupt-completion flag `$exc` (never by `$ret`). Assuming a
-    // *callee's* signals clauses at a call site is not implemented: the contract-call
-    // encoding does not model callee exceptions yet.
+    // guarded by the abrupt-completion flag `$exc` (never by `$ret`). A callee's
+    // signals clauses are assumed at contract call sites with a fresh call-outcome
+    // flag/value.
 
     // exact-type signals; the exception parameter is bound to the thrown value
     //@ requires x < 0;

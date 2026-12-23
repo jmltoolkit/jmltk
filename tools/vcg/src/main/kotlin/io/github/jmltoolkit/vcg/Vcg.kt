@@ -291,9 +291,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** JML keywords the VCG understands. Any other `\name` (in an expression or
      *  a contract clause) aborts generation with a structured diagnostic — see
      *  [validateSupported]. Keywords that arrive as quantifier/label binders
-     *  (`\forall`, `\exists`, `\lbl`, …) are separate AST node kinds; only the
-     *  first two plus `\sum` are modeled as binders (other binder kinds like
-     *  `\num_of` are rejected by [checkSupported]). `\index` is the KeY loop-index
+     *  (`\forall`, `\exists`, `\lbl`, …) are separate AST node kinds; only
+     *  `\forall`, `\exists`, `\sum` and `\seq_def` are modeled as binders (other
+     *  binder kinds like `\num_of` are rejected by [checkSupported]). `\index` is the KeY loop-index
      *  keyword — bound to the desugared `$idxN` variable of a `foreach` loop by
      *  [invariantLoop]; `\strictly_nothing` is accepted in `assignable` clauses
      *  (see the assignable-frame handling in [checkAssignable] and
@@ -312,15 +312,17 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * [verify] entry — before any query work — so failures are fast,
      * deterministic and carry the exact source range of the first offending
      * construct:
-     *  - Java 14 `switch` *expressions* (only `switch` statements are modeled),
      *  - lambdas, method references and anonymous classes,
      *  - Java `assert` statements (the supported form is a JML `//@ assert`),
+     *  - `switch` expressions/statements with unsupported label or arm shapes
+     *    (constant arrow/colon arms and pattern switches over resolved types are
+     *    modeled),
      *  - JML keywords outside the supported set (`\fresh`, `\reach`, `\TYPE`,
      *    … — without this they were silently mis-modeled or failed later with
      *    an unrelated resolver error),
      *  - generalized/numeric quantifier binders (`\num_of`, `\product`, `\min`,
-     *    … — only `\forall`/`\exists`/`\sum` are modeled; everything else used
-     *    to be silently encoded as a universal quantifier),
+     *    … — only `\forall`/`\exists`/`\sum`/`\seq_def` are modeled; everything
+     *    else used to be silently encoded as a universal quantifier),
      *  - floating-point *literals* and types are supported as IEEE-754
      *    binary32/binary64 (see `tools/vcg/README.md`); only the constructs listed
      *    there as residual limits (boxed `Float`/`Double`, FP in the string model)
@@ -3113,7 +3115,13 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
             return
         }
-        for ((i, _) in cases.withIndex()) {
+        for ((i, case) in cases.withIndex()) {
+            // A `normal_behavior` case forbids exceptional completion by definition;
+            // requiring the invariant under `$exc` there would ask the solver to prove
+            // the abrupt path unreachable through the whole body, which for quantified
+            // invariants (e.g. ClassicQuickHeap#pop) is needlessly expensive. The
+            // ordinary and `exceptional_behavior` cases still carry the exit check.
+            if (case.behavior.orElse(null)?.value == JmlBehaviorKeyword.NORMAL) continue
             var ante = exc
             for (r in entryCaseRequires.getOrElse(i) { emptyList() }) ante = term.and(ante, r)
             addObligation(
@@ -3140,9 +3148,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * `\nothing` in either clause makes the type test unsatisfiable (skip for
      * `signals`, `false` for `signals_only`); `\everything` removes the restriction.
      *
-     * A *callee's* `signals`/`signals_only` clauses are **not** assumed at a call
-     * site: the contract-call encoding does not model callee exceptions yet (see
-     * `tools/vcg/README.md`). Only the callable under verification is checked.
+     * This method checks only the callable under verification. A *callee's*
+     * `signals`/`signals_only` clauses are assumed at contract call sites (see
+     * [contractCall] and [constructorContract]); an inlined callee's `$exc`/`$excval`
+     * flow back into the caller so try/catch and signals clauses observe them.
      */
     private fun checkSignals() {
         val exc = flag(ExprTranslator.EXC)
@@ -3938,6 +3947,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             } else {
                 null
             },
+            staticFieldHandler = { fieldAccess, field -> staticFieldRead(fieldAccess, field) },
         )
     }
 
@@ -4046,6 +4056,41 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         envTypes[key] = sType
         if (v.javaType != null) envJavaTypes[key] = v.javaType
         return v
+    }
+
+    /** Reads a static field through a type qualifier (`C.f`, e.g. a user class
+     *  named `Integer` whose `MAX_VALUE` is not `java.lang.Integer.MAX_VALUE`).
+     *  The field is an SMT constant keyed by declaring type and field name with
+     *  its resolved Java sort; mutable user statics are not modeled, so an
+     *  unconstrained constant is a sound over-approximation (never an ill-sorted
+     *  receiver field selection on the type name). */
+    private fun staticFieldRead(
+        e: FieldAccessExpr,
+        field: ResolvedFieldDeclaration,
+    ): SExpr? {
+        val owner = try {
+            field.declaringType().qualifiedName
+        } catch (ex: Exception) {
+            return null
+        }
+        val fieldName = try {
+            field.name
+        } catch (ex: Exception) {
+            e.nameAsString
+        }
+        val jType = try {
+            field.type
+        } catch (ex: Exception) {
+            null
+        }
+        val sType = jType?.let { safeType(it) }
+            ?: if (options.mode == VerificationMode.BOUNDED) SmtType.BV32 else SmtType.INT
+        val safeOwner = owner.replace(Regex("[^A-Za-z0-9_]"), "_")
+        val name = "static_${safeOwner}_$fieldName"
+        if (!query.isDeclared(name)) {
+            declareSmtConst(name, sType)
+        }
+        return term.variable(sType, jType, name)
     }
 
     private fun declareUnknown(name: String): SExpr {
@@ -7456,6 +7501,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // constants of the language, not field reads of an object: substitute
             // the value before the receiver-based read/nullcheck paths.
             JavaConstants.resolve(e, translator)?.let { return it }
+            if (e.scope is NameExpr) {
+                val field = try {
+                    e.resolve() as? ResolvedFieldDeclaration
+                } catch (ex: Exception) {
+                    null
+                }
+                if (field != null && field.isStatic) {
+                    staticFieldRead(e, field)?.let { return it }
+                }
+            }
             // Dereferencing a null receiver is a runtime error; `this` is already
             // asserted non-null. P4.2: an array's `length` is a dereference too —
             // arrays are nullable references, so `a.length` on a possibly null

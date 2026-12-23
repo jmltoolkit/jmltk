@@ -66,9 +66,12 @@ enum class CallStrategy {
  * @param checkNull emit VCs asserting no null-pointer dereference (receiver of an
  *   instance method call / field read)
  * @param checkCast emit VCs asserting reference casts are type-correct
- * @param checkNegativeArraySize emit VCs asserting no array is created with a negative size
+ * @param checkNegativeArraySize emit VCs asserting no array is created with a negative
+ *   size (length is assumed non-negative per array location, not by a global axiom,
+ *   so the negative-size obligation stays falsifiable)
  * @param checkStringIndex emit VCs asserting indices into `String`/`StringBuilder` are in
- *   bounds, and model `String.length()` as an uninterpreted length function
+ *   bounds, and model the pure `String` operations (and `length()` on
+ *   `String`/`StringBuilder`/`StringBuffer`) as abstract-string model reads
  * @param allowUnrefinedCalls instead of rejecting a call whose callee has no JML
  *   contract and no body (unresolvable, or a bodyless native/abstract method without
  *   a contract), havoc the caller-visible frame (`this.*`, arrays, field maps) and

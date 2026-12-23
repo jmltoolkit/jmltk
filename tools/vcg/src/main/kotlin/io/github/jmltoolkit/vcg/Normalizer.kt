@@ -74,6 +74,12 @@ import io.github.jmltoolkit.vcg.ir.NfSwitch
 import io.github.jmltoolkit.vcg.ir.NfSwitchCase
 import io.github.jmltoolkit.vcg.ir.withOrigin
 
+private val REFINING_REQUIRES =
+    setOf(JmlClauseKeyword.REQUIRES, JmlClauseKeyword.REQUIRES_FREE, JmlClauseKeyword.PRE)
+
+private val REFINING_ENSURES =
+    setOf(JmlClauseKeyword.ENSURES, JmlClauseKeyword.ENSURES_FREE, JmlClauseKeyword.POST)
+
 /**
  * Transforms a Java statement block into the normal form IR (see [io.github.jmltoolkit.vcg.ir]).
  *
@@ -82,19 +88,16 @@ import io.github.jmltoolkit.vcg.ir.withOrigin
  *  * `for` loops are desugared into initialization + `while` shape (contracts stay
  *    attached to the original loop node),
  *  * `do-while` loops are unrolled once,
- *  * `foreach` loops over arrays are desugared into an index loop,
- *  * `switch` is desugared (without fall-through) into an if-chain,
+ *  * `foreach` loops over an array operand are desugared into an index loop over
+ *    the once-evaluated array reference,
+ *  * `switch` statements are lowered with Java fall-through and arrow/pattern
+ *    labels (pattern selectors are atomized once), and `switch` expressions are
+ *    translated through guarded arm evaluation in the expression translator,
  *  * JML `assert`/`assume` statements are mapped to [NfAssert]/[NfAssume].
  *
  * Original variable names are preserved; the engine only adds version suffixes
  * and keeps a mapping back to the original names.
  */
-private val REFINING_REQUIRES =
-    setOf(JmlClauseKeyword.REQUIRES, JmlClauseKeyword.REQUIRES_FREE, JmlClauseKeyword.PRE)
-
-private val REFINING_ENSURES =
-    setOf(JmlClauseKeyword.ENSURES, JmlClauseKeyword.ENSURES_FREE, JmlClauseKeyword.POST)
-
 class Normalizer {
     private var tmpCounter = 0
 

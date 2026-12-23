@@ -59,7 +59,7 @@ class ClassicQuickHeapVcgTest {
     ): Map<String, VcgResult.Status> {
         val result = Vcg(VcgContext.of(callable), options).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs for ${callable.nameAsString}")
-        return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
+        return SolverTimeouts.checkedStatuses(result, timeoutMillis)
     }
 
     @Test
@@ -105,7 +105,11 @@ class ClassicQuickHeapVcgTest {
         // rather than `sat`: the mutant must just not be proven
         // a mutant only needs one condition that is not proven: an UNKNOWN after a
         // short budget shows that as well as a FAILED (a timeout never proves)
-        val st = statuses(callable, timeoutMillis = 5_000)
-        assertTrue(st.values.any { it != VcgResult.Status.PROVEN }, "mutant of $method verified: $st")
+        val result = Vcg(VcgContext.of(callable), options).verify()
+        val st = SolverTimeouts.checkedStatusesPartial(result, 5_000)
+        assertTrue(
+            st.values.any { it == VcgResult.Status.FAILED || it == VcgResult.Status.UNKNOWN },
+            "mutant of $method verified: $st"
+        )
     }
 }

@@ -268,7 +268,7 @@ class Issue114CorpusTest {
         assertTrue(result.conditions.isNotEmpty(), "no VCs generated for $label")
         val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
-            answer.consumeErrors()
+            SolverTimeouts.assertNoSolverErrors(answer, result)
             assertTrue(answer.isSymbol("unsat"), "VC ${vc.id} (${vc.description}) not proven\n${result.query}")
             answer.consume()
         }

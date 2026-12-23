@@ -194,7 +194,7 @@ class SoundnessReviewFixesTest {
         val method = cu.findAll(MethodDeclaration::class.java).single { it.nameAsString == name }
         val result = Vcg(VcgContext.of(method), options).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs for $name")
-        val st = result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)
+        val st = SolverTimeouts.checkedStatuses(result)
         return result.conditions.associateWith { st[it.id]!! }
     }
 
@@ -230,7 +230,14 @@ class SoundnessReviewFixesTest {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         for (options in modes) {
             val st = statuses("shadowedIntegerWrong", options)
-            assertTrue(st.values.any { it != VcgResult.Status.PROVEN }, "${options.mode}: $st")
+            assertTrue(
+                st.values.any { it == VcgResult.Status.FAILED },
+                "${options.mode}: shadowed wrapper constant must be refuted: $st"
+            )
+            assertTrue(
+                st.values.none { it == VcgResult.Status.UNKNOWN },
+                "${options.mode}: query must be well-sorted: $st"
+            )
         }
     }
 

@@ -73,7 +73,7 @@ class PlanReviewVcgTest {
     private fun statuses(result: VcgResult, options: VcgOptions = u): Map<String, VcgResult.Status> {
         Assumptions.assumeTrue(Z3.z3Installed(), "z3 not installed")
         val timeout = SolverTimeouts.perInstanceMillis
-        val map = result.check(timeoutMillis = timeout)
+        val map = SolverTimeouts.checkedStatuses(result, timeout)
         val label = result.conditions.firstOrNull()?.id ?: "?"
         assertTrue(
             map.size == result.conditions.size,

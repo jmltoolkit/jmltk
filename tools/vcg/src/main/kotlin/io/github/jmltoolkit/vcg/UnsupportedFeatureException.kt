@@ -8,8 +8,8 @@ import com.github.javaparser.Range
 
 /**
  * Raised when verification-condition generation encounters a construct the VCG
- * cannot model (multi-dimensional array creation, switch expressions, lambdas,
- * anonymous classes, unsupported JML keywords such as `\fresh`, …).
+ * cannot model (multi-dimensional array creation, lambdas, anonymous classes,
+ * enums, unsupported JML keywords such as `\fresh`, unsupported frame shapes, …).
  *
  * Generation aborts on the first such construct. The message names the
  * construct; when the offending node is attached to a parsed compilation unit,

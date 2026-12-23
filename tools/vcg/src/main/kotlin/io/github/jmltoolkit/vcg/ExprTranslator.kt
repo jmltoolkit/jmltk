@@ -44,6 +44,7 @@ import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
+import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration
 import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -204,6 +205,9 @@ class ExprTranslator(
     /** Pure translation path for method calls in specification expressions: no
      *  engine-state havoc or top-level obligations may be emitted there. */
     val pureCallHandler: ((MethodCallExpr, (Expression) -> SExpr) -> SExpr?)? = null,
+    /** Translates a read of a static field through a type qualifier (`C.f`); the
+     *  scope is a type, not an object value, so it must not become a receiver. */
+    val staticFieldHandler: ((FieldAccessExpr, ResolvedFieldDeclaration) -> SExpr?)? = null,
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -229,6 +233,7 @@ class ExprTranslator(
             switchSelectorEvaluator = switchSelectorEvaluator,
             switchArmEvaluator = switchArmEvaluator,
             pureCallHandler = pureCallHandler,
+            staticFieldHandler = staticFieldHandler,
         )
 
     /** Pattern binders installed for the current arm/function body. */
@@ -1666,6 +1671,16 @@ class ExprTranslator(
         // compile-time constants of the language: emit their value instead of an
         // ill-sorted field read of a (non-existent) wrapper-class object.
         JavaConstants.resolve(n, translator)?.let { return it }
+        if (n.scope is NameExpr) {
+            val field = try {
+                n.resolve() as? ResolvedFieldDeclaration
+            } catch (e: Exception) {
+                null
+            }
+            if (field != null && field.isStatic) {
+                staticFieldHandler?.invoke(n, field)?.let { return it }
+            }
+        }
         val scope = n.scope.accept(this, arg)!!
         if (n.nameAsString == "length" && isSeq(scope)) return JmlSeqState.length(scope)
         if (n.nameAsString == "length") {

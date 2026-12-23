@@ -126,6 +126,65 @@ class SpecialDocsProcessorProviderTest {
     }
 
     @Test
+    fun `processing the same file in a later round emits docs once`() {
+        val target = ksClass(TARGET, classKind = ClassKind.INTERFACE)
+        val declarations = mutableListOf<KSDeclaration>()
+        val file = ksFile("/src/Rules.kt") { declarations }
+        declarations += ksClass(
+            "io.example.TopLevelRule",
+            docString = "Top level doc",
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        val codeGenerator = RecordingCodeGenerator()
+        val processor = SpecialDocsProcessorProvider().create(
+            environment(mapOf("specialInterface" to TARGET), codeGenerator),
+        )
+        val resolver = resolver(listOf(file))
+
+        processor.process(resolver)
+        processor.process(resolver)
+
+        assertEquals(
+            listOf("META-INF/docs/io.example.TopLevelRule.md" to "Top level doc"),
+            codeGenerator.files.map { it.path to it.content },
+        )
+    }
+
+    @Test
+    fun `duplicate qualified names emit one doc and warn`() {
+        val target = ksClass(TARGET, classKind = ClassKind.INTERFACE)
+        val declarations = mutableListOf<KSDeclaration>()
+        val file = ksFile("/src/Rules.kt") { declarations }
+        declarations += ksClass(
+            "io.example.DuplicateRule",
+            docString = "First doc",
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        declarations += ksClass(
+            "io.example.DuplicateRule",
+            docString = "Second doc",
+            superTypes = listOf(target),
+            containingFile = file,
+        )
+        val codeGenerator = RecordingCodeGenerator()
+        val logger = RecordingLogger()
+        val processor = SpecialDocsProcessorProvider().create(
+            environment(mapOf("specialInterface" to TARGET), codeGenerator, logger),
+        )
+
+        processor.process(resolver(listOf(file)))
+
+        assertEquals(
+            listOf("META-INF/docs/io.example.DuplicateRule.md" to "First doc"),
+            codeGenerator.files.map { it.path to it.content },
+        )
+        assertEquals(1, logger.warnings.size)
+        assertTrue(logger.warnings.single().contains("io.example.DuplicateRule"))
+    }
+
+    @Test
     fun `only concrete classes implementing target are documented`() {
         val target = ksClass(TARGET, docString = "Target doc", classKind = ClassKind.INTERFACE)
         val declarations = mutableListOf<KSDeclaration>()

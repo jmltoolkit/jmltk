@@ -45,17 +45,47 @@ class SpecialDocsProcessor(
     private val logger: KSPLogger,
     private val targetInterface: String,
 ) : SymbolProcessor {
+    private data class RuleDoc(
+        val fileName: String,
+        val content: String,
+        val sourceFile: KSFile,
+        val declaration: KSClassDeclaration,
+    )
+
+    private val processed = mutableSetOf<String>()
+
     override fun process(resolver: Resolver): List<KSAnnotated> {
         val declarations = mutableListOf<KSClassDeclaration>()
         resolver.getAllFiles().forEach { file ->
             file.declarations.forEach { collectRules(it, declarations) }
         }
-        declarations.forEach { classDecl ->
-            val fileName = classDecl.qualifiedName?.asString() ?: return@forEach
-            val file = classDecl.containingFile ?: return@forEach
-            val str = classDecl.docString?.trim() ?: return@forEach
-            logger.info("Found documentation $fileName")
-            store(fileName, str, file)
+        val candidates = declarations.mapNotNull { classDecl ->
+            val fileName = classDecl.qualifiedName?.asString() ?: return@mapNotNull null
+            val file = classDecl.containingFile ?: return@mapNotNull null
+            val str = classDecl.docString?.trim() ?: return@mapNotNull null
+            RuleDoc(fileName, str, file, classDecl)
+        }
+
+        val newCandidates = mutableListOf<RuleDoc>()
+        val seen = mutableSetOf<String>()
+        candidates.forEach { candidate ->
+            if (candidate.fileName in processed) {
+                return@forEach
+            }
+            if (!seen.add(candidate.fileName)) {
+                logger.warn(
+                    "Duplicate documentation path 'META-INF/docs/${candidate.fileName}.md' for " +
+                        "'${candidate.fileName}'; keeping the first declaration",
+                    candidate.declaration,
+                )
+                return@forEach
+            }
+            newCandidates += candidate
+        }
+        newCandidates.forEach { candidate ->
+            logger.info("Found documentation ${candidate.fileName}")
+            store(candidate.fileName, candidate.content, candidate.sourceFile)
+            processed += candidate.fileName
         }
 
         return emptyList()
@@ -90,6 +120,9 @@ class SpecialDocsProcessor(
                 it.write(str)
             }
         } catch (e: FileAlreadyExistsException) {
+            if (fileName !in processed) {
+                throw e
+            }
         }
     }
 

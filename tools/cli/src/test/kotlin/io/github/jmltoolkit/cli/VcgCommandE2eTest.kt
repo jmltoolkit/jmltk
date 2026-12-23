@@ -203,6 +203,30 @@ class VcgCommandE2eTest {
     }
 
     @Test
+    fun failingConditionExitsNonzero() {
+        assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val file = java.nio.file.Files.createTempFile("FailingContract", ".java")
+        try {
+            java.nio.file.Files.writeString(
+                file,
+                """
+                class FailingContract {
+                    /*@ requires true; @*/
+                    /*@ ensures \result > 0; @*/
+                    int value() { return -1; }
+                }
+                """.trimIndent()
+            )
+            val res = runCli(file.toString())
+            assertTrue(res.exitCode != 0, "expected nonzero exit code, output:\n${res.output}")
+            assertTrue(res.lines.any { it.trimStart().startsWith("FAIL") }, res.output)
+            assertTrue(res.lines.any { it.contains("failing") }, res.output)
+        } finally {
+            java.nio.file.Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
     fun vcgTimeoutOptionIsAcceptedAndKeepsTheResult() {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         // the explicit per-callable budget (60 s, the default) is accepted and does

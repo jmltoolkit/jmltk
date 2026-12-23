@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.cli
 
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.multiple
@@ -47,9 +48,13 @@ class StatCommand : FileBasedCommand("stat") {
     ).multiple()
 
     override fun run() {
+        if (files.isEmpty()) {
+            throw CliktError("No input files specified", statusCode = 1)
+        }
         val config = createParserConfiguration(activeJmlKeys, disableJml, keepJmlDocs = true)
 
         val nodes: Collection<CompilationUnit> = parse(files, config)
+        throwIfParseFailed()
 
         // Compute statistics by visiting each compilation unit
         val rootStats = Statistics()

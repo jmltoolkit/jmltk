@@ -14,6 +14,8 @@ import com.github.ajalt.clikt.parameters.options.help
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
 import io.github.jmltoolkit.jmlstub.StubConfig
 import io.github.jmltoolkit.jmlstub.StubGenerator
 import kotlin.io.path.Path
@@ -49,9 +51,9 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
 
     override fun run() {
         if (files.isEmpty()) {
-            echo("No input files specified")
-            return
+            throw CliktError("No input files specified", statusCode = 1)
         }
+        validateInputs()
         val config = StubConfig(
             outputDir = outputDir,
             files = files,
@@ -62,7 +64,11 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
 
         echo("Generating stubs for ${files.size} files...")
 
-        val stubs = generator.call()
+        val stubs = try {
+            generator.call()
+        } catch (e: Exception) {
+            throw CliktError(e.message ?: "Stub generation failed", statusCode = 1)
+        }
 
         outputDir.createDirectories()
         val outputs = stubs.map { cu ->
@@ -83,5 +89,30 @@ class JmlStubCommand : CliktCommand(name = "stubby") {
         }
 
         echo("Successfully generated ${outputs.size} stub files")
+    }
+
+    private fun validateInputs() {
+        val config = ParserConfiguration()
+        config.setProcessJml(true)
+        config.jmlKeys.clear()
+        config.jmlKeys.add(listOf("key"))
+        val parser = JavaParser(config)
+        val javaFiles = files.flatMap { path ->
+            val file = path.toFile()
+            if (file.isDirectory) {
+                file.walkTopDown().filter { it.isFile && it.name.endsWith(".java") }.toList()
+            } else {
+                listOf(file)
+            }
+        }.filter { it.isFile && it.name.endsWith(".java") }
+        var failed = false
+        for (file in javaFiles) {
+            val result = parser.parse(file)
+            if (result.problems.isNotEmpty()) failed = true
+            result.problems.forEach { echo(it.toString(), err = true) }
+        }
+        if (failed) {
+            throw CliktError("Parsing failed", statusCode = 1)
+        }
     }
 }

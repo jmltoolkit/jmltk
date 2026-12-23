@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.cli
 
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
@@ -43,6 +44,10 @@ import java.util.regex.Pattern
  * (keyed by the *content* sent to the SMT solver, not by condition names).
  * `--vcg-include`/`--vcg-exclude` filter the report by glob expressions on the
  * condition id.
+ *
+ * A run exits with status 1 when parsing fails or when any included condition is
+ * `FAILED`. `UNKNOWN` conditions (solver timeout or documented solver limitation)
+ * do not fail the run unless `--fail-on-unknown` is given.
  *
  * @author Alexander Weigl
  * @version 1 (26.09.26)
@@ -106,18 +111,22 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         "--vcg-timeout",
         help = "per-callable solver timeout in seconds (default: 60)"
     ).int().default(60)
+    private val failOnUnknown by option(
+        "--fail-on-unknown",
+        help = "exit nonzero when any included condition is UNKNOWN (by default only FAILED conditions fail the run)"
+    ).flag()
 
     override fun help(context: Context): String =
         "Verification condition generation for Java + JML (SMT backend, experimental)."
 
     override fun run() {
         if (files.isEmpty()) {
-            echo("no input files")
-            return
+            throw CliktError("no input files", statusCode = 1)
         }
         val config = createParserConfiguration(activeJmlKeys, disableJml)
             .setSymbolResolver(JavaSymbolSolver(combinedTypeSolvers()))
         val cus = parse(files, config)
+        throwIfParseFailed()
         val cache = cacheFile?.let {
             FileVcgCache(it.toPath()).also { c -> c.load() }
         } ?: InMemoryVcgCache()
@@ -135,6 +144,7 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         val outputLock = Object()
         var total = 0
         var failed = 0
+        var unknown = 0
         // Verify and solve each callable in parallel and print its conditions as soon
         // as it is done; the per-callable block keeps the lines of one callable
         // contiguous and the guarded counters make the summary exact.
@@ -142,6 +152,7 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
             val lines = StringBuilder()
             var localTotal = 0
             var localFailed = 0
+            var localUnknown = 0
             for (vc in outcome.result.conditions) {
                 if (!included(vc.id)) continue
                 localTotal++
@@ -154,7 +165,10 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
                         localFailed++
                     }
 
-                    VcgResult.Status.UNKNOWN -> lines.append("  ???? ${vc.id}  ${vc.description}\n")
+                    VcgResult.Status.UNKNOWN -> {
+                        lines.append("  ???? ${vc.id}  ${vc.description}\n")
+                        localUnknown++
+                    }
                 }
             }
             if (lines.isNotEmpty()) {
@@ -162,11 +176,18 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
                     echo(lines.toString().removeSuffix("\n"))
                     total += localTotal
                     failed += localFailed
+                    unknown += localUnknown
                 }
             }
         }
         cache.save()
         echo("$total conditions, $failed failing")
+        if (failed > 0) {
+            throw CliktError("verification failed: $failed failing condition(s)", statusCode = 1)
+        }
+        if (failOnUnknown && unknown > 0) {
+            throw CliktError("verification failed: $unknown unknown condition(s)", statusCode = 1)
+        }
     }
 
     private fun vcgOptions(): VcgOptions {

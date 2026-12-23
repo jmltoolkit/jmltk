@@ -47,6 +47,9 @@ fun main(args: Array<String>) {
     } catch (e: CliktError) {
         cmd.echoFormattedHelp(e)
         exitProcess(e.statusCode)
+    } catch (e: Exception) {
+        System.err.println("Error: ${e.message ?: e.javaClass.simpleName}")
+        exitProcess(1)
     }
 }
 
@@ -82,7 +85,17 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
 
     private fun createLinterConfiguration(): JmlLintingConfig = JmlLintingConfig()
 
+    internal var parseFailed: Boolean = false
+        private set
+
+    internal fun throwIfParseFailed() {
+        if (parseFailed) {
+            throw CliktError("Parsing failed", statusCode = 1)
+        }
+    }
+
     fun parse(files: List<File>, config: ParserConfiguration): Collection<CompilationUnit> {
+        parseFailed = false
         val expanded: MutableList<File> = ArrayList(files.size * 10)
         for (f in files) {
             if (f.isDirectory) {
@@ -96,16 +109,19 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     }
 
     private fun reportOnError(it: ParseResult<CompilationUnit>?): CompilationUnit? {
-        if (it == null) return null
+        if (it == null) {
+            parseFailed = true
+            return null
+        }
 
         val result = it.result.getOrNull()
-        if (result != null) return result
-
+        if (it.problems.isNotEmpty() || result == null) {
+            parseFailed = true
+        }
         for (problem in it.problems) {
             report(problem)
         }
-
-        return null
+        return result
     }
 
     private fun expandDirectory(target: MutableCollection<File>, dir: File) {
@@ -128,6 +144,7 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
         try {
             return p.parse(file)
         } catch (e: FileNotFoundException) {
+            parseFailed = true
             report(Problem("File not found", null, e))
             return null
         }
@@ -156,10 +173,10 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     }
 
     private fun report(problem: Problem) {
-        System.out.println(problem.toString())
+        echo(problem.toString(), err = true)
     }
 
     private fun report(problem: LintProblem) {
-        println(problem.toString())
+        echo(problem.toString(), err = true)
     }
 }

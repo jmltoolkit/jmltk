@@ -6,6 +6,7 @@ File format:
 ---
 run: <shell command>
 ignoreStderr: true|false (optional, default: false)
+exitCode: <int> (optional, default: 0)
 timeout: <seconds> (optional, default: 300)
 ---
 
@@ -102,12 +103,12 @@ def resolve_windows_executable(command: str) -> str:
     return command
 
 
-def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
+def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int, int]:
     """
     Parse a test file with YAML-like frontmatter.
-    
+
     Returns:
-        Tuple of (command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds)
+        Tuple of (command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds, expected_exit_code)
     """
     with open(filepath, 'r', encoding='utf-8') as f:
         content = f.read()
@@ -132,6 +133,7 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
     ignore_stderr = False
     sort_output = False
     timeout_seconds = DEFAULT_TIMEOUT_SECONDS
+    expected_exit_code = 0
 
     for line in header_content.split('\n'):
         line = line.strip()
@@ -151,6 +153,14 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
             # stable, so sorting accepts any completion order.
             value = line[11:].strip().lower()
             sort_output = value in ('true', 'yes', '1')
+        elif line.startswith('exitCode:'):
+            raw = line[9:].strip()
+            try:
+                expected_exit_code = int(raw)
+            except ValueError:
+                raise ValueError(
+                    f"{filepath}: exitCode must be an integer, got {raw!r}"
+                )
         elif line.startswith('timeout:'):
             raw = line[8:].strip()
             try:
@@ -168,7 +178,7 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
     if not command_lines:
         raise ValueError(f"No 'run:' command found in header: {filepath}")
     
-    return command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds
+    return command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds, expected_exit_code
 
 
 def run_command(
@@ -279,7 +289,7 @@ def run_single_test(filepath: Path) -> tuple[bool, str]:
         return False, "File not found"
     
     try:
-        command_lines, expected, ignore_stderr, sort_output, timeout_seconds = parse_test_file(str(filepath))
+        command_lines, expected, ignore_stderr, sort_output, timeout_seconds, expected_exit_code = parse_test_file(str(filepath))
     except ValueError as e:
         return False, str(e)
 
@@ -294,6 +304,17 @@ def run_single_test(filepath: Path) -> tuple[bool, str]:
     except Exception as e:
         return False, f"Command execution failed: {e}"
     
+    if returncode != expected_exit_code:
+        actual_path = filepath.with_suffix(filepath.suffix + ".actual")
+        actual_path.write_text(actual, encoding='utf-8')
+        message = (
+            f"FAILED (exit code {returncode}, expected {expected_exit_code})"
+            f"\n   Actual output written to: {actual_path}"
+        )
+        if stderr:
+            message += "\n" + '\n'.join(f"   stderr: {line}" for line in stderr.split('\n'))
+        return False, message
+
     if compare_output(actual, expected, sort_output):
         return True, "PASSED"
     else:
@@ -338,6 +359,7 @@ def main():
         print("---")
         print("run: <shell command>")
         print("ignoreStderr: true|false (optional, default: false)")
+        print("exitCode: <int> (optional, default: 0)")
         print("sortOutput: true|false (optional, default: false; compare sorted lines)")
         print(f"timeout: <seconds> (optional, default: {DEFAULT_TIMEOUT_SECONDS})")
         print("---")

@@ -93,7 +93,7 @@ class AllowedJmlClauses : LintRuleVisitor() {
     private val LOOP_INVARIANT_CLAUSES: EnumSet<JmlClauseKeyword> =
         clausesFor(
             ContractType.LOOP_INV,
-            LOOPS_INVARIANT_EXTRAS + INF_FLOW_CLAUSES + VARIANT_FAMILY_EXTRAS,
+            LOOPS_INVARIANT_EXTRAS + LOOP_INF_FLOW_CLAUSES + VARIANT_FAMILY_EXTRAS,
         )
 
     private val LOOP_CONTRACT_CLAUSES: EnumSet<JmlClauseKeyword> = blockOrLoopClauses(ContractType.LOOP)

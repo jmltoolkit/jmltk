@@ -2,7 +2,7 @@
  * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
  * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-package com.github.jmlparser.lint.rules
+package io.github.jmltoolkit.lint.rules
 
 import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.Node

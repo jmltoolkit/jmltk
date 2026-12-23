@@ -1,6 +1,5 @@
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 plugins {
     id("standard-kotlin")
@@ -67,6 +66,17 @@ fun createLauncher(name: String, mainClassName: String) =
 
 val lspStart = createLauncher("jmltk-lsp", "io.github.jmltoolkit.lsp.Main")
 
+val releaseDateFile = layout.buildDirectory.file("generated/distribution/.jmltk-release-date")
+val generateReleaseDate = tasks.register("generateReleaseDate") {
+    val output = releaseDateFile
+    outputs.file(output)
+    doLast {
+        val file = output.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(Instant.now().truncatedTo(ChronoUnit.SECONDS).toString() + "\n")
+    }
+}
+
 distributions {
     main {
         contents {
@@ -85,13 +95,16 @@ distributions {
 
             from("distribution") {
                 into(".")
-                exclude(".jmltk-release-date")
+                exclude(".jmltk-release-date", "bin/updater.py", "tests/**", "**/__pycache__/**", "**/*.pyc")
             }
-            from("distribution/.jmltk-release-date") {
+            from("distribution/bin/updater.py") {
+                into("bin")
+                filePermissions {
+                    unix("rwxr-xr-x")
+                }
+            }
+            from(generateReleaseDate) {
                 into(".")
-                expand(
-                    "date" to LocalDateTime.now(ZoneId.of("UTC")).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                )
             }
         }
     }

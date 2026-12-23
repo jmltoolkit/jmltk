@@ -34,6 +34,24 @@ implementation("com.github.javaparser:javaparser-symbol-solver-core:$$mvnversion
 </dependency>
 ```
 
+## Command-line tool and updater
+
+The Gradle distribution in `tools/cli` ships the `jmltk` launcher (`bin/jmltk`), the language-server
+launcher (`bin/jmltk-lsp`), and an in-place updater (`bin/updater.py`). Run the CLI with
+`bin/jmltk --help`; the distribution includes all jars under `lib/`.
+
+To update an installed distribution from GitHub Releases, run:
+
+```bash
+bin/updater.py --target /path/to/jmltk
+```
+
+The updater downloads the release distribution ZIP (an asset containing `bin/jmltk` and `lib/`),
+replaces the managed `bin/` and `lib/` directories as a staged swap (removing stale versioned jars),
+and records the release date in `.jmltk-release-date`. Pre-releases are included by default
+(`--no-pre-releases` restricts updates to stable releases; `--force` reinstalls the latest release).
+The optional `GITHUB_TOKEN` environment variable raises the GitHub API rate limit.
+
 ## License
 
 JavaParser is available either under the terms of the LGPL License or the Apache License. You as the user are entitled

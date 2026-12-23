@@ -4,5 +4,5 @@ plugins {
 
 dependencies {
     api(project(":tools:smt"))
-    implementation(project(":tools:utils"))
+    api(project(":tools:utils"))
 }

@@ -5,8 +5,10 @@
 package io.github.jmltoolkit.vcg
 
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 
@@ -73,6 +75,9 @@ class FileVcgCache(private val file: Path) : VcgCache {
         get() = entries.size
 
     override fun load() {
+        // A reload is a fresh snapshot: stale entries must disappear even when the
+        // file is missing, unreadable or corrupt.
+        entries.clear()
         if (!Files.exists(file)) return
         val props = Properties()
         try {
@@ -84,7 +89,6 @@ class FileVcgCache(private val file: Path) : VcgCache {
             // malformed property text (e.g. a bad \uXXXX escape): start fresh
             return
         }
-        entries.clear()
         for ((key, value) in props) {
             val statuses = parse(value.toString()) ?: continue
             entries[key.toString()] = statuses
@@ -92,28 +96,48 @@ class FileVcgCache(private val file: Path) : VcgCache {
     }
 
     override fun save() {
+        var tmp: Path? = null
         try {
-            file.toAbsolutePath().parent?.let { Files.createDirectories(it) }
+            val target = file.toAbsolutePath()
+            val parent = target.parent
+            parent?.let { Files.createDirectories(it) }
+            val dir = parent ?: target.root ?: Path.of(".")
+            // write to a sibling temp file first, then atomically replace the target:
+            // a crash or full disk during the write leaves the previous cache intact
+            tmp = Files.createTempFile(dir, target.fileName.toString() + ".", ".tmp")
             val props = Properties()
             for ((key, statuses) in entries) {
                 props.setProperty(key, statuses.joinToString(",") { it.name })
             }
-            Files.newOutputStream(file).use { props.store(it, "vcg solver-result cache (content-hash -> statuses)") }
+            Files.newOutputStream(tmp).use { props.store(it, "vcg solver-result cache (content-hash -> statuses)") }
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+            tmp = null
         } catch (e: IOException) {
             // ignore: a read-only location must not abort a verification run
+        } finally {
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp)
+                } catch (_: IOException) {
+                    // best-effort cleanup of a temp file from a failed save
+                }
+            }
         }
     }
 
     /** Parses one comma-separated status list, or `null` for an unparsable value
      *  (a corrupt or older-format entry is skipped, not an error). */
-    private fun parse(value: String): List<VcgResult.Status>? =
-        if (value.isEmpty() || value == ",") {
-            emptyList()
-        } else {
-            try {
-                value.split(',').map { VcgResult.Status.valueOf(it) }
-            } catch (e: IllegalArgumentException) {
-                null
-            }
+    private fun parse(value: String): List<VcgResult.Status>? {
+        if (value.isEmpty()) return emptyList()
+        return try {
+            val parts = value.split(',')
+            if (parts.any { it.isEmpty() }) null else parts.map { VcgResult.Status.valueOf(it) }
+        } catch (e: IllegalArgumentException) {
+            null
         }
+    }
 }

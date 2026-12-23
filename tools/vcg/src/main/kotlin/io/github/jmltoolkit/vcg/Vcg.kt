@@ -339,7 +339,6 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         rejectBoxedTypes()
         rejectGenericTypeVariables()
         rejectEnumMember(ctx.callable)
-        validateRefiningBlocks()
         // Class initialization is not modeled: a non-empty static initializer
         // block may write mutable static state or call methods. Its effects are
         // neither executed at callable entry (the state may already differ) nor
@@ -604,6 +603,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
         }
         rejectUnsupportedContractClauses(root)
+        validateRefiningBlocks(root)
     }
 
     /**
@@ -729,8 +729,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
     }
 
-    private fun validateRefiningBlocks() {
-        for (region in ctx.callable.findAll(JmlRefiningStmt::class.java)) {
+    private fun validateRefiningBlocks(root: Node = ctx.callable) {
+        for (region in root.findAll(JmlRefiningStmt::class.java)) {
             for (contract in region.contracts) {
                 contract.behavior.ifPresent { behavior ->
                     if (behavior.value != JmlBehaviorKeyword.NONE) {
@@ -2926,6 +2926,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun assumeLengthNonNeg(arr: SExpr) {
         val a = arr.smtType as? SmtType.Array ?: return
         if (arr.toString().startsWith("fld$")) return
+        // Field maps are encoded with the same SMT array sort shape but their
+        // index is the reference sort U, not the model integer sort of a Java
+        // array: never apply the array-length function to them.
+        if (a.from === SmtType.JAVA_OBJECT) return
         val key = arr.toString()
         if (!nonNegLengthTerms.add(key)) return
         val zero = if (options.mode == VerificationMode.UNBOUNDED) {

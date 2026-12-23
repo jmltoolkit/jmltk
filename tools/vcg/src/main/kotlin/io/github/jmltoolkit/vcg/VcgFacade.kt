@@ -13,9 +13,10 @@ import java.io.PrintWriter
 import java.io.StringWriter
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.ForkJoinTask
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Facade around the VCG engine and the SMT solvers.
@@ -63,7 +64,7 @@ class VcgFacade(
 
     /** Generates the verification conditions of the given callables in parallel. */
     fun verifyAll(callables: Collection<CallableDeclaration<*>>): List<VcgResult> =
-        callables.map { pool.submit<VcgResult> { verify(it) } }.map { it.get() }
+        awaitAll(callables.map { c -> pool.submit<VcgResult> { verify(c) } })
 
     /** Generates the verification conditions of the given compilation units in parallel. */
     fun verifyAll(cus: Iterable<CompilationUnit>): List<VcgResult> = verifyAll(targets(cus))
@@ -104,7 +105,7 @@ class VcgFacade(
      * input order (submission order is preserved by joining in order).
      */
     fun checkAll(results: Collection<VcgResult>): List<VcgOutcome> =
-        results.map { r -> pool.submit<VcgOutcome> { VcgOutcome(r, check(r)) } }.map { it.get() }
+        awaitAll(results.map { r -> pool.submit<VcgOutcome> { VcgOutcome(r, check(r)) } })
 
     /** Convenience: [verify] + [check] for a single callable. */
     fun verifyAndCheck(callable: CallableDeclaration<*>): VcgOutcome {
@@ -115,12 +116,14 @@ class VcgFacade(
     /** Convenience: [verifyAndCheck] for many callables, run in parallel on [pool]. */
     fun verifyAndCheckAll(callables: Collection<CallableDeclaration<*>>): List<VcgOutcome> {
         if (callables.isEmpty()) return emptyList()
-        return callables.map { c ->
-            pool.submit<VcgOutcome> {
-                val result = verify(c)
-                VcgOutcome(result, check(result))
+        return awaitAll(
+            callables.map { c ->
+                pool.submit<VcgOutcome> {
+                    val result = verify(c)
+                    VcgOutcome(result, check(result))
+                }
             }
-        }.map { it.get() }
+        )
     }
 
     /** Convenience: [verifyAndCheck] for the targets of the given compilation units. */
@@ -139,22 +142,61 @@ class VcgFacade(
         onOutcome: (VcgOutcome) -> Unit,
     ) {
         if (callables.isEmpty()) return
-        val latch = CountDownLatch(callables.size)
-        val failures = ConcurrentLinkedQueue<Throwable>()
-        for (c in callables) {
-            pool.execute {
-                try {
+        val workFailure = AtomicReference<Throwable?>(null)
+        val callbackFailures = ConcurrentLinkedQueue<Throwable>()
+        val tasks = callables.map { c ->
+            pool.submit<Unit> {
+                if (workFailure.get() != null) return@submit
+                val outcome = try {
                     val result = verify(c)
-                    onOutcome(VcgOutcome(result, check(result)))
+                    VcgOutcome(result, check(result))
                 } catch (t: Throwable) {
-                    failures.add(t)
-                } finally {
-                    latch.countDown()
+                    workFailure.compareAndSet(null, t)
+                    return@submit
+                }
+                if (workFailure.get() == null) {
+                    try {
+                        onOutcome(outcome)
+                    } catch (t: Throwable) {
+                        callbackFailures.add(t)
+                    }
                 }
             }
         }
-        latch.await()
-        failures.firstOrNull()?.let { throw it }
+        var taskFailure: Throwable? = null
+        for (task in tasks) {
+            try {
+                task.get()
+            } catch (e: ExecutionException) {
+                if (taskFailure == null) taskFailure = e.cause ?: e
+                break
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                if (taskFailure == null) taskFailure = e
+                break
+            } catch (e: java.util.concurrent.CancellationException) {
+                // another task already failed and cancelled the batch
+            }
+            if (workFailure.get() != null) break
+        }
+        val work = taskFailure ?: workFailure.get()
+        if (work != null) {
+            tasks.forEach { it.cancel(true) }
+            val primary = batchCause(work)
+            val all = callbackFailures.toList()
+            for (other in all) {
+                if (other !== primary) primary.addSuppressed(other)
+            }
+            throwBatch(primary)
+        }
+        if (callbackFailures.isNotEmpty()) {
+            val all = callbackFailures.toList()
+            val primary = batchCause(all.first())
+            for (other in all.drop(1)) {
+                if (other !== primary) primary.addSuppressed(other)
+            }
+            throwBatch(primary)
+        }
     }
 
     /** Convenience: [verifyAndCheckAll] with an outcome callback for the given compilation units. */
@@ -171,6 +213,56 @@ class VcgFacade(
         val result: VcgResult,
         val statuses: Map<String, VcgResult.Status>,
     )
+
+    /** Awaits every submitted task in submission order. On the first failure the
+     * remaining tasks are cancelled and the underlying cause (not the
+     * [ExecutionException] wrapper) is rethrown, preserving structured exceptions
+     * such as [UnsupportedFeatureException] with their source range. */
+    private fun <T> awaitAll(tasks: List<ForkJoinTask<T>>): List<T> {
+        val results = ArrayList<T>(tasks.size)
+        try {
+            for (task in tasks) results.add(task.get())
+            return results
+        } catch (e: Throwable) {
+            tasks.forEach { it.cancel(true) }
+            when (e) {
+                is ExecutionException -> throwBatch(batchCause(e.cause ?: e))
+
+                is InterruptedException -> {
+                    Thread.currentThread().interrupt()
+                    throw e
+                }
+
+                else -> throw e
+            }
+        }
+    }
+
+    private fun batchCause(t: Throwable): Throwable {
+        var cur: Throwable = t
+        while (true) {
+            val cause = cur.cause
+            if (cause != null && cur.message == cause.toString()) {
+                // ForkJoinTask reconstructs a thrown exception through its
+                // (Throwable) constructor when read from another thread, which
+                // replaces the message with the original exception's toString();
+                // unwrap back to the original structured exception.
+                cur = cause
+                continue
+            }
+            if (cur is ExecutionException) {
+                cur = cause ?: return cur
+                continue
+            }
+            return cur
+        }
+    }
+
+    private fun throwBatch(t: Throwable): Nothing = when (t) {
+        is RuntimeException -> throw t
+        is Error -> throw t
+        else -> throw RuntimeException(t)
+    }
 
     companion object {
         /**
@@ -189,35 +281,117 @@ class VcgFacade(
                 .joinToString("") { "%02x".format(it) }
         }
 
-        /** Strips comments, newlines, tabs, doubled spaces and `:named` symbols. */
-        fun normalize(content: String): String =
-            content
-                .lineSequence()
-                .map { stripComment(it) }
-                .joinToString(" ")
-                .replace(Regex(":named\\s+[^\\s()]+"), ":named vc")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-
-        /**
-         * Removes an SMT-LIB `;` comment from [line]. A `;` inside a string literal
-         * (`"a;b"`, with `""` as the escaped quote) or a quoted symbol (`|a;b|`) is
-         * content, not a comment start: cutting there would make queries that differ
-         * only after it share a cache key.
-         */
-        private fun stripComment(line: String): String {
-            var inString = false
-            var inSymbol = false
-            for ((i, c) in line.withIndex()) {
-                when {
-                    inString -> if (c == '"') inString = false
-                    inSymbol -> if (c == '|') inSymbol = false
-                    c == '"' -> inString = true
-                    c == '|' -> inSymbol = true
-                    c == ';' -> return line.substring(0, i)
+        /** Strips comments and normalizes whitespace between tokens, replacing
+         *  the `:named` symbol with a fixed placeholder. String literals and quoted
+         *  symbols are copied verbatim (including whitespace, `;` and `:named`
+         *  text), and doubled quotes `""` inside strings are handled per SMT-LIB. */
+        fun normalize(content: String): String {
+            val out = StringBuilder(content.length)
+            var pendingSpace = false
+            var i = 0
+            fun spaceIfNeeded() {
+                if (pendingSpace && out.isNotEmpty()) out.append(' ')
+                pendingSpace = false
+            }
+            fun skipString() {
+                // i points at the opening quote
+                i++
+                while (i < content.length) {
+                    if (content[i] == '"') {
+                        if (i + 1 < content.length && content[i + 1] == '"') {
+                            i += 2
+                        } else {
+                            i++
+                            break
+                        }
+                    } else {
+                        i++
+                    }
                 }
             }
-            return line
+            fun skipQuotedSymbol() {
+                // i points at the opening '|'
+                i++
+                while (i < content.length) {
+                    val ch = content[i]
+                    if (ch == '\\' && i + 1 < content.length) {
+                        i += 2
+                        continue
+                    }
+                    i++
+                    if (ch == '|') break
+                }
+            }
+            while (i < content.length) {
+                val c = content[i]
+                when {
+                    c.isWhitespace() -> {
+                        if (out.isNotEmpty()) pendingSpace = true
+                        i++
+                    }
+
+                    c == ';' -> {
+                        i++
+                        while (i < content.length && content[i] != '\n' && content[i] != '\r') i++
+                        if (out.isNotEmpty()) pendingSpace = true
+                    }
+
+                    c == '"' -> {
+                        val start = i
+                        skipString()
+                        spaceIfNeeded()
+                        out.append(content, start, i)
+                    }
+
+                    c == '|' -> {
+                        val start = i
+                        skipQuotedSymbol()
+                        spaceIfNeeded()
+                        out.append(content, start, i)
+                    }
+
+                    else -> {
+                        if (c == ':' && content.regionMatches(i, ":named", 0, 6)) {
+                            val beforeOk = i == 0 ||
+                                content[i - 1].let { it.isWhitespace() || it == '(' || it == ')' || it == ';' }
+                            val end = i + 6
+                            val afterOk = end >= content.length ||
+                                content[end].let { it.isWhitespace() || it == '(' || it == ')' || it == ';' }
+                            if (beforeOk && afterOk) {
+                                spaceIfNeeded()
+                                out.append(":named vc")
+                                i = end
+                                while (i < content.length && content[i].isWhitespace()) i++
+                                if (i < content.length) {
+                                    when (val next = content[i]) {
+                                        '"' -> skipString()
+
+                                        '|' -> skipQuotedSymbol()
+
+                                        '(', ')' -> {}
+
+                                        ';' -> {}
+
+                                        else ->
+                                            while (i < content.length &&
+                                            !content[i].isWhitespace() &&
+                                            content[i] != '(' && content[i] != ')' && content[i] != ';'
+                                        ) {
+                                            i++
+                                        }
+                                    }
+                                }
+                                if (i < content.length && content[i].isWhitespace()) pendingSpace = true
+                                continue
+                            }
+                        }
+                        spaceIfNeeded()
+                        out.append(c)
+                        i++
+                    }
+                }
+            }
+            return out.toString()
         }
 
         private fun hasBody(callable: CallableDeclaration<*>): Boolean = when (callable) {

@@ -35,6 +35,14 @@ import java.nio.file.attribute.BasicFileAttributes
 import kotlin.jvm.optionals.getOrNull
 import kotlin.system.exitProcess
 
+/**
+ * Entry point of the `jmltk` CLI.
+ *
+ * Example:
+ * ```bash
+ * jmltk vcg Example.java --loop-invariant
+ * ```
+ */
 fun main(args: Array<String>) {
     val cmd = Main().subcommands(
         J2JCommand(), LintCommand(), PrettyPrintCommand(), PpCommand(), XPathCommand(),
@@ -55,6 +63,13 @@ fun main(args: Array<String>) {
 }
 
 /**
+ * Top-level `jmltk` command that dispatches to the tool subcommands.
+ *
+ * Example:
+ * ```bash
+ * jmltk --help
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (12/31/21)
  */
@@ -121,6 +136,15 @@ internal fun expandInputFiles(
     return expanded.sortedBy { it.path }
 }
 
+/**
+ * Base class for commands that parse Java/JML files and share `--jml-key`,
+ * `--disable-jml` and positional file arguments.
+ *
+ * Example:
+ * ```bash
+ * jmltk stat --jml-key key Example.java
+ * ```
+ */
 abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     val activeJmlKeys by option("--jml-key").multiple()
     val disableJml by option("--disable-jml").flag()

@@ -8,7 +8,11 @@ import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.body.FieldDeclaration
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
+import io.github.jmltoolkit.vcg.CallStrategy
+import io.github.jmltoolkit.vcg.LoopStrategy
+import io.github.jmltoolkit.vcg.VerificationMode
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -76,6 +80,50 @@ class VcgCommandTest {
         val field = parseResult.result.get().findFirst(FieldDeclaration::class.java).orElseThrow()
         val resolved = field.getElementType().asClassOrInterfaceType().resolve()
         assertEquals("com.example.Helper", resolved.describe())
+    }
+
+    @Test
+    fun `vcg option mapping applies policies and flags`() {
+        val defaults = VcgCommand.mapVcgOptions()
+        assertEquals(VerificationMode.BOUNDED, defaults.mode)
+        assertEquals(LoopStrategy.UNROLL, defaults.defaultLoopStrategy)
+        assertEquals(10, defaults.defaultUnrollDepth)
+        assertEquals(CallStrategy.CONTRACT, defaults.defaultCallStrategy)
+        assertTrue(defaults.checkUnwinding)
+        assertTrue(defaults.checkNull)
+        assertTrue(defaults.checkDivision)
+        assertTrue(defaults.checkIndex)
+        assertTrue(defaults.checkCast)
+        assertTrue(defaults.checkNegativeArraySize)
+        assertTrue(defaults.checkStringIndex)
+        assertFalse(defaults.checkOverflow)
+
+        val none = VcgCommand.mapVcgOptions(checksPolicy = "none")
+        assertFalse(none.checkNull)
+        assertFalse(none.checkDivision)
+        assertFalse(none.checkOverflow)
+        val noneWithNull = VcgCommand.mapVcgOptions(checksPolicy = "none", checkNull = true)
+        assertTrue(noneWithNull.checkNull)
+        assertFalse(noneWithNull.checkDivision)
+
+        val all = VcgCommand.mapVcgOptions(checksPolicy = "all")
+        assertTrue(all.checkOverflow && all.checkNull && all.checkDivision && all.checkIndex)
+        assertTrue(all.checkCast && all.checkNegativeArraySize && all.checkStringIndex)
+
+        val strict = VcgCommand.mapVcgOptions(
+            unbounded = true,
+            invariant = true,
+            unroll = 3,
+            allowUnrefinedCalls = true,
+            noUnwindingCheck = true,
+            checkOverflow = true,
+        )
+        assertEquals(VerificationMode.UNBOUNDED, strict.mode)
+        assertEquals(LoopStrategy.INVARIANT, strict.defaultLoopStrategy)
+        assertEquals(3, strict.defaultUnrollDepth)
+        assertTrue(strict.allowUnrefinedCalls)
+        assertFalse(strict.checkUnwinding)
+        assertTrue(strict.checkOverflow)
     }
 
     @Test

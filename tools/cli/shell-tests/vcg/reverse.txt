@@ -1,6 +1,6 @@
 ---
 # 05-ReverseArray verifies completely (30 conditions, 0 failing): an `assignable b[*]` loop keeps the array's length, so reverse2's store index is in bounds.
-run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/src/test/resources/key/firstTouch/05-ReverseArray/ReverseArray.java --unbounded --loop-invariant
+run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/shell-tests/vcg/fixtures/05-ReverseArray/ReverseArray.java --unbounded --loop-invariant
 ignoreStderr: true
 sortOutput: true
 ---

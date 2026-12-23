@@ -221,38 +221,21 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         }
     }
 
-    private fun vcgOptions(): VcgOptions {
-        val all = checksPolicy == "all"
-        val none = checksPolicy == "none"
-        // the VcgOptions defaults are the documented default policy: the six
-        // runtime-exception checks on, overflow off (BOUNDED wrap-around already
-        // matches Java; the overflow check only *flags* wraparounds)
-        val base = VcgOptions(
-            mode = if (unbounded) VerificationMode.UNBOUNDED else VerificationMode.BOUNDED,
-            defaultLoopStrategy = if (invariant) LoopStrategy.INVARIANT else LoopStrategy.UNROLL,
-            defaultUnrollDepth = unroll,
-            defaultCallStrategy = CallStrategy.CONTRACT,
-            allowUnrefinedCalls = allowUnrefinedCalls,
-            checkUnwinding = !noUnwindingCheck,
-        )
-        // `--checks=all|none` sets the whole set; `--checks=default` (and no
-        // --checks) keeps the library defaults; individual --check-* flags only
-        // ever enable a check on top of the chosen policy.
-        fun pick(policyBase: Boolean, flag: Boolean): Boolean = when {
-            all -> true
-            none -> flag
-            else -> policyBase || flag
-        }
-        return base.copy(
-            checkOverflow = pick(base.checkOverflow, checkOverflow),
-            checkDivision = pick(base.checkDivision, checkDivision),
-            checkIndex = pick(base.checkIndex, checkIndex),
-            checkNull = pick(base.checkNull, checkNull),
-            checkCast = pick(base.checkCast, checkCast),
-            checkNegativeArraySize = pick(base.checkNegativeArraySize, checkNegativeArraySize),
-            checkStringIndex = pick(base.checkStringIndex, checkStringIndex),
-        )
-    }
+    private fun vcgOptions(): VcgOptions = mapVcgOptions(
+        unbounded = unbounded,
+        invariant = invariant,
+        unroll = unroll,
+        checksPolicy = checksPolicy,
+        allowUnrefinedCalls = allowUnrefinedCalls,
+        noUnwindingCheck = noUnwindingCheck,
+        checkOverflow = checkOverflow,
+        checkDivision = checkDivision,
+        checkIndex = checkIndex,
+        checkNull = checkNull,
+        checkCast = checkCast,
+        checkNegativeArraySize = checkNegativeArraySize,
+        checkStringIndex = checkStringIndex,
+    )
 
     /** Converts a glob (`*` matches any run of characters, `?` any single one) to a regex. */
     private fun glob(pattern: String): Pattern {
@@ -270,6 +253,54 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
     companion object {
         private val PACKAGE_PATTERN =
             Regex("""(?m)^\s*package\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*;""")
+
+        /** Maps the CLI options of `vcg` onto the VCG engine options. */
+        internal fun mapVcgOptions(
+            unbounded: Boolean = false,
+            invariant: Boolean = false,
+            unroll: Int = 10,
+            checksPolicy: String = "default",
+            allowUnrefinedCalls: Boolean = false,
+            noUnwindingCheck: Boolean = false,
+            checkOverflow: Boolean = false,
+            checkDivision: Boolean = false,
+            checkIndex: Boolean = false,
+            checkNull: Boolean = false,
+            checkCast: Boolean = false,
+            checkNegativeArraySize: Boolean = false,
+            checkStringIndex: Boolean = false
+        ): VcgOptions {
+            val all = checksPolicy == "all"
+            val none = checksPolicy == "none"
+            // the VcgOptions defaults are the documented default policy: the six
+            // runtime-exception checks on, overflow off (BOUNDED wrap-around already
+            // matches Java; the overflow check only *flags* wraparounds)
+            val base = VcgOptions(
+                mode = if (unbounded) VerificationMode.UNBOUNDED else VerificationMode.BOUNDED,
+                defaultLoopStrategy = if (invariant) LoopStrategy.INVARIANT else LoopStrategy.UNROLL,
+                defaultUnrollDepth = unroll,
+                defaultCallStrategy = CallStrategy.CONTRACT,
+                allowUnrefinedCalls = allowUnrefinedCalls,
+                checkUnwinding = !noUnwindingCheck
+            )
+            // `--checks=all|none` sets the whole set; `--checks=default` (and no
+            // --checks) keeps the library defaults; individual --check-* flags only
+            // ever enable a check on top of the chosen policy.
+            fun pick(policyBase: Boolean, flag: Boolean): Boolean = when {
+                all -> true
+                none -> flag
+                else -> policyBase || flag
+            }
+            return base.copy(
+                checkOverflow = pick(base.checkOverflow, checkOverflow),
+                checkDivision = pick(base.checkDivision, checkDivision),
+                checkIndex = pick(base.checkIndex, checkIndex),
+                checkNull = pick(base.checkNull, checkNull),
+                checkCast = pick(base.checkCast, checkCast),
+                checkNegativeArraySize = pick(base.checkNegativeArraySize, checkNegativeArraySize),
+                checkStringIndex = pick(base.checkStringIndex, checkStringIndex)
+            )
+        }
 
         /**
          * Derives symbol-solver source roots from explicit roots, directory inputs and the

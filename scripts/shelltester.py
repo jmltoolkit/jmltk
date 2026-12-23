@@ -103,6 +103,13 @@ def resolve_windows_executable(command: str) -> str:
     return command
 
 
+def normalize_output(text: str) -> str:
+    """Normalize line endings and trailing newlines without stripping indentation."""
+    if not text:
+        return ""
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+
+
 def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int, int]:
     """
     Parse a test file with YAML-like frontmatter.
@@ -125,8 +132,10 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int, int
     # Extract header content (between first and second ---)
     header_content = parts[1].strip()
     
-    # Everything after the second --- is the expected output
-    expected_output = parts[2].strip() if len(parts) > 2 else ""
+    # Everything after the second --- is the expected output. Only the newline
+    # separating the frontmatter and trailing newlines are removed; indentation
+    # is significant for format comparisons.
+    expected_output = normalize_output(parts[2].lstrip('\n')) if len(parts) > 2 else ""
     
     # Parse command lines and options from header
     command_lines = []
@@ -241,14 +250,14 @@ def run_command(
         output = stdout or ""
         if not ignore_stderr and stderr:
             output += stderr
-        raise CommandTimeoutError(timeout_seconds, output.strip()) from None
+        raise CommandTimeoutError(timeout_seconds, normalize_output(output)) from None
 
     # Return stdout (and optionally stderr) for comparison
     output = stdout or ""
     if not ignore_stderr and stderr:
         output += stderr
 
-    return output.strip(), process.returncode, (stderr or "").strip()
+    return normalize_output(output), process.returncode, (stderr or "").strip()
 
 
 def collect_test_files(args: list[str]) -> list[Path]:
@@ -272,15 +281,16 @@ def collect_test_files(args: list[str]) -> list[Path]:
 def compare_output(actual: str, expected: str, sort_output: bool = False) -> bool:
     """Compare actual output with expected output.
 
-    With sort_output the comparison is over the sorted sets of *normalized* lines
-    (each line stripped), so nondeterministic solver-completion order does not
-    fail the test and the leading-whitespace artifact of whole-buffer stripping on
-    the first emitted line cancels out.
+    Line endings and trailing newlines are normalized, while leading indentation
+    is preserved because format fixtures depend on it. With sort_output the
+    comparison sorts whole lines so nondeterministic solver-completion order does
+    not fail the test.
     """
+    actual = normalize_output(actual)
+    expected = normalize_output(expected)
     if not sort_output:
         return actual == expected
-    norm = lambda s: sorted(line.strip() for line in s.split('\n'))
-    return norm(actual) == norm(expected)
+    return sorted(actual.split('\n')) == sorted(expected.split('\n'))
 
 
 def run_single_test(filepath: Path) -> tuple[bool, str]:

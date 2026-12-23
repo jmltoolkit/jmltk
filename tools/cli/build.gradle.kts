@@ -15,6 +15,11 @@ application {
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED") + googleJavaFormatExports
 }
 
+tasks.test {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgs(googleJavaFormatExports)
+}
+
 tasks.named<CreateStartScripts>("startScripts") {
     applicationName = "jmltk"
     defaultJvmOpts = listOf("--enable-native-access=ALL-UNNAMED") + googleJavaFormatExports

@@ -1,6 +1,6 @@
 ---
 # 08-Java5: the JML \sum quantifier verifies (9 conditions) in unbounded mode.
-run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/src/test/resources/key/firstTouch/08-Java5/For.java --unbounded --loop-invariant
+run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/shell-tests/vcg/fixtures/08-Java5/For.java --unbounded --loop-invariant
 ignoreStderr: true
 sortOutput: true
 ---

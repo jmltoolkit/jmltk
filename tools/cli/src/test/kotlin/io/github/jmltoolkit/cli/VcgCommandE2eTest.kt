@@ -60,7 +60,7 @@ class VcgCommandE2eTest {
      * exit code and the merged stdout/stderr. A watchdog [timeoutMillis] hard-
      * kills the subprocess so a hung solver cannot hang the test suite.
      */
-    private fun runCli(vararg args: String, timeoutMillis: Long = 8 * 60_000L): CliResult {
+    private fun runCli(vararg args: String, timeoutMillis: Long = 4 * 60_000L): CliResult {
         val javaHome = System.getProperty("java.home") ?: throw AssertionError("java.home not set")
         val java = Path.of(javaHome, "bin", if (isWindows) "java.exe" else "java").toString()
         val classpath = System.getProperty("java.class.path")
@@ -69,6 +69,7 @@ class VcgCommandE2eTest {
             java,
             "-cp", classpath,
             "--enable-native-access=ALL-UNNAMED",
+        ) + testJvmExports + listOf(
             "io.github.jmltoolkit.cli.MainKt",
             "vcg",
         ) + args

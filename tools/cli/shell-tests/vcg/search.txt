@@ -1,6 +1,6 @@
 ---
 # 06-BinarySearch proves through its loop invariant (18 conditions).
-run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/src/test/resources/key/firstTouch/06-BinarySearch/BinarySearch.java --loop-invariant
+run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/shell-tests/vcg/fixtures/06-BinarySearch/BinarySearch.java --loop-invariant
 ignoreStderr: true
 sortOutput: true
 ---

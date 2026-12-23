@@ -136,6 +136,9 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 * Area `tools/build-helpers`
   * [Fixed] build-helpers: the KSP rule-doc processor fails fast on a missing `specialInterface` option, exports only concrete top-level and nested rule classes, is multi-round and collision safe with a warning, and no longer pulls `jmlparser-core` onto its classpath (feature branch `fix/tools-review`, commits `4c73fb725`..`1cde030ac`).
 
+* Area `tools/web`
+  * [Fixed] tools/web: the parse playground handles parse failures without HTTP 500, builds a single lowercased JML key list, preserves submitted checkbox and source state, renders labels once, removes the empty lint panel, pins CodeMirror 5.65.16 with SRI, rejects oversized input, caps AST depth, parses off the event loop, migrates to the Ktor 3 server HTML builder, and binds `127.0.0.1` by default (feature branch `fix/tools-review-web`, pre-merge `14b58a634`..`7a98a85bb`).
+
 * Area `support/bench`
   * [Added] support/bench: new parse benchmark (`--corpus plain|jml|path:<dir>`, `--mode grammar|full`, `--baseline`, `--verify`) that separates grammar cost from validator cost, reports per-round medians and best-of-N, and verifies per-file AST fingerprints against committed baselines; four baselines live under `support/bench/baseline/` (`da0b05cdb`, PR #106).
   * [Fixed] support/bench: baseline file names are normalized to `/` instead of platform separators, so the committed baselines and `--verify` work on Windows as well as Linux/macOS (`e59bac74d`, PR #106).

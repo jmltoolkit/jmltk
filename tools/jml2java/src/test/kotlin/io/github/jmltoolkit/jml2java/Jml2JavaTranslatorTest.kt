@@ -4,11 +4,24 @@
  */
 package io.github.jmltoolkit.jml2java
 
+import com.github.javaparser.StaticJavaParser
+import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
+import com.github.javaparser.ast.stmt.BlockStmt
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.google.common.truth.Truth
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import javax.tools.DiagnosticCollector
+import javax.tools.FileObject
+import javax.tools.ForwardingJavaFileManager
+import javax.tools.JavaFileManager
+import javax.tools.JavaFileObject
+import javax.tools.SimpleJavaFileObject
+import javax.tools.StandardJavaFileManager
+import javax.tools.ToolProvider
 
 /**
  * @author Alexander Weigl
@@ -135,6 +148,97 @@ internal class Jml2JavaTranslatorTest {
     }
 
     @Test
+    fun nestedQuantifiersUseUniqueDeclarationsAndCompile() {
+        val (block, result) = translateParsed(
+            "(\\forall int x : a; (\\exists int x : a; x > 0))"
+        )
+        assertUniqueDeclarations(block)
+        assertCompiles(
+            "class Generated { boolean test(int[] a) { ${statementsOf(block)} return $result; } }"
+        )
+    }
+
+    @Test
+    fun sequentialAcceptCallsShareNameScopeAndCompile() {
+        val translator = Jml2JavaTranslator()
+        val block = BlockStmt()
+        val first = requireNotNull(
+            translator.accept(
+                StaticJavaParser.parseJmlExpression("(\\sum int x; 0 <= x && x < n; x)"),
+                block
+            )
+        )
+        val second = requireNotNull(
+            translator.accept(
+                StaticJavaParser.parseJmlExpression("(\\sum int x; 0 <= x && x < n; x + 1)"),
+                block
+            )
+        )
+        assertUniqueDeclarations(block)
+        assertCompiles(
+            "class Generated { int test(int n) { ${statementsOf(block)} return $first + $second; } }"
+        )
+    }
+
+    @Test
+    fun binderNamedLikeGeneratedPrefixDoesNotCollide() {
+        val (block, result) = translateParsed("(\\forall int result_0 : a; result_0 > 0)")
+        assertUniqueDeclarations(block)
+        assertCompiles(
+            "class Generated { boolean test(int[] a) { ${statementsOf(block)} return $result; } }"
+        )
+    }
+
+    private fun statementsOf(block: BlockStmt): String =
+        block.statements.joinToString("\n") { it.toString() }
+
+    private fun assertUniqueDeclarations(block: BlockStmt) {
+        val names = block.findAll(VariableDeclarator::class.java).map { it.nameAsString }
+        Truth.assertWithMessage("Duplicate declarations: $names").that(names)
+            .containsNoDuplicates()
+    }
+
+    private fun assertCompiles(source: String) {
+        val compiler = requireNotNull(ToolProvider.getSystemJavaCompiler()) {
+            "JDK compiler is required for this test"
+        }
+        val standard = compiler.getStandardFileManager(null, null, null)
+        val manager = object : ForwardingJavaFileManager<StandardJavaFileManager>(standard) {
+            override fun getJavaFileForOutput(
+                location: JavaFileManager.Location?,
+                className: String?,
+                kind: JavaFileObject.Kind?,
+                sibling: FileObject?
+            ): JavaFileObject {
+                requireNotNull(className)
+                requireNotNull(kind)
+                val bytes = ByteArrayOutputStream()
+                return object : SimpleJavaFileObject(
+                    URI.create("string:///" + className.replace('.', '/') + kind.extension),
+                    kind
+                ) {
+                    override fun openOutputStream() = bytes
+                }
+            }
+        }
+        val sourceFile = object : SimpleJavaFileObject(
+            URI.create("string:///Generated.java"),
+            JavaFileObject.Kind.SOURCE
+        ) {
+            override fun getCharContent(ignoreEncodingErrors: Boolean): CharSequence = source
+        }
+        val diagnostics = DiagnosticCollector<JavaFileObject>()
+        manager.use {
+            val success = compiler.getTask(
+                null, it, diagnostics, listOf("-proc:none"), null, listOf(sourceFile)
+            ).call()
+            val messages = diagnostics.diagnostics.joinToString("\n") { it.toString() }
+            Truth.assertWithMessage("Compilation failed: %s\n%s", messages, source)
+                .that(success).isTrue()
+        }
+    }
+
+    @Test
     fun preservesUnaryNotAroundQuantifier() {
         val (block, result) = translateParsed("!(\\forall int e : a; e > 0)")
         Truth.assertThat(result.toString()).isEqualTo("!result_0")
@@ -190,7 +294,7 @@ internal class Jml2JavaTranslatorTest {
         val e: Expression = com.github.javaparser.StaticJavaParser.parseJmlExpression(expr)
         val actual = Jml2JavaFacade.translate(e)
         val result = requireNotNull(actual.b)
-        val source = "class T { Object m() { ${actual.a} return $result; } }"
+        val source = "class T { Object m() { ${statementsOf(actual.a)} return $result; } }"
         try {
             com.github.javaparser.StaticJavaParser.parse(source)
         } catch (e: Exception) {

@@ -6,6 +6,7 @@ package io.github.jmltoolkit.jml2java
 
 import com.github.javaparser.ast.ArrayCreationLevel
 import com.github.javaparser.ast.Modifier
+import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.*
@@ -21,7 +22,47 @@ import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.utils.JMLUtils
 import io.github.jmltoolkit.utils.Pattern
-import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Shared state for one JML-to-Java translation: name allocation (so generated identifiers never
+ * collide with user identifiers or with each other) and the destination block for top-level
+ * translations.
+ *
+ * @param output the block receiving translated statements in [Jml2JavaFacade.translate]
+ */
+internal class TranslationContext(val output: BlockStmt = BlockStmt()) {
+    private var counter = 0
+    private val reservedNames = mutableSetOf<String>()
+    private val usedNames = mutableSetOf<String>()
+
+    /** Reserves every simple name occurring in [node] so generated identifiers avoid all user names. */
+    fun reserveOriginalNames(node: Node) {
+        node.findAll(SimpleName::class.java).forEach { reservedNames.add(it.asString()) }
+    }
+
+    /** Allocates a fresh generated identifier with [prefix], unique in this translation. */
+    fun freshName(prefix: String): String {
+        while (true) {
+            val candidate = prefix + counter++
+            if (candidate !in reservedNames && candidate !in usedNames) {
+                usedNames.add(candidate)
+                return candidate
+            }
+        }
+    }
+
+    /**
+     * Returns the Java name for a JML binder originally called [original]. The first binder with the
+     * name keeps it; later or nested binders with the same name get a fresh alpha-renamed identifier.
+     */
+    fun claimBinder(original: String): String {
+        if (original !in usedNames) {
+            usedNames.add(original)
+            return original
+        }
+        return freshName(original + "_")
+    }
+}
 
 /**
  * Translates JML expressions into equivalent Java statements and an expression.
@@ -29,43 +70,33 @@ import java.util.concurrent.atomic.AtomicInteger
  * @author Alexander Weigl
  * @version 1 (04.10.22)
  */
-class Jml2JavaTranslator {
-    private val counter = AtomicInteger()
+class Jml2JavaTranslator internal constructor(internal val context: TranslationContext) {
+    constructor() : this(TranslationContext())
 
     private data class Translated(val statements: List<Statement>, val expr: Expression)
 
+    private data class Env(
+        val renames: Map<String, String> = emptyMap(),
+        val types: Map<String, Type> = emptyMap()
+    ) {
+        fun withBinding(original: String, name: String, type: Type?): Env = Env(
+            renames + (original to name),
+            if (type != null) types + (original to type) else types
+        )
+    }
+
     fun accept(e: Expression?, arg: BlockStmt): Expression? {
         if (Jml2JavaFacade.containsJmlExpression(e)) {
-            val translated = translateExpression(e!!)
+            context.reserveOriginalNames(e!!)
+            val translated = translateExpression(e)
             arg.statements.addAll(translated.statements)
             return translated.expr
         }
         return e?.clone()
     }
 
-    private fun createAssignmentAndAdd(e: Expression, arg: BlockStmt): Expression {
-        arg.addAndGetStatement(createAssignmentFor(e))
-        return NameExpr(targetForAssignment)
-    }
-
-    private fun createAssignmentFor(e: Expression): Statement {
-        val decl = VariableDeclarationExpr(
-            VariableDeclarator(
-                VarType(),
-                newTargetForAssignment(), e
-            )
-        )
-        decl.addModifier(Modifier.DefaultKeyword.FINAL)
-        return ExpressionStmt(decl)
-    }
-
-    private val targetForAssignment: SimpleName
-        get() = SimpleName("_gen_" + counter.get())
-
-    private fun newTargetForAssignment(): SimpleName {
-        counter.getAndIncrement()
-        return targetForAssignment
-    }
+    private fun newTargetForAssignment(): SimpleName =
+        SimpleName(context.freshName("_gen_"))
 
     fun findPredicate(n: JmlQuantifiedExpr): Expression = n.expressions[n.expressions.size - 1]
 
@@ -138,48 +169,58 @@ class Jml2JavaTranslator {
         return null
     }
 
-    private fun newSymbol(prefix: String): String = prefix + counter.getAndIncrement()
+    private fun newSymbol(prefix: String): String = context.freshName(prefix)
 
-    private fun translateChild(e: Expression): Pair<BlockStmt, Expression> {
-        val translated = translateExpression(e)
+    private fun renamePlain(e: Expression, env: Env): Expression {
+        val cloned = e.clone()
+        if (env.renames.isEmpty()) return cloned
+        for (nameExpr in cloned.findAll(NameExpr::class.java)) {
+            val renamed = env.renames[nameExpr.nameAsString] ?: continue
+            nameExpr.setName(SimpleName(renamed))
+        }
+        return cloned
+    }
+
+    private fun translateChild(e: Expression, env: Env): Pair<BlockStmt, Expression> {
+        val translated = translateExpression(e, env)
         val block = BlockStmt()
         block.statements.addAll(translated.statements)
         return Pair(block, translated.expr)
     }
 
-    private fun translateExpression(e: Expression): Translated {
+    private fun translateExpression(e: Expression, env: Env = Env()): Translated {
         if (!Jml2JavaFacade.containsJmlExpression(e)) {
-            return Translated(emptyList(), e.clone())
+            return Translated(emptyList(), renamePlain(e, env))
         }
         return when (e) {
-            is JmlQuantifiedExpr -> translateQuantified(e)
+            is JmlQuantifiedExpr -> translateQuantified(e, env)
 
-            is JmlLetExpr -> translateLet(e)
+            is JmlLetExpr -> translateLet(e, env)
 
-            is JmlMultiCompareExpr -> translateExpression(JMLUtils.unroll(e))
+            is JmlMultiCompareExpr -> translateExpression(JMLUtils.unroll(e), env)
 
-            is BinaryExpr -> translateBinary(e)
+            is BinaryExpr -> translateBinary(e, env)
 
             is UnaryExpr -> {
-                val inner = translateExpression(e.expression)
+                val inner = translateExpression(e.expression, env)
                 Translated(inner.statements, UnaryExpr(inner.expr, e.operator))
             }
 
             is EnclosedExpr -> {
-                val inner = translateExpression(e.inner)
+                val inner = translateExpression(e.inner, env)
                 Translated(inner.statements, EnclosedExpr(inner.expr))
             }
 
             is MethodCallExpr -> {
                 val statements = mutableListOf<Statement>()
                 val scope = e.scope.orElse(null)?.let {
-                    val t = translateExpression(it)
+                    val t = translateExpression(it, env)
                     statements.addAll(t.statements)
                     t.expr
                 }
                 val arguments = NodeList<Expression>()
                 for (arg in e.arguments) {
-                    val t = translateExpression(arg)
+                    val t = translateExpression(arg, env)
                     statements.addAll(t.statements)
                     arguments.add(t.expr)
                 }
@@ -193,7 +234,7 @@ class Jml2JavaTranslator {
             }
 
             is FieldAccessExpr -> {
-                val scope = translateExpression(e.scope)
+                val scope = translateExpression(e.scope, env)
                 val access = FieldAccessExpr()
                 access.setScope(scope.expr)
                 access.setName(e.name.clone())
@@ -201,14 +242,14 @@ class Jml2JavaTranslator {
             }
 
             is CastExpr -> {
-                val inner = translateExpression(e.expression)
+                val inner = translateExpression(e.expression, env)
                 Translated(inner.statements, CastExpr(e.type.clone(), inner.expr))
             }
 
             is ConditionalExpr -> {
-                val condition = translateExpression(e.condition)
-                val thenExpr = translateExpression(e.thenExpr)
-                val elseExpr = translateExpression(e.elseExpr)
+                val condition = translateExpression(e.condition, env)
+                val thenExpr = translateExpression(e.thenExpr, env)
+                val elseExpr = translateExpression(e.elseExpr, env)
                 val statements = mutableListOf<Statement>()
                 statements.addAll(condition.statements)
                 statements.addAll(thenExpr.statements)
@@ -217,8 +258,8 @@ class Jml2JavaTranslator {
             }
 
             is ArrayAccessExpr -> {
-                val name = translateExpression(e.name)
-                val index = translateExpression(e.index)
+                val name = translateExpression(e.name, env)
+                val index = translateExpression(e.index, env)
                 val statements = mutableListOf<Statement>()
                 statements.addAll(name.statements)
                 statements.addAll(index.statements)
@@ -229,7 +270,7 @@ class Jml2JavaTranslator {
                 val statements = mutableListOf<Statement>()
                 val values = NodeList<Expression>()
                 for (value in e.values) {
-                    val t = translateExpression(value)
+                    val t = translateExpression(value, env)
                     statements.addAll(t.statements)
                     values.add(t.expr)
                 }
@@ -242,7 +283,7 @@ class Jml2JavaTranslator {
                 for (level in e.levels) {
                     val dimension = level.dimension.orElse(null)
                     if (dimension != null) {
-                        val t = translateExpression(dimension)
+                        val t = translateExpression(dimension, env)
                         statements.addAll(t.statements)
                         val newLevel = ArrayCreationLevel()
                         newLevel.setDimension(t.expr)
@@ -253,7 +294,7 @@ class Jml2JavaTranslator {
                     }
                 }
                 val initializer = e.initializer.orElse(null)?.let {
-                    val t = translateExpression(it)
+                    val t = translateExpression(it, env)
                     statements.addAll(t.statements)
                     t.expr as ArrayInitializerExpr
                 }
@@ -263,24 +304,25 @@ class Jml2JavaTranslator {
             is ObjectCreationExpr -> {
                 val statements = mutableListOf<Statement>()
                 val scope = e.scope.orElse(null)?.let {
-                    val t = translateExpression(it)
+                    val t = translateExpression(it, env)
                     statements.addAll(t.statements)
                     t.expr
                 }
                 val arguments = NodeList<Expression>()
                 for (arg in e.arguments) {
-                    val t = translateExpression(arg)
+                    val t = translateExpression(arg, env)
                     statements.addAll(t.statements)
                     arguments.add(t.expr)
                 }
-                Translated(
-                    statements,
-                    ObjectCreationExpr(scope, e.type.clone(), arguments)
-                )
+                val creation = ObjectCreationExpr()
+                creation.setScope(scope)
+                creation.setType(e.type.clone())
+                creation.setArguments(arguments)
+                Translated(statements, creation)
             }
 
             is InstanceOfExpr -> {
-                val expr = translateExpression(e.expression)
+                val expr = translateExpression(e.expression, env)
                 Translated(
                     expr.statements,
                     InstanceOfExpr(expr.expr, e.type.clone(), e.pattern.orElse(null)?.clone())
@@ -288,8 +330,8 @@ class Jml2JavaTranslator {
             }
 
             is AssignExpr -> {
-                val target = translateExpression(e.target)
-                val value = translateExpression(e.value)
+                val target = translateExpression(e.target, env)
+                val value = translateExpression(e.value, env)
                 val statements = mutableListOf<Statement>()
                 statements.addAll(target.statements)
                 statements.addAll(value.statements)
@@ -309,9 +351,9 @@ class Jml2JavaTranslator {
         }
     }
 
-    private fun translateBinary(n: BinaryExpr): Translated {
-        val left = translateExpression(n.left)
-        val right = translateExpression(n.right)
+    private fun translateBinary(n: BinaryExpr, env: Env): Translated {
+        val left = translateExpression(n.left, env)
+        val right = translateExpression(n.right, env)
         val statements = mutableListOf<Statement>()
         statements.addAll(left.statements)
         statements.addAll(right.statements)
@@ -346,47 +388,85 @@ class Jml2JavaTranslator {
         }
     }
 
-    private fun translateQuantified(n: JmlQuantifiedExpr): Translated {
+    private fun translateQuantified(n: JmlQuantifiedExpr, env: Env): Translated {
         if (n.variables.size == 1) {
             val binding = n.variables[0]
             if (binding is JmlQuantifiedVariable && binding.iterable.isPresent) {
-                return translateElementQuantified(n, binding)
+                val original = binding.nameAsString
+                val loopName = context.claimBinder(original)
+                val iterable = binding.iterable.get()
+                val loopType = if (iterable is BinaryExpr &&
+                    iterable.operator == BinaryExpr.Operator.RANGE &&
+                    binding.type is VarType
+                ) {
+                    PrimitiveType(PrimitiveType.Primitive.INT)
+                } else {
+                    binding.type.clone()
+                }
+                val bodyEnv = env.withBinding(original, loopName, loopType)
+                return translateElementQuantified(n, binding, loopName, loopType, env, bodyEnv)
             }
         }
+        assert(n.variables.size == 1)
+        val variable = n.variables[0]
+        val original = variable.nameAsString
+        val loopName = context.claimBinder(original)
+        val loopType = variable.type.clone()
+        val bodyEnv = env.withBinding(original, loopName, loopType)
         return when (n.binder) {
-            JmlQuantifiedExpr.JmlDefaultBinder.FORALL -> translateForall(n)
+            JmlQuantifiedExpr.JmlDefaultBinder.FORALL ->
+                translateForall(n, variable, loopName, loopType, env, bodyEnv)
 
-            JmlQuantifiedExpr.JmlDefaultBinder.EXISTS -> translateExists(n)
+            JmlQuantifiedExpr.JmlDefaultBinder.EXISTS ->
+                translateExists(n, variable, loopName, loopType, env, bodyEnv)
 
             JmlQuantifiedExpr.JmlDefaultBinder.SUM ->
-                translateClassicAccumulate(n, "0", AssignExpr.Operator.PLUS)
+                translateClassicAccumulate(n, variable, loopName, loopType, env, bodyEnv, "0", AssignExpr.Operator.PLUS)
 
             JmlQuantifiedExpr.JmlDefaultBinder.PRODUCT ->
-                translateClassicAccumulate(n, "1", AssignExpr.Operator.MULTIPLY)
+                translateClassicAccumulate(n, variable, loopName, loopType, env, bodyEnv, "1", AssignExpr.Operator.MULTIPLY)
 
-            JmlQuantifiedExpr.JmlDefaultBinder.NUM_OF -> translateClassicCount(n)
+            JmlQuantifiedExpr.JmlDefaultBinder.NUM_OF ->
+                translateClassicCount(n, variable, loopName, loopType, env, bodyEnv)
 
             else -> throw IllegalArgumentException("Unsupport quantifier " + n.binder)
         }
     }
 
-    private fun translateElementQuantified(n: JmlQuantifiedExpr, binding: JmlQuantifiedVariable): Translated = when (n.binder) {
-            JmlQuantifiedExpr.JmlDefaultBinder.FORALL -> translateElementForall(n, binding)
+    private fun translateElementQuantified(
+        n: JmlQuantifiedExpr,
+        binding: JmlQuantifiedVariable,
+        loopName: String,
+        loopType: Type,
+        outerEnv: Env,
+        bodyEnv: Env
+    ): Translated = when (n.binder) {
+        JmlQuantifiedExpr.JmlDefaultBinder.FORALL ->
+            translateElementForall(n, binding, loopName, loopType, outerEnv, bodyEnv)
 
-            JmlQuantifiedExpr.JmlDefaultBinder.EXISTS -> translateElementExists(n, binding)
+        JmlQuantifiedExpr.JmlDefaultBinder.EXISTS ->
+            translateElementExists(n, binding, loopName, loopType, outerEnv, bodyEnv)
 
-            JmlQuantifiedExpr.JmlDefaultBinder.SUM ->
-                translateElementAccumulate(n, binding, "0", AssignExpr.Operator.PLUS)
+        JmlQuantifiedExpr.JmlDefaultBinder.SUM ->
+            translateElementAccumulate(n, binding, loopName, loopType, outerEnv, bodyEnv, "0", AssignExpr.Operator.PLUS)
 
-            JmlQuantifiedExpr.JmlDefaultBinder.PRODUCT ->
-                translateElementAccumulate(n, binding, "1", AssignExpr.Operator.MULTIPLY)
+        JmlQuantifiedExpr.JmlDefaultBinder.PRODUCT ->
+            translateElementAccumulate(n, binding, loopName, loopType, outerEnv, bodyEnv, "1", AssignExpr.Operator.MULTIPLY)
 
-            JmlQuantifiedExpr.JmlDefaultBinder.NUM_OF -> translateElementCount(n, binding)
+        JmlQuantifiedExpr.JmlDefaultBinder.NUM_OF ->
+            translateElementCount(n, binding, loopName, loopType, outerEnv, bodyEnv)
 
-            else -> throw IllegalArgumentException("Unsupport quantifier " + n.binder)
-        }
+        else -> throw IllegalArgumentException("Unsupport quantifier " + n.binder)
+    }
 
-    private fun translateElementForall(n: JmlQuantifiedExpr, binding: JmlQuantifiedVariable): Translated {
+    private fun translateElementForall(
+        n: JmlQuantifiedExpr,
+        binding: JmlQuantifiedVariable,
+        loopName: String,
+        loopType: Type,
+        outerEnv: Env,
+        bodyEnv: Env
+    ): Translated {
         val result = mutableListOf<Statement>()
         val rvalue = newSymbol("result_")
         result.add(
@@ -398,7 +478,7 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        val pred = translateChild(predicatesOf(n))
+        val pred = translateChild(predicatesOf(n), bodyEnv)
         val predVar = newSymbol("pred_")
         val loopBody = BlockStmt()
         loopBody.addAndGetStatement(
@@ -421,11 +501,18 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        emitElementLoop(binding, result, loopBody)
+        emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
         return Translated(result, NameExpr(rvalue))
     }
 
-    private fun translateElementExists(n: JmlQuantifiedExpr, binding: JmlQuantifiedVariable): Translated {
+    private fun translateElementExists(
+        n: JmlQuantifiedExpr,
+        binding: JmlQuantifiedVariable,
+        loopName: String,
+        loopType: Type,
+        outerEnv: Env,
+        bodyEnv: Env
+    ): Translated {
         val result = mutableListOf<Statement>()
         val rvalue = newSymbol("result_")
         result.add(
@@ -437,7 +524,7 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        val pred = translateChild(predicatesOf(n))
+        val pred = translateChild(predicatesOf(n), bodyEnv)
         val predVar = newSymbol("pred_")
         val loopBody = BlockStmt()
         loopBody.addAndGetStatement(
@@ -460,13 +547,17 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        emitElementLoop(binding, result, loopBody)
+        emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
         return Translated(result, NameExpr(rvalue))
     }
 
     private fun translateElementAccumulate(
         n: JmlQuantifiedExpr,
         binding: JmlQuantifiedVariable,
+        loopName: String,
+        loopType: Type,
+        outerEnv: Env,
+        bodyEnv: Env,
         init: String,
         op: AssignExpr.Operator
     ): Translated {
@@ -479,7 +570,7 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        val value = translateChild(findPredicate(n))
+        val value = translateChild(findPredicate(n), bodyEnv)
         val filters = filtersOf(n)
         val loopBody = BlockStmt()
         val assign = ExpressionStmt(AssignExpr(NameExpr(acc), value.second, op))
@@ -489,11 +580,18 @@ class Jml2JavaTranslator {
         } else {
             loopBody.addAndGetStatement(assign)
         }
-        emitElementLoop(binding, result, loopBody)
+        emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
         return Translated(result, NameExpr(acc))
     }
 
-    private fun translateElementCount(n: JmlQuantifiedExpr, binding: JmlQuantifiedVariable): Translated {
+    private fun translateElementCount(
+        n: JmlQuantifiedExpr,
+        binding: JmlQuantifiedVariable,
+        loopName: String,
+        loopType: Type,
+        outerEnv: Env,
+        bodyEnv: Env
+    ): Translated {
         val result = mutableListOf<Statement>()
         val acc = newSymbol("num_")
         result.add(
@@ -503,7 +601,7 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        val pred = translateChild(predicatesOf(n))
+        val pred = translateChild(predicatesOf(n), bodyEnv)
         val loopBody = BlockStmt()
         loopBody.addAndGetStatement(pred.first)
         loopBody.addAndGetStatement(
@@ -513,46 +611,43 @@ class Jml2JavaTranslator {
                 null
             )
         )
-        emitElementLoop(binding, result, loopBody)
+        emitElementLoop(binding, loopName, loopType, outerEnv, result, loopBody)
         return Translated(result, NameExpr(acc))
     }
 
     private fun emitElementLoop(
         binding: JmlQuantifiedVariable,
+        loopName: String,
+        loopType: Type,
+        outerEnv: Env,
         result: MutableList<Statement>,
         loopBody: BlockStmt
     ) {
         val iterable = binding.iterable.get()
         if (iterable is BinaryExpr && iterable.operator == BinaryExpr.Operator.RANGE) {
-            val low = translateChild(iterable.left)
-            val high = translateChild(iterable.right)
+            val low = translateChild(iterable.left, outerEnv)
+            val high = translateChild(iterable.right, outerEnv)
             result.add(low.first)
             result.add(high.first)
-            val name = binding.nameAsString
-            val loopType = if (binding.type is VarType) {
-                PrimitiveType(PrimitiveType.Primitive.INT)
-            } else {
-                binding.type.clone()
-            }
             val init = NodeList<Expression>()
-            init.add(VariableDeclarationExpr(VariableDeclarator(loopType, name, low.second)))
+            init.add(VariableDeclarationExpr(VariableDeclarator(loopType.clone(), loopName, low.second)))
             val update = NodeList<Expression>()
-            update.add(UnaryExpr(NameExpr(name), UnaryExpr.Operator.POSTFIX_INCREMENT))
+            update.add(UnaryExpr(NameExpr(loopName), UnaryExpr.Operator.POSTFIX_INCREMENT))
             result.add(
                 ForStmt(
                     init,
-                    BinaryExpr(NameExpr(name), high.second, BinaryExpr.Operator.LESS),
+                    BinaryExpr(NameExpr(loopName), high.second, BinaryExpr.Operator.LESS),
                     update,
                     loopBody
                 )
             )
         } else {
-            val domain = translateChild(iterable)
+            val domain = translateChild(iterable, outerEnv)
             result.add(domain.first)
             result.add(
                 ForEachStmt(
                     VariableDeclarationExpr(
-                        VariableDeclarator(binding.type.clone(), binding.nameAsString)
+                        VariableDeclarator(loopType.clone(), loopName)
                     ),
                     domain.second,
                     loopBody
@@ -578,8 +673,14 @@ class Jml2JavaTranslator {
         return filters
     }
 
-    private fun translateForall(n: JmlQuantifiedExpr): Translated {
-        assert(n.variables.size == 1)
+    private fun translateForall(
+        n: JmlQuantifiedExpr,
+        variable: VariableDeclarator,
+        loopName: String,
+        loopType: Type,
+        env: Env,
+        bodyEnv: Env
+    ): Translated {
         val result = mutableListOf<Statement>()
         val rvalue = newSymbol("result_")
         val highVar = newSymbol("high_")
@@ -596,52 +697,37 @@ class Jml2JavaTranslator {
             )
         )
 
-        val variable = n.variables[0]
-        val lowCode = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)))
+        val lowCode = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)), env)
         result.add(
             ExpressionStmt(
                 VariableDeclarationExpr(
-                    VariableDeclarator(
-                        variable.type.clone(), variable.nameAsString
-                    )
+                    VariableDeclarator(loopType.clone(), loopName)
                 )
             )
         )
         lowCode.first.addAndGetStatement(
-            ExpressionStmt(
-                AssignExpr(
-                    NameExpr(variable.nameAsString), lowCode.second,
-                    AssignExpr.Operator.ASSIGN
-                )
-            )
+            ExpressionStmt(AssignExpr(NameExpr(loopName), lowCode.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(lowCode.first)
 
-        val highCode = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)))
+        val highCode = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)), env)
         result.add(
             ExpressionStmt(
                 VariableDeclarationExpr(
-                    VariableDeclarator(
-                        variable.type.clone(), highVar
-                    )
+                    VariableDeclarator(loopType.clone(), highVar)
                 )
             )
         )
         highCode.first.addAndGetStatement(
-            ExpressionStmt(
-                AssignExpr(
-                    NameExpr(highVar), highCode.second,
-                    AssignExpr.Operator.ASSIGN
-                )
-            )
+            ExpressionStmt(AssignExpr(NameExpr(highVar), highCode.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(highCode.first)
 
-        val predCode = translateChild(findPredicate(n))
+        val predCode = translateChild(findPredicate(n), bodyEnv)
 
         val whileStmt = WhileStmt()
         val lessThanExpr = BinaryExpr(
-            NameExpr(variable.nameAsString),
+            NameExpr(loopName),
             NameExpr(highVar), BinaryExpr.Operator.LESS
         )
         whileStmt.setCondition(
@@ -657,12 +743,7 @@ class Jml2JavaTranslator {
             )
         )
         predCode.first.addAndGetStatement(
-            ExpressionStmt(
-                AssignExpr(
-                    NameExpr(predVar), predCode.second,
-                    AssignExpr.Operator.ASSIGN
-                )
-            )
+            ExpressionStmt(AssignExpr(NameExpr(predVar), predCode.second, AssignExpr.Operator.ASSIGN))
         )
         body.addAndGetStatement(predCode.first)
 
@@ -675,7 +756,7 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        body.addAndGetStatement(increment(variable.nameAsString))
+        body.addAndGetStatement(increment(loopName))
 
         whileStmt.setBody(body)
         result.add(whileStmt)
@@ -685,8 +766,14 @@ class Jml2JavaTranslator {
     private fun increment(variable: String): ExpressionStmt =
         ExpressionStmt(UnaryExpr(NameExpr(variable), UnaryExpr.Operator.POSTFIX_INCREMENT))
 
-    private fun translateExists(n: JmlQuantifiedExpr): Translated {
-        assert(n.variables.size == 1)
+    private fun translateExists(
+        n: JmlQuantifiedExpr,
+        variable: VariableDeclarator,
+        loopName: String,
+        loopType: Type,
+        env: Env,
+        bodyEnv: Env
+    ): Translated {
         val result = mutableListOf<Statement>()
         val rvalue = newSymbol("result_")
         val highVar = newSymbol("high_")
@@ -703,52 +790,37 @@ class Jml2JavaTranslator {
             )
         )
 
-        val variable = n.variables[0]
-        val lowCode = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)))
+        val lowCode = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)), env)
         result.add(
             ExpressionStmt(
                 VariableDeclarationExpr(
-                    VariableDeclarator(
-                        variable.type.clone(), variable.nameAsString
-                    )
+                    VariableDeclarator(loopType.clone(), loopName)
                 )
             )
         )
         lowCode.first.addAndGetStatement(
-            ExpressionStmt(
-                AssignExpr(
-                    NameExpr(variable.nameAsString), lowCode.second,
-                    AssignExpr.Operator.ASSIGN
-                )
-            )
+            ExpressionStmt(AssignExpr(NameExpr(loopName), lowCode.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(lowCode.first)
 
-        val highCode = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)))
+        val highCode = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)), env)
         result.add(
             ExpressionStmt(
                 VariableDeclarationExpr(
-                    VariableDeclarator(
-                        variable.type.clone(), highVar
-                    )
+                    VariableDeclarator(loopType.clone(), highVar)
                 )
             )
         )
         highCode.first.addAndGetStatement(
-            ExpressionStmt(
-                AssignExpr(
-                    NameExpr(highVar), highCode.second,
-                    AssignExpr.Operator.ASSIGN
-                )
-            )
+            ExpressionStmt(AssignExpr(NameExpr(highVar), highCode.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(highCode.first)
 
-        val predCode = translateChild(findPredicate(n))
+        val predCode = translateChild(findPredicate(n), bodyEnv)
 
         val whileStmt = WhileStmt()
         val lessThanExpr = BinaryExpr(
-            NameExpr(variable.nameAsString),
+            NameExpr(loopName),
             NameExpr(highVar), BinaryExpr.Operator.LESS
         )
         whileStmt.setCondition(
@@ -768,12 +840,7 @@ class Jml2JavaTranslator {
             )
         )
         predCode.first.addAndGetStatement(
-            ExpressionStmt(
-                AssignExpr(
-                    NameExpr(predVar), predCode.second,
-                    AssignExpr.Operator.ASSIGN
-                )
-            )
+            ExpressionStmt(AssignExpr(NameExpr(predVar), predCode.second, AssignExpr.Operator.ASSIGN))
         )
         body.addAndGetStatement(predCode.first)
 
@@ -786,7 +853,7 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        body.addAndGetStatement(increment(variable.nameAsString))
+        body.addAndGetStatement(increment(loopName))
 
         whileStmt.setBody(body)
         result.add(whileStmt)
@@ -795,10 +862,14 @@ class Jml2JavaTranslator {
 
     private fun translateClassicAccumulate(
         n: JmlQuantifiedExpr,
+        variable: VariableDeclarator,
+        loopName: String,
+        loopType: Type,
+        env: Env,
+        bodyEnv: Env,
         init: String,
         op: AssignExpr.Operator
     ): Translated {
-        assert(n.variables.size == 1)
         val result = mutableListOf<Statement>()
         val acc = newSymbol(if (op == AssignExpr.Operator.PLUS) "sum_" else "prod_")
         result.add(
@@ -808,44 +879,49 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        val variable = n.variables[0]
         val highVar = newSymbol("high_")
-        val low = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)))
-        val high = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)))
+        val low = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)), env)
+        val high = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)), env)
         result.add(
             ExpressionStmt(
-                VariableDeclarationExpr(VariableDeclarator(variable.type.clone(), variable.nameAsString))
+                VariableDeclarationExpr(VariableDeclarator(loopType.clone(), loopName))
             )
         )
         low.first.addAndGetStatement(
-            ExpressionStmt(AssignExpr(NameExpr(variable.nameAsString), low.second, AssignExpr.Operator.ASSIGN))
+            ExpressionStmt(AssignExpr(NameExpr(loopName), low.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(low.first)
         result.add(
-            ExpressionStmt(VariableDeclarationExpr(VariableDeclarator(variable.type.clone(), highVar)))
+            ExpressionStmt(VariableDeclarationExpr(VariableDeclarator(loopType.clone(), highVar)))
         )
         high.first.addAndGetStatement(
             ExpressionStmt(AssignExpr(NameExpr(highVar), high.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(high.first)
 
-        val value = translateChild(findPredicate(n))
+        val value = translateChild(findPredicate(n), bodyEnv)
         val loopBody = BlockStmt()
         loopBody.addAndGetStatement(value.first)
         loopBody.addAndGetStatement(ExpressionStmt(AssignExpr(NameExpr(acc), value.second, op)))
-        loopBody.addAndGetStatement(increment(variable.nameAsString))
+        loopBody.addAndGetStatement(increment(loopName))
 
         val whileStmt = WhileStmt()
         whileStmt.setCondition(
-            BinaryExpr(NameExpr(variable.nameAsString), NameExpr(highVar), BinaryExpr.Operator.LESS)
+            BinaryExpr(NameExpr(loopName), NameExpr(highVar), BinaryExpr.Operator.LESS)
         )
         whileStmt.setBody(loopBody)
         result.add(whileStmt)
         return Translated(result, NameExpr(acc))
     }
 
-    private fun translateClassicCount(n: JmlQuantifiedExpr): Translated {
-        assert(n.variables.size == 1)
+    private fun translateClassicCount(
+        n: JmlQuantifiedExpr,
+        variable: VariableDeclarator,
+        loopName: String,
+        loopType: Type,
+        env: Env,
+        bodyEnv: Env
+    ): Translated {
         val result = mutableListOf<Statement>()
         val acc = newSymbol("num_")
         result.add(
@@ -855,28 +931,27 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        val variable = n.variables[0]
         val highVar = newSymbol("high_")
-        val low = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)))
-        val high = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)))
+        val low = translateChild(requireNotNull(findLowerBound(n, variable.nameAsString)), env)
+        val high = translateChild(requireNotNull(findUpperBound(n, variable.nameAsString)), env)
         result.add(
             ExpressionStmt(
-                VariableDeclarationExpr(VariableDeclarator(variable.type.clone(), variable.nameAsString))
+                VariableDeclarationExpr(VariableDeclarator(loopType.clone(), loopName))
             )
         )
         low.first.addAndGetStatement(
-            ExpressionStmt(AssignExpr(NameExpr(variable.nameAsString), low.second, AssignExpr.Operator.ASSIGN))
+            ExpressionStmt(AssignExpr(NameExpr(loopName), low.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(low.first)
         result.add(
-            ExpressionStmt(VariableDeclarationExpr(VariableDeclarator(variable.type.clone(), highVar)))
+            ExpressionStmt(VariableDeclarationExpr(VariableDeclarator(loopType.clone(), highVar)))
         )
         high.first.addAndGetStatement(
             ExpressionStmt(AssignExpr(NameExpr(highVar), high.second, AssignExpr.Operator.ASSIGN))
         )
         result.add(high.first)
 
-        val pred = translateChild(findPredicate(n))
+        val pred = translateChild(findPredicate(n), bodyEnv)
         val predVar = newSymbol("pred_")
         val loopBody = BlockStmt()
         loopBody.addAndGetStatement(
@@ -897,18 +972,18 @@ class Jml2JavaTranslator {
                 null
             )
         )
-        loopBody.addAndGetStatement(increment(variable.nameAsString))
+        loopBody.addAndGetStatement(increment(loopName))
 
         val whileStmt = WhileStmt()
         whileStmt.setCondition(
-            BinaryExpr(NameExpr(variable.nameAsString), NameExpr(highVar), BinaryExpr.Operator.LESS)
+            BinaryExpr(NameExpr(loopName), NameExpr(highVar), BinaryExpr.Operator.LESS)
         )
         whileStmt.setBody(loopBody)
         result.add(whileStmt)
         return Translated(result, NameExpr(acc))
     }
 
-    private fun translateLet(n: JmlLetExpr): Translated {
+    private fun translateLet(n: JmlLetExpr, env: Env): Translated {
         val statements = mutableListOf<Statement>()
         val inner = BlockStmt()
         val target = newTargetForAssignment()
@@ -921,8 +996,8 @@ class Jml2JavaTranslator {
                 )
             )
         )
-        val body = translateExpression(n.body)
-        inner.addAndGetStatement(ExpressionStmt(n.variables.clone()))
+        val body = translateExpression(n.body, env)
+        inner.addAndGetStatement(ExpressionStmt((n.variables.clone())))
         inner.statements.addAll(body.statements)
         inner.addAndGetStatement(
             AssignExpr(NameExpr(target.asString()), body.expr, AssignExpr.Operator.ASSIGN)

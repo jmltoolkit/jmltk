@@ -20,10 +20,10 @@ import java.util.*
  */
 object Jml2JavaFacade {
     fun translate(expression: Expression?): Pair<BlockStmt, Expression?> {
-        val j2jt = Jml2JavaTranslator()
-        val result = BlockStmt()
-        val e = j2jt.accept(expression, result)
-        return Pair(result, e)
+        val context = TranslationContext()
+        val j2jt = Jml2JavaTranslator(context)
+        val e = j2jt.accept(expression, context.output)
+        return Pair(context.output, e)
     }
 
     fun embeddLoopInvariant(stmt: ForStmt?): BlockStmt? = null

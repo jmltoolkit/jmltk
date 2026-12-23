@@ -10,10 +10,21 @@ import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFile
 
+/**
+ * KSP processor provider that exports Markdown rule documentation for declarations implementing
+ * the interface named by the `specialInterface` KSP option.
+ *
+ * Configure the target interface in the consuming build script:
+ * ```kotlin
+ * ksp {
+ *     arg("specialInterface", "io.github.jmltoolkit.lint.LintRule")
+ * }
+ * ```
+ */
 class SpecialDocsProcessorProvider : SymbolProcessorProvider {
     override fun create(environment: SymbolProcessorEnvironment): SymbolProcessor {
-        val target = environment.options["specialInterface"] ?: "com.example.MySpecialInterface"
-        val resourceFolder = environment.options["output"] ?: "build/resources/META-INF/docs"
+        val target = environment.options["specialInterface"]
+            ?: error("KSP option 'specialInterface' is required")
         return SpecialDocsProcessor(environment.codeGenerator, environment.logger, target)
     }
 }

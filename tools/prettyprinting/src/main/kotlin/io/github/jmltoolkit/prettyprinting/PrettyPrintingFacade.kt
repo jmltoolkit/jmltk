@@ -52,18 +52,39 @@ class PrettyPrintingFacade(
     }
 
     /**
-     * Renders every input and joins the results with a blank line. For a full HTML document the
-     * fragments are wrapped once, so several inputs produce one valid document.
+     * Renders every input and joins the results with a blank line, removing at most one
+     * terminating line break from each chunk so trailing blank lines and whitespace survive.
+     * The separator matches CRLF when all chunks use CRLF line endings. For a full HTML document
+     * the fragments are wrapped once, so several inputs produce one valid document.
      */
     fun renderAll(
         inputs: List<String>,
         options: RenderOptions = RenderOptions(),
     ): String {
         if (options.format == OutputFormat.HTML && options.htmlFull) {
-            val fragments = inputs.map { render(it, options.copy(htmlFull = false)).trimEnd('\n') }
+            val fragments = inputs.map { removeTrailingLineBreak(render(it, options.copy(htmlFull = false))) }
             return HtmlRenderer().renderDocument(fragments.joinToString("\n\n"), options.css)
         }
-        return inputs.joinToString("\n\n") { render(it, options).trimEnd('\n') } + "\n"
+        val rendered = inputs.map { render(it, options) }
+        val separator = lineSeparator(rendered)
+        return rendered.joinToString(separator + separator) { removeTrailingLineBreak(it) } + separator
+    }
+
+    private fun removeTrailingLineBreak(text: String): String =
+        when {
+            text.endsWith("\r\n") -> text.dropLast(2)
+            text.endsWith("\n") -> text.dropLast(1)
+            else -> text
+        }
+
+    private fun lineSeparator(rendered: List<String>): String {
+        val hasCrlf = rendered.any { it.contains("\r\n") }
+        val hasBareLf = rendered.any { BARE_LF.containsMatchIn(it) }
+        return if (hasCrlf && !hasBareLf) "\r\n" else "\n"
+    }
+
+    private companion object {
+        val BARE_LF = Regex("(?<!\r)\n")
     }
 
     private fun format(

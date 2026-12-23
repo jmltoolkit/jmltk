@@ -125,4 +125,42 @@ class PrettyPrintingFacadeTest {
         )
         assertThat(out).startsWith("\\usemintedstyle{monokai}\n")
     }
+
+    @Test
+    fun `renderAll preserves trailing blank lines`() {
+        assertThat(facade.renderAll(listOf("a\n\n"), RenderOptions()))
+            .isEqualTo("a\n\n")
+        assertThat(facade.renderAll(listOf("a  \n\n"), RenderOptions()))
+            .isEqualTo("a  \n\n")
+    }
+
+    @Test
+    fun `renderAll preserves trailing blank lines in ansi and latex`() {
+        assertThat(
+            facade.renderAll(
+                listOf("a\n\n"),
+                RenderOptions(format = OutputFormat.ANSI, color = false),
+            )
+        ).isEqualTo("a\n\n")
+        assertThat(
+            facade.renderAll(
+                listOf("a\n\n"),
+                RenderOptions(format = OutputFormat.LATEX, latexRaw = true),
+            )
+        ).isEqualTo("\\jmln{a}\n\n")
+        assertThat(
+            facade.renderAll(
+                listOf("a\n\n"),
+                RenderOptions(format = OutputFormat.LATEX),
+            )
+        ).isEqualTo("\\PYG{n}{a}\n\n")
+    }
+
+    @Test
+    fun `renderAll preserves crlf line endings without mixing`() {
+        assertThat(facade.renderAll(listOf("a\r\n\r\n"), RenderOptions()))
+            .isEqualTo("a\r\n\r\n")
+        assertThat(facade.renderAll(listOf("a\r\n", "b\r\n"), RenderOptions()))
+            .isEqualTo("a\r\n\r\nb\r\n")
+    }
 }

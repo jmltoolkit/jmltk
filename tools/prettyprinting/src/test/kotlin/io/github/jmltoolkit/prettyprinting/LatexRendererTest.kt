@@ -32,6 +32,20 @@ class LatexRendererTest {
     }
 
     @Test
+    fun `minted mode escapes text spans with pygments macros`() {
+        val spans = listOf(Span("\\{ '&_"))
+        assertThat(LatexRenderer(raw = false).render(spans))
+            .isEqualTo("\\PYGZbs{}\\PYGZob{} \\PYGZsq{}\\PYGZam{}\\PYGZus{}")
+    }
+
+    @Test
+    fun `raw mode matches pygments macros for text spans with latex escaping`() {
+        val spans = listOf(Span("\\{ '&_"))
+        assertThat(LatexRenderer(raw = true).render(spans))
+            .isEqualTo("\\textbackslash{}\\{ \\textquotesingle{}\\&\\_")
+    }
+
+    @Test
     fun `raw mode emits semantic macros`() {
         val spans = listOf(
             Span("public", StyleClass.KEYWORD_DECLARATION),

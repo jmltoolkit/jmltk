@@ -28,7 +28,13 @@ class LatexRenderer(private val raw: Boolean = false) {
         buildString {
             for ((style, text) in groups(spans)) {
                 if (style == StyleClass.TEXT) {
-                    append(if (text.isBlank()) text else escapeLatex(text))
+                    append(
+                        when {
+                            text.isBlank() -> text
+                            raw -> escapeLatex(text)
+                            else -> escapePygments(text)
+                        }
+                    )
                 } else {
                     appendStyled(this, style, text)
                 }

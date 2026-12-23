@@ -4,13 +4,21 @@
  */
 package io.github.jmltoolkit.utils
 
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.NodeList
+import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.BooleanLiteralExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
+import com.github.javaparser.ast.type.ClassOrInterfaceType
+import com.github.javaparser.ast.type.Type
+import com.github.javaparser.symbolsolver.JavaSymbolSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -51,5 +59,85 @@ internal class JMLUtilsTest {
         assertThatThrownBy { JMLUtils.unroll(multi) }
             .isInstanceOf(IllegalArgumentException::class.java)
             .hasMessageContaining("operators")
+    }
+
+    @Test
+    fun `resolvedType2Type preserves generic type arguments`() {
+        val fieldTypes = parseFieldTypes()
+        val listType = fieldTypes.getValue("list")
+        val convertedList = JMLUtils.resolvedType2Type(listType.resolve())
+        assertThat(convertedList.toString()).isEqualTo(listType.resolve().describe())
+        assertThat(convertedList).isInstanceOf(ClassOrInterfaceType::class.java)
+        assertThat((convertedList as ClassOrInterfaceType).typeArguments).isPresent
+        assertThat(convertedList.typeArguments.get()).hasSize(1)
+
+        val mapType = fieldTypes.getValue("map")
+        val convertedMap = JMLUtils.resolvedType2Type(mapType.resolve())
+        assertThat(convertedMap.toString()).isEqualTo(mapType.resolve().describe())
+        assertThat((convertedMap as ClassOrInterfaceType).typeArguments.get()).hasSize(2)
+    }
+
+    @Test
+    fun `resolvedType2Type maps arrays and primitives`() {
+        val fieldTypes = parseFieldTypes()
+        val arrayType = fieldTypes.getValue("array")
+        val convertedArray = JMLUtils.resolvedType2Type(arrayType.resolve())
+        assertThat(convertedArray.toString()).isEqualTo(arrayType.resolve().describe())
+
+        val primitiveType = fieldTypes.getValue("primitive")
+        val convertedPrimitive = JMLUtils.resolvedType2Type(primitiveType.resolve())
+        assertThat(convertedPrimitive.toString()).isEqualTo("int")
+    }
+
+    @Test
+    fun `resolvedType2Type rejects type variables and wildcards with named message`() {
+        val cu = parser().parse(
+            """
+            import java.util.List;
+            class A<T> {
+                List<?> wildcard;
+                T value;
+                void m() {}
+            }
+            """.trimIndent()
+        ).result.get()
+        val declarations = cu.findAll(VariableDeclarator::class.java).associateBy { it.nameAsString }
+        val typeVariable = declarations.getValue("value").type.resolve()
+        assertThatThrownBy { JMLUtils.resolvedType2Type(typeVariable) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessage("Unsupported type: T")
+
+        val wildcard = declarations.getValue("wildcard").type.resolve().asReferenceType().typeParametersValues().single()
+        assertThatThrownBy { JMLUtils.resolvedType2Type(wildcard) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("?")
+
+        val voidType = cu.findFirst(MethodDeclaration::class.java).get().type.resolve()
+        assertThatThrownBy { JMLUtils.resolvedType2Type(voidType) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessage("Unsupported type: void")
+    }
+
+    private fun parseFieldTypes(): Map<String, Type> {
+        val result = parser().parse(
+            """
+            import java.util.List;
+            import java.util.Map;
+            class A {
+                List<String> list;
+                Map<String, Integer> map;
+                String[] array;
+                int primitive;
+            }
+            """.trimIndent()
+        )
+        assertThat(result.isSuccessful).isTrue()
+        return result.result.get().findAll(VariableDeclarator::class.java).associate { it.nameAsString to it.type }
+    }
+
+    private fun parser(): JavaParser {
+        val config = ParserConfiguration()
+        config.setSymbolResolver(JavaSymbolSolver(ReflectionTypeSolver(true)))
+        return JavaParser(config)
     }
 }

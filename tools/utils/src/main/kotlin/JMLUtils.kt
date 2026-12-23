@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.utils
 
+import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.Jmlish
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
@@ -13,7 +14,6 @@ import com.github.javaparser.ast.expr.SimpleName
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.type.ArrayType
-import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.resolution.types.ResolvedArrayType
@@ -109,6 +109,18 @@ object JMLUtils {
         return contract
     }
 
+    /**
+     * Converts a resolved type into an AST [Type], preserving scoped names, generic type arguments and arrays.
+     *
+     * Example:
+     * ```kotlin
+     * val type = JMLUtils.resolvedType2Type(resolvedJavaUtilListOfString)
+     * // type.toString() == "java.util.List<java.lang.String>"
+     * ```
+     *
+     * @throws IllegalArgumentException for type variables, wildcards and other kinds that have no Java AST type
+     * representation.
+     */
     fun resolvedType2Type(type: ResolvedType): Type {
         if (type.isPrimitive) {
             val rType = type.asPrimitive()!!
@@ -133,9 +145,14 @@ object JMLUtils {
 
         if (type.isReferenceType) {
             val rType = type.asReferenceType()
-            return ClassOrInterfaceType(rType.qualifiedName)
+            val astType = StaticJavaParser.parseClassOrInterfaceType(rType.qualifiedName)
+            val typeArguments = rType.typeParametersValues()
+            if (typeArguments.isNotEmpty()) {
+                astType.setTypeArguments(NodeList(typeArguments.map { resolvedType2Type(it) }))
+            }
+            return astType
         }
 
-        throw RuntimeException("Unsupported type")
+        throw IllegalArgumentException("Unsupported type: ${type.describe()}")
     }
 }

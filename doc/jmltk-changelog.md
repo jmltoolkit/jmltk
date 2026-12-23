@@ -135,6 +135,8 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 
 * Area `tools/build-helpers`
   * [Fixed] build-helpers: the KSP rule-doc processor fails fast on a missing `specialInterface` option, exports only concrete top-level and nested rule classes, is multi-round and collision safe with a warning, and no longer pulls `jmlparser-core` onto its classpath (feature branch `fix/tools-review`, commits `4c73fb725`..`1cde030ac`).
+* Area `tools/redux`
+  * [Fixed] tools/redux: lambda lowering now resolves the target functional interface/parameter types and captured locals without swallowing resolution errors, foreach counting terminates with an initialized `\count` incremented after the body, record rewriting emits valid compilable Java/JML in place, and config keys/ServiceLoader transformer discovery work (`18553cb2f`, feature branch `fix/tools-review`).
 
 * Area `tools/web`
   * [Fixed] tools/web: the parse playground handles parse failures without HTTP 500, builds a single lowercased JML key list, preserves submitted checkbox and source state, renders labels once, removes the empty lint panel, pins CodeMirror 5.65.16 with SRI, rejects oversized input, caps AST depth, parses off the event loop, migrates to the Ktor 3 server HTML builder, and binds `127.0.0.1` by default (feature branch `fix/tools-review-web`, pre-merge `14b58a634`..`7a98a85bb`).

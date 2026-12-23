@@ -25,11 +25,16 @@ import io.ktor.server.plugins.statuspages.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.cancel
+import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.html.*
 import kotlinx.html.stream.createHTML
+import java.io.ByteArrayOutputStream
 import java.io.StringReader
+import java.nio.charset.Charset
 
 /** Version of the JML parser displayed by the playground. */
 const val version = JmlTkBuild.PROJECT_VERSION
@@ -98,15 +103,23 @@ fun main() {
             post("parse") {
                 val contentLength = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
                 if (exceedsContentLengthLimit(contentLength)) {
-                    call.respondText(
-                        "Request body too large; limit is $MAX_INPUT_BYTES bytes.",
-                        ContentType.Text.Plain,
-                        HttpStatusCode.PayloadTooLarge,
-                    )
+                    call.respondRequestTooLarge()
                     return@post
                 }
-                val params = call.receiveParameters()
-                renderPage(params)
+                val form =
+                    readLimitedFormBody(
+                        call.receiveChannel(),
+                        maxBytes = MAX_INPUT_BYTES,
+                        charset = call.request.contentCharset() ?: Charsets.UTF_8,
+                    )
+                when (form) {
+                    FormBodyResult.TooLarge -> {
+                        call.respondRequestTooLarge()
+                        return@post
+                    }
+
+                    is FormBodyResult.Accepted -> renderPage(form.params)
+                }
             }
             staticResources("assets", "assets")
         }
@@ -132,6 +145,54 @@ internal fun exceedsInputLimit(input: String, maxBytes: Int = MAX_INPUT_BYTES): 
 /** Returns whether a declared request `Content-Length` exceeds [maxBytes]. */
 internal fun exceedsContentLengthLimit(contentLength: Long?, maxBytes: Int = MAX_INPUT_BYTES): Boolean =
     contentLength != null && contentLength > maxBytes
+
+/** Outcome of reading and decoding a URL-encoded request body under a byte cap. */
+internal sealed interface FormBodyResult {
+    /** Decoded form parameters for a body within the configured limit. */
+    data class Accepted(val params: Parameters) : FormBodyResult
+
+    /** The request body exceeded the configured limit before fully reading it. */
+    data object TooLarge : FormBodyResult
+}
+
+/**
+ * Reads and decodes a URL-encoded form body from [channel], stopping as soon as more than
+ * [maxBytes] raw bytes arrive instead of buffering the whole request.
+ *
+ * Example: `readLimitedFormBody(channel, maxBytes = MAX_INPUT_BYTES)` returns
+ * [FormBodyResult.TooLarge] for an oversized chunked upload (no `Content-Length` header) and
+ * only ever reads at most one byte beyond the limit plus the channel's internal read-ahead.
+ */
+internal suspend fun readLimitedFormBody(
+    channel: ByteReadChannel,
+    maxBytes: Int = MAX_INPUT_BYTES,
+    charset: Charset = Charsets.UTF_8,
+): FormBodyResult {
+    require(maxBytes >= 0) { "maxBytes must be non-negative" }
+    val out = ByteArrayOutputStream(minOf(maxBytes, 8192))
+    val buffer = ByteArray(minOf(8192, maxBytes + 1).coerceAtLeast(1))
+    while (true) {
+        val toRead = minOf(buffer.size, maxBytes - out.size() + 1)
+        val read = channel.readAvailable(buffer, 0, toRead)
+        if (read == -1) break
+        if (read == 0) continue
+        if (out.size() + read > maxBytes) {
+            channel.cancel()
+            return FormBodyResult.TooLarge
+        }
+        out.write(buffer, 0, read)
+    }
+    val text = out.toByteArray().toString(charset)
+    return FormBodyResult.Accepted(parseQueryString(text, decode = true))
+}
+
+private suspend fun ApplicationCall.respondRequestTooLarge() {
+    respondText(
+        "Request body too large; limit is $MAX_INPUT_BYTES bytes.",
+        ContentType.Text.Plain,
+        HttpStatusCode.PayloadTooLarge,
+    )
+}
 
 /**
  * Builds a [ParserConfiguration] from the playground form parameters.

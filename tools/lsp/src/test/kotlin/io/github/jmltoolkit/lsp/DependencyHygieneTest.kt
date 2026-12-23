@@ -19,7 +19,7 @@ class DependencyHygieneTest {
 
     @Test
     fun `lsp module uses the root project version`() {
-        val workspace = File(System.getProperty("jmltk.lsp.workspace") ?: "workspace")
+        val workspace = lspWorkspace()
         val root = workspace.absoluteFile.parentFile.parentFile.parentFile
         val expected = File(root, "gradle.properties").readLines()
             .first { it.startsWith("version=") }

@@ -10,6 +10,11 @@ import org.eclipse.lsp4j.services.WorkspaceService
 import org.tinylog.kotlin.Logger
 import java.util.concurrent.CompletableFuture
 
+/**
+ * Handles workspace-level notifications and `workspace/executeCommand` dispatch. Command
+ * validation failures are returned as failed futures instead of escaping into the LSP
+ * message-reader thread.
+ */
 class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceService {
     override fun didChangeConfiguration(params: DidChangeConfigurationParams) {
         Logger.info("didChangeConfiguration {}", params)
@@ -48,7 +53,7 @@ class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceS
         val event = params?.event ?: return
         val removed = event.removed?.map { it.uri }?.toSet().orEmpty()
         val added = event.added.orEmpty().filterNot { it.uri in removed }
-        val current = jmlLanguageServer.workspaceFolders.ifInitialized()
+        val current = jmlLanguageServer.initializedWorkspaceFolders
         val updated = (current.filterNot { it.uri in removed } + added)
             .distinctBy { it.uri }
         jmlLanguageServer.workspaceFolders = updated

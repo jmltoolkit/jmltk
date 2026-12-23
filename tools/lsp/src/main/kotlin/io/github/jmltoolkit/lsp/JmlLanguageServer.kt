@@ -99,6 +99,10 @@ class JmlLanguageServer(
     internal lateinit var workspaceFolders: List<WorkspaceFolder>
     internal lateinit var capabilities: ClientCapabilities
 
+    /** Workspace folders collected so far (`emptyList()` before initialization). */
+    internal val initializedWorkspaceFolders: List<WorkspaceFolder>
+        get() = if (::workspaceFolders.isInitialized) workspaceFolders else emptyList()
+
     internal val config = ProjectDefinitionService()
 
     /** Whether this server was configured to create missing `jmlproject.json` files. */
@@ -143,7 +147,7 @@ class JmlLanguageServer(
             ?: folders.firstOrNull()?.let { Uri(it.uri).path }
             ?: params.rootPath?.let { Paths.get(it) }
             ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
-        capabilities = params.capabilities
+        capabilities = params.capabilities ?: ClientCapabilities()
 
         val options = params.initializationOptions as? Map<*, *>
         initializationCreateProjectFile = options?.get("createProjectFile") == true

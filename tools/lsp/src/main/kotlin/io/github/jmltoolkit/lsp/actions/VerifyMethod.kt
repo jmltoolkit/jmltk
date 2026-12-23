@@ -108,15 +108,18 @@ class VerifyMethod : LspAction {
                 )
             }.isSuccess
 
+        val progressSupported = runCatching { server.capabilities.window?.workDoneProgress == true }
+            .getOrDefault(false)
         val setup: CompletableFuture<Boolean> =
-            if (server.capabilities.window?.workDoneProgress != true) {
+            if (!progressSupported) {
                 CompletableFuture.completedFuture(false)
             } else {
                 val created: CompletableFuture<Void> = try {
                     server.client.createProgress(WorkDoneProgressCreateParams(Either.forLeft(handle.token)))
-                } catch (e: Exception) {
-                    Logger.debug(e) { "cannot create progress for ${handle.token}" }
-                    CompletableFuture.failedFuture(e)
+                        ?: CompletableFuture.failedFuture(NullPointerException("createProgress returned null"))
+                } catch (t: Throwable) {
+                    Logger.debug(t) { "cannot create progress for ${handle.token}" }
+                    CompletableFuture.failedFuture(t)
                 }
                 created.handle { _, error ->
                     if (error != null || handle.isCancelled()) {

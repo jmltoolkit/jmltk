@@ -31,7 +31,7 @@ class TestsWorkflowTest(unittest.TestCase):
         ubuntu = self.jobs["gradle_test_vcg_ubuntu"]
         other = self.jobs["gradle_test_vcg_other"]
         self.assertEqual(ubuntu["strategy"]["matrix"]["os"], ["ubuntu-latest"])
-        self.assertEqual(other["strategy"]["matrix"]["os"], ["macos-latest", "windows-latest"])
+        self.assertEqual(other["strategy"]["matrix"]["os"], ["macos-26-intel", "windows-latest"])
         self.assertEqual(other["needs"], "gradle_test_vcg_ubuntu")
         self.assertTrue(other["continue-on-error"])
         for job in (ubuntu, other):

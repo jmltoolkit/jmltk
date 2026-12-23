@@ -133,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ macos-latest, windows-latest ]
+        os: [ macos-26-intel, windows-latest ]
         jdk: [ 21 ]
 
     env:

@@ -12,10 +12,13 @@ import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.jml.clauses.JmlClause
 
+/** Input language, selected by `--language java` or `--language jml`. */
 enum class Language { JAVA, JML }
 
+/** Explicit Java snippet kind, selected by `--snippet cu|member|stmt|expr`; `auto` infers it. */
 enum class SnippetKind { AUTO, CU, MEMBER, STMT, EXPR }
 
+/** Result classification of a parsed input. */
 enum class ParsedKind {
     COMPILATION_UNIT,
     MEMBER,
@@ -26,6 +29,13 @@ enum class ParsedKind {
     PLAIN,
 }
 
+/**
+ * A parsed input together with the AST nodes and token ranges used for highlighting.
+ *
+ * ```kotlin
+ * ParsedSource("int x = 1;", ParsedKind.MEMBER, listOf(field), listOf(range))
+ * ```
+ */
 data class ParsedSource(
     val source: String,
     val kind: ParsedKind,
@@ -34,7 +44,13 @@ data class ParsedSource(
     val stripWrapperNewlines: Boolean = false,
 )
 
-/** Detects and parses compilation units, members, statements, expressions, and JML snippets. */
+/**
+ * Detects and parses compilation units, members, statements, expressions, and JML snippets.
+ *
+ * ```kotlin
+ * SnippetParser().parse("int x = 1;", Language.JAVA, SnippetKind.AUTO)
+ * ```
+ */
 class SnippetParser {
     private val configuration =
         ParserConfiguration().apply {

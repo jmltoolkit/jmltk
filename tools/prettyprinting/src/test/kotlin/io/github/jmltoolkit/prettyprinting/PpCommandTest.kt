@@ -4,9 +4,12 @@
  */
 package io.github.jmltoolkit.prettyprinting
 
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.parse
+import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
@@ -43,5 +46,19 @@ class PpCommandTest {
     fun `rejects invalid style names`() {
         rejects("--format", "latex", "--style", "bad}name")
         rejects("--format", "latex", "--style", "bad\\name")
+    }
+
+    @Test
+    fun `unreadable input exits with status 1`(@TempDir dir: Path) {
+        val missing = dir.resolve("Missing.java").toString()
+        val error = assertThrows(CliktError::class.java) { PpCommand().parse(arrayOf(missing)) }
+        assertThat(error.statusCode).isEqualTo(1)
+    }
+
+    @Test
+    fun `pretty print failure exits with status 3`(@TempDir dir: Path) {
+        val broken = dir.resolve("Broken.java").toFile().apply { writeText("class {") }
+        val error = assertThrows(CliktError::class.java) { PpCommand().parse(arrayOf("-p", broken.path)) }
+        assertThat(error.statusCode).isEqualTo(3)
     }
 }

@@ -9,9 +9,16 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Paths
 
+/** Thrown when an input file or stdin cannot be read. */
 class InputException(message: String) : RuntimeException(message)
 
-/** Reads code from files and stdin (`-`), rejecting an interactive call with no input. */
+/**
+ * Reads code from files and stdin (`-`), rejecting an interactive call with no input.
+ *
+ * ```kotlin
+ * InputReader(stdin = { "class A {}" }, terminal = { false }).read(emptyList())
+ * ```
+ */
 class InputReader(
     private val stdin: () -> String = { System.`in`.reader(Charsets.UTF_8).readText() },
     private val terminal: () -> Boolean = { isStdinTerminal() },

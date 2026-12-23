@@ -79,4 +79,22 @@ class JmlFmtTest {
         val out = JmlFmt().pp("class A {\n/*+@ invariant x > 0; @*/\nint x;\n}\n", 100)
         assertThat(out).contains("  /*+@ invariant x > 0; @*/")
     }
+
+    @Test
+    fun `formatting is idempotent`() {
+        val fmt = JmlFmt()
+        val source =
+            "class A {\n" +
+                "  //@ requires x > 0;\n" +
+                "  /*@ requires x > 0;\n" +
+                "      ensures x > 0; @*/\n" +
+                "  int f() {\n" +
+                "    return 1;\n" +
+                "  }\n" +
+                "}\n"
+        val once = fmt.pp(source, 100)
+        assertThat(fmt.pp(once, 100)).isEqualTo(once)
+        assertThat(once).contains("//@ requires x > 0;")
+        assertThat(once).contains("ensures x > 0; @*/")
+    }
 }

@@ -59,8 +59,17 @@ class LatexRenderer(private val raw: Boolean = false) {
         }
     }
 
-    fun preamble(): String =
-        buildString {
+    /**
+     * Returns the LaTeX preamble defining the `fontenc`/`textcomp`/`xcolor` setup and semantic
+     * `\jml*` macros used in [raw] mode. Only valid for a raw renderer.
+     *
+     * ```latex
+     * \usepackage[T1]{fontenc}
+     * ```
+     */
+    fun preamble(): String {
+        require(raw) { "preamble() requires raw mode" }
+        return buildString {
             append("\\usepackage[T1]{fontenc}\n")
             append("\\usepackage{textcomp}\n")
             append("\\usepackage{xcolor}\n")
@@ -88,6 +97,7 @@ class LatexRenderer(private val raw: Boolean = false) {
                 append("}\n")
             }
         }
+    }
 
     private fun groups(spans: List<Span>): List<Pair<StyleClass, String>> {
         val groups = mutableListOf<Pair<StyleClass, StringBuilder>>()

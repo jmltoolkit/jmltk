@@ -255,6 +255,8 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] tools/jmlstub: generated stub contracts use `assignable \everything;` instead of `accessible true;`, with updated JRE stub goldens (`5c5726974`, PR #190).
 
 * Area `tools/prettyprinting`
+  * [Fixed] tools/prettyprinting: `renderAll` preserves trailing blank lines/whitespace and CRLF separators, snippet formatting keeps comments and honors explicit snippet kinds and `$COMPACT_CLASS` declarations, key-tagged and multiline JML comments are recognized and re-indented, and highlighting/lexing fixes label classification, backslash keywords, dot-float literals and multi-character operators (feature branch `fix/tools-review-prettyprinting`, pre-merge `556269a4b`, `625248a7b`, `9a49b3130`, `9887fb21c`).
+  * [Changed] tools/prettyprinting: CLI rejects invalid option combinations, non-positive widths and unsafe style names, the no-op `--minted` flag is removed, `renderAll` emits one `\usemintedstyle`, minted text spans use Pygments escaping, `LatexRenderer.preamble` requires raw mode, and the stray `mlpp.FeatureExtractor`/`:tools:utils` dependency is removed with shared google-java-format exports (feature branch `fix/tools-review-prettyprinting`, pre-merge `9887fb21c`, `ca7199b0c`).
   * [Added] `tools/prettyprinting`: new `jmltk-pp` CLI (also `jmltk pp`, `jmltk format`) that pretty-prints Java/JML from files or stdin and highlights it for terminals (256-color ANSI), HTML (Pygments class names), and LaTeX (minted `\PYG` body or semantic `\jml` macros); snippets are auto-detected and JML comments are highlighted (`f4365af91`, feature branch `weigl/prettyprint-cli`, PR #101).
 
 * Area `docs`

@@ -13,6 +13,10 @@ import com.google.googlejavaformat.java.JmltkFormatterBridge
 /**
  * Formats Java source with google-java-format while leaving JML comments intact. JML comments keep
  * their content and are re-indented when their enclosing code moves.
+ *
+ * ```kotlin
+ * JmlFmt().pp("class A { //@ invariant x > 0;\n int x; }", width = 100)
+ * ```
  */
 class JmlFmt {
     fun pp(x: String, width: Int = 100): String =
@@ -36,6 +40,10 @@ internal fun jmlCommentPrefix(text: String): String? = JML_COMMENT_PREFIX.find(t
 /**
  * A google-java-format [CommentsHelper] that preserves JML comments verbatim while re-indenting
  * multiline JML blocks to the column chosen by the formatter.
+ *
+ * ```kotlin
+ * JmlCommentsHelper("\n", JavaFormatterOptions.defaultOptions())
+ * ```
  */
 class JmlCommentsHelper(
     private val lineSeparator: String,

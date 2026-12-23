@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.prettyprinting
 
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
 class LatexRendererTest {
@@ -77,6 +78,12 @@ class LatexRendererTest {
         val preamble = LatexRenderer(raw = true).preamble()
         assertThat(preamble).contains("\\usepackage[T1]{fontenc}")
         assertThat(preamble).contains("\\usepackage{textcomp}")
+    }
+
+    @Test
+    fun `preamble requires raw mode`() {
+        assertThatThrownBy { LatexRenderer(raw = false).preamble() }
+            .isInstanceOf(IllegalArgumentException::class.java)
     }
 
     @Test

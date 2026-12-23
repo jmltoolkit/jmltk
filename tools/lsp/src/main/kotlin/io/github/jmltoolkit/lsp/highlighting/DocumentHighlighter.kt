@@ -55,16 +55,41 @@ val LEGEND: SemanticTokensLegend = SemanticTokensLegend(tokenTypes, tokenModifie
     at index 5*i+2 - length: the length of the token.
     at index 5*i+3 - tokenType: will be looked up in SemanticTokensLegend.tokenTypes. We currently ask that tokenType < 65536.
     at index 5*i+4 - tokenModifiers: each set bit will be looked up in SemanticTokensLegend.tokenModifiers
+
+    LSP semantic token positions are UTF-16 code units (Kotlin `String.length`), and every
+    token must be contained in one line: a multi-line block comment is split into one token
+    per line segment.
  */
 data class SemanticTokensBuilder(val data: ArrayList<Int> = ArrayList(4096)) {
     private var lastLineStart = 0
     private var lastColumnStart = 0
+
     fun add(tok: Token, tokenType: Int, modifiers: Int) {
         // Conversion from jmltk to lsp:
         //   line - 1
         //   column - 1
+        addToken(tok.beginLine - 1, tok.beginColumn - 1, tok.image, tokenType, modifiers)
+    }
 
-        add(tok.beginLine - 1, tok.beginColumn - 1, tok.image.length, tokenType, modifiers)
+    /**
+     * Adds a token whose text may span several lines. Emits one line-bounded token per
+     * non-empty line segment (the first segment starts at [beginColumn], continuation
+     * segments at column 0); the length is the UTF-16 length of that segment.
+     */
+    fun addToken(beginLine: Int, beginColumn: Int, text: String, tokenType: Int, modifiers: Int) {
+        val segments = text.split("\n")
+        segments.forEachIndexed { index, raw ->
+            val segment = raw.removeSuffix("\r")
+            if (segment.isNotEmpty()) {
+                add(
+                    beginLine + index,
+                    if (index == 0) beginColumn else 0,
+                    segment.length,
+                    tokenType,
+                    modifiers
+                )
+            }
+        }
     }
 
     fun add(beginLine: Int, beginColumn: Int, length: Int, tokenType: Int, modifiers: Int) {

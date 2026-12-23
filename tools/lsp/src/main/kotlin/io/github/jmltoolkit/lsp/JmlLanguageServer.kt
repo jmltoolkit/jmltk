@@ -169,7 +169,9 @@ class JmlLanguageServer :
             capabilities.semanticTokensProvider = SemanticTokensWithRegistrationOptions(
                 LEGEND, SemanticTokensServerFull(false), false,
                 listOf(
-                    DocumentFilter("java", "file", Either.forLeft("**/*.{jml,java}")),
+                    // `.jml` is intentionally not advertised until the `.jml` document type is
+                    // parsed/highlighted; currently only Java/JML comments are supported.
+                    DocumentFilter("java", "file", Either.forLeft("**/*.java")),
                     DocumentFilter("key", "file", Either.forLeft("**/*.key")),
                 )
             )

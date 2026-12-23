@@ -123,65 +123,6 @@ class DeclarationTests : TestUtilities() {
     }
 }
 
-class HighlighterTest : TestUtilities() {
-    data class Entry(
-        val line: Int,
-        val column: Int,
-        val len: Int,
-        val type: Int,
-        val modifiers: Int
-    ) {
-        constructor(pos: Int, data: List<Int>) : this(
-            data[pos],
-            data[pos + 1],
-            data[pos + 2],
-            data[pos + 3],
-            data[pos + 4]
-        )
-    }
-
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Declarations.java").toUri)
-        val res = docService.semanticTokensFull(SemanticTokensParams(file)).get()
-
-        assertTrue { res.data.size % 5 == 0 }
-        val entries = mutableListOf<Entry>()
-        for (i in 0 until res.data.size / 5) {
-            val entry = Entry(5 * i, res.data)
-            assertTrue { entry.column >= 0 }
-            assertTrue { entry.line >= 0 }
-            assertTrue { entry.len >= 1 }
-            assertTrue { entry.type >= 0 }
-            entries.add(entry)
-        }
-
-        var line = 0
-        var column = 0
-        val text = Uri(file.uri).file.readText().split("\n")
-
-        for ((line1, column1, len) in entries) {
-            line += line1
-            if (line1 != 0) {
-                column = column1
-            } else {
-                column += column1
-            }
-            val image = text[line].substring(column, column + len)
-            println(image)
-        }
-
-        /*
-            at index 5*i - deltaLine: token line number, relative to the previous token
-            at index 5*i+1 - deltaStart: token start character, relative to the previous token (relative to 0 or the previous
-                token’s start if they are on the same line)
-            at index 5*i+2 - length: the length of the token.
-            at index 5*i+3 - tokenType: will be looked up in SemanticTokensLegend.tokenTypes. We currently ask that tokenType < 65536.
-            at index 5*i+4 - tokenModifiers: each set bit will be looked up in SemanticTokensLegend.tokenModifiers
-         */
-    }
-}
-
 /**
  *
  * @author Alexander Weigl

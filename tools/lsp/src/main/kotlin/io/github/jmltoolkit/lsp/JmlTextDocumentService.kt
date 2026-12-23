@@ -541,10 +541,9 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         }
         return repo[uri]
             .thenApplyAsync {
-                val node = it.narrowDownTo(params.range)
                 val project = server.config.get(uri.path)
                 CodeActionCollector(server.actions, project?.disabledCodeActions ?: emptySet())
-                    .collect(params.textDocument.uri, node)
+                    .collect(params.textDocument.uri, it, params.range)
                     .toMutableList().also { actions -> actions.addAll(universalCommands(uri)) }
             }
             .exceptionally {
@@ -649,17 +648,24 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     internal fun selectionRanges(cu: CompilationUnit, positions: List<Position>): List<SelectionRange> =
         positions.map { p -> findNode(p, cu)?.parentalSelectionRange ?: SelectionRange(Range(p, p), null) }
 
+    /**
+     * Semantic tokens for Java/JML and KeY files. A missing or unreadable file (or a
+     * highlighter failure) degrades to an empty token list instead of a JSON-RPC error.
+     */
     override fun semanticTokensFull(params: SemanticTokensParams): CompletableFuture<SemanticTokens> =
         CompletableFuture.supplyAsync {
             val doc = Uri(params.textDocument.uri)
-            val text = repo.contentOf(doc) ?: doc.path.readText()
-            when {
-                doc.isKeyFile -> keyDocumentHighlighter.analyzeToken(text)
-
-                doc.value.substringBefore('?').substringBefore('#').endsWith(".java") ->
-                    jmlDocumentHighlighter.analyzeToken(text)
-
-                else -> SemanticTokens()
+            val text = runCatching { repo.contentOf(doc) ?: doc.path.readText() }.getOrNull()
+                ?: return@supplyAsync SemanticTokens()
+            runCatching {
+                when {
+                    doc.isKeyFile -> keyDocumentHighlighter.analyzeToken(text)
+                    doc.isJavaOrJmlFile -> jmlDocumentHighlighter.analyzeToken(text)
+                    else -> SemanticTokens()
+                }
+            }.getOrElse {
+                Logger.debug(it) { "semantic tokens unavailable for ${params.textDocument.uri}" }
+                SemanticTokens()
             }
         }
 

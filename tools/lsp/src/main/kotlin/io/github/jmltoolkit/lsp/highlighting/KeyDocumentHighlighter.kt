@@ -6,6 +6,7 @@ package io.github.jmltoolkit.lsp.highlighting
 
 import de.uka.ilkd.key.nparser.JavaKeYLexer.*
 import de.uka.ilkd.key.nparser.ParsingFacade
+import io.github.jmltoolkit.lsp.utf16Column
 import org.antlr.v4.runtime.CharStreams
 import org.antlr.v4.runtime.Token
 import org.eclipse.lsp4j.SemanticTokens
@@ -14,13 +15,19 @@ class KeyDocumentHighlighter : DocumentHighlighter {
     override fun analyzeToken(text: String): SemanticTokens {
         val lexer = ParsingFacade.createLexer(CharStreams.fromString(text))
         val tb = SemanticTokensBuilder()
+        // ANTLR's CharStreams.fromString counts Unicode code points for charPositionInLine,
+        // while LSP columns are UTF-16 code units; map each token's line column accordingly.
+        val lines = text.split("\n")
         do {
             val token = lexer.nextToken()
             if (token.type == EOF) {
                 break
             }
             tokenType(token)?.let { tt ->
-                tb.add(token.line - 1, token.charPositionInLine, token.text.length, tt, tokenModifier(token))
+                val line = token.line - 1
+                val column = lines.getOrNull(line)?.let { utf16Column(it, token.charPositionInLine) }
+                    ?: token.charPositionInLine
+                tb.addToken(line, column, token.text, tt, tokenModifier(token))
             }
         } while (token.type != EOF)
         return SemanticTokens(tb.data)
@@ -44,15 +51,17 @@ class KeyDocumentHighlighter : DocumentHighlighter {
 
         TRUE,
         FALSE,
+            -> SupportedTokenTypes.KEYWORD.ordinal
+
         BIN_LITERAL,
         HEX_LITERAL,
         INT_LITERAL,
-        CHAR_LITERAL,
         REAL_LITERAL,
         DOUBLE_LITERAL,
         FLOAT_LITERAL,
             -> SupportedTokenTypes.NUMBER.ordinal
 
+        CHAR_LITERAL,
         MODALITYD_STRING,
         MODALITYD_CHAR,
         STRING_LITERAL,

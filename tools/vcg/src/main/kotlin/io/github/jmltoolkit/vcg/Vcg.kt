@@ -2921,13 +2921,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         entryCaseRequires = ctx.contracts.map { case ->
             clauseExprs(case, REQUIRES).map { translatorOf(it).tr(it) }
         }
-        // a spec case without a requires clause is `true` and makes the disjunction
-        // trivial (no legal caller can violate it), so only assert when some case
-        // actually constrains the entry state.
-        val constrained = entryCaseRequires
-            .mapNotNull { r -> if (r.isEmpty()) null else r.reduce { a, b -> term.and(a, b) } }
-        if (constrained.isNotEmpty()) {
-            query.addAssert(constrained.reduce { a, b -> term.or(a, b) })
+        // A spec case without a requires clause is `true`, so the disjunction over
+        // all cases is trivially true: add NO global assumption at all. Dropping the
+        // empty case instead would silently assert the remaining cases' requires
+        // and make the body vacuous for callers that select the empty case.
+        if (entryCaseRequires.isNotEmpty() && entryCaseRequires.all { it.isNotEmpty() }) {
+            val disjunction = entryCaseRequires
+                .map { r -> r.reduce { a, b -> term.and(a, b) } }
+                .reduce { a, b -> term.or(a, b) }
+            query.addAssert(disjunction)
         }
         assumeClassInvariant()
     }
@@ -6163,11 +6165,15 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             }
             val contracts = decl.contracts
             JMLUtils.unroll(contracts)
-            val frame = contracts.flatMap { clauseExprs(it, ASSIGNABLE) }
-            if (frame.isEmpty() || frame.any { isEverythingFrame(it) }) {
+            val framePerCase = contracts.map { clauseExprs(it, ASSIGNABLE) }
+            if (
+                framePerCase.isEmpty() ||
+                framePerCase.any { it.isEmpty() || it.any { e -> isEverythingFrame(e) } }
+            ) {
                 everyHeapKey().let { res.addAll(it); refOut.addAll(it) }
                 continue
             }
+            val frame = framePerCase.flatten()
             for (loc in frame) {
                 if (isNothingFrame(loc)) continue
                 val u = unwrapFrameExpr(loc)
@@ -7555,9 +7561,16 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // environment). Each callee location is rebound to the caller state: callee
         // parameters by their already-evaluated argument SExprs, `this` by the
         // receiver. Unsupported shapes reject loudly; no entry is silently dropped.
-        val assignable = cases.flatMap { clauseExprs(it, ASSIGNABLE) }
+        // Per spec case a missing assignable clause means the JML default
+        // `\everything`. The call-site frame is the union over the cases, so any
+        // case without a frame (or with `\everything`) widens the havoc to the
+        // whole caller-visible frame.
+        val caseAssignables = cases.map { clauseExprs(it, ASSIGNABLE) }
+        val assignable = caseAssignables.flatten()
         val beforeHavoc = LinkedHashMap(env)
-        if (assignable.isEmpty() || assignable.any { isEverythingFrame(it) }) {
+        if (
+            cases.isEmpty() || caseAssignables.any { it.isEmpty() || it.any { e -> isEverythingFrame(e) } }
+        ) {
             // \everything in any case, or no assignable clause at all: havoc all
             // fields and arrays.
             for (key in env.keys.toList()) {
@@ -7849,8 +7862,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // only *aliasable* caller-visible state named in the assignable clauses is
         // refreshed. No assignable clause / `\everything` (the JML default) means the
         // constructor may touch anything reachable — mirror contractCall.
-        val assignable = cases.flatMap { clauseExprs(it, ASSIGNABLE) }
-        if (assignable.isEmpty() || assignable.any { isEverythingFrame(it) }) {
+        val caseAssignables = cases.map { clauseExprs(it, ASSIGNABLE) }
+        val assignable = caseAssignables.flatten()
+        if (
+            caseAssignables.any { it.isEmpty() || it.any { e -> isEverythingFrame(e) } }
+        ) {
             for (key in env.keys.toList()) {
                 if (key.startsWith("this.") || envTypes[key] is SmtType.Array || isFieldMapKey(key)) {
                     havocCallerKey(key, mode = mode)

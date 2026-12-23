@@ -30,7 +30,16 @@ open class TestUtilities {
 
         params.capabilities = ClientCapabilities(
             WorkspaceClientCapabilities(),
-            TextDocumentClientCapabilities(),
+            TextDocumentClientCapabilities().apply {
+                documentSymbol = DocumentSymbolCapabilities().apply {
+                    hierarchicalDocumentSymbolSupport = true
+                }
+                hover = HoverCapabilities().apply { contentFormat = listOf(MarkupKind.MARKDOWN) }
+                declaration = DeclarationCapabilities().apply { linkSupport = true }
+                completion = CompletionCapabilities().apply {
+                    completionItem = CompletionItemCapabilities().apply { snippetSupport = true }
+                }
+            },
             WindowClientCapabilities(), false
         )
 

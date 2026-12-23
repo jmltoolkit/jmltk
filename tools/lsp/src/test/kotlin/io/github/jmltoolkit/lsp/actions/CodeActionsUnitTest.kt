@@ -27,7 +27,9 @@ import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CompletableFuture
 
 /** Minimal language client, mirroring [io.github.jmltoolkit.lsp.TestUtilities.EmptyLanguageClient]. */
@@ -407,6 +409,20 @@ class AddQuantificationTest {
     }
 
     @Test
+    fun `unresolved names yield no action instead of an error`() {
+        val cu = JmlTestSupport.parse(
+            """
+            class A {
+                /*@ requires missing > 0; @*/
+                void m() {}
+            }
+            """.trimIndent()
+        )
+        val name = cu.findAll(NameExpr::class.java).first { it.nameAsString == "missing" }
+        assertThat(AddQuantification().createCodeAction("file:///A.java", name)).isNull()
+    }
+
+    @Test
     fun `no action for names outside JML context`() {
         val cu = JmlTestSupport.parse(
             """
@@ -439,9 +455,8 @@ class AddStubsTest {
 
     @Test
     fun `execute fails when no parameters are given`() {
-        assertThrows<IllegalStateException> {
-            AddStubs().execute(JmlLanguageServer(), null)
-        }
+        val future = AddStubs().execute(JmlLanguageServer(), null)
+        assertThat(future.isCompletedExceptionally).isTrue()
     }
 }
 
@@ -493,9 +508,8 @@ class WellDefinednessCheckTest {
 
     @Test
     fun `execute fails when no parameters are given`() {
-        assertThrows<IllegalStateException> {
-            WellDefinednessCheck().execute(JmlLanguageServer(), null)
-        }
+        val future = WellDefinednessCheck().execute(JmlLanguageServer(), null)
+        assertThat(future.isCompletedExceptionally).isTrue()
     }
 }
 
@@ -544,9 +558,52 @@ class CreateKeyProjectFileTest {
         val rootUri = dir.toUri().toString()
         val server = initializedServer(rootUri)
         val action = CreateKeyProjectFile()
-        assertThat(action.execute(server, null).get()).isEqualTo("")
-        assertThat(dir.resolve("project.key").toFile().exists()).isTrue()
-        assertThat(action.execute(server, null).get()).isEqualTo("Project key already exists")
+        try {
+            assertThat(action.execute(server, null).get()).isEqualTo("")
+            assertThat(dir.resolve("project.key").toFile().exists()).isTrue()
+            assertThat(action.execute(server, null).get()).isEqualTo("Project key already exists")
+        } finally {
+            server.shutdown().get()
+        }
+    }
+
+    @Test
+    fun `writes next to the selected document`(@TempDir first: Path, @TempDir second: Path) {
+        val server = JmlLanguageServer()
+        server.connect(StubLanguageClient())
+        server.initialize(
+            InitializeParams().apply {
+                workspaceFolders = listOf(
+                    WorkspaceFolder(first.toUri().toString(), "first"),
+                    WorkspaceFolder(second.toUri().toString(), "second")
+                )
+                capabilities = org.eclipse.lsp4j.ClientCapabilities()
+            }
+        ).get()
+        try {
+            val doc = second.resolve("Doc.java")
+            val result = CreateKeyProjectFile().execute(server, listOf(doc.toUri().toString())).get()
+            assertThat(result).isEqualTo("")
+            assertThat(Files.exists(second.resolve("project.key"))).isTrue()
+            assertThat(Files.exists(first.resolve("project.key"))).isFalse()
+        } finally {
+            server.shutdown().get()
+        }
+    }
+
+    @Test
+    fun `reports io errors as failed futures`(@TempDir dir: Path) {
+        val server = initializedServer(dir.toUri().toString())
+        val readOnly = Files.createDirectory(dir.resolve("read-only"))
+        try {
+            Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-xr-xr-x"))
+            val future = CreateKeyProjectFile().execute(server, listOf(readOnly.resolve("A.java").toUri().toString()))
+            val failure = runCatching { future.get(5, java.util.concurrent.TimeUnit.SECONDS) }.exceptionOrNull()
+            assertThat(failure).isNotNull()
+        } finally {
+            Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("rwxr-xr-x"))
+            server.shutdown().get()
+        }
     }
 }
 

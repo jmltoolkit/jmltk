@@ -37,9 +37,16 @@ class AddStubs : LspAction {
         server: JmlLanguageServer,
         value: List<Any>?
     ): CompletableFuture<Any> {
-        if (value == null) {
-            error("This command expects the uri and a range as parameter")
+        if (value == null || value.size < 2) {
+            return CompletableFuture.failedFuture(
+                IllegalArgumentException("This command expects the uri and a range as parameter")
+            )
         }
+        if (GsonHelper.stringArg(value[0]) == null) {
+            return CompletableFuture.failedFuture(IllegalArgumentException("First argument must be a document URI"))
+        }
+        val range = runCatching { GsonHelper.unwrap<org.eclipse.lsp4j.Range>(value[1]) }.getOrNull()
+            ?: return CompletableFuture.failedFuture(IllegalArgumentException("Second argument must be a range"))
         server.client.showMessage(
             MessageParams(MessageType.Info, "Adding stub contracts is not yet implemented.")
         )

@@ -4,11 +4,9 @@
  */
 package io.github.jmltoolkit.lsp.project
 
-import com.github.javaparser.utils.Log
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import org.tinylog.kotlin.Logger
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -40,12 +38,16 @@ object Project {
         this.ignoreUnknownKeys = true
     }
 
+    /**
+     * Writes [pd] to [path]. IO and serialization failures are logged with tinylog rather
+     * than thrown, because saving a default project config is best-effort.
+     */
     fun save(path: Path, pd: ProjectDefinition): Path {
         try {
             val string = json.encodeToString(pd)
             path.writeText(string)
-        } catch (e: IOException) {
-            Log.error(e)
+        } catch (e: Exception) {
+            Logger.warn(e) { "cannot save project definition to $path" }
         }
         return path
     }
@@ -65,12 +67,16 @@ object Project {
             it
         }
 
-    tailrec fun find(path: Path): Path? {
-        val candidate = path.resolve(FILENAME)
-        return if (Files.exists(candidate)) {
-            candidate
-        } else {
-            find(path.parent)
+    /** Searches [path] and its parents for a `jmlproject.json`, stopping safely at the root. */
+    fun find(path: Path): Path? {
+        var current: Path? = path.toAbsolutePath().normalize()
+        while (current != null) {
+            val candidate = current.resolve(FILENAME)
+            if (Files.exists(candidate)) return candidate
+            val parent = current.parent
+            if (parent == current) return null
+            current = parent
         }
+        return null
     }
 }

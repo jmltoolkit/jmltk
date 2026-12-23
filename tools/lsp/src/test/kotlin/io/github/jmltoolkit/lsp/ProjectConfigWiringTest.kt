@@ -86,6 +86,29 @@ class ProjectConfigWiringTest : TestUtilities() {
     }
 
     @Test
+    fun `unknown commands and malformed arguments fail asynchronously`() {
+        val unknown = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("does.not.exist", emptyList())
+        )
+        assertThat(unknown.isCompletedExceptionally).isTrue()
+
+        val noArgs = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("jml.welldefinedness-check", emptyList())
+        )
+        assertThat(noArgs.isCompletedExceptionally).isTrue()
+
+        val wrongType = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("jml.welldefinedness-check", listOf(42, "not-a-range"))
+        )
+        assertThat(wrongType.isCompletedExceptionally).isTrue()
+
+        val stubNoArgs = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("io.github.jmltoolkit.lsp.actions.AddStubs", emptyList())
+        )
+        assertThat(stubNoArgs.isCompletedExceptionally).isTrue()
+    }
+
+    @Test
     fun `disabled code actions are filtered`() {
         val cu = JmlTestSupport.parse("class A { /*@ requires true; @*/ void m() {} }")
         val contract = cu.findAll(JmlContract::class.java).first()

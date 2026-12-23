@@ -4,6 +4,6 @@
 >> foo	Field	Example.java:8:16
 >> bar	Method	Example.java:15:22
 >>> Contract: model_behavior	Key	Example.java:11:5
->>>> req1 : requires	EnumMember	Example.java:12:5
+>>>> req1 : requires	EnumMember	Example.java:12:14
 >>>> Clause ensures	EnumMember	Example.java:13:5
 >>>> Clause assignable	EnumMember	Example.java:14:5

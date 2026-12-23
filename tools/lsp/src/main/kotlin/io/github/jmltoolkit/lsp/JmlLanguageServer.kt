@@ -86,8 +86,10 @@ internal class VerificationHandle(val token: String) {
     }
 }
 
-class JmlLanguageServer :
-    LanguageServer,
+class JmlLanguageServer(
+    /** Opt-in: create a default `jmlproject.json` in each workspace folder during [initialize]. */
+    private val createProjectFile: Boolean = false
+) : LanguageServer,
     LanguageClientAware {
     internal val jmlTextDocumentService by lazy { JmlTextDocumentService(this) }
     internal val jmlWorkspaceService by lazy { JmlWorkspaceService(this) }
@@ -97,9 +99,13 @@ class JmlLanguageServer :
     internal lateinit var workspaceFolders: List<WorkspaceFolder>
     internal lateinit var capabilities: ClientCapabilities
 
-    internal val jmlNotebookDocumentServices by lazy { JmlNotebookDocumentServices() }
-
     internal val config = ProjectDefinitionService()
+
+    /** Whether this server was configured to create missing `jmlproject.json` files. */
+    internal val createProjectFileOptIn: Boolean
+        get() = createProjectFile || initializationCreateProjectFile
+
+    private var initializationCreateProjectFile: Boolean = false
 
     internal val actions by lazy {
         ServiceLoader.load(LspAction::class.java).toList()
@@ -127,20 +133,22 @@ class JmlLanguageServer :
     }
 
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
-        rootFolder = params.rootUri?.let { Uri(it).path }
-            ?: params.rootPath?.let { Paths.get(it) }
-            ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
-
         val declared = params.workspaceFolders?.takeIf { it.isNotEmpty() }
         val folders = declared
             ?: params.rootUri?.let { listOf(WorkspaceFolder(it, "root")) }
             ?: params.rootPath?.let { listOf(WorkspaceFolder(Paths.get(it).toUri().toString(), "root")) }
             ?: emptyList()
         workspaceFolders = folders
+        rootFolder = params.rootUri?.let { Uri(it).path }
+            ?: folders.firstOrNull()?.let { Uri(it.uri).path }
+            ?: params.rootPath?.let { Paths.get(it) }
+            ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
         capabilities = params.capabilities
 
+        val options = params.initializationOptions as? Map<*, *>
+        initializationCreateProjectFile = options?.get("createProjectFile") == true
         // a bare rootUri/rootPath supplies an existing config, but gets no default file written
-        config.update(folders.map { Uri(it.uri) }, createMissing = declared != null)
+        config.update(folders.map { Uri(it.uri) }, createMissing = declared != null || createProjectFileOptIn)
 
         return CompletableFuture.supplyAsync {
             val capabilities = ServerCapabilities()
@@ -194,8 +202,6 @@ class JmlLanguageServer :
     override fun exit() {
         exitProcess(0)
     }
-
-    override fun getNotebookDocumentService(): NotebookDocumentService = jmlNotebookDocumentServices
 
     override fun getTextDocumentService(): TextDocumentService = jmlTextDocumentService
 

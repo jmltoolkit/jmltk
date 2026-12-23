@@ -27,9 +27,11 @@ import kotlin.jvm.optionals.getOrNull
 class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit?>() {
     override fun visit(n: CompilationUnit, arg: Unit?): MutableList<DocumentSymbol> {
         val children = acceptAll(n.types)
+        // Module declarations are otherwise not reachable from the compilation unit's types.
+        n.module.orElse(null)?.let { module -> children += module.accept(this, arg) ?: arrayListOf() }
         return arrayListOf(
             DocumentSymbol(
-                n.storage.get().fileName,
+                n.storage.map { it.fileName }.orElse(""),
                 SymbolKind.File,
                 n.asRange, n.primaryType.map { it.name.asRange }.orElse(n.asRange), "", children
             )
@@ -138,11 +140,15 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
 
     override fun visit(n: JmlContract, arg: Unit?): MutableList<DocumentSymbol> {
         val children = acceptAll(n.subContracts) + acceptAll(n.clauses)
+        val behavior = n.behavior?.getOrNull()?.value?.jmlSymbol()?.takeIf { it.isNotEmpty() }
+        val label = n.name.map { it.asString() }.orElse(behavior) ?: "unnamed"
+        val behaviorNode = n.behavior?.getOrNull()
+        val selection = behaviorNode?.asRange ?: n.asRange
         return arrayListOf(
             DocumentSymbol(
-                "Contract: ${n.name()?.toString() ?: n.behavior?.getOrNull()?.value?.asString()}",
+                "Contract: $label",
                 SymbolKind.Key,
-                n.asRange, n.asRange, "${n.jmlTags}", children
+                n.asRange, selection, behavior ?: "JML contract", children
             )
         )
     }
@@ -157,11 +163,13 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
 
     override fun visit(n: JmlFieldDeclaration, arg: Unit?): MutableList<DocumentSymbol> {
         val decl = n.decl
+        val tags = n.jmlTags.joinToString(", ") { it.asString() }
+        val detail = if (tags.isEmpty()) "JML field" else "JML field ($tags)"
         return decl.variables.map { v ->
             DocumentSymbol(
                 v.nameAsString,
                 SymbolKind.Property,
-                n.asRange, n.asRange, "Jml model method: activated with ${n.jmlTags}", listOf()
+                n.asRange, v.name.asRange, detail, listOf()
             )
         }.toMutableList()
     }
@@ -178,7 +186,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { it.asString() }.orElse("invariant"),
             SymbolKind.Property,
-            n.asRange, n.asRange, "Jml class invariant", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml class invariant", listOf()
         )
     )
 
@@ -186,7 +194,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
             DocumentSymbol(
                 n.name.asString(),
                 SymbolKind.Function,
-                n.asRange, n.asRange,
+                n.asRange, n.name.asRange,
                 "Jml lemma (proof script)",
                 listOf()
             )
@@ -196,7 +204,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("Clause ${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 
@@ -204,7 +212,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 
@@ -212,7 +220,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 
@@ -220,7 +228,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 
@@ -228,7 +236,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("Clause ${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 
@@ -236,7 +244,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("Clause ${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 
@@ -244,7 +252,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("Clause ${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 
@@ -252,7 +260,7 @@ class JmlCatchSymbols : GenericVisitorAdapter<MutableList<DocumentSymbol>?, Unit
         DocumentSymbol(
             n.name.map { "$it : ${n.kind}" }.orElse("Clause ${n.kind}"),
             SymbolKind.EnumMember,
-            n.asRange, n.asRange, "Jml clause", listOf()
+            n.asRange, n.name.map { it.asRange }.orElse(n.asRange), "Jml clause", listOf()
         )
     )
 }

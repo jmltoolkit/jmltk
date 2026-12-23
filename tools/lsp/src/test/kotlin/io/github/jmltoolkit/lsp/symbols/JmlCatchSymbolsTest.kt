@@ -121,6 +121,69 @@ class JmlCatchSymbolsTest {
             """.trimIndent()
         )
         val names = allNames(symbols)
-        assertThat(names).containsAtLeast("Shape", "area", "Contract: null")
+        assertThat(names).containsAtLeast("Shape", "area", "Contract: unnamed")
+    }
+
+    @Test
+    fun `collects module declarations`() {
+        val symbols = symbolsOf("module demo { requires java.base; }")
+        val names = allNames(symbols)
+        assertThat(names).contains("demo")
+        val module = symbols.flatMap { it.children.orEmpty() }.first { it.name == "demo" }
+        assertThat(module.kind).isEqualTo(org.eclipse.lsp4j.SymbolKind.Module)
+    }
+
+    @Test
+    fun `unnamed contracts get a meaningful name and detail`() {
+        val symbols = symbolsOf(
+            """
+            class A {
+                int size;
+                /*@ requires size > 0; @*/
+                int getSize() { return 0; }
+            }
+            """.trimIndent()
+        )
+        val contract = allSymbols(symbols).first { it.kind == org.eclipse.lsp4j.SymbolKind.Key }
+        assertThat(contract.name).doesNotContain("null")
+        assertThat(contract.detail).isNotEmpty()
+    }
+
+    @Test
+    fun `named clauses select their name range`() {
+        val source = """
+            class A {
+                int size;
+                /*@ requires req1 : size > 0; @*/
+                void m() {}
+            }
+        """.trimIndent()
+        val symbols = symbolsOf(source)
+        val clause = allSymbols(symbols).first { it.name == "req1 : requires" }
+        val line = source.lines().first { it.contains("req1") }
+        assertThat(clause.selectionRange.start.character).isEqualTo(line.indexOf("req1"))
+        assertThat(clause.selectionRange.end.character).isEqualTo(line.indexOf("req1") + "req1".length)
+    }
+
+    @Test
+    fun `model field symbols describe the field rather than a model method`() {
+        val symbols = symbolsOf(
+            """
+            class A {
+                //@ public model int abc;
+            }
+            """.trimIndent()
+        )
+        val field = allSymbols(symbols).first { it.name == "abc" }
+        assertThat(field.detail).contains("field")
+        assertThat(field.detail).doesNotContain("method")
+    }
+
+    private fun allSymbols(symbols: List<DocumentSymbol>, acc: MutableList<DocumentSymbol> = mutableListOf()): List<DocumentSymbol> {
+        for (symbol in symbols) {
+            acc.add(symbol)
+            symbol.children?.let { allSymbols(it, acc) }
+        }
+        return acc
     }
 }

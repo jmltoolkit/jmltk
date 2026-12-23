@@ -470,6 +470,15 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         repo.invalidate(uri)
     }
 
+    private fun supportsMarkdownHover(): Boolean {
+        val formats = server.capabilities.textDocument?.hover?.contentFormat
+        return formats == null || formats.isEmpty() ||
+            formats.any { it.equals(MarkupKind.MARKDOWN, ignoreCase = true) }
+    }
+
+    private fun markupContent(text: String): MarkupContent =
+        MarkupContent(if (supportsMarkdownHover()) MarkupKind.MARKDOWN else MarkupKind.PLAINTEXT, text)
+
     override fun hover(params: HoverParams): CompletableFuture<Hover?> =
         if (Uri(params.textDocument.uri).isKeyFile) {
             CompletableFuture.supplyAsync { null }
@@ -484,8 +493,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                             .recoverCatching { getHoverMessage(symbol.calculateResolvedType()) }
                             .getOrElse { "---\nType and name unresolved" }
                         Hover(
-                            MarkupContent(
-                                "markdown",
+                            markupContent(
                                 """Symbol ${symbol.nameAsString}
                         ---
                         $text "
@@ -535,8 +543,8 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
 
     private fun retrieveDocumentation(tokenText: String): Hover =
         jmlDocumentationIndex.get(tokenText)
-            ?.let { text -> Hover(MarkupContent("markdown", text)) }
-            ?: Hover(MarkupContent("markdown", "No documentation given for keyword `$tokenText`"))
+            ?.let { text -> Hover(markupContent(text)) }
+            ?: Hover(markupContent("No documentation given for keyword `$tokenText`"))
 
     override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp> {
         /*val path = Uri(params.textDocument.uri)
@@ -632,33 +640,57 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         return null
     }
 
+    private fun hierarchicalDocumentSymbols(): Boolean =
+        server.capabilities.textDocument?.documentSymbol?.hierarchicalDocumentSymbolSupport == true
+
+    private fun encodeSymbols(
+        uri: String,
+        symbols: List<DocumentSymbol>
+    ): MutableList<Either<SymbolInformation, DocumentSymbol>> =
+        if (hierarchicalDocumentSymbols()) {
+            symbols.map { Either.forRight<SymbolInformation, DocumentSymbol>(it) }.toMutableList()
+        } else {
+            val flat = mutableListOf<SymbolInformation>()
+            symbols.forEach { flattenSymbol(uri, it, null, flat) }
+            flat.map { Either.forLeft<SymbolInformation, DocumentSymbol>(it) }.toMutableList()
+        }
+
+    private fun flattenSymbol(
+        uri: String,
+        symbol: DocumentSymbol,
+        container: String?,
+        out: MutableList<SymbolInformation>
+    ) {
+        out.add(SymbolInformation(symbol.name, symbol.kind, Location(uri, symbol.range), container))
+        symbol.children.orEmpty().forEach { flattenSymbol(uri, it, symbol.name, out) }
+    }
+
     override fun documentSymbol(params: DocumentSymbolParams): CompletableFuture<MutableList<Either<SymbolInformation, DocumentSymbol>>> {
-        Logger.info("params: {}", params)
+        Logger.info("documentSymbol: {}", params.textDocument.uri)
         val uri = Uri(params.textDocument.uri)
         return if (uri.isKeyFile) {
             val text = repo.contentOf(uri)
             CompletableFuture.supplyAsync {
-                runCatching { KeyCatchSymbols(uri, text).run() }
+                runCatching { KeyCatchSymbols(uri, text).run().mapNotNull { it.right } }
                     .getOrElse {
                         Logger.warn(it) { "cannot collect document symbols for $uri" }
-                        mutableListOf()
+                        emptyList()
                     }
-            }
+            }.thenApply { symbols -> encodeSymbols(params.textDocument.uri, symbols) }
         } else {
             repo[uri].thenApply {
-                Logger.info("Parse: {}", it)
                 resolveSymbol(it)
-            }.exceptionally { mutableListOf() }
+            }.thenApply { symbols -> encodeSymbols(params.textDocument.uri, symbols) }
+                .exceptionally { mutableListOf() }
         }
     }
 
-    private fun resolveSymbol(compilationUnit: CompilationUnit): MutableList<Either<SymbolInformation, DocumentSymbol>> {
-        Logger.info("Resolve symbols for compiluation unit: {}", compilationUnit.storage.get().path)
+    private fun resolveSymbol(compilationUnit: CompilationUnit): List<DocumentSymbol> {
+        Logger.info("Resolve symbols for compilation unit")
         val visitor = JmlCatchSymbols()
         val a = compilationUnit.accept(visitor, null) ?: arrayListOf()
         Logger.info("Symbols caught: {}", a.size)
-        val b = a.map { Either.forRight<SymbolInformation, DocumentSymbol>(it) }
-        return b.toMutableList()
+        return a
     }
 
     override fun codeAction(params: CodeActionParams): CompletableFuture<MutableList<Either<Command, CodeAction>>> {
@@ -709,10 +741,9 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         )
     }
 
-    override fun resolveCodeLens(unresolved: CodeLens): CompletableFuture<CodeLens> {
-        Logger.info("codeLens: {}", unresolved)
-        return CompletableFuture.completedFuture(CodeLens())
-    }
+    /** Resolve is not advertised (`resolveProvider=false`); return the lens unchanged. */
+    override fun resolveCodeLens(unresolved: CodeLens): CompletableFuture<CodeLens> =
+        CompletableFuture.completedFuture(unresolved)
 
     private fun findTopMostJmlishNode(position: Position, cu: CompilationUnit): Node? =
         findTopMostJmlishNode(position.toJavaParser(), cu)
@@ -820,24 +851,12 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     private fun emptyDiagnosticReport() =
         DocumentDiagnosticReport(RelatedFullDocumentDiagnosticReport(mutableListOf()))
 
+    /**
+     * Folding is not advertised in the server capabilities; answer immediately with an
+     * empty list instead of parsing the document (clients then keep their own folding).
+     */
     override fun foldingRange(params: FoldingRangeRequestParams): CompletableFuture<List<FoldingRange>> =
-        if (Uri(params.textDocument.uri).isKeyFile) {
-            CompletableFuture.completedFuture(listOf())
-        } else {
-            repo.getParseResult(Uri(params.textDocument.uri))
-                .thenApplyAsync {
-                    listOf<FoldingRange>()
-                }.exceptionally {
-                    server.client.logMessage(
-                        MessageParams(
-                            MessageType.Error,
-                            it.toString() + "\n" + it.stackTraceToString()
-
-                        )
-                    )
-                    listOf()
-                }
-        }
+        CompletableFuture.completedFuture(emptyList())
 }
 
 /* Returns the "smallest" parent node covering the range completely. */

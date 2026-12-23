@@ -41,7 +41,10 @@ import kotlin.system.exitProcess
 object Main {
     @JvmStatic
     fun main(args: Array<String>) {
-        exitProcess(runLspCli(args))
+        val status = runLspCli(args)
+        // Successful stdio/TCP launches return immediately after starting non-daemon
+        // server threads; only exit explicitly for usage or launch failures.
+        if (status != 0) exitProcess(status)
     }
 }
 

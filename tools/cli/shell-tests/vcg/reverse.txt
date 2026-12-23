@@ -1,10 +1,10 @@
 ---
-# 05-ReverseArray verifies completely (35 conditions, 0 failing): an `assignable b[*]` loop keeps the array's length, so reverse2's store index is in bounds.
+# 05-ReverseArray verifies completely (30 conditions, 0 failing): an `assignable b[*]` loop keeps the array's length, so reverse2's store index is in bounds.
 run: tools/cli/build/install/jmltk/bin/jmltk vcg tools/cli/src/test/resources/key/firstTouch/05-ReverseArray/ReverseArray.java --unbounded --loop-invariant
 ignoreStderr: true
 sortOutput: true
 ---
-ok   KeyReverseArray#reverse2(int[])#nullcheck-1@47:27  dereference at line 47
+  ok   KeyReverseArray#reverse2(int[])#nullcheck-1@47:27  dereference at line 47
   ok   KeyReverseArray#reverse2(int[])#negative-array-size-2@47:19  negative array size at line 47
   ok   KeyReverseArray#reverse2(int[])#loop-invariant-init-3@-:-  loop invariant initially valid at line 51
   ok   KeyReverseArray#reverse2(int[])#nullcheck-4@53:20  dereference at line 53
@@ -16,7 +16,6 @@ ok   KeyReverseArray#reverse2(int[])#nullcheck-1@47:27  dereference at line 47
   ok   KeyReverseArray#reverse2(int[])#loop-invariant-preserved-10@-:-  loop invariant preserved at line 51
   ok   KeyReverseArray#reverse2(int[])#nullcheck-11@53:20  dereference at line 53
   ok   KeyReverseArray#reverse2(int[])#postcondition-12@40:16  postcondition
-  ok   KeyReverseArray#reverse2(int[])#postcondition-13@40:16  postcondition
   ok   KeyReverseArray#reverse()#nullcheck-1@22:29  dereference at line 22
   ok   KeyReverseArray#reverse()#divbyzero-2@22:29  division by zero at line 22
   ok   KeyReverseArray#reverse()#loop-invariant-init-3@-:-  loop invariant initially valid at line 30
@@ -32,11 +31,7 @@ ok   KeyReverseArray#reverse2(int[])#nullcheck-1@47:27  dereference at line 47
   ok   KeyReverseArray#reverse()#array-store-13@32:28  array store bound at line 32
   ok   KeyReverseArray#reverse()#loop-invariant-preserved-14@-:-  loop invariant preserved at line 30
   ok   KeyReverseArray#reverse()#variant-15@-:-  loop variant decreases at line 30
-  ok   KeyReverseArray#reverse()#variant-16@-:-  loop variant decreases at line 30
-  ok   KeyReverseArray#reverse()#postcondition-17@14:16  postcondition
-  ok   KeyReverseArray#reverse()#postcondition-18@14:16  postcondition
-  ok   KeyReverseArray#reverse()#assignable-19@32:28  assignable frame covers write to this.a[...] at line 32
-  ok   KeyReverseArray#reverse()#assignable-20@32:28  assignable frame covers write to this.a[...] at line 32
-  ok   KeyReverseArray#reverse()#assignable-21@32:28  assignable frame covers write to this.a[...] at line 32
-  ok   KeyReverseArray#reverse()#assignable-22@32:28  assignable frame covers write to this.a[...] at line 32
-35 conditions, 0 failing
+  ok   KeyReverseArray#reverse()#postcondition-16@14:16  postcondition
+  ok   KeyReverseArray#reverse()#assignable-17@32:28  assignable frame covers write to this.a[...] at line 32
+  ok   KeyReverseArray#reverse()#assignable-18@32:28  assignable frame covers write to this.a[...] at line 32
+30 conditions, 0 failing

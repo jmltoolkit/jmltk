@@ -115,7 +115,8 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
             echo("no input files")
             return
         }
-        val config = parserConfiguration()
+        val config = createParserConfiguration(activeJmlKeys, disableJml)
+            .setSymbolResolver(JavaSymbolSolver(combinedTypeSolvers()))
         val cus = parse(files, config)
         val cache = cacheFile?.let {
             FileVcgCache(it.toPath()).also { c -> c.load() }
@@ -212,15 +213,6 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
             }
         }
         return Pattern.compile(sb.append('$').toString())
-    }
-
-    private fun parserConfiguration(): ParserConfiguration {
-        val config = ParserConfiguration()
-        config.setProcessJml(true)
-        for (key in activeJmlKeys) config.jmlKeys.add(listOf(key))
-        if (activeJmlKeys.isEmpty()) config.jmlKeys.add(listOf("key"))
-        config.setSymbolResolver(JavaSymbolSolver(combinedTypeSolvers()))
-        return config
     }
 
     private fun combinedTypeSolvers(): CombinedTypeSolver {

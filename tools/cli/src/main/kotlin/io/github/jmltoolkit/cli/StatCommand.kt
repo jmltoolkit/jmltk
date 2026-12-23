@@ -47,18 +47,7 @@ class StatCommand : FileBasedCommand("stat") {
     ).multiple()
 
     override fun run() {
-        val config = ParserConfiguration()
-        config.setProcessJml(true)
-        config.setKeepJmlDocs(true)
-
-        for (activeJmlKey in activeJmlKeys) {
-            val keys = activeJmlKey.split(",").dropLastWhile { it.isEmpty() }.toTypedArray()
-            config.jmlKeys.add(listOf(*keys))
-        }
-
-        if (activeJmlKeys.isEmpty()) {
-            config.jmlKeys.add(listOf("key"))
-        }
+        val config = createParserConfiguration(activeJmlKeys, disableJml, keepJmlDocs = true)
 
         val nodes: Collection<CompilationUnit> = parse(files, config)
 

@@ -134,12 +134,24 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     }
 
     internal fun createParserConfiguration(
-        activeJmlKeys: List<String> = listOf(),
-        disableJml: Boolean = false
+        jmlKeys: List<String> = listOf(),
+        disableJml: Boolean = false,
+        keepJmlDocs: Boolean = false
     ): ParserConfiguration {
         val config = ParserConfiguration()
-        config.jmlKeys.add(activeJmlKeys)
+        // ParserConfiguration starts with an unconditional empty key pass; clear it so
+        // every contract is processed exactly once.
+        config.jmlKeys.clear()
         config.setProcessJml(!disableJml)
+        config.setKeepJmlDocs(keepJmlDocs)
+        if (!disableJml) {
+            val normalized = jmlKeys
+                .flatMap { it.split(",") }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty { listOf("key") }
+            config.jmlKeys.add(normalized)
+        }
         return config
     }
 

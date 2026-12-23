@@ -105,10 +105,10 @@ class VcgCommandE2eTest {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         // KeY firstTouch 06-BinarySearch: every generated condition (null-checks,
         // array bounds, loop-invariant init/preservation, variant, postcondition)
-        // solves to `ok`; the CLI exits 0 and reports 20 conditions.
+        // solves to `ok`; the CLI exits 0 and reports 18 conditions.
         val res = runCli(fixture("06-BinarySearch", "BinarySearch.java").toString())
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("20 conditions, 0 failing", res.summary())
+        assertEquals("18 conditions, 0 failing", res.summary())
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -126,10 +126,10 @@ class VcgCommandE2eTest {
             "--vcg-exclude", "KeySITA3#rearrange()*",
         )
         assertEquals(0, res.exitCode, res.output)
-        // 24 = 10 commonEntry conditions + 14 swap conditions (the two direct
-        // array stores are additionally covered by swap's assignable frame; the
-        // CLI's KeY JML-key parsing yields two spec cases, hence four obligations)
-        assertEquals("24 conditions, 0 failing", res.summary())
+        // 19 = 8 commonEntry conditions + 11 swap conditions (the two direct
+        // array stores are additionally covered by swap's assignable frame; one
+        // spec case yields two assignable obligations)
+        assertEquals("19 conditions, 0 failing", res.summary())
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -140,13 +140,13 @@ class VcgCommandE2eTest {
         // recursive SMT summation (`jmlSum`); in UNBOUNDED mode every generated
         // condition solves to `ok` — runtime checks, loop-invariant
         // init/preservation and variant, and the `\sum` postcondition. The CLI
-        // exits 0 and reports 11 conditions.
+        // exits 0 and reports 9 conditions.
         val res = runCli(
             fixture("08-Java5", "For.java").toString(),
             "--unbounded", "--loop-invariant",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("11 conditions, 0 failing", res.summary(), res.output)
+        assertEquals("9 conditions, 0 failing", res.summary(), res.output)
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -159,14 +159,14 @@ class VcgCommandE2eTest {
         // limitation: the preserved/variant and `\sum` postcondition conditions
         // come back UNKNOWN (`????`). Pre-fix the unguarded step axiom forced every
         // array element to zero, made each query unsat, and reported all of them
-        // vacuously `ok`. Pin the honest verdicts: all 11 conditions are generated,
+        // vacuously `ok`. Pin the honest verdicts: all 9 conditions are generated,
         // none is *falsified* (FAIL), and the sum conditions are not PROVEN.
         val res = runCli(
             fixture("08-Java5", "For.java").toString(),
             "--loop-invariant",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("11 conditions, 0 failing", res.summary(), res.output)
+        assertEquals("9 conditions, 0 failing", res.summary(), res.output)
         assertTrue(
             res.nonOkConditions().none { it.trimStart().startsWith("FAIL") },
             "the BOUNDED limitation must not turn into a falsified condition:\n${res.output}"
@@ -190,9 +190,9 @@ class VcgCommandE2eTest {
             "--unbounded", "--loop-invariant",
         )
         assertEquals(0, res.exitCode, res.output)
-        // 35 = all conditions of both contracts (generation-pinned by the goldens):
-        // reverse's two direct stores add four assignable obligations (two spec cases)
-        assertEquals(35, res.summary().substringBefore(" conditions").toInt(), res.output)
+        // 30 = all conditions of both contracts (generation-pinned by the goldens):
+        // reverse's two direct stores add two assignable obligations (one spec case)
+        assertEquals(30, res.summary().substringBefore(" conditions").toInt(), res.output)
         // both VCG-adapted methods are targeted and reported
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse(") }, res.output)
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse2(") }, res.output)
@@ -212,6 +212,6 @@ class VcgCommandE2eTest {
             "--vcg-timeout", "60",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("20 conditions, 0 failing", res.summary())
+        assertEquals("18 conditions, 0 failing", res.summary())
     }
 }

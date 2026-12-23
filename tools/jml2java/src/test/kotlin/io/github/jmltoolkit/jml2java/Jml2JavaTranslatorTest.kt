@@ -134,6 +134,71 @@ internal class Jml2JavaTranslatorTest {
         Truth.assertThat(count).contains("if (pred_2) ++num_0; x++;")
     }
 
+    @Test
+    fun preservesUnaryNotAroundQuantifier() {
+        val (block, result) = translateParsed("!(\\forall int e : a; e > 0)")
+        Truth.assertThat(result.toString()).isEqualTo("!result_0")
+        Truth.assertThat(DefaultPrettyPrinter().print(block)).contains("boolean result_0 = true;")
+    }
+
+    @Test
+    fun preservesMethodCallArgumentWrappingQuantifier() {
+        val (block, result) = translateParsed("foo((\\sum int e : a; e))")
+        Truth.assertThat(result.toString()).isEqualTo("foo(sum_0)")
+        Truth.assertThat(DefaultPrettyPrinter().print(block)).contains("int sum_0 = 0;")
+    }
+
+    @Test
+    fun preservesFieldAccessOnQuantifier() {
+        val (_, result) = translateParsed("(\\sum int e : a; e).field")
+        Truth.assertThat(result.toString()).isEqualTo("sum_0.field")
+    }
+
+    @Test
+    fun preservesCastAroundQuantifier() {
+        val (_, result) = translateParsed("(long) (\\sum int e : a; e)")
+        Truth.assertThat(result.toString()).isEqualTo("(long) sum_0")
+    }
+
+    @Test
+    fun preservesConditionalWithQuantifiedCondition() {
+        val (block, result) = translateParsed("(\\sum int e : a; e) > 0 ? x : y")
+        Truth.assertThat(result.toString()).isEqualTo("sum_0 > 0 ? x : y")
+        Truth.assertThat(DefaultPrettyPrinter().print(block)).contains("sum_0")
+    }
+
+    @Test
+    fun preservesArrayAccessIndexQuantifier() {
+        val (_, result) = translateParsed("ary[(\\sum int e : a; e)]")
+        Truth.assertThat(result.toString()).isEqualTo("ary[sum_0]")
+    }
+
+    @Test
+    fun translatesMultiCompareExpressionToConjunction() {
+        val (block, result) = translateParsed("a < b < c")
+        Truth.assertThat(result.toString()).isEqualTo("a < b && b < c")
+        Truth.assertThat(block.statements).isEmpty()
+    }
+
+    @Test
+    fun preservesEnclosedExpression() {
+        val (_, result) = translateParsed("((\\sum int e : a; e))")
+        Truth.assertThat(result.toString()).isEqualTo("(sum_0)")
+    }
+
+    private fun translateParsed(expr: String): Pair<com.github.javaparser.ast.stmt.BlockStmt, Expression> {
+        val e: Expression = com.github.javaparser.StaticJavaParser.parseJmlExpression(expr)
+        val actual = Jml2JavaFacade.translate(e)
+        val result = requireNotNull(actual.b)
+        val source = "class T { Object m() { ${actual.a} return $result; } }"
+        try {
+            com.github.javaparser.StaticJavaParser.parse(source)
+        } catch (e: Exception) {
+            error("Generated Java did not parse:\n$source\n$e")
+        }
+        return Pair(actual.a, result)
+    }
+
     private fun translate(expr: String): String {
         val e: Expression = com.github.javaparser.StaticJavaParser.parseJmlExpression(expr)
         val actual = Jml2JavaFacade.translate(e)

@@ -31,7 +31,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getValue(): String = attr.getValue(parent.astNode).toString()
 
     @Throws(DOMException::class)
-    override fun setValue(value: String): Unit = throw DOMException(0.toShort(), "read-only")
+    override fun setValue(value: String): Unit = readOnlyDom()
 
     override fun getOwnerElement(): Element = parent
 
@@ -45,7 +45,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getNodeValue(): String = attr.getValue(parent.astNode).toString()
 
     @Throws(DOMException::class)
-    override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()
 
     override fun getNodeType(): Short = Node.ATTRIBUTE_NODE
 
@@ -66,16 +66,16 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getOwnerDocument(): Document? = parent.ownerDocument
 
     @Throws(DOMException::class)
-    override fun insertBefore(newChild: Node, refChild: Node): Node? = null
+    override fun insertBefore(newChild: Node, refChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun replaceChild(newChild: Node, oldChild: Node): Node? = null
+    override fun replaceChild(newChild: Node, oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeChild(oldChild: Node): Node? = null
+    override fun removeChild(oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun appendChild(newChild: Node): Node? = null
+    override fun appendChild(newChild: Node): Node? = readOnlyDom()
 
     override fun hasChildNodes(): Boolean = false
 
@@ -91,8 +91,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getPrefix(): String? = null
 
     @Throws(DOMException::class)
-    override fun setPrefix(prefix: String) {
-    }
+    override fun setPrefix(prefix: String): Unit = readOnlyDom()
 
     override fun getLocalName(): String? = null
 
@@ -107,7 +106,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getTextContent(): String = value
 
     @Throws(DOMException::class)
-    override fun setTextContent(textContent: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun setTextContent(textContent: String): Unit = readOnlyDom()
 
     override fun isSameNode(other: Node): Boolean = this === other
 

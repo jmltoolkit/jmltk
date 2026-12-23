@@ -29,7 +29,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getValue(): String = supplier.get()
 
     @Throws(DOMException::class)
-    override fun setValue(value: String): Unit = throw IllegalStateException()
+    override fun setValue(value: String): Unit = readOnlyDom()
 
     override fun getOwnerElement(): Element = owner
 
@@ -43,7 +43,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getNodeValue(): String = value
 
     @Throws(DOMException::class)
-    override fun setNodeValue(nodeValue: String): Unit = throw RuntimeException()
+    override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()
 
     override fun getNodeType(): Short = Node.ATTRIBUTE_NODE
 
@@ -64,16 +64,16 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getOwnerDocument(): Document? = owner.ownerDocument
 
     @Throws(DOMException::class)
-    override fun insertBefore(newChild: Node, refChild: Node): Node? = null
+    override fun insertBefore(newChild: Node, refChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun replaceChild(newChild: Node, oldChild: Node): Node? = null
+    override fun replaceChild(newChild: Node, oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeChild(oldChild: Node): Node? = null
+    override fun removeChild(oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun appendChild(newChild: Node): Node? = null
+    override fun appendChild(newChild: Node): Node? = readOnlyDom()
 
     override fun hasChildNodes(): Boolean = false
 
@@ -89,8 +89,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getPrefix(): String? = null
 
     @Throws(DOMException::class)
-    override fun setPrefix(prefix: String) {
-    }
+    override fun setPrefix(prefix: String): Unit = readOnlyDom()
 
     override fun getLocalName(): String? = null
 
@@ -105,8 +104,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getTextContent(): String = value
 
     @Throws(DOMException::class)
-    override fun setTextContent(textContent: String) {
-    }
+    override fun setTextContent(textContent: String): Unit = readOnlyDom()
 
     override fun isSameNode(other: Node): Boolean = this === other
 

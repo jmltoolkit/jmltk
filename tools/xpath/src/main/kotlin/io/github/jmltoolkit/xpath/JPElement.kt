@@ -29,6 +29,10 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
     private val meta: NodeMetaModel = astNode.metaModel
     private var posInParent: Int = 0
 
+    /**
+     * Child elements in metamodel property order: AST node properties and node-list members are
+     * mapped to [JPElement] instances whose parent is this element.
+     */
     val children: List<JPElement> by lazy {
         meta.allPropertyMetaModels
             .filter(DocumentFactories::isNodeProperty)
@@ -47,6 +51,10 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
             }
     }
 
+    /**
+     * All real attributes (non-node metamodel properties) mapped to [JPAttr], followed by the
+     * pseudo-attributes contributed by all registered [PseudoAttributeProvider]s.
+     */
     val attributes: List<Attr> by lazy {
         val attr = meta.allPropertyMetaModels
             .filter { !DocumentFactories.isNodeProperty(it) }
@@ -60,76 +68,90 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
         attr
     }
 
+    internal fun setPositionInParent(index: Int) {
+        posInParent = index
+    }
+
     override fun getTagName(): String = meta.typeName
 
     override fun getAttribute(name: String): String =
         attributes.firstOrNull { it.name == name }?.value ?: ""
 
-    fun getProperty(name: String): PropertyMetaModel = meta.allPropertyMetaModels.stream()
-            .filter { it: PropertyMetaModel -> it.name == name }
-            .findFirst().orElse(null)
+    /**
+     * Returns the metamodel property named [name] on this element's AST node, or `null` when the
+     * node has no such property.
+     *
+     * Example:
+     * ```kotlin
+     * val property = element.getProperty("isInterface")
+     * ```
+     */
+    fun getProperty(name: String): PropertyMetaModel? =
+        meta.allPropertyMetaModels.firstOrNull { it.name == name }
 
     @Throws(DOMException::class)
-    override fun setAttribute(name: String, value: String): Unit = throw IllegalStateException()
+    override fun setAttribute(name: String, value: String): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeAttribute(name: String): Unit = throw IllegalStateException()
+    override fun removeAttribute(name: String): Unit = readOnlyDom()
 
     override fun getAttributeNode(name: String) = attributes.asSequence()
         .filter { it: Attr -> it.name == name }
         .firstOrNull()
 
     @Throws(DOMException::class)
-    override fun setAttributeNode(newAttr: Attr): Attr? = null
+    override fun setAttributeNode(newAttr: Attr): Attr? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeAttributeNode(oldAttr: Attr): Attr? = null
+    override fun removeAttributeNode(oldAttr: Attr): Attr? = readOnlyDom()
 
-    override fun getElementsByTagName(name: String): org.w3c.dom.NodeList = throw IllegalStateException()
-
-    @Throws(DOMException::class)
-    override fun getAttributeNS(namespaceURI: String, localName: String): String = throw IllegalStateException()
+    override fun getElementsByTagName(name: String): org.w3c.dom.NodeList =
+        throw DOMException(DOMException.NOT_SUPPORTED_ERR, "not supported")
 
     @Throws(DOMException::class)
-    override fun setAttributeNS(namespaceURI: String, qualifiedName: String, value: String): Unit = throw IllegalStateException()
+    override fun getAttributeNS(namespaceURI: String, localName: String): String =
+        throw DOMException(DOMException.NOT_SUPPORTED_ERR, "not supported")
 
     @Throws(DOMException::class)
-    override fun removeAttributeNS(namespaceURI: String, localName: String): Unit = throw IllegalStateException()
+    override fun setAttributeNS(namespaceURI: String, qualifiedName: String, value: String): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun getAttributeNodeNS(namespaceURI: String, localName: String): Attr = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun removeAttributeNS(namespaceURI: String, localName: String): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun setAttributeNodeNS(newAttr: Attr): Attr = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun getAttributeNodeNS(namespaceURI: String, localName: String): Attr =
+        throw DOMException(DOMException.NOT_SUPPORTED_ERR, "not supported")
 
     @Throws(DOMException::class)
-    override fun getElementsByTagNameNS(namespaceURI: String, localName: String): org.w3c.dom.NodeList = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun setAttributeNodeNS(newAttr: Attr): Attr = readOnlyDom()
+
+    @Throws(DOMException::class)
+    override fun getElementsByTagNameNS(namespaceURI: String, localName: String): org.w3c.dom.NodeList =
+        throw DOMException(DOMException.NOT_SUPPORTED_ERR, "not supported")
 
     override fun hasAttribute(name: String): Boolean = attributes.any { it.name == name }
 
     @Throws(DOMException::class)
-    override fun hasAttributeNS(namespaceURI: String, localName: String): Boolean = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun hasAttributeNS(namespaceURI: String, localName: String): Boolean =
+        throw DOMException(DOMException.NOT_SUPPORTED_ERR, "not supported")
 
     override fun getSchemaTypeInfo(): TypeInfo? = null
 
     @Throws(DOMException::class)
-    override fun setIdAttribute(name: String, isId: Boolean) {
-    }
+    override fun setIdAttribute(name: String, isId: Boolean): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun setIdAttributeNS(namespaceURI: String, localName: String, isId: Boolean) {
-    }
+    override fun setIdAttributeNS(namespaceURI: String, localName: String, isId: Boolean): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun setIdAttributeNode(idAttr: Attr, isId: Boolean) {
-    }
+    override fun setIdAttributeNode(idAttr: Attr, isId: Boolean): Unit = readOnlyDom()
 
     override fun getNodeName(): String = tagName
 
     override fun getNodeValue(): String? = null
 
     @Throws(DOMException::class)
-    override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()
 
     override fun getNodeType(): Short = org.w3c.dom.Node.ELEMENT_NODE
 
@@ -159,16 +181,16 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
     override fun getOwnerDocument(): Document? = parent.ownerDocument
 
     @Throws(DOMException::class)
-    override fun insertBefore(newChild: org.w3c.dom.Node, refChild: org.w3c.dom.Node): org.w3c.dom.Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun insertBefore(newChild: org.w3c.dom.Node, refChild: org.w3c.dom.Node): org.w3c.dom.Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun replaceChild(newChild: org.w3c.dom.Node, oldChild: org.w3c.dom.Node): org.w3c.dom.Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun replaceChild(newChild: org.w3c.dom.Node, oldChild: org.w3c.dom.Node): org.w3c.dom.Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeChild(oldChild: org.w3c.dom.Node): org.w3c.dom.Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun removeChild(oldChild: org.w3c.dom.Node): org.w3c.dom.Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun appendChild(newChild: org.w3c.dom.Node): org.w3c.dom.Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun appendChild(newChild: org.w3c.dom.Node): org.w3c.dom.Node = readOnlyDom()
 
     override fun hasChildNodes(): Boolean = children.isNotEmpty()
 
@@ -184,12 +206,11 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
     override fun getPrefix(): String? = null
 
     @Throws(DOMException::class)
-    override fun setPrefix(prefix: String) {
-    }
+    override fun setPrefix(prefix: String): Unit = readOnlyDom()
 
     override fun getLocalName(): String? = null
 
-    override fun hasAttributes(): Boolean = false
+    override fun hasAttributes(): Boolean = attributes.isNotEmpty()
 
     override fun getBaseURI(): String? = null
 
@@ -204,8 +225,7 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
     override fun getTextContent(): String? = null
 
     @Throws(DOMException::class)
-    override fun setTextContent(textContent: String) {
-    }
+    override fun setTextContent(textContent: String): Unit = readOnlyDom()
 
     override fun isSameNode(other: org.w3c.dom.Node): Boolean = this === other
 

@@ -3,7 +3,6 @@ plugins {
 }
 
 dependencies {
-    api(project(":tools:utils"))
-    api(libs.org.javassist.javassist)
-    api(project(":jmlparser-core"))
+    implementation(libs.org.javassist.javassist)
+    testImplementation(project(":jmlparser-symbol-solver-core"))
 }

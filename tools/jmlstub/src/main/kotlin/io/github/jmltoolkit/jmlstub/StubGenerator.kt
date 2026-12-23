@@ -6,7 +6,6 @@ package io.github.jmltoolkit.jmlstub
 
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
-import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.InitializerDeclaration
@@ -138,30 +137,22 @@ data class StubConfig(
 }
 
 private class StubBodyStripper(private val throwUnsupported: Boolean) : ModifierVisitor<Void>() {
-    private fun stubBody(): BlockStmt {
-        val block = BlockStmt()
-        if (throwUnsupported) {
-            block.addStatement(StaticJavaParser.parseStatement("throw new UnsupportedOperationException();"))
-        }
-        return block
-    }
-
     override fun visit(method: MethodDeclaration, arg: Void?): Visitable? {
         if (method.body.isPresent) {
-            method.setBody(stubBody())
+            method.setBody(stubBody(throwUnsupported))
         }
         return super.visit(method, arg)
     }
 
     override fun visit(constructor: ConstructorDeclaration, arg: Void?): Visitable? {
         if (constructor.body.isPresent) {
-            constructor.setBody(stubBody())
+            constructor.setBody(stubBody(throwUnsupported))
         }
         return super.visit(constructor, arg)
     }
 
     override fun visit(initializer: InitializerDeclaration, arg: Void?): Visitable? {
-        initializer.setBody(stubBody())
+        initializer.setBody(stubBody(throwUnsupported))
         return super.visit(initializer, arg)
     }
 }

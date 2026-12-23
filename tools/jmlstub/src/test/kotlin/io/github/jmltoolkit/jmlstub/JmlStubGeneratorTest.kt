@@ -212,18 +212,44 @@ class JmlStubGeneratorTest {
         val combiner = ClassStubGenerator(Path("build/classes/java/test/TestClass.class"))
         val result = combiner.generate()
         // Normalize line endings: the pretty printer uses the system separator (CRLF on Windows)
-        val text = result.toString().replace("\r\n", "\n")
+        val text = result.toString().replace("\r\n", "\n").lines().joinToString("\n") { it.trimEnd() }
         assertThat(text).isEqualTo(
             """
             public class TestClass {
 
-                public TestClass();
+                public TestClass() {
+                    throw new UnsupportedOperationException();
+                }
 
-                public int getValue();
+                /*@ public normal_behavior
+                    requires true;
+                    ensures true;
+                    assignable \everything;
 
-                public void setValue(int value);
+                */
+                public java.lang.String getName() {
+                    throw new UnsupportedOperationException();
+                }
 
-                public String getName();
+                /*@ public normal_behavior
+                    requires true;
+                    ensures true;
+                    assignable \everything;
+
+                */
+                public int getValue() {
+                    throw new UnsupportedOperationException();
+                }
+
+                /*@ public normal_behavior
+                    requires true;
+                    ensures true;
+                    assignable \everything;
+
+                */
+                public void setValue(int value) {
+                    throw new UnsupportedOperationException();
+                }
             }
 
         """.trimIndent()

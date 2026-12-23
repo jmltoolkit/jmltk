@@ -6,15 +6,24 @@ package io.github.jmltoolkit.jmlstub
 
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.body.ConstructorDeclaration
+import com.github.javaparser.ast.body.InitializerDeclaration
+import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.jml.clauses.JmlContract
+import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.visitor.ModifierVisitor
+import com.github.javaparser.ast.visitor.Visitable
 import java.nio.file.Path
 import java.util.concurrent.Callable
 import kotlin.io.path.Path
 
 /**
  * Generator for creating Java stub files from existing Java source code.
- * The generator preserves JML specifications while replacing method bodies with empty implementations.
+ * The generator preserves JML specifications while stripping method, constructor and initializer
+ * bodies to empty (or throwing) implementations.
  *
  * @author Alexander Weigl
  * @version 1 (7/19/26)
@@ -22,6 +31,9 @@ import kotlin.io.path.Path
 class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUnit>> {
     internal val parser: JavaParser by lazy {
         val parserConfig = ParserConfiguration()
+        parserConfig.setProcessJml(true)
+        parserConfig.jmlKeys.clear()
+        parserConfig.jmlKeys.add(config.jmlKeys)
         JavaParser(parserConfig)
     }
 
@@ -32,7 +44,9 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
     }
 
     fun run(compilationUnits: List<List<CompilationUnit>>): MutableCollection<TypeDeclaration<*>> {
-        val types = compilationUnits.flatten().flatMap { it.types() }
+        val types = compilationUnits.flatten()
+            .map { transform(it) }
+            .flatMap { it.types() }
         val fqdns = types
             .map { it.fullyQualifiedName.get() }
             .toSortedSet()
@@ -59,6 +73,15 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
 
     fun run(cu: CompilationUnit) = run(listOf(listOf(cu))).first()
 
+    private fun transform(cu: CompilationUnit): CompilationUnit {
+        val result = cu.clone()
+        StubBodyStripper(config.throwUnsupportedForStubs).visit(result, null)
+        if (!config.preserveContracts) {
+            result.findAll(JmlContract::class.java).forEach { it.remove() }
+        }
+        return result
+    }
+
     private fun generate(files: List<Path>): List<List<CompilationUnit>> =
         listOf(config.jreClasses.map { Class.forName(it) }.map { createStub(it) }) +
         files.map { rootPath ->
@@ -83,21 +106,61 @@ class StubGenerator(private val config: StubConfig) : Callable<Set<CompilationUn
 
 /**
  * Configuration options for JML stub generation.
+ *
+ * @property jmlKeys JML tag keys enabled when parsing JML (for example `key` or `esc`). The parser
+ *   always clears JavaParser's default key pass and uses this list for its single JML pass.
+ * @property excludeClasses Gradle-style fully qualified name patterns excluded from generation.
+ * @property mergeClasses Gradle-style fully qualified name patterns whose duplicate declarations are
+ *   merged with [JmlStubCombiner].
+ * @property throwUnsupportedForStubs When true, cleared bodies throw `UnsupportedOperationException`
+ *   instead of being empty blocks.
+ * @property preserveContracts When true (the default), parsed JML contracts are retained on stubs;
+ *   when false, all [JmlContract] nodes are removed.
+ * @property outputDir Directory offered to callers (for example the CLI) for writing generated stubs.
+ * @property files Source files or directories scanned for `.java` and `.class` inputs.
+ * @property jreClasses Fully qualified JRE class names to stub via [JREClassStubGenerator].
  */
 data class StubConfig(
     val jmlKeys: List<String> = emptyList(),
     val excludeClasses: List<String> = listOf(),
     val mergeClasses: List<String> = listOf(),
-    val addGeneratedAnnotation: Boolean = true,
     val throwUnsupportedForStubs: Boolean = false,
-    val preserveContracts: Boolean = false,
+    val preserveContracts: Boolean = true,
     val outputDir: Path = Path("out"),
     val files: List<Path> = listOf(),
     val jreClasses: List<String> = listOf(),
-
 ) {
     val excludeClassesRegex by lazy { excludeClasses.map { matchesPattern(it) } }
     val mergeClassesRegex by lazy { mergeClasses.map { matchesPattern(it) } }
+}
+
+private class StubBodyStripper(private val throwUnsupported: Boolean) : ModifierVisitor<Void>() {
+    private fun stubBody(): BlockStmt {
+        val block = BlockStmt()
+        if (throwUnsupported) {
+            block.addStatement(StaticJavaParser.parseStatement("throw new UnsupportedOperationException();"))
+        }
+        return block
+    }
+
+    override fun visit(method: MethodDeclaration, arg: Void?): Visitable? {
+        if (method.body.isPresent) {
+            method.setBody(stubBody())
+        }
+        return super.visit(method, arg)
+    }
+
+    override fun visit(constructor: ConstructorDeclaration, arg: Void?): Visitable? {
+        if (constructor.body.isPresent) {
+            constructor.setBody(stubBody())
+        }
+        return super.visit(constructor, arg)
+    }
+
+    override fun visit(initializer: InitializerDeclaration, arg: Void?): Visitable? {
+        initializer.setBody(stubBody())
+        return super.visit(initializer, arg)
+    }
 }
 
 /**

@@ -4,8 +4,15 @@
  */
 package io.github.jmltoolkit.jmlstub
 
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.StaticJavaParser
+import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
+import com.github.javaparser.ast.jml.clauses.JmlContract
+import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
+import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration
 import com.google.common.truth.Truth.assertThat
@@ -89,22 +96,91 @@ class JmlStubGeneratorTest {
     }
 
     @Test
-    fun `test stub with JML contract preserved`() {
+    fun `test source stub strips bodies and preserves JML contracts in AST`() {
         val sourceCode = """
             public class ContractClass {
                 /*@ requires x > 0;
                   ensures \result > 0; */
+                public int compute(int x) {
+                    return 42;
+                }
+            }
+        """.trimIndent()
+
+        val cu = parseWithJml(sourceCode)
+        val stub = generator.run(cu)
+        val output = stub.toString()
+        assertThat(output).doesNotContain("return 42")
+
+        val reparsed = parseWithJml(output)
+        val method = reparsed.findAll(MethodDeclaration::class.java).single { it.nameAsString == "compute" }
+        assertThat(method.body.map { it.statements.size }.orElse(0)).isEqualTo(0)
+        assertThat(method.findAll(JmlContract::class.java)).isNotEmpty()
+
+        val clauses = method.findAll(JmlSimpleExprClause::class.java)
+        val requires = clauses.single { it.kind.value == JmlClauseKeyword.REQUIRES }
+        val ensures = clauses.single { it.kind.value == JmlClauseKeyword.ENSURES }
+        assertThat(requires.expression.toString()).isEqualTo("x > 0")
+        assertThat(ensures.expression.toString()).isEqualTo("\\result > 0")
+    }
+
+    @Test
+    fun `test preserveContracts false removes contracts`() {
+        val sourceCode = """
+            public class ContractClass {
+                /*@ requires x > 0;
+                  ensures \result > 0; */
+                public int compute(int x) {
+                    return 42;
+                }
+            }
+        """.trimIndent()
+
+        val generatorWithConfig = StubGenerator(StubConfig(preserveContracts = false))
+        val stub = generatorWithConfig.run(parseWithJml(sourceCode))
+        assertThat(stub.toString()).doesNotContain("requires")
+        val reparsed = parseWithJml(stub.toString())
+        assertThat(reparsed.findAll(JmlContract::class.java)).isEmpty()
+        assertThat(reparsed.findAll(JmlSimpleExprClause::class.java)).isEmpty()
+    }
+
+    @Test
+    fun `test throwUnsupportedForStubs emits throwing bodies`() {
+        val sourceCode = """
+            public class ThrowingStub {
+                public ThrowingStub() {
+                    int unused = 1;
+                }
+
                 public int compute(int x) {
                     return x * 2;
                 }
             }
         """.trimIndent()
 
-        val config = StubConfig(preserveContracts = true)
-        val generatorWithConfig = StubGenerator(config)
-        val cu = StaticJavaParser.parse(sourceCode)
-        val stub = generatorWithConfig.run(cu)
-        assertThat(stub.toString()).contains("compute")
+        val generatorWithConfig = StubGenerator(StubConfig(throwUnsupportedForStubs = true))
+        val stub = generatorWithConfig.run(StaticJavaParser.parse(sourceCode))
+        val reparsed = StaticJavaParser.parse(stub.toString())
+        val methods = reparsed.findAll(MethodDeclaration::class.java)
+        val compute = methods.single { it.nameAsString == "compute" }
+        val statement = compute.body.orElseThrow().statements.single()
+        assertThat(statement is ThrowStmt).isTrue()
+        val ctor = reparsed.findFirst(com.github.javaparser.ast.body.ConstructorDeclaration::class.java).orElseThrow()
+        assertThat(ctor.body.orElseThrow().statements.single() is ThrowStmt).isTrue()
+    }
+
+    @Test
+    fun `test parser configuration clears default jml keys and applies configured keys`() {
+        val generatorWithKeys = StubGenerator(StubConfig(jmlKeys = listOf("esc")))
+        val parserConfig = generatorWithKeys.parser.parserConfiguration
+        assertThat(parserConfig.isProcessJml).isTrue()
+        assertThat(parserConfig.jmlKeys).containsExactly(listOf("esc"))
+    }
+
+    private fun parseWithJml(source: String): CompilationUnit {
+        val parserConfig = ParserConfiguration()
+        parserConfig.setProcessJml(true)
+        return JavaParser(parserConfig).parse(source).result.orElseThrow()
     }
 
     @Test

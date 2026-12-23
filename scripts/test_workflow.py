@@ -36,6 +36,10 @@ class TestsWorkflowTest(unittest.TestCase):
         self.assertTrue(other["continue-on-error"])
         for job in (ubuntu, other):
             self.assertEqual(job["name"], "gradle_test_vcg (${{ matrix.os }}, ${{ matrix.jdk }})")
+        self.assertEqual(
+            self.jobs["gradle_test_rest"]["strategy"]["matrix"]["os"],
+            ["ubuntu-latest", "macos-26-intel", "windows-latest"],
+        )
 
     def test_job_timeout_exceeds_setup_plus_all_step_timeouts(self):
         # Leave at least 2 minutes for checkout/JDK/Z3 setup and 1 minute for

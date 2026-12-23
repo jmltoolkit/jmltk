@@ -11,6 +11,7 @@
 - expr: |
     a != null && b != null ==> a == b
   result: |
+    (declare-sort U 0)
     (declare-const a U)
     (declare-const b U)
     (=> (and (not (= a null)) (not (= b null))) (= a b))
@@ -71,6 +72,7 @@
 - expr: |
     this.self.self.ary[0] == 1
   resultInt: |
+    (declare-sort U 0)
     (declare-fun self (U) U)
     (declare-fun ary (U) (Array Int Int))
     (= (select (ary (self (self this))) 0) 1)
@@ -78,6 +80,7 @@
 - expr: |
     this.self.self.ary[0] == 1
   resultInt: |
+    (declare-sort U 0)
     (declare-fun self (U) U)
     (declare-fun ary (U) (Array Int Int))
     (= (select (ary (self (self this))) 0) 1)

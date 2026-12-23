@@ -4,4 +4,5 @@ plugins {
 
 dependencies {
     api(project(":tools:smt"))
+    testImplementation(project(":jmlparser-symbol-solver-core"))
 }

@@ -4,6 +4,11 @@
  */
 package io.github.jmltoolkit.wd
 
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.symbolsolver.JavaSymbolSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver
 import io.github.jmltoolkit.smt.SmtTermFactory
 import io.github.jmltoolkit.smt.Z3
 import io.github.jmltoolkit.smt.model.SAtom
@@ -224,6 +229,76 @@ internal class WdFacadeTest {
         assertEquals(WellDefinedness.UNKNOWN, result.wellDefinedness)
         assertTrue(result.diagnostics.isNotEmpty())
         assertEquals(0, solver.invocations)
+    }
+
+    @Test
+    fun objectSortIsDeclaredBeforeResolvedReferenceDeclarations() {
+        val config = ParserConfiguration().apply {
+            languageLevel = ParserConfiguration.LanguageLevel.JAVA_21
+            setSymbolResolver(JavaSymbolSolver(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader())))
+        }
+        val parser = JavaParser(config)
+        val unit = parser.parse("class Holder { Object o; }")
+        assertTrue(unit.isSuccessful, unit.problems.toString())
+        val holder = unit.result.get().getType(0)
+        val parsedExpr = parser.parseJmlExpression<Expression>("o.f")
+        assertTrue(parsedExpr.isSuccessful, parsedExpr.problems.toString())
+        val expr = parsedExpr.result.get()
+        expr.setParentNode(holder)
+
+        val solver = FakeSolver(answer("unsat"))
+        val result = WdFacade.check(expr, WdOptions(solver = solver))
+        assertEquals(WellDefinedness.WELL_DEFINED, result.wellDefinedness, result.diagnostics.toString())
+        val query = solver.lastQuery!!
+        val commands = parseCommands(query)
+        val sortDeclarationIndex = commands.indexOfFirst { command ->
+            command is SList &&
+                command.elements.size == 3 &&
+                (command.elements[0] as? SAtom)?.value == "declare-sort" &&
+                (command.elements[1] as? SAtom)?.value == "U"
+        }
+        assertTrue(sortDeclarationIndex >= 0, "U must be declared: $query")
+        val objectSort = SmtTermFactory.type(SmtType.JAVA_OBJECT)
+        val oDeclarationIndex = commands.indexOfFirst { command ->
+            command is SList &&
+                command.elements.size == 3 &&
+                (command.elements[0] as? SAtom)?.value == "declare-const" &&
+                (command.elements[1] as? SAtom)?.value == "o"
+        }
+        assertTrue(oDeclarationIndex >= 0, "o must be declared: $query")
+        val oSort = commands.declaredSort("o")
+        assertTrue(
+            oSort != null && oSort.structuralEquals(objectSort),
+            "o must be declared at the object sort U: $query"
+        )
+        assertTrue(
+            sortDeclarationIndex < oDeclarationIndex,
+            "declare-sort U must precede declare-const o U: $query"
+        )
+    }
+
+    @Test
+    fun staticReceiverResolvedReferenceOrderingIsStable() {
+        val config = ParserConfiguration().apply {
+            languageLevel = ParserConfiguration.LanguageLevel.JAVA_21
+            setSymbolResolver(JavaSymbolSolver(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader())))
+        }
+        val parser = JavaParser(config)
+        val unit = parser.parse("class Holder { int[] ary; }")
+        assertTrue(unit.isSuccessful, unit.problems.toString())
+        val holder = unit.result.get().getType(0)
+        val parsedExpr = parser.parseJmlExpression<Expression>("(\\forall int e : ary; e > 0)")
+        assertTrue(parsedExpr.isSuccessful, parsedExpr.problems.toString())
+        val expr = parsedExpr.result.get()
+        expr.setParentNode(holder)
+
+        val solver = FakeSolver(answer("unsat"))
+        val result = WdFacade.check(expr, WdOptions(solver = solver))
+        assertEquals(WellDefinedness.WELL_DEFINED, result.wellDefinedness, result.diagnostics.toString())
+        val query = solver.lastQuery!!
+        val commands = parseCommands(query)
+        assertTrue(commands.any { (it as? SList)?.elements?.firstOrNull().let { h -> (h as? SAtom)?.value } == "declare-sort" }, query)
+        assertTrue(!query.contains("(declare-const e "), "resolver-backed element variable must be bound: $query")
     }
 
     @Test

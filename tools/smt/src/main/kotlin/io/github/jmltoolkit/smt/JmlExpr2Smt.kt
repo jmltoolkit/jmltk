@@ -65,6 +65,52 @@ class JmlExpr2Smt(
 ) : GenericVisitorAdapter<SExpr, Any?>() {
 
     private val boundedVars = VariableStack()
+    private val externalVariables = HashMap<String, Pair<SmtType, ResolvedType?>>()
+
+    /**
+     * Declares a variable whose declared type is known by the caller (for example
+     * an unresolved element-domain array). Subsequent name translations reuse the
+     * external declaration rather than falling back to the active integer sort.
+     *
+     * Example:
+     * ```
+     * smt.declareVariable("ary", SmtType.Array(SmtType.BV32, SmtType.BV32))
+     * ```
+     */
+    fun declareVariable(name: String, sort: SmtType, javaType: ResolvedType? = null) {
+        externalVariables[name] = sort to javaType
+        ensureObjectSortFor(sort)
+        smtLog.declareConst(name, sort)
+    }
+
+    /**
+     * Returns whether [name] is currently bound by a quantifier or `\let`
+     * translation context.
+     */
+    fun isBound(name: String): Boolean = boundedVars.contains(name)
+
+    private fun ensureObjectSort() {
+        smtLog.addCommand(
+            termFactory.command(
+                "declare-sort",
+                termFactory.symbol("U"),
+                termFactory.intValue(0L)
+            )
+        )
+    }
+
+    private fun ensureObjectSortFor(sort: SmtType?) {
+        if (containsObjectSort(sort)) ensureObjectSort()
+    }
+
+    private fun containsObjectSort(sort: SmtType?): Boolean = when (sort) {
+        null -> false
+        SmtType.JAVA_OBJECT -> true
+        is SmtType.Array -> containsObjectSort(sort.from) || containsObjectSort(sort.to)
+        is SmtType.Seq -> containsObjectSort(sort.of)
+        is SmtType.Datatype -> sort.args.any { containsObjectSort(it) }
+        else -> false
+    }
 
     /**
      * Translates a declared Java/JML type to the SMT sort of the active
@@ -86,7 +132,9 @@ class JmlExpr2Smt(
         }
         if (resolved != null) {
             try {
-                return translator.getType(resolved)
+                val sort = translator.getType(resolved)
+                ensureObjectSortFor(sort)
+                return sort
             } catch (e: Exception) {
                 // Fall through to the syntactic type mapping below.
             }
@@ -99,11 +147,11 @@ class JmlExpr2Smt(
                 sortOf(type.elementType)
             )
 
-            is ClassOrInterfaceType, is UnknownType -> SmtType.JAVA_OBJECT
+            is ClassOrInterfaceType, is UnknownType -> SmtType.JAVA_OBJECT.also { ensureObjectSort() }
 
             is VarType -> translator.getType(ResolvedPrimitiveType.INT)
 
-            else -> SmtType.JAVA_OBJECT
+            else -> SmtType.JAVA_OBJECT.also { ensureObjectSort() }
         }
     }
 
@@ -131,7 +179,10 @@ class JmlExpr2Smt(
         variables: NodeList<VariableDeclarator>,
         sorts: List<SmtType>,
         block: () -> T
-    ): T = boundedVars.bind(translator, variables, sorts, block)
+    ): T {
+        sorts.forEach { sort -> ensureObjectSortFor(sort) }
+        return boundedVars.bind(translator, variables, sorts, block)
+    }
 
     /** Overload for a `\let` declaration's [VariableDeclarationExpr]. */
     fun <T> withBoundVariables(
@@ -145,8 +196,17 @@ class JmlExpr2Smt(
         val arraySort = array.smtType as? SmtType.Array
         val indexSort = arraySort?.from ?: translator.getType(ResolvedPrimitiveType.INT)
         val index = translator.convert(indexRaw, indexSort)
-        val rtype = n.calculateResolvedType()
-        val stypes = translator.getType(rtype)
+        val rtype: ResolvedType? = try {
+            n.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        val stypes = if (rtype != null) {
+            translator.getType(rtype)
+        } else {
+            arraySort?.to ?: translator.getType(ResolvedPrimitiveType.INT)
+        }
+        ensureObjectSortFor(stypes)
         return termFactory.select(stypes, rtype, array, index)
     }
 
@@ -163,6 +223,7 @@ class JmlExpr2Smt(
         val name = smtLog.freshName("anon_array_")
         val rType = n.calculateResolvedType()
         val type = translator.getType(rType)
+        ensureObjectSortFor(type)
         smtLog.declareConst(name, type)
         val variable: SExpr = termFactory.variable(type, rType, name)
         val zero: SExpr = translator.makeInt(BigInteger.ZERO)
@@ -247,6 +308,7 @@ class JmlExpr2Smt(
             SmtType.Array(indexSort, elementSort)
         }
         val values = rawValues.map { translator.convert(it, arraySort.to) }
+        ensureObjectSortFor(arraySort)
         smtLog.declareConst(name, arraySort)
         val variable: SExpr = termFactory.variable(arraySort, null, name)
         val length: SExpr = translator.arrayLength(variable)
@@ -279,6 +341,9 @@ class JmlExpr2Smt(
         boundedVars.lookup(name)?.let { binder ->
             return termFactory.variable(binder.sort, binder.javaType, name)
         }
+        externalVariables[name]?.let { (sort, javaType) ->
+            return termFactory.variable(sort, javaType, name)
+        }
         val resolved = try {
             n.resolve()
         } catch (e: Exception) {
@@ -291,6 +356,7 @@ class JmlExpr2Smt(
         }
         val rType = resolved.type
         val type: SmtType = translator.getType(rType)
+        ensureObjectSortFor(type)
         smtLog.declareConst(name, type)
         return termFactory.variable(type, rType, name)
     }
@@ -354,16 +420,30 @@ class JmlExpr2Smt(
         }
 
     override fun visit(n: FieldAccessExpr, arg: Any?): SExpr {
-        val scopeType = n.scope.calculateResolvedType()
-        val javaType = n.calculateResolvedType()
-        val stype: SmtType = translator.getType(javaType)
         val obj: SExpr = n.scope.accept(this, arg)
-
-        if (n.nameAsString.equals("length") && scopeType.isArray) {
+        val scopeType: ResolvedType? = try {
+            n.scope.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        if (n.nameAsString.equals("length") &&
+            (scopeType?.isArray == true || obj.smtType is SmtType.Array)
+        ) {
             return translator.arrayLength(obj)
         }
-
-        val scopeTypeSort = translator.getType(scopeType)
+        val javaType: ResolvedType = try {
+            n.calculateResolvedType()
+        } catch (e: Exception) {
+            throw UnsupportedFeatureException(
+                "Cannot resolve field access '$n'",
+                n.range.orElse(null),
+                e
+            )
+        }
+        val stype: SmtType = translator.getType(javaType)
+        val scopeTypeSort = scopeType?.let { translator.getType(it) } ?: obj.smtType ?: stype
+        ensureObjectSortFor(stype)
+        ensureObjectSortFor(scopeTypeSort)
         smtLog.declareFun(n.nameAsString, listOf(scopeTypeSort), stype)
         return termFactory.fieldAccess(javaType, stype, n.nameAsString, obj)
     }
@@ -425,6 +505,7 @@ class JmlExpr2Smt(
 
     override fun visit(n: ObjectCreationExpr?, arg: Any?): SExpr {
         val name = smtLog.freshName("anon")
+        ensureObjectSort()
         smtLog.declareConst(name, SmtType.JAVA_OBJECT)
         val `var`: SExpr = termFactory.variable(SmtType.JAVA_OBJECT, null, name)
         smtLog.addAssert(termFactory.nonNull(`var`))

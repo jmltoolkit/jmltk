@@ -23,10 +23,13 @@ import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlMatchArm
 import com.github.javaparser.ast.jml.expr.JmlMatchExpr
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
+import com.github.javaparser.ast.jml.expr.JmlSetComprehensionExpr
 import com.github.javaparser.ast.jml.expr.JmlWildcardPattern
 import com.github.javaparser.ast.stmt.SwitchEntry
+import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.PrimitiveType
 import io.github.jmltoolkit.smt.BitVectorArithmeticTranslator
+import io.github.jmltoolkit.smt.JmlExpr2Smt
 import io.github.jmltoolkit.smt.SmtQuery
 import io.github.jmltoolkit.smt.SmtTermFactory
 import io.github.jmltoolkit.smt.model.SAtom
@@ -227,7 +230,11 @@ internal class WDVisitorExprTest {
         )
 
         val (rangeDomain, _) = wd("(\\forall int i : 0..n; i > 0)")
-        assertTrueTerm(rangeDomain)
+        assertTrue(rangeDomain.findBinderSort("i") != null, "range element needs a binder: $rangeDomain")
+        assertFalse(
+            rangeDomain.allAtoms().any { atom -> atom.value.startsWith("null") },
+            "range domain is not nullable: $rangeDomain"
+        )
     }
 
     @Test
@@ -306,6 +313,128 @@ internal class WDVisitorExprTest {
     }
 
     @Test
+    fun elementDomainRangeBindsIndexAndEnforcesMembership() {
+        val (term, query, visitor) = run(parse("(\\forall int i : 0..n; a[i] > 0)"))
+        assertTrue(visitor.unsupportedFeatures.isEmpty(), visitor.unsupportedFeatures.toString())
+        assertFalse(declaresConst(query, "i"), "range element variable must not be a free constant: $query")
+        assertTrue(term.findBinderSort("i") != null, "range element variable needs a binder: $term")
+        val atoms = term.allAtoms().map { it.value }
+        assertTrue(atoms.any { it == "forall" }, "element quantifier needs a forall: $term")
+        assertTrue(atoms.any { it == "bvsle" }, "range membership needs a lower bound: $term")
+        assertTrue(atoms.any { it == "bvslt" }, "range membership needs an upper bound: $term")
+    }
+
+    @Test
+    fun elementDomainArrayBindsElementAndEnforcesMembership() {
+        val (term, query, visitor) = run(parse("(\\forall int e : ary; 10 / e > 0)"))
+        assertTrue(visitor.unsupportedFeatures.isEmpty(), visitor.unsupportedFeatures.toString())
+        assertFalse(declaresConst(query, "e"), "array element variable must not be a free constant: $query")
+        assertTrue(term.findBinderSort("e") != null, "array element variable needs a binder: $term")
+        val atoms = term.allAtoms().map { it.value }
+        assertTrue(atoms.any { it == "forall" }, "element quantifier needs a forall: $term")
+        assertTrue(atoms.any { it == "exists" }, "array membership needs an element index existential: $term")
+        assertTrue(atoms.any { it == "select" }, "array membership needs an array select: $term")
+        assertTrue(atoms.any { it == "bv\$length" }, "array membership needs a length bound: $term")
+        assertTrue(term.symbolCount("not") >= 1, "division by bound e must produce a non-zero obligation: $term")
+
+        val expectedArraySort = SmtTermFactory.type(SmtType.Array(SmtType.BV32, SmtType.BV32))
+        val arraySort = declaredSort(query, "ary")
+        assertTrue(
+            arraySort != null && arraySort.structuralEquals(expectedArraySort),
+            "unresolved array domain must be declared with an array sort: $query"
+        )
+    }
+
+    @Test
+    fun elementDomainChooseAddsExistenceWithBoundVariable() {
+        val (term, query, visitor) = run(parse("(\\choose int i : 0..n; i > 0)"))
+        assertTrue(visitor.unsupportedFeatures.isEmpty(), visitor.unsupportedFeatures.toString())
+        assertFalse(declaresConst(query, "i"), "choose element variable must not be a free constant: $query")
+        assertTrue(term.quantifierBinderNames("exists").contains("i"), "choose needs exists i: $term")
+        assertTrue(term.allAtoms().any { it.value == "forall" }, "choose retains body WD forall: $term")
+    }
+
+    @Test
+    fun letBodyObligationsUseLetBinding() {
+        val (term, query, visitor) = run(parse("(\\let int x = 1; 10 / x > 0)"))
+        assertTrue(visitor.unsupportedFeatures.isEmpty(), visitor.unsupportedFeatures.toString())
+        assertFalse(declaresConst(query, "x"), "let-bound variable must not be a top-level constant: $query")
+        assertTrue(term.allAtoms().any { it.value == "let" }, "body obligations must use a let term: $term")
+        assertTrue(term.letBindingNames().contains("x"), "let must bind x: $term")
+        assertTrue(term.symbolCount("not") >= 1, "body division must produce a non-zero obligation: $term")
+
+        query.addAssert(SmtTermFactory.not(term))
+        assertTrue(
+            commands(query).any { command ->
+                (command as? SList)?.elements?.firstOrNull()?.let { (it as? SAtom)?.value } == "assert" &&
+                    command.containsSubterm(term)
+            },
+            "query assert must contain the let-wrapped obligation: $query"
+        )
+    }
+
+    @Test
+    fun setComprehensionPredicateBindsItsVariable() {
+        val comprehension = JmlSetComprehensionExpr(
+            VariableDeclarator(PrimitiveType.intType(), "i"),
+            BinaryExpr(IntegerLiteralExpr("10"), NameExpr("i"), BinaryExpr.Operator.DIVIDE)
+        )
+        val (term, query, visitor) = run(comprehension)
+        assertTrue(visitor.unsupportedFeatures.isEmpty(), visitor.unsupportedFeatures.toString())
+        assertFalse(declaresConst(query, "i"), "set comprehension variable must not be a free constant: $query")
+        assertTrue(term.quantifierBinderNames("forall").contains("i"), "predicate needs forall i: $term")
+        assertTrue(term.symbolCount("not") >= 1, "division by i must produce a non-zero obligation: $term")
+    }
+
+    @Test
+    fun matchArmBodyBindsPatternVariables() {
+        val (term, query, visitor) =
+            run(parse("\\match xs { case cons(h, t) => 10 / h > 0; }"))
+        assertTrue(visitor.unsupportedFeatures.isEmpty(), visitor.unsupportedFeatures.toString())
+        assertFalse(declaresConst(query, "h"), "pattern variable h must not be a free constant: $query")
+        assertFalse(declaresConst(query, "t"), "pattern variable t must not be a free constant: $query")
+        assertTrue(term.quantifierBinderNames("forall").containsAll(listOf("h", "t")), "arm needs forall h, t: $term")
+        assertTrue(term.symbolCount("not") >= 1, "division by h must produce a non-zero obligation: $term")
+    }
+
+    @Test
+    fun staticTypeReceiversAreNotNullableValueObligations() {
+        val (mathTerm, _, mathVisitor) = run(parse("Math.abs(x)"))
+        assertTrue(mathVisitor.unsupportedFeatures.isEmpty(), mathVisitor.unsupportedFeatures.toString())
+        assertTrueTerm(mathTerm, "Math.abs(x) static call")
+
+        val (constantTerm, _, constantVisitor) = run(parse("Integer.MAX_VALUE"))
+        assertTrue(constantVisitor.unsupportedFeatures.isEmpty(), constantVisitor.unsupportedFeatures.toString())
+        assertTrueTerm(constantTerm, "Integer.MAX_VALUE static field")
+    }
+
+    @Test
+    fun objectSortIsDeclaredUpFrontAndForDirectReferenceBinders() {
+        val (_, upfrontQuery, _) = run(parse("true"))
+        val first = commands(upfrontQuery).firstOrNull()
+        assertTrue(
+            first is SList &&
+                first.elements.size == 3 &&
+                (first.elements[0] as? SAtom)?.value == "declare-sort" &&
+                (first.elements[1] as? SAtom)?.value == "U" &&
+                (first.elements[2] as? SAtom)?.value == "0",
+            "declare-sort U 0 must be emitted up front: $upfrontQuery"
+        )
+
+        val query = SmtQuery()
+        val translator = BitVectorArithmeticTranslator(query)
+
+        @Suppress("DEPRECATION")
+        val smt = JmlExpr2Smt(query, translator)
+        val binding = VariableDeclarator(ClassOrInterfaceType(null, "String"), "s")
+        val translated = smt.withBoundVariables(NodeList(binding)) {
+            NameExpr("s").accept(smt, null)
+        }
+        assertTrue(translated.smtType == SmtType.JAVA_OBJECT, "reference binder must translate at U: $translated")
+        assertTrue(declaresSort(query, "U", 0), "direct withBoundVariables must declare U: $query")
+    }
+
+    @Test
     fun implicationLoweringDoesNotMutateInputAst() {
         val parsed = parse("a ==> b") as BinaryExpr
         val left = parsed.left
@@ -375,4 +504,48 @@ internal class WDVisitorExprTest {
                 (command.elements[1] as? SAtom)?.value == name &&
                 (command.elements[2] as? SAtom)?.value == arity.toString()
         }
+
+    private fun declaredSort(query: SmtQuery, name: String): SExpr? =
+        commands(query).firstNotNullOfOrNull { command ->
+            if (command is SList &&
+                command.elements.size == 3 &&
+                (command.elements[0] as? SAtom)?.value == "declare-const" &&
+                (command.elements[1] as? SAtom)?.value == name
+            ) {
+                command.elements[2]
+            } else {
+                null
+            }
+        }
+
+    private fun SExpr.containsSubterm(target: SExpr): Boolean =
+        structuralEquals(target) || (this is SList && elements.any { it.containsSubterm(target) })
+
+    private fun SExpr.quantifierBinderNames(symbol: String): List<String> {
+        val names = mutableListOf<String>()
+        fun collect(expr: SExpr) {
+            if (expr !is SList) return
+            val head = (expr.elements.firstOrNull() as? SAtom)?.value
+            if (head == symbol && expr.elements.size >= 2) {
+                val binders = expr.elements[1] as? SList
+                binders?.elements?.forEach { binder ->
+                    val name = ((binder as? SList)?.elements?.firstOrNull() as? SAtom)?.value
+                    if (name != null) names.add(name)
+                }
+            }
+            expr.elements.forEach { collect(it) }
+        }
+        collect(this)
+        return names
+    }
+
+    private fun SExpr.letBindingNames(): List<String> {
+        if (this !is SList) return emptyList()
+        val head = (elements.firstOrNull() as? SAtom)?.value
+        if (head != "let" || elements.size < 2) return emptyList()
+        val bindings = elements[1] as? SList ?: return emptyList()
+        return bindings.elements.mapNotNull { binding ->
+            ((binding as? SList)?.elements?.firstOrNull() as? SAtom)?.value
+        }
+    }
 }

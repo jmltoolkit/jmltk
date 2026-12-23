@@ -5,6 +5,8 @@
 package io.github.jmltoolkit.wd
 
 import com.github.javaparser.ast.ArrayCreationLevel
+import com.github.javaparser.ast.NodeList
+import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.*
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
@@ -21,6 +23,7 @@ import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.ast.stmt.Statement
 import com.github.javaparser.ast.stmt.SwitchEntry
 import com.github.javaparser.ast.stmt.YieldStmt
+import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
@@ -87,6 +90,11 @@ class WDVisitorExpr(
 
     private val unsupported: MutableList<String> = ArrayList()
     private val nullConstants: MutableMap<SmtType, SExpr> = HashMap()
+
+    init {
+        // U must precede every declaration/term that mentions the object sort.
+        ensureObjectSort()
+    }
 
     /**
      * Diagnostics for values the SMT backend could not translate (for example
@@ -221,15 +229,37 @@ class WDVisitorExpr(
         return conj(terms)
     }
 
-    private fun receiverNonNull(scope: Expression, arg: Any?): SExpr = when (scope) {
-        is ThisExpr,
-        is SuperExpr,
-        is ClassExpr,
-        is TypeExpr,
-        is ObjectCreationExpr,
-        is ArrayCreationExpr -> term.makeTrue()
+    private fun receiverNonNull(scope: Expression, arg: Any?): SExpr = when {
+        scope is ThisExpr ||
+            scope is SuperExpr ||
+            scope is ClassExpr ||
+            scope is TypeExpr ||
+            scope is ObjectCreationExpr ||
+            scope is ArrayCreationExpr -> term.makeTrue()
+
+        isStaticReceiver(scope) -> term.makeTrue()
 
         else -> nonNullObligation(scope, arg)
+    }
+
+    private fun isStaticReceiver(scope: Expression): Boolean = when (scope) {
+        is NameExpr -> isTypeLikeName(scope)
+        is FieldAccessExpr -> isStaticReceiver(scope.scope)
+        else -> false
+    }
+
+    private fun isTypeLikeName(scope: NameExpr): Boolean {
+        val name = scope.nameAsString
+        if (smtFormula.isBound(name)) return false
+        val resolved = try {
+            scope.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved != null) return false
+        // Without a symbol resolver, a resolved value receiver is unavailable;
+        // Java's type-name convention distinguishes Math/Integer/... from values.
+        return name.isNotEmpty() && name[0].isUpperCase()
     }
 
     private fun hasValidCallShape(call: MethodCallExpr): Boolean =
@@ -290,22 +320,7 @@ class WDVisitorExpr(
 
     override fun visit(n: JmlQuantifiedExpr, arg: Any?): SExpr {
         if (JmlQuantifierDesugarer.isElementQuantifier(n)) {
-            // Element-domain quantifier: the iterable domain must itself be
-            // well-defined, pure and (for arrays/Iterables) non-null; every bound
-            // expression (filters and body) must also be well-defined.
-            val binding = n.variables[0] as JmlQuantifiedVariable
-            require(binding.iterable.isPresent) {
-                "element-domain quantified variable must carry an iterable domain"
-            }
-            val iterable = binding.iterable.get()
-            val domainWd = wd(iterable, arg)
-            val domainNonNull = if (isRange(iterable)) {
-                term.makeTrue()
-            } else {
-                nonNullObligation(iterable, arg)
-            }
-            val expressionsWd = conj(n.expressions.map { expression -> wd(expression, arg) })
-            return conj(listOf(domainWd, domainNonNull, expressionsWd))
+            return visitElementQuantifier(n, arg)
         }
         // A classic generalized quantifier `(\binder T x; F1; ...; Fn)` treats
         // F1..Fn-1 as conjunctive filters and Fn as the body/value.
@@ -341,16 +356,189 @@ class WDVisitorExpr(
         }
     }
 
+    private fun visitElementQuantifier(n: JmlQuantifiedExpr, arg: Any?): SExpr {
+        // Element-domain quantifier: the domain is evaluated once outside the
+        // element binder, must be well-defined/pure and (for arrays/Iterables)
+        // non-null; expressions range over elements satisfying domain membership.
+        val binding = n.variables[0] as JmlQuantifiedVariable
+        require(binding.iterable.isPresent) {
+            "element-domain quantified variable must carry an iterable domain"
+        }
+        val iterable = binding.iterable.get()
+        val domainWd = wd(iterable, arg)
+        val elementSort = smtFormula.sortOf(binding.type)
+        val elementJavaType = try {
+            binding.type.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        val elementValue = term.variable(elementSort, elementJavaType, binding.nameAsString)
+        val args = listOf(binderTerm(binding))
+        val (domainNonNull, membershipGuard) = if (isRange(iterable)) {
+            term.makeTrue() to rangeMembershipGuard(
+                iterable as BinaryExpr,
+                elementValue,
+                arg
+            )
+        } else {
+            arrayDomainObligationsAndGuard(iterable, elementValue, elementSort, arg)
+        }
+        val expressionsWd = elementQuantifierWd(
+            n,
+            binding,
+            args,
+            membershipGuard,
+            arg
+        )
+        return conj(listOf(domainWd, domainNonNull, expressionsWd))
+    }
+
+    private fun rangeMembershipGuard(
+        range: BinaryExpr,
+        elementValue: SExpr,
+        arg: Any?
+    ): SExpr {
+        val lower = translateValue(range.left, arg) ?: return term.makeTrue()
+        val upper = translateValue(range.right, arg) ?: return term.makeTrue()
+        return conj(
+            listOf(
+                translator.binary(BinaryExpr.Operator.LESS_EQUALS, lower, elementValue),
+                translator.binary(BinaryExpr.Operator.LESS, elementValue, upper)
+            )
+        )
+    }
+
+    private fun arrayDomainObligationsAndGuard(
+        iterable: Expression,
+        elementValue: SExpr,
+        elementSort: SmtType,
+        arg: Any?
+    ): Pair<SExpr, SExpr> {
+        val resolved: ResolvedType? = try {
+            iterable.calculateResolvedType()
+        } catch (e: Exception) {
+            null
+        }
+        val arraySort: SmtType? = when {
+            resolved != null && resolved.isArray -> try {
+                translator.getType(resolved) as? SmtType.Array
+            } catch (e: Exception) {
+                null
+            }
+
+            resolved != null -> null
+
+            iterable is NameExpr -> {
+                val indexSort = translator.getType(ResolvedPrimitiveType.INT)
+                val assumed = SmtType.Array(indexSort, elementSort)
+                try {
+                    smtFormula.declareVariable(iterable.nameAsString, assumed)
+                    assumed
+                } catch (e: RuntimeException) {
+                    unsupported.add("Cannot declare element-domain array '${iterable.nameAsString}': ${e.message}")
+                    null
+                }
+            }
+
+            else -> null
+        }
+        val arrayValue = translateValue(iterable, arg) ?: return term.makeTrue() to term.makeTrue()
+        val nonNull = nonNullTerm(arrayValue)
+        val actualArraySort = arrayValue.smtType as? SmtType.Array
+        if (actualArraySort == null) {
+            if (resolved != null || arraySort != null) {
+                unsupported.add(
+                    "Element-domain quantifier membership over non-array domain is not supported: $iterable"
+                )
+            }
+            return nonNull to term.makeTrue()
+        }
+        val indexSort = actualArraySort.from
+        val indexName = smtLog.freshName("_idx_")
+        val indexValue = term.variable(indexSort, ResolvedPrimitiveType.INT, indexName)
+        val indexBinder = term.binder(indexSort, indexName)
+        val zero = translator.convert(translator.makeInt(BigInteger.ZERO), indexSort)
+        val lowerBound = translator.binary(BinaryExpr.Operator.LESS_EQUALS, zero, indexValue)
+        val length = translator.arrayLength(arrayValue)
+        val upperBound = translator.binary(BinaryExpr.Operator.LESS, indexValue, length)
+        val selected = translator.convert(
+            term.select(actualArraySort.to, null, arrayValue, indexValue),
+            elementSort
+        )
+        val membership = conj(
+            listOf(
+                lowerBound,
+                upperBound,
+                term.equality(elementValue, selected)
+            )
+        )
+        val guard = term.exists(listOf(indexBinder), membership)
+        return nonNull to guard
+    }
+
+    private fun elementQuantifierWd(
+        n: JmlQuantifiedExpr,
+        binding: JmlQuantifiedVariable,
+        args: List<SExpr>,
+        membershipGuard: SExpr,
+        arg: Any?
+    ): SExpr = smtFormula.withBoundVariables(NodeList(binding)) {
+        val body: Expression = n.expressions.last()
+        val filters: List<Expression> = n.expressions.dropLast(1)
+        val bodyWd: SExpr = wd(body, arg)
+        val bodyValue: SExpr by lazy { valueOf(body, arg) }
+        val userFilterWds = filters.map { filter -> wd(filter, arg) }
+        val userFilterValues = filters.map { filter -> valueOf(filter, arg) }
+        val effectiveFilter = conj(listOf(membershipGuard) + userFilterValues)
+        val wd = conj(
+            listOf(
+                term.forall(args, term.impl(membershipGuard, conj(userFilterWds))),
+                term.forall(args, term.impl(effectiveFilter, bodyWd))
+            )
+        )
+        if (JmlQuantifiedExpr.JmlDefaultBinder.CHOOSE == n.binder) {
+            conj(listOf(wd, term.exists(args, term.and(effectiveFilter, bodyValue))))
+        } else {
+            wd
+        }
+    }
+
     override fun visit(n: JmlExpressionStmt, arg: Any?): SExpr = wd(n.expression, arg)
 
     override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = wd(n.expression, arg)
 
     override fun visit(n: JmlLetExpr, arg: Any?): SExpr {
-        val initializerObligations = n.variables.variables.mapNotNull { variable ->
+        val variables = n.variables.variables
+        val initializerObligations = variables.mapNotNull { variable ->
             variable.initializer.orElse(null)
         }.map { initializer -> wd(initializer, arg) }
+        val bindings = ArrayList<SExpr>()
+        var completeBindings = true
+        for (variable in variables) {
+            val initializer = variable.initializer.orElse(null)
+            if (initializer == null) {
+                unsupported.add("Unsupported \\let variable without initializer: $variable")
+                completeBindings = false
+                continue
+            }
+            val value = translateValue(initializer, arg)
+            if (value == null) {
+                completeBindings = false
+                continue
+            }
+            val sort = smtFormula.sortOf(variable.type)
+            val converted = translator.convert(value, sort)
+            bindings.add(
+                term.list(null, SmtType.BOOL, variable.nameAsString, converted)
+            )
+        }
         val bodyWd = smtFormula.withBoundVariables(n.variables) { wd(n.body, arg) }
-        return conj(initializerObligations + bodyWd)
+        val wrappedBody = if (completeBindings && bindings.size == variables.size) {
+            term.let(bindings, bodyWd)
+        } else {
+            bodyWd
+        }
+        return conj(initializerObligations + wrappedBody)
     }
 
     override fun visit(n: JmlClassExprDeclaration, arg: Any?): SExpr = term.makeTrue()
@@ -371,13 +559,41 @@ class WDVisitorExpr(
     override fun visit(n: JmlBinaryInfixExpr, arg: Any?): SExpr =
         conj(listOf(wd(n.left, arg), wd(n.right, arg)))
 
-    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr = conj(
-        listOf(wd(n.selector, arg)) + n.arms.map { arm -> wd(arm.body, arg) }
-    )
+    override fun visit(n: JmlMatchExpr, arg: Any?): SExpr {
+        val armWds = n.arms.map { arm ->
+            val bindings = patternBindings(arm.pattern)
+            if (bindings.isEmpty()) {
+                wd(arm.body, arg)
+            } else {
+                val binders = bindings.map { binding -> binderTerm(binding) }
+                val armWd = smtFormula.withBoundVariables(NodeList(bindings)) {
+                    wd(arm.body, arg)
+                }
+                term.forall(binders, armWd)
+            }
+        }
+        return conj(listOf(wd(n.selector, arg)) + armWds)
+    }
+
+    private fun patternBindings(pattern: JmlPattern): List<VariableDeclarator> = when (pattern) {
+        is JmlVariablePattern -> listOf(
+            VariableDeclarator(PrimitiveType.intType(), pattern.nameAsString)
+        )
+
+        is JmlConstructorPattern -> pattern.arguments.flatMap { argument ->
+            patternBindings(argument)
+        }
+
+        else -> emptyList()
+    }
 
     override fun visit(n: JmlSetComprehensionExpr, arg: Any?): SExpr {
-        val initializer = n.binding.initializer.map { wd(it, arg) }.orElse(term.makeTrue())
-        return conj(listOf(initializer, wd(n.predicate, arg)))
+        val binding = n.binding
+        val initializer = binding.initializer.map { wd(it, arg) }.orElse(term.makeTrue())
+        val predicateWd = smtFormula.withBoundVariables(NodeList(binding)) {
+            wd(n.predicate, arg)
+        }
+        return conj(listOf(initializer, term.forall(listOf(binderTerm(binding)), predicateWd)))
     }
 
     override fun visit(n: KeyEscapeExpression, arg: Any?): SExpr {

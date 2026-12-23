@@ -50,7 +50,7 @@ class ElementQuantifierSmtTest {
         expr.setParentNode(parent)
         val query = SmtQuery()
         val smt = SMTFacade.toSmt(expr, query, true)
-        Assertions.assertEquals("", query.toString())
+        Assertions.assertEquals("(declare-sort U 0)\n", query.toString())
         Assertions.assertEquals("(forall ((o U)) (not (= o null)))", smt.toString())
     }
 

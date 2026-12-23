@@ -4,48 +4,91 @@
  */
 package io.github.jmltoolkit.smt
 
-import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.CharLiteralExpr
 import com.github.javaparser.ast.expr.IntegerLiteralExpr
 import com.github.javaparser.ast.expr.LongLiteralExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
+import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SmtType
 import java.math.BigInteger
 
 /**
+ * Arithmetic translator for the UNBOUNDED mode: Java integer values are encoded
+ * as mathematical SMT `Int`s, floating-point values stay IEEE-754 SMT reals.
+ *
+ * Explicit Java casts still implement the JLS narrowing/wrapping semantics
+ * (JLS 5.1.3), e.g. `(byte) 300 == 44`; the result carries the declared
+ * primitive Java type so later promotions and increments know the width.
+ *
  * @author Alexander Weigl
  * @version 1 (07.08.22)
  */
-class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator((smtLog)) {
+class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(smtLog) {
     private val term: SmtTermFactory = SmtTermFactory
 
-    override fun unary(operator: UnaryExpr.Operator, accept: SExpr): SExpr =
-        // `-x` in UNBOUNDED mode is `0 - x` for the mathematical integers; a
-        // float/double operand keeps the FP negation (`fp.neg`).
-        if (operator == UnaryExpr.Operator.MINUS && !term.isFp(accept)) {
-            term.subtract(term.makeInt("0"), accept)
-        } else {
-            super.unary(operator, accept)
-        }
+    override fun unary(operator: UnaryExpr.Operator, accept: SExpr): SExpr {
+        if (term.isFp(accept.smtType)) return super.unary(operator, accept)
+        return when (operator) {
+            // `-x` in UNBOUNDED mode is `0 - x` for the mathematical integers.
+            UnaryExpr.Operator.MINUS ->
+                term.retype(term.subtract(term.makeInt("0"), accept), ResolvedPrimitiveType.INT, SmtType.INT)
 
-    override fun makeChar(n: CharLiteralExpr): SExpr = term.makeInt("" + n.asChar().code)
+            // Unary plus promotes byte/short/char to int; values already share the
+            // mathematical `Int` sort, so only the Java type metadata changes.
+            UnaryExpr.Operator.PLUS ->
+                term.retype(accept, ResolvedPrimitiveType.INT, SmtType.INT)
+
+            UnaryExpr.Operator.PREFIX_INCREMENT, UnaryExpr.Operator.PREFIX_DECREMENT -> {
+                val updated = if (operator == UnaryExpr.Operator.PREFIX_INCREMENT) {
+                    term.add(accept, term.makeInt("1"))
+                } else {
+                    term.subtract(accept, term.makeInt("1"))
+                }
+                val declared = accept.javaType as? ResolvedPrimitiveType
+                if (declared != null && declared != ResolvedPrimitiveType.BOOLEAN) {
+                    cast(updated, declared)
+                } else {
+                    term.retype(updated, ResolvedPrimitiveType.INT, SmtType.INT)
+                }
+            }
+
+            // The value of a postfix expression is the variable's old value.
+            UnaryExpr.Operator.POSTFIX_INCREMENT, UnaryExpr.Operator.POSTFIX_DECREMENT -> accept
+
+            UnaryExpr.Operator.LOGICAL_COMPLEMENT -> term.not(accept)
+
+            // `~x == -x - 1` in two's complement arithmetic.
+            UnaryExpr.Operator.BITWISE_COMPLEMENT ->
+                term.retype(
+                    term.subtract(term.makeInt("0"), term.add(accept, term.makeInt("1"))),
+                    ResolvedPrimitiveType.INT,
+                    SmtType.INT
+                )
+        }
+    }
+
+    private fun intLiteral(text: String, javaType: ResolvedPrimitiveType): SAtom =
+        SAtom(SmtType.INT, javaType, text)
+
+    override fun makeChar(n: CharLiteralExpr): SExpr =
+        intLiteral(n.asChar().code.toString(), ResolvedPrimitiveType.CHAR)
 
     override fun makeLong(n: LongLiteralExpr): SExpr =
         // `value` keeps the `L`/`l` suffix; longLiteralValue strips it and
         // resolves the radix (see the sibling BitVectorArithmeticTranslator)
-        term.makeInt(longLiteralValue(n).toString())
+        intLiteral(longLiteralValue(n).toString(), ResolvedPrimitiveType.LONG)
 
     override fun makeInt(n: IntegerLiteralExpr): SExpr =
         // `value` keeps radix prefixes and `_` separators; parse it into an exact
         // decimal value (also covering out-of-int-range decimal literals such as
         // 2147483648 in JML math expressions).
-        term.makeInt(integerLiteralValue(n).toString())
+        intLiteral(integerLiteralValue(n).toString(), ResolvedPrimitiveType.INT)
 
-    override fun makeInt(i: BigInteger): SExpr = term.makeInt(i.toString())
+    override fun makeInt(i: BigInteger): SExpr = intLiteral(i.toString(), ResolvedPrimitiveType.INT)
 
-    override fun makeLong(i: BigInteger): SExpr = term.makeInt(i.toString())
+    override fun makeLong(i: BigInteger): SExpr = intLiteral(i.toString(), ResolvedPrimitiveType.LONG)
 
     override fun makeIntVar(): SExpr {
         val name = smtLog.freshName("__RAND_")
@@ -66,9 +109,71 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
         else -> SmtType.INT
     }
 
+    /**
+     * Explicit Java cast in UNBOUNDED mode. Narrowing to byte/short/char/int
+     * wraps to the target's bit width and signedness (JLS 5.1.3), while widening
+     * integer casts keep the mathematical value; FP conversions use the same
+     * saturation as BOUNDED mode.
+     */
+    override fun cast(value: SExpr, target: ResolvedPrimitiveType): SExpr {
+        val targetSort = getType(target)
+        if (term.isFp(value.smtType)) {
+            if (target == ResolvedPrimitiveType.FLOAT || target == ResolvedPrimitiveType.DOUBLE) {
+                return term.retype(convert(value, targetSort, explicit = true), target, targetSort)
+            }
+            val width = if (target == ResolvedPrimitiveType.LONG) 64 else 32
+            val saturated = fpToInteger(value, width)
+            val result = when (target) {
+                ResolvedPrimitiveType.BYTE -> wrapSigned(saturated, 8)
+                ResolvedPrimitiveType.SHORT -> wrapSigned(saturated, 16)
+                ResolvedPrimitiveType.CHAR -> wrapUnsigned(saturated, 16)
+                ResolvedPrimitiveType.INT -> wrapSigned(saturated, 32)
+                ResolvedPrimitiveType.LONG -> saturated
+                else -> saturated
+            }
+            return term.retype(result, target, SmtType.INT)
+        }
+        if (target == ResolvedPrimitiveType.FLOAT || target == ResolvedPrimitiveType.DOUBLE) {
+            return term.retype(intToFp(value, targetSort), target, targetSort)
+        }
+        if (target == ResolvedPrimitiveType.BOOLEAN) {
+            return term.retype(value, target, SmtType.BOOL)
+        }
+        val sourceType = value.javaType as? ResolvedPrimitiveType
+        val result = when (target) {
+            ResolvedPrimitiveType.BYTE -> wrapSigned(value, 8)
+
+            ResolvedPrimitiveType.SHORT -> wrapSigned(value, 16)
+
+            ResolvedPrimitiveType.CHAR -> wrapUnsigned(value, 16)
+
+            ResolvedPrimitiveType.INT ->
+                if (sourceType == ResolvedPrimitiveType.LONG) wrapSigned(value, 32) else value
+
+            ResolvedPrimitiveType.LONG -> value
+        }
+        return term.retype(result, target, SmtType.INT)
+    }
+
+    /** `(mod x 2^bits)` adjusted to the signed range `[-2^(bits-1), 2^(bits-1)-1]`. */
+    private fun wrapSigned(value: SExpr, bits: Int): SExpr {
+        val modulus = term.intValue(BigInteger.ONE.shiftLeft(bits))
+        val remainder = term.imodulo(value, modulus)
+        val half = term.intValue(BigInteger.ONE.shiftLeft(bits - 1))
+        return term.ite(
+            term.igreaterOrEquals(remainder, half),
+            term.subtract(remainder, modulus),
+            remainder
+        )
+    }
+
+    /** `(mod x 2^bits)` in the unsigned range `[0, 2^bits - 1]` (used for `char`). */
+    private fun wrapUnsigned(value: SExpr, bits: Int): SExpr =
+        term.imodulo(value, term.intValue(BigInteger.ONE.shiftLeft(bits)))
+
     /** Integer → FP: the mathematical integer converts exactly (`to_fp` from `Real`). */
     override fun intToFp(value: SExpr, target: SmtType): SExpr =
-        if (value.smtType === SmtType.INT) {
+        if (value.smtType == SmtType.INT) {
             term.fpFromReal(target, term.intToReal(value))
         } else {
             super.intToFp(value, target)

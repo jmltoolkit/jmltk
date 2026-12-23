@@ -15,6 +15,8 @@ import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
+import com.github.javaparser.resolution.types.ResolvedPrimitiveType
+import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SList
@@ -125,43 +127,84 @@ class JmlExpr2Smt(
     override fun visit(n: SuperExpr?, arg: Any?): SExpr = termFactory.makeSuper()
 
     override fun visit(n: NameExpr, arg: Any?): SExpr {
+        val name = n.nameAsString
+        // Bound variables (quantifiers, \let) shadow fields and locals of the
+        // enclosing compilation unit, even when the symbol solver still resolves
+        // the name to the outer declaration.
+        boundedVars.lookup(name)?.let { binder ->
+            return termFactory.variable(binder.sort, binder.javaType, name)
+        }
         val resolved = try {
             n.resolve()
         } catch (e: Exception) {
             null
         }
         if (resolved == null) {
-            val name = n.nameAsString
-            smtLog.declareConst(name, SmtType.INT)
-            return termFactory.variable(SmtType.INT, null, name)
+            val activeIntSort = translator.getType(ResolvedPrimitiveType.INT)
+            smtLog.declareConst(name, activeIntSort)
+            return termFactory.variable(activeIntSort, ResolvedPrimitiveType.INT, name)
         }
         val rType = resolved.type
         val type: SmtType = translator.getType(rType)
-        if (!isBound(n.nameAsString)) {
-            smtLog.declareConst(n.nameAsString, type)
-        }
-        return termFactory.variable(type, rType, n.nameAsString)
+        smtLog.declareConst(name, type)
+        return termFactory.variable(type, rType, name)
     }
-
-    private fun isBound(nameAsString: String): Boolean = boundedVars.contains(nameAsString)
 
     override fun visit(n: NullLiteralExpr?, arg: Any?): SExpr = termFactory.makeNull()
 
     override fun visit(n: BooleanLiteralExpr, arg: Any?): SExpr = translator.makeBoolean(n.value)
 
-    override fun visit(n: CastExpr?, arg: Any?): SExpr = super.visit(n, arg)
+    override fun visit(n: CastExpr, arg: Any?): SExpr {
+        val value: SExpr = n.expression.accept(this, arg)
+        val resolved: ResolvedType = try {
+            n.type.resolve()
+        } catch (e: Exception) {
+            throw UnsupportedFeatureException("Unsupported cast to '${n.type}': $n", n.range.orElse(null), e)
+        }
+        if (resolved.isPrimitive) {
+            return translator.cast(value, resolved.asPrimitive())
+        }
+        throw UnsupportedFeatureException("Unsupported non-primitive cast to '${n.type}': $n", n.range.orElse(null))
+    }
 
     override fun visit(n: CharLiteralExpr, arg: Any?): SExpr = translator.makeChar(n)
 
     override fun visit(n: ClassExpr?, arg: Any?): SExpr = super.visit(n, arg)
 
-    override fun visit(n: ConditionalExpr, arg: Any?): SExpr = termFactory.ite(
-        n.condition.accept(this, arg),
-        n.thenExpr.accept(this, arg),
-        n.elseExpr.accept(this, arg)
-    )
+    override fun visit(n: ConditionalExpr, arg: Any?): SExpr {
+        val condition = n.condition.accept(this, arg)
+        val then = n.thenExpr.accept(this, arg)
+        val otherwise = n.elseExpr.accept(this, arg)
+        return translator.conditional(condition, then, otherwise)
+    }
 
-    override fun visit(n: DoubleLiteralExpr?, arg: Any?): SExpr = super.visit(n, arg)
+    /**
+     * A `float`/`double` literal, built from the exact Java value: the `f`/`F`
+     * suffix spells a binary32 literal, everything else binary64 (JLS 3.10.2).
+     */
+    override fun visit(n: DoubleLiteralExpr, arg: Any?): SExpr {
+        val text = n.value.replace("_", "")
+        val suffix = text.lastOrNull()
+        val isFloat = suffix == 'f' || suffix == 'F' || resolvedAsFloat(n)
+        val body = if (suffix == 'f' || suffix == 'F' || suffix == 'd' || suffix == 'D') {
+            text.dropLast(1)
+        } else {
+            text
+        }
+        return if (isFloat) {
+            termFactory.fpFloatLiteral(body.toFloat())
+        } else {
+            termFactory.fpDoubleLiteral(body.toDouble())
+        }
+    }
+
+    private fun resolvedAsFloat(n: DoubleLiteralExpr): Boolean =
+        try {
+            val type = n.calculateResolvedType()
+            type.isPrimitive && type.asPrimitive() == ResolvedPrimitiveType.FLOAT
+        } catch (e: Exception) {
+            false
+        }
 
     override fun visit(n: FieldAccessExpr, arg: Any?): SExpr {
         val scopeType = n.scope.calculateResolvedType()
@@ -262,7 +305,7 @@ class JmlExpr2Smt(
             n.getParentNode().ifPresent(classic::setParentNode)
             return classic.accept(this, arg)
         }
-        return boundedVars.bind(n.variables) {
+        return boundedVars.bind(translator, n.variables) {
             when (n.binder as JmlDefaultBinder) {
                 JmlDefaultBinder.FORALL -> {
                     val e: Expression =
@@ -298,10 +341,10 @@ class JmlExpr2Smt(
                     )
                 }
 
-                JmlDefaultBinder.BSUM, JmlDefaultBinder.MIN, JmlDefaultBinder.MAX, JmlDefaultBinder.PRODUCT ->
-                    return@bind translator.makeIntVar()
-
-                else -> return@bind null
+                else -> throw UnsupportedFeatureException(
+                    "Unsupported JML quantifier '${(n.binder as JmlDefaultBinder).symbol}': $n",
+                    n.range.orElse(null)
+                )
             }
         }
     }
@@ -315,7 +358,7 @@ class JmlExpr2Smt(
     override fun visit(n: JmlLabelExpr, arg: Any?): SExpr = n.expression.accept(this, arg)
 
     override fun visit(n: JmlLetExpr, arg: Any?): SExpr {
-        return boundedVars.bind(n.variables) {
+        return boundedVars.bind(translator, n.variables) {
             val vars = mutableListOf<SExpr>()
             for (variable in n.variables.variables) {
                 vars.add(
@@ -363,23 +406,38 @@ class JmlExpr2Smt(
 }
 
 internal class VariableStack {
-    private val seq = ArrayList<String>(16)
+    data class Binder(val name: String, val sort: SmtType, val javaType: ResolvedType?)
 
-    fun <T> bind(variables: List<Pair<Type, String>>, block: () -> T): T {
+    private val seq = ArrayList<Binder>(16)
+
+    fun <T> bind(
+        translator: ArithmeticTranslator,
+        variables: NodeList<VariableDeclarator>,
+        block: () -> T
+    ): T {
         val curPosition = seq.size
-        for ((t, n) in variables) {
-            seq.add(n)
+        for (variable in variables) {
+            val javaType = try {
+                variable.type.resolve()
+            } catch (e: Exception) {
+                null
+            }
+            val sort = javaType?.let { translator.getType(it) }
+                ?: translator.getType(ResolvedPrimitiveType.INT)
+            seq.add(Binder(variable.nameAsString, sort, javaType))
         }
-        val value = block()
-        truncate(curPosition)
-        return value
+        return try {
+            block()
+        } finally {
+            truncate(curPosition)
+        }
     }
 
-    fun <T> bind(variables: VariableDeclarationExpr, block: () -> T): T =
-        bind(variables.variables().map { it.type() to it.nameAsString }, block)
-
-    fun <T> bind(variables: NodeList<VariableDeclarator>, block: () -> T): T =
-        bind(variables.map { it.type() to it.nameAsString }, block)
+    fun <T> bind(
+        translator: ArithmeticTranslator,
+        variables: VariableDeclarationExpr,
+        block: () -> T
+    ): T = bind(translator, variables.variables, block)
 
     private fun truncate(curPosition: Int) {
         while (seq.size > curPosition) {
@@ -387,5 +445,7 @@ internal class VariableStack {
         }
     }
 
-    fun contains(nameAsString: String): Boolean = seq.contains(nameAsString)
+    fun lookup(nameAsString: String): Binder? = seq.lastOrNull { it.name == nameAsString }
+
+    fun contains(nameAsString: String): Boolean = lookup(nameAsString) != null
 }

@@ -26,4 +26,8 @@ class SList(stype: SmtType?, javaType: ResolvedType?, private val value: List<SE
     /** Number of elements in this list, e.g. `3` for `(a b c)`. */
     val size: Int
         get() = value.size
+
+    /** The child expressions of this list, in order. */
+    val elements: List<SExpr>
+        get() = value
 }

@@ -75,5 +75,14 @@ interface ArithmeticTranslator {
      */
     fun cast(value: SExpr, target: com.github.javaparser.resolution.types.ResolvedPrimitiveType): SExpr
 
+    /**
+     * Translates a Java conditional expression `condition ? then : otherwise`,
+     * applying Java's numeric/FP promotion to the selected branches so both fit
+     * the result sort (e.g. `cond ? 1 : 2L` in BOUNDED mode is a BV64 `ite`,
+     * `cond ? 1 : 0.5` is a floating-point `ite` in both modes).
+     */
+    fun conditional(condition: SExpr, then: SExpr, otherwise: SExpr): SExpr =
+        SmtTermFactory.ite(condition, then, otherwise)
+
     fun makeVar(rtype: ResolvedType): SExpr
 }

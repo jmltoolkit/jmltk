@@ -43,8 +43,10 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     private var specLines: Map<Node, Int> = emptyMap()
 
     override fun visit(n: CompilationUnit, arg: Statistics) {
+        val s = arg.subStat(n)
         specLines = SpecLinesAnalyzer.analyze(n)
-        super.visit(n, arg.subStat(n))
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
+        super.visit(n, s)
     }
 
     override fun visit(n: ClassOrInterfaceDeclaration, arg: Statistics) {

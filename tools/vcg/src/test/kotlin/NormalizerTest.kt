@@ -37,6 +37,7 @@ import io.github.jmltoolkit.vcg.ir.NfLocal
 import io.github.jmltoolkit.vcg.ir.NfLocation
 import io.github.jmltoolkit.vcg.ir.NfLoop
 import io.github.jmltoolkit.vcg.ir.NfReturn
+import io.github.jmltoolkit.vcg.ir.NfScope
 import io.github.jmltoolkit.vcg.ir.NfStmt
 import io.github.jmltoolkit.vcg.ir.NfSwitch
 import io.github.jmltoolkit.vcg.ir.NfThrow
@@ -100,6 +101,8 @@ class NormalizerTest {
 
         is NfIf -> "if($cond, [${thenStmts.dumpList()}], [${elseStmts.dumpList()}])"
 
+        is NfScope -> "scope([${body.dumpList()}])"
+
         is NfLoop -> "loop($cond, [${body.dumpList()}]" +
             (if (prologue.isEmpty()) "" else ", prologue=[${prologue.dumpList()}]") + ")"
 
@@ -140,7 +143,8 @@ class NormalizerTest {
 
     private fun children(s: NfStmt): List<NfStmt> = when (s) {
         is NfIf -> s.thenStmts + s.elseStmts
-        is NfLoop -> s.prologue + s.body
+        is NfScope -> s.body
+        is NfLoop -> s.prologue + s.condPrefix + s.body
         is NfTryCatch -> s.tryBody + s.catches.flatMap { it.body } + s.finallyBody
         is NfSwitch -> s.cases.flatMap { it.body }
         else -> emptyList()
@@ -234,9 +238,9 @@ class NormalizerTest {
             Arguments.of("nested empty blocks", "{ { } }", ""),
             Arguments.of("empty statement", ";", ""),
             Arguments.of("two empty statements", ";;", ""),
-            Arguments.of("block flattening", "{ x = 1; { y = 2; } }", "assign(local:x, 1);\nassign(local:y, 2)"),
+            Arguments.of("block flattening", "{ x = 1; { y = 2; } }", "scope([assign(local:x, 1); scope([assign(local:y, 2)])])"),
             Arguments.of("block with empties", "; x = 1; ;", "assign(local:x, 1)"),
-            Arguments.of("deeply nested block", "{ { { x = 1; } } }", "assign(local:x, 1)"),
+            Arguments.of("deeply nested block", "{ { { x = 1; } } }", "scope([scope([scope([assign(local:x, 1)])])])"),
 
             // ---------------------------------------------------------------- if / else
             Arguments.of("if then only", "if (c) x = 1;", "if(c, [assign(local:x, 1)], [])"),

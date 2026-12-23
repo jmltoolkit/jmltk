@@ -197,7 +197,6 @@
 (declare-const c U)
 (assert (= c $t1))
 (declare-const $t2 Int)
-(declare-fun strContent (U) (Seq Int))
 (assert (= $t2 (select fld$int.count c)))
 (assert (>= (select fld$int.count c) 0))
 (declare-const $result$1 Int)

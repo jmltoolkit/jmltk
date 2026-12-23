@@ -66,6 +66,7 @@ import io.github.jmltoolkit.vcg.ir.NfLocal
 import io.github.jmltoolkit.vcg.ir.NfLoop
 import io.github.jmltoolkit.vcg.ir.NfLocation
 import io.github.jmltoolkit.vcg.ir.NfReturn
+import io.github.jmltoolkit.vcg.ir.NfScope
 import io.github.jmltoolkit.vcg.ir.NfStmt
 import io.github.jmltoolkit.vcg.ir.NfThrow
 import io.github.jmltoolkit.vcg.ir.NfTryCatch
@@ -121,10 +122,22 @@ class Normalizer {
      * still targets the enclosing loop, not the switch). */
     private val continueStack = ArrayDeque<Int>()
 
-    fun normalize(block: BlockStmt): List<NfStmt> = normalizeStmt(block)
+    fun normalize(block: BlockStmt): List<NfStmt> = block.statements.flatMap { normalizeStmt(it) }.withOrigin(block)
+
+    /** Normalizes the body of a structural construct whose own scope the engine
+     *  already manages (`if` branch, loop body, `try`/`catch`/`finally`), flattening
+     *  its outer block; a nested standalone block still becomes an [io.github.jmltoolkit.vcg.ir.NfScope]. */
+    private fun normalizeBody(stmt: Statement?): List<NfStmt> = when (stmt) {
+        null -> emptyList()
+        is BlockStmt -> stmt.statements.flatMap { normalizeStmt(it) }.withOrigin(stmt)
+        else -> normalizeStmt(stmt)
+    }
 
     fun normalizeStmt(stmt: Statement): List<NfStmt> = when (stmt) {
-        is BlockStmt -> stmt.statements.flatMap { normalizeStmt(it) }.withOrigin(stmt)
+        is BlockStmt -> {
+            val body = stmt.statements.flatMap { normalizeStmt(it) }
+            if (body.isEmpty()) emptyList() else listOf(NfScope(body)).withOrigin(stmt)
+        }
 
         is EmptyStmt -> emptyList()
 
@@ -170,7 +183,7 @@ class Normalizer {
     }
 
     private fun normalizeIf(stmt: IfStmt): List<NfStmt> {
-        val elseStmts = if (stmt.elseStmt.isPresent) normalizeStmt(stmt.elseStmt.get()) else emptyList()
+        val elseStmts = if (stmt.elseStmt.isPresent) normalizeBody(stmt.elseStmt.get()) else emptyList()
         val direct = instancePattern(stmt.condition)
         if (direct != null) {
             val (instanceOf, pattern) = direct
@@ -201,7 +214,7 @@ class Normalizer {
                     val result = prefix + listOf(
                     NfIf(
                         condition,
-                        normalizeStmt(stmt.thenStmt),
+                        normalizeBody(stmt.thenStmt),
                         normalizeBranch(stmt.elseStmt.orElse(null), bindings, scope)
                     )
                 )
@@ -224,7 +237,7 @@ class Normalizer {
                 val bindings = PatternSupport.bindings(pattern, scope)
                 val patternCondition = PatternSupport.condition(pattern, scope)
                 val guard = conjunction.right
-                val thenNorm = normalizeStmt(stmt.thenStmt)
+                val thenNorm = normalizeBody(stmt.thenStmt)
                 // evaluate the guard only after the pattern bindings are installed
                 val thenWithGuard = patternBindingDeclarations(bindings) +
                     bindings.flatMap { b -> b.assumptions.map { NfAssume(it) } } +
@@ -233,7 +246,7 @@ class Normalizer {
                 return (prefix + listOf(NfIf(patternCondition, thenWithGuard, elseStmts))).withOrigin(stmt)
             }
         }
-        return listOf(NfIf(stmt.condition, normalizeStmt(stmt.thenStmt), elseStmts)).withOrigin(stmt)
+        return listOf(NfIf(stmt.condition, normalizeBody(stmt.thenStmt), elseStmts)).withOrigin(stmt)
     }
 
     private fun normalizeWhile(stmt: WhileStmt): List<NfStmt> {
@@ -250,14 +263,18 @@ class Normalizer {
             val id = nextId()
             breakStack.addLast(id)
             continueStack.addLast(id)
-            val body = normalizeStmt(stmt.body)
+            val body = normalizeBody(stmt.body)
             continueStack.removeLast()
             breakStack.removeLast()
             return listOf(NfLoop(stmt, stmt.condition, body, id)).withOrigin(stmt)
         }
 
         val (instanceOf, patternExpr) = pattern
-        val scope = instanceOf.expression
+        // An impure pattern scope (`while (next() instanceof T v)`) must be
+        // evaluated once per condition check: capture it into a fresh temp in the
+        // loop's condition prefix, never hoist it out of the loop or splice the
+        // call into the body bindings / post-loop assumptions.
+        val (condPrefix, scope) = loopPatternScope(instanceOf.expression, stmt)
         val bindings = PatternSupport.bindings(patternExpr, scope)
         val conditionExpr =
             if (direct != null) {
@@ -272,11 +289,11 @@ class Normalizer {
             if (direct != null) {
                 normalizeBranch(stmt.body, bindings, scope)
             } else {
-                normalizeStmt(stmt.body)
+                normalizeBody(stmt.body)
             }
         continueStack.removeLast()
         breakStack.removeLast()
-        val loop = listOf(NfLoop(stmt, conditionExpr, body, id)).withOrigin(stmt)
+        val loop = listOf(NfLoop(stmt, conditionExpr, body, id, condPrefix = condPrefix)).withOrigin(stmt)
         // In `while (!(x instanceof T v))`, a normal loop exit proves the pattern;
         // bind the pattern variable for the statements that follow the loop. A
         // `break` inside the loop does not establish the pattern, so the post-loop
@@ -305,6 +322,8 @@ class Normalizer {
             is NfBreak -> s.loopId == loopId
 
             is NfIf -> bodyContainsBreak(s.thenStmts, loopId) || bodyContainsBreak(s.elseStmts, loopId)
+
+            is NfScope -> bodyContainsBreak(s.body, loopId)
 
             is NfLoop -> bodyContainsBreak(s.prologue, loopId) || bodyContainsBreak(s.body, loopId)
 
@@ -342,6 +361,11 @@ class Normalizer {
         origin: Node?,
     ): Pair<List<NfStmt>, Expression> {
         if (isPurePatternScope(scope)) return emptyList<NfStmt>() to scope
+        val (name, capture) = capturePatternScope(scope, origin)
+        return listOf(capture) to NameExpr(name)
+    }
+
+    private fun capturePatternScope(scope: Expression, origin: Node?): Pair<String, NfAssign> {
         val name = "\$pat${tmpCounter++}"
         val inferred = try {
             scope.calculateResolvedType()
@@ -350,6 +374,17 @@ class Normalizer {
         }
         val capture = NfAssign(NfLocal(name, null, inferred), scope)
         capture.origin = origin
+        return name to capture
+    }
+
+    /** Captures an impure loop pattern scope into a fresh temp as a condition-prefix
+     *  statement (evaluated on every loop-condition check). */
+    private fun loopPatternScope(
+        scope: Expression,
+        origin: Node?,
+    ): Pair<List<NfStmt>, Expression> {
+        if (isPurePatternScope(scope)) return emptyList<NfStmt>() to scope
+        val (name, capture) = capturePatternScope(scope, origin)
         return listOf(capture) to NameExpr(name)
     }
 
@@ -374,7 +409,7 @@ class Normalizer {
         if (body == null) return emptyList()
         return patternBindingDeclarations(bindings) +
             patternAssumptions(bindings, scope) +
-            normalizeStmt(body)
+            normalizeBody(body)
     }
 
     /** Conservative syntactic check: [stmt] always completes abruptly (JLS 14.22). */
@@ -391,14 +426,14 @@ class Normalizer {
     }
 
     private fun normalizeTry(stmt: TryStmt): List<NfStmt> {
-        val tryBody = normalizeStmt(stmt.tryBlock)
+        val tryBody = normalizeBody(stmt.tryBlock)
         val catches = stmt.catchClauses.map { c ->
             val param = c.parameter
             // the catch type may be a union `A | B`; the engine handles each via a
             // fresh sort but for v2 we pass the first (or the union) type text.
-            NfCatchClause(param.type, param.nameAsString, normalizeStmt(c.body))
+            NfCatchClause(param.type, param.nameAsString, normalizeBody(c.body))
         }
-        val finallyBody = stmt.finallyBlock.map { normalizeStmt(it) }.orElse(emptyList())
+        val finallyBody = stmt.finallyBlock.map { normalizeBody(it) }.orElse(emptyList())
         return listOf(NfTryCatch(tryBody, catches, finallyBody)).withOrigin(stmt)
     }
 
@@ -816,7 +851,7 @@ class Normalizer {
         breakStack.addLast(id)
         continueStack.addLast(id)
         val body = mutableListOf<NfStmt>()
-        body.addAll(normalizeStmt(stmt.body))
+        body.addAll(normalizeBody(stmt.body))
         val bodySize = body.size
         for (update in stmt.update) {
             body.addAll(normalizeExpression(update).withOrigin(stmt))
@@ -836,7 +871,7 @@ class Normalizer {
         continueStack.addLast(id)
         // normalize the attached body once; the same IR statements are executed as
         // the prologue and as the loop body (no detached AST clone)
-        val body = normalizeStmt(stmt.body)
+        val body = normalizeBody(stmt.body)
         continueStack.removeLast()
         breakStack.removeLast()
         return listOf(NfLoop(stmt, stmt.condition, body, id, prologue = body)).withOrigin(stmt)
@@ -877,7 +912,7 @@ class Normalizer {
         val id = nextId()
         breakStack.addLast(id)
         continueStack.addLast(id)
-        val body = normalizeStmt(s.body)
+        val body = normalizeBody(s.body)
         continueStack.removeLast()
         breakStack.removeLast()
         val cond = BinaryExpr(

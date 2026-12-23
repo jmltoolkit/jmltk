@@ -198,7 +198,6 @@
 (declare-const r U)
 (assert (= r $t1))
 (declare-const $t2 Int)
-(declare-fun strContent (U) (Seq Int))
 (declare-const $t3 Int)
 (declare-const fld$int.counter$1 (Array U Int))
 (assert (= fld$int.counter$1 (store fld$int.counter r $t3)))

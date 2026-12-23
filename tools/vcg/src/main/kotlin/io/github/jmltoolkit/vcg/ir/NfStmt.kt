@@ -62,6 +62,11 @@ data class NfCall(val call: com.github.javaparser.ast.expr.MethodCallExpr) : NfS
 
 data class NfIf(val cond: Expression, val thenStmts: List<NfStmt>, val elseStmts: List<NfStmt>) : NfStmt()
 
+/** A standalone lexical block (`{ ... }`). Its local declarations are scoped to
+ *  [body]: the engine drops them (and restores `declaredLocals`) when the block
+ *  exits, so a field of the same name becomes visible again afterwards. */
+data class NfScope(val body: List<NfStmt>) : NfStmt()
+
 /**
  * A loop. [loopNode] is the original loop node (`while`, `for`, `do`); [cond] is the
  * (already desugared) loop condition; [body] contains the body including the
@@ -96,6 +101,10 @@ data class NfLoop(
     val indexVar: String? = null,
     val updateCount: Int = 0,
     val prologue: List<NfStmt> = emptyList(),
+    /** Statements evaluated at the start of every loop-condition evaluation, before
+     *  [cond]. Used to capture an impure pattern scope (`while (next() instanceof T v)`)
+     *  once per condition check without hoisting the call out of the loop. */
+    val condPrefix: List<NfStmt> = emptyList(),
 ) : NfStmt()
 
 data class NfReturn(val value: Expression?) : NfStmt()

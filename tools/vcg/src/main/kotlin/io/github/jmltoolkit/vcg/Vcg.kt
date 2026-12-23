@@ -67,6 +67,7 @@ import com.github.javaparser.ast.stmt.DoStmt
 import com.github.javaparser.ast.stmt.ForEachStmt
 import com.github.javaparser.ast.stmt.ForStmt
 import com.github.javaparser.ast.stmt.TryStmt
+import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.WhileStmt
 import com.github.javaparser.ast.type.ArrayType
 import com.github.javaparser.ast.type.ClassOrInterfaceType
@@ -106,6 +107,7 @@ import io.github.jmltoolkit.vcg.ir.NfLocal
 import io.github.jmltoolkit.vcg.ir.NfLoop
 import io.github.jmltoolkit.vcg.ir.NfLocation
 import io.github.jmltoolkit.vcg.ir.NfReturn
+import io.github.jmltoolkit.vcg.ir.NfScope
 import io.github.jmltoolkit.vcg.ir.NfStmt
 import io.github.jmltoolkit.vcg.ir.NfSwitch
 import io.github.jmltoolkit.vcg.ir.NfSwitchCase
@@ -153,6 +155,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         /** The written array was allocated by the verified body itself: JML frames
          *  never restrict writes to fresh objects. */
         val fresh: SExpr? = null,
+        /** A callee frame of `\everything` (or no assignable clause): any heap
+         *  location may be written, so only a caller `\everything` frame covers it. */
+        val everything: Boolean = false,
     )
 
     /** Reference identities of the arrays the verified body allocated so far. */
@@ -165,6 +170,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** Whether [execAssign] should append to [heapWrites]. */
     private var trackHeapWrites = false
+
+    /** Key-remapping frames for inlined callees: each mapper translates callee
+     *  environment keys (`this.f`, parameter aliases, array parameters) to the
+     *  caller's location keys before a heap write is recorded. */
+    private val heapKeyMappers = ArrayList<(String) -> String?>()
 
     /** SSA environment: location key -> current symbol. */
     private var env = LinkedHashMap<String, SExpr>()
@@ -2969,9 +2979,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private val instanceFieldSelectors = HashMap<String, String>()
 
-    /** The field-selector function name for an instance field, declaring it lazily. */
-    private fun fieldSelector(fieldName: String, retType: SmtType, jType: ResolvedType?): String {
-        val qualifier = try {
+    /** The field-selector function name for an instance field, declaring it lazily.
+     *  [declaringType] is the resolved declaring class qualified name: same-named,
+     *  same-sort fields hidden in a subclass must map to distinct selectors (a
+     *  selector is a storage slot on the declaring type, not on the field's value
+     *  type). */
+    private fun fieldSelector(
+        fieldName: String,
+        retType: SmtType,
+        jType: ResolvedType?,
+        declaringType: String? = null,
+    ): String {
+        val qualifier = declaringType ?: try {
             (jType as? ResolvedReferenceType)?.qualifiedName ?: jType?.describe()
         } catch (e: Exception) {
             null
@@ -2989,6 +3008,29 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         )
         instanceFieldSelectors[key] = fn
         return fn
+    }
+
+    /** The declaring class qualified name of `receiver.field`, preferring the
+     *  resolved receiver static type (so `Base.x` and `Sub.x` on the same receiver
+     *  get distinct selectors). */
+    private fun fieldDeclaringQualifier(receiver: SExpr, scopeText: String, field: String): String? {
+        val ref = receiver.javaType as? ResolvedReferenceType
+        val declaration = try {
+            if (ref != null) {
+                ref.typeDeclaration.orElse(null)?.getField(field) ?: fieldDeclarationOf(ref, field)
+            } else if (scopeText == "this") {
+                ctx.enclosingType.resolve().getField(field)
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+        return try {
+            declaration?.declaringType()?.qualifiedName
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Per-case requires terms, translated against the *entry* (pre-state)
@@ -3160,6 +3202,20 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             var ante = term.makeTrue()
             for (r in entryCaseRequires.getOrElse(i) { emptyList() }) {
                 ante = term.and(ante, r)
+            }
+            if (case.behavior.orElse(null)?.value == JmlBehaviorKeyword.NORMAL && !isFalseTerm(exc)) {
+                // A normal_behavior case promises normal completion: an exceptional
+                // exit under its requires violates the contract. This is checked
+                // directly (instead of only through the invariant implication), so a
+                // method that breaks the invariant and throws cannot verify. A body
+                // with a literal-false exceptional flag stays free of a vacuous check.
+                addObligation(
+                    "normal-behavior",
+                    "normal_behavior forbids an exceptional exit",
+                    term.impl(term.and(ante, exc), term.makeFalse()),
+                    Mode.Real,
+                    ctx.callable,
+                )
             }
             for (clause in case.clauses.filterIsInstance<JmlSignalsClause>()) {
                 if (clause.kind.value !in SIGNALS_KINDS) continue
@@ -3420,7 +3476,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     /** Coverage of [write] by one [entry] as a boolean term (may mention the
      *  written and the assignable index). */
     private fun covers(entry: FrameEntry, write: HeapWrite): SExpr =
-        when (entry) {
+        if (write.everything) {
+            if (entry is FrameEntry.Everything) term.makeTrue() else term.makeFalse()
+        } else {
+            when (entry) {
             FrameEntry.Everything -> term.makeTrue()
 
             FrameEntry.Nothing -> term.makeFalse()
@@ -3456,9 +3515,14 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     }
                 }
         }
+        }
 
     private fun describeWrite(write: HeapWrite): String =
-        if (write.isArray) "write to ${write.key}[...]" else "write to ${write.key}"
+        when {
+            write.everything -> "write to any location (callee frame \\everything)"
+            write.isArray -> "write to ${write.key}[...]"
+            else -> "write to ${write.key}"
+        }
 
     /** A human-readable shape name for an unsupported frame expression. */
     private fun frameShape(e: Expression): String =
@@ -3983,7 +4047,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             // array-typed fields keep the per-path/selector model (whole-array SSA)
             val versioned = activeEnv["$scopeText.$field"]
             if (versioned != null) return versioned
-            val fn = fieldSelector(field, sType, jType)
+            val fn = fieldSelector(field, sType, jType, fieldDeclaringQualifier(receiver, scopeText, field))
             val read = term.list(jType, sType, term.symbol(fn), receiver)
             assumeLengthNonNeg(read)
             return read
@@ -4555,8 +4619,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         go(s.thenStmts); go(s.elseStmts)
                     }
 
+                    is NfScope -> go(s.body)
+
                     is NfLoop -> {
-                        go(s.prologue); go(s.body)
+                        go(s.prologue); go(s.condPrefix); go(s.body)
                     }
 
                     is NfTryCatch -> {
@@ -4586,6 +4652,38 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             if (javaBefore.containsKey(n)) envJavaTypes[n] = javaBefore[n] else envJavaTypes.remove(n)
             arrayComponentTypes.remove(n)
         }
+    }
+
+    /**
+     * Executes a lexically scoped statement list and drops the locals it declared
+     * when the scope exits, restoring any pre-scope environment entry of the same
+     * key (a static field shadowed by a local) and the enclosing [declaredLocals].
+     * [includeExisting] is false for loop bodies where a loop-control variable
+     * (`$idx` of a foreach) was already declared before the loop and belongs to the
+     * loop scope, not to one iteration.
+     */
+    private fun execScoped(
+        stmts: List<NfStmt>,
+        guard: SExpr,
+        mode: Mode,
+        includeExisting: Boolean = true,
+    ): SExpr {
+        val declaredBefore = HashSet(declaredLocals)
+        val envBefore = LinkedHashMap(env)
+        val typesBefore = HashMap(envTypes)
+        val javaBefore = HashMap(envJavaTypes)
+        val exit = exec(stmts, guard, mode)
+        val declared = declaredLocalNames(stmts)
+        val names = if (includeExisting) declared else declared.filterTo(HashSet()) { it !in declaredBefore }
+        for (n in names) {
+            if (envBefore.containsKey(n)) env[n] = envBefore[n]!! else env.remove(n)
+            if (typesBefore.containsKey(n)) envTypes[n] = typesBefore[n]!! else envTypes.remove(n)
+            if (javaBefore.containsKey(n)) envJavaTypes[n] = javaBefore[n] else envJavaTypes.remove(n)
+            arrayComponentTypes.remove(n)
+        }
+        declaredLocals.clear()
+        declaredLocals.addAll(declaredBefore)
+        return exit
     }
 
     /**
@@ -4653,6 +4751,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             is NfCall -> handleCall(s.call, effectiveGuard(guard, s), mode)
 
             is NfIf -> execIf(s, guard, mode)
+
+            is NfScope -> return execScoped(s.body, guard, mode)
 
             is NfLoop -> {
                 execLoop(s, guard, mode)
@@ -5228,7 +5328,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             val enterNow = if (c.labels.isEmpty()) term.not(anyMatch) else selfMatches[i]
             val cond = term.or(entered, enterNow)
             val condG = term.and(g, cond)
-            exec(c.body, condG, mode)
+            execScoped(c.body, condG, mode, includeExisting = false)
             // phi-style: `enteredNext = ite(condG, true, entered)`; folding the guard
             // in keeps the flag false on paths where the whole switch is dead
             val enteredNext = freshTemp(SmtType.BOOL)
@@ -5355,7 +5455,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         guard: SExpr,
         mode: Mode,
     ) {
-        if (!trackHeapWrites || inlineDepth > 0) return
+        if (!trackHeapWrites) return
         val g = if (mode is Mode.Record) term.and(mode.rec.premise, guard) else guard
         val fresh = if (isArray) {
             env[key]?.let { arrayRef(it) }?.let { ref ->
@@ -5364,7 +5464,20 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } else {
             null
         }
-        heapWrites.add(HeapWrite(key, isArray, index, g, origin, fresh))
+        var mapped: String? = key
+        for (i in heapKeyMappers.indices.reversed()) {
+            mapped = mapped?.let(heapKeyMappers[i])
+            if (mapped == null) return
+        }
+        heapWrites.add(HeapWrite(mapped!!, isArray, index, g, origin, fresh))
+    }
+
+    /** Records a callee-frame `\everything` write (default/no assignable clause):
+     *  only a caller frame with `\everything` can cover it. */
+    private fun recordEverythingWrite(origin: Node?, guard: SExpr, mode: Mode) {
+        if (!trackHeapWrites) return
+        val g = if (mode is Mode.Record) term.and(mode.rec.premise, guard) else guard
+        heapWrites.add(HeapWrite("\\everything", false, null, g, origin, null, everything = true))
     }
 
     /** The heap-location key of a bare `NfLocal` write, or `null` when the local
@@ -5543,7 +5656,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                                 val fname = key.substring(dot + 1)
                                 val (jType, sType) = fieldSelectorType(ra, recvName, fname)
                                 if (sType is SmtType.Array) {
-                                    val fn = fieldSelector(fname, sType, jType)
+                                    val fn = fieldSelector(fname, sType, jType, fieldDeclaringQualifier(ra, recvName, fname))
                                     emit(mode, g, equality(slot, term.list(jType, sType, term.symbol(fn), ra)))
                                 }
                             }
@@ -6008,7 +6121,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         if (s.prologue.isNotEmpty()) {
             // first iteration of a `do` loop: `break`/`continue` target this loop
             loopContext.addLast(loopId to false)
-            exec(s.prologue, g0, mode)
+            execScoped(s.prologue, g0, mode, includeExisting = false)
             loopContext.removeLast()
             // `continue` in the first iteration proceeds to the condition
             resetFlag(ExprTranslator.CONTINUE + loopId, g0, mode)
@@ -6062,11 +6175,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      */
     private fun execLoopBody(s: NfLoop, guard: SExpr, mode: Mode) {
         if (s.updateCount == 0) {
-            exec(s.body, guard, mode)
+            execScoped(s.body, guard, mode, includeExisting = false)
             return
         }
         val split = s.body.size - s.updateCount
-        exec(s.body.subList(0, split), guard, mode)
+        execScoped(s.body.subList(0, split), guard, mode, includeExisting = false)
         resetFlag(ExprTranslator.CONTINUE + s.loopId, guard, mode)
         exec(s.body.subList(split, s.body.size), guard, mode)
     }
@@ -6081,7 +6194,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             return
         }
         val preLoop = LinkedHashMap(env)
-        val conditionCalls = callsInExpr(s.cond)
+        val conditionCalls = conditionCallsOf(s)
         var sawExc = env[ExprTranslator.EXC]?.let { !isFalseTerm(it) } ?: false
         // `prefix` is the path condition under which iteration i is entered.
         // Each exit point records its disjunct and the variable values at that point.
@@ -6089,6 +6202,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         data class Exit(val cond: SExpr, val values: Map<String, SExpr>)
         val exits = mutableListOf<Exit>()
         for (i in 0 until depth) {
+            if (!syntacticallyFalse(prefix)) exec(s.condPrefix, prefix, mode)
             val c = if (syntacticallyFalse(prefix)) term.makeFalse() else atom(s.cond, prefix, mode)
             val condExc = env[ExprTranslator.EXC]
             val snapshot = LinkedHashMap(env)
@@ -6152,6 +6266,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             prefix = term.and(prefixTerms)
         }
         // bounded semantics: the loop left after `depth` iterations
+        if (!syntacticallyFalse(prefix)) exec(s.condPrefix, prefix, mode)
         val cN = if (syntacticallyFalse(prefix)) term.makeFalse() else atom(s.cond, prefix, mode)
         val cNExc = env[ExprTranslator.EXC]
         val afterCond = LinkedHashMap(env)
@@ -6279,7 +6394,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // (2) one arbitrary iteration preserves the invariant (and decreases the variant)
         val snapshot = LinkedHashMap(env)
         val havocEnv = LinkedHashMap(env)
-        val conditionCalls = callsInExpr(s.cond)
+        val conditionCalls = conditionCallsOf(s)
         val mayReturn = bodyMayReturn(s.body)
         val modified = modifiedLocationsForLoop(s) + ExprTranslator.RET +
             (ExprTranslator.BREAK + loopId) + (ExprTranslator.CONTINUE + loopId) +
@@ -6294,7 +6409,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // without any semantic gain. They are never havocked for the abstract
         // iteration entry: that iteration starts on a path that has not thrown, and an
         // arbitrary entry flag would make every body statement conditional for nothing.
-        val mayThrow = bodyMayThrow(s.body) || conditionCalls.isNotEmpty()
+        val mayThrow = bodyMayThrow(s.body) || exprMayThrow(s.cond) || bodyMayThrow(s.condPrefix)
         val elementOnly = elementOnlyArrayKeys(s.body, conditionCalls)
         val continued =
             if (mayThrow) modified + ExprTranslator.EXC + ExprTranslator.EXCVAL else modified
@@ -6343,6 +6458,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         }
         // the condition is evaluated in a state satisfying the invariant: its
         // runtime checks (array bounds, null, division) may rely on it
+        if (s.condPrefix.isNotEmpty()) exec(s.condPrefix, term.and(g, invHavoc), mode)
         val condHavoc = atom(s.cond, term.and(g, invHavoc), mode)
         val recTerms = ArrayList<SExpr>()
         if (!triviallyTrue(g)) recTerms.add(g)
@@ -6481,6 +6597,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             for (e in invariants) a = term.and(a, tr.tr(e))
             a
         }
+        if (s.condPrefix.isNotEmpty()) exec(s.condPrefix, term.and(g, invMain), mode)
         val condMain = atom(s.cond, term.and(g, invMain), mode)
         val brkMain = flag(ExprTranslator.BREAK + loopId)
         val excMain = flag(ExprTranslator.EXC)
@@ -6543,25 +6660,75 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     private fun flagIn(e: Map<String, SExpr>, key: String): SExpr = e[key] ?: term.makeFalse()
 
     /**
-     * Whether a normal-form loop body can complete abruptly with an exception: it
-     * contains a `throw`, or a call (a callee with `signals` clauses — or an inlined
-     * body containing a `throw` — can raise; any call is treated conservatively as
-     * possibly throwing). [invariantLoop] uses this to havoc `$exc`/`$excval` only for
-     * the continuation of a loop that can actually throw.
+     * Whether [call] can actually make the exceptional-completion flag true: a
+     * callee with explicit `signals`/`signals_only` clauses, or an inlined body that
+     * contains a throw / calls such a method. Unrefined calls and ordinary contract
+     * callees without signals clauses keep the normal-completion model.
      */
-    private fun bodyMayThrow(stmts: List<NfStmt>): Boolean = stmts.any { s ->
+    private fun callCanThrow(call: MethodCallExpr, visited: MutableSet<MethodDeclaration> = HashSet()): Boolean {
+        if (call.nameAsString.startsWith("\\") || modelMethodOf(call) != null) return false
+        val decl = findDeclarationInCu(call) ?: try {
+            call.resolve().toAst().orElse(null) as? MethodDeclaration
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        val hasSignals = decl.contracts.any { c ->
+            c.clauses.any { clause ->
+                when (clause) {
+                    is JmlSignalsClause -> clause.kind.value in SIGNALS
+                    is JmlSignalsOnlyClause -> clause.kind.value in SIGNALS_ONLY
+                    else -> false
+                }
+            }
+        }
+        if (hasSignals) return true
+        if (options.callStrategy(call) == CallStrategy.INLINE && !decl.body.isEmpty &&
+            inlineDepth < options.maxInlineDepth
+        ) {
+            if (!visited.add(decl)) return true
+            val body = decl.body.get()
+            if (body.findAll(ThrowStmt::class.java).isNotEmpty()) return true
+            if (body.findAll(MethodCallExpr::class.java).any { callCanThrow(it, visited) }) return true
+        }
+        return false
+    }
+
+    private fun exprMayThrow(e: Expression?, visited: MutableSet<MethodDeclaration> = HashSet()): Boolean =
+        e?.findAll(MethodCallExpr::class.java)?.any { callCanThrow(it, visited) } == true
+
+    /**
+     * Whether a normal-form loop body can complete abruptly with an exception: it
+     * contains a `throw`, or a call/expression that can raise per [callCanThrow].
+     * [invariantLoop] uses this to havoc `$exc`/`$excval` only for the continuation
+     * of a loop that can actually throw.
+     */
+    private fun bodyMayThrow(
+        stmts: List<NfStmt>,
+        visited: MutableSet<MethodDeclaration> = HashSet(),
+    ): Boolean = stmts.any { s ->
         when (s) {
-            is NfThrow, is NfCall -> true
+            is NfThrow -> true
 
-            is NfIf -> bodyMayThrow(s.thenStmts) || bodyMayThrow(s.elseStmts)
+            is NfCall -> callCanThrow(s.call, visited)
 
-            is NfLoop -> bodyMayThrow(s.prologue) || bodyMayThrow(s.body)
+            is NfAssign -> !s.ghost && exprMayThrow(s.rhs, visited)
+
+            is NfIf -> exprMayThrow(s.cond, visited) ||
+                bodyMayThrow(s.thenStmts, visited) || bodyMayThrow(s.elseStmts, visited)
+
+            is NfScope -> bodyMayThrow(s.body, visited)
+
+            is NfLoop -> exprMayThrow(s.cond, visited) ||
+                bodyMayThrow(s.prologue, visited) || bodyMayThrow(s.condPrefix, visited) ||
+                bodyMayThrow(s.body, visited)
+
+            is NfReturn -> exprMayThrow(s.value, visited)
 
             is NfTryCatch ->
-                bodyMayThrow(s.tryBody) || s.catches.any { bodyMayThrow(it.body) } ||
-                    bodyMayThrow(s.finallyBody)
+                bodyMayThrow(s.tryBody, visited) || s.catches.any { bodyMayThrow(it.body, visited) } ||
+                    bodyMayThrow(s.finallyBody, visited)
 
-            is NfSwitch -> s.cases.any { bodyMayThrow(it.body) }
+            is NfSwitch -> exprMayThrow(s.selector, visited) || s.cases.any { bodyMayThrow(it.body, visited) }
 
             else -> false
         }
@@ -6574,7 +6741,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is NfIf -> bodyMayReturn(s.thenStmts) || bodyMayReturn(s.elseStmts)
 
-            is NfLoop -> bodyMayReturn(s.prologue) || bodyMayReturn(s.body)
+            is NfScope -> bodyMayReturn(s.body)
+
+            is NfLoop -> bodyMayReturn(s.prologue) || bodyMayReturn(s.condPrefix) || bodyMayReturn(s.body)
 
             is NfTryCatch ->
                 bodyMayReturn(s.tryBody) || s.catches.any { bodyMayReturn(it.body) } ||
@@ -6593,7 +6762,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
             is NfIf -> hasBreakTargeting(s.thenStmts, loopId) || hasBreakTargeting(s.elseStmts, loopId)
 
-            is NfLoop -> hasBreakTargeting(s.prologue, loopId) || hasBreakTargeting(s.body, loopId)
+            is NfScope -> hasBreakTargeting(s.body, loopId)
+
+            is NfLoop -> hasBreakTargeting(s.prologue, loopId) || hasBreakTargeting(s.condPrefix, loopId) ||
+                hasBreakTargeting(s.body, loopId)
 
             is NfTryCatch ->
                 hasBreakTargeting(s.tryBody, loopId) ||
@@ -6614,9 +6786,12 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
 
     /** [modifiedLocations] for a loop: the body *and* the loop condition every time
      *  it is evaluated (a condition can call a contract method and havoc state). */
+    private fun conditionCallsOf(s: NfLoop): List<MethodCallExpr> =
+        callsInExpr(s.cond) + callsIn(s.condPrefix)
+
     private fun modifiedLocationsForLoop(s: NfLoop): Set<String> =
         modifiedLocations(s.body) +
-            callModifiedLocationsForCalls(callsInExpr(s.cond), HashSet(), HashSet())
+            callModifiedLocationsForCalls(conditionCallsOf(s), HashSet(), HashSet())
 
     /**
      * The array locations [stmts] change only element-wise: element stores
@@ -6641,8 +6816,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         go(st.thenStmts); go(st.elseStmts)
                     }
 
+                    is NfScope -> go(st.body)
+
                     is NfLoop -> {
-                        go(st.prologue); go(st.body)
+                        go(st.prologue); go(st.condPrefix); go(st.body)
                     }
 
                     is NfTryCatch -> {
@@ -6908,8 +7085,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         scan(st.cond); go(st.thenStmts); go(st.elseStmts)
                     }
 
+                    is NfScope -> go(st.body)
+
                     is NfLoop -> {
-                        scan(st.cond); go(st.prologue); go(st.body)
+                        scan(st.cond); go(st.prologue); go(st.condPrefix); go(st.body)
                     }
 
                     is NfReturn -> scan(st.value)
@@ -7109,8 +7288,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                         go(s.thenStmts); go(s.elseStmts)
                     }
 
+                    is NfScope -> go(s.body)
+
                     is NfLoop -> {
-                        go(s.prologue); go(s.body)
+                        go(s.prologue); go(s.condPrefix); go(s.body)
                     }
 
                     is NfTryCatch -> {
@@ -8202,8 +8383,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
             )
         }
         if (options.checkStringIndex) {
-            val recvForString = receiver
-                ?: if (scope != null && isStringLike(scope)) term.makeThis() else null
+            val recvForString = if (scope != null && isStringLike(scope)) {
+                receiver ?: term.makeThis()
+            } else {
+                null
+            }
             if (recvForString != null) stringIndexChecker(call, args, recvForString, guard, mode)
         }
 
@@ -8365,6 +8549,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     "VCG: call to ${describe(call)} could not be resolved and $unrefinedCallee"
                 )
             }
+            recordEverythingWrite(call, guard, mode)
             havocEverything()
             return result
         }
@@ -8374,6 +8559,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     "VCG: call to ${describe(call)} (${decl.nameAsString}): $unrefinedCallee"
                 )
             }
+            recordEverythingWrite(call, guard, mode)
             havocEverything()
             return result
         }
@@ -8486,6 +8672,10 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (unwrapFrameExpr(loc) is ArrayAccessExpr) continue
                 havocCalleeAssignable(loc, call, args, decl, receiver, receiverPrefix, mode)
             }
+            // A default (no assignable clause) or explicit \everything callee frame
+            // may write any caller-visible location: the caller's own frame must be
+            // \everything (or absent, which is the same default).
+            recordEverythingWrite(call, guard, mode)
             // \everything in any case, or no assignable clause at all: havoc all
             // fields and arrays.
             for (key in env.keys.toList()) {
@@ -8796,9 +8986,9 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // constructor may touch anything reachable — mirror contractCall.
         val caseAssignables = cases.map { clauseExprs(it, ASSIGNABLE) }
         val assignable = caseAssignables.flatten()
-        if (
-            caseAssignables.any { it.isEmpty() || it.any { e -> isEverythingFrame(e) } }
-        ) {
+        val ctorEverything = caseAssignables.any { it.isEmpty() || it.any { e -> isEverythingFrame(e) } }
+        if (ctorEverything) {
+            recordEverythingWrite(creation, guard, mode)
             for (key in env.keys.toList()) {
                 if (key.startsWith("this.") || envTypes[key] is SmtType.Array || isFieldMapKey(key)) {
                     havocCallerKey(key, mode = mode)
@@ -8807,7 +8997,8 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         } else {
             for (loc in assignable) {
                 if (isNothingFrame(loc)) continue
-                havocCtorLocation(loc, ctor, mode)
+                havocCtorLocation(loc, creation, args, ctor, mode)
+                recordCtorFrameWrites(loc, creation, args, ctor, guard, mode)
             }
         }
         // A constructor with explicit signals/signals_only clauses may exit
@@ -8911,6 +9102,103 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
     }
 
     /**
+     * Records the caller-visible heap writes implied by one constructor contract
+     * frame entry. The constructed object's own fields (`this.f`, bare fields of
+     * the constructed class) are fresh state and do not need to be covered by the
+     * caller's frame; fields of aliased arguments (`p.f`), caller arrays and
+     * tracked static fields do.
+     */
+    private fun recordCtorFrameWrites(
+        loc: Expression,
+        creation: ObjectCreationExpr,
+        args: List<SExpr>,
+        ctor: ConstructorDeclaration,
+        guard: SExpr,
+        mode: Mode,
+    ) {
+        if (!trackHeapWrites) return
+        val u = unwrapFrameExpr(loc)
+        val cls = ctor.findAncestor(ClassOrInterfaceDeclaration::class.java).orElse(null)
+        fun isCtorField(name: String): Boolean =
+            cls?.let { fieldsWithGhosts(it) }?.any { f -> f.variables.any { it.nameAsString == name } } == true
+        when (u) {
+            is ThisExpr -> Unit
+
+            is NameExpr -> {
+                val name = u.nameAsString
+                if (isCtorField(name)) return
+                val pIdx = ctor.parameters.indexOfFirst { it.nameAsString == name }
+                if (pIdx >= 0) {
+                    val argKey = creation.arguments.getOrNull(pIdx)?.let { callerKeyOf(it) } ?: return
+                    val key = localKey(argKey)
+                    if (envTypes[key] is SmtType.Array) {
+                        recordHeapWriteAt(key, isArray = true, index = null, origin = creation, guard = guard, mode = mode)
+                    }
+                    return
+                }
+                val key = localKey(name)
+                if (key.startsWith("this.") || isStaticFieldOfEnclosing(name)) {
+                    recordHeapWriteAt(key, isArray = false, index = null, origin = creation, guard = guard, mode = mode)
+                }
+            }
+
+            is FieldAccessExpr -> {
+                val scope = unwrapFrameExpr(u.scope)
+                if (scope is ThisExpr) return
+                if (scope is NameExpr) {
+                    val pIdx = ctor.parameters.indexOfFirst { it.nameAsString == scope.nameAsString }
+                    if (pIdx >= 0) {
+                        val base = creation.arguments.getOrNull(pIdx)?.let { callerKeyOf(it) } ?: return
+                        recordHeapWriteAt("$base.${u.nameAsString}", isArray = false, index = null, origin = creation, guard = guard, mode = mode)
+                        return
+                    }
+                    val sameOwner = cls != null &&
+                        (scope.nameAsString == cls.nameAsString || scope.nameAsString == qualifiedNameOf(cls))
+                    val ownerField = sameOwner || scope.nameAsString == ctx.enclosingType.nameAsString
+                    if (ownerField) {
+                        val isStatic = try {
+                            (u.resolve() as? ResolvedFieldDeclaration)?.isStatic == true
+                        } catch (e: Exception) {
+                            isCtorField(u.nameAsString) || isStaticFieldOfEnclosing(u.nameAsString)
+                        }
+                        if (!isStatic) return
+                        if (isStaticFieldOfEnclosing(u.nameAsString)) {
+                            recordHeapWriteAt(u.nameAsString, isArray = false, index = null, origin = creation, guard = guard, mode = mode)
+                        }
+                        return
+                    }
+                }
+                val key = Normalizer().key(u)
+                if (!key.startsWith("this.")) {
+                    recordHeapWriteAt(key, isArray = false, index = null, origin = creation, guard = guard, mode = mode)
+                }
+            }
+
+            is ArrayAccessExpr -> {
+                val base = unwrapFrameExpr(u.name)
+                val baseKey = when (base) {
+                    is NameExpr -> {
+                        val pIdx = ctor.parameters.indexOfFirst { it.nameAsString == base.nameAsString }
+                        if (pIdx >= 0) {
+                            creation.arguments.getOrNull(pIdx)?.let { callerKeyOf(it) }?.let { localKey(it) }
+                        } else {
+                            localKey(Normalizer().key(base))
+                        }
+                    }
+
+                    else -> Normalizer().key(base)
+                } ?: return
+                if (envTypes[baseKey] is SmtType.Array) {
+                    val k = freshTemp((envTypes[baseKey] as SmtType.Array).from, null)
+                    recordHeapWriteAt(baseKey, isArray = true, index = k, origin = creation, guard = guard, mode = mode)
+                }
+            }
+
+            else -> {}
+        }
+    }
+
+    /**
      * Havocs one assignable *location* of a constructor contract in the caller's
      * environment. `this.f`-style locations denote the fresh object's own state and
      * are already unconstrained; only aliasable caller-visible state is refreshed —
@@ -8921,12 +9209,18 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
      * a source-anchored [UnsupportedFeatureException] (mirroring
      * [havocCalleeAssignable]); it is never silently ignored.
      */
-    private fun havocCtorLocation(loc: Expression, ctor: ConstructorDeclaration, mode: Mode) {
+    private fun havocCtorLocation(
+        loc: Expression,
+        creation: ObjectCreationExpr,
+        args: List<SExpr>,
+        ctor: ConstructorDeclaration,
+        mode: Mode,
+    ) {
         when (loc) {
-            is EnclosedExpr -> havocCtorLocation(loc.inner, ctor, mode)
+            is EnclosedExpr -> havocCtorLocation(loc.inner, creation, args, ctor, mode)
 
             // a cast does not change the denoted storage
-            is CastExpr -> havocCtorLocation(loc.expression, ctor, mode)
+            is CastExpr -> havocCtorLocation(loc.expression, creation, args, ctor, mode)
 
             is NameExpr -> {
                 // a bare field of the constructed class is fresh-object state; a
@@ -8945,15 +9239,30 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                 if (key.startsWith("this.")) return
                 val recvName = key.substringBeforeLast('.')
                 val fieldName = key.substringAfterLast('.')
+                // Constructor parameters are rebound to the already-evaluated caller
+                // argument locations (`p.f` denotes the caller object passed for p).
+                val paramIdx = ctor.parameters.indexOfFirst { it.nameAsString == recvName }
+                val argBase = if (paramIdx >= 0) {
+                    creation.arguments.getOrNull(paramIdx)?.let { callerKeyOf(it) }
+                } else {
+                    null
+                }
+                if (paramIdx >= 0 && argBase == null) {
+                    throw unsupportedFrame(
+                        loc,
+                        "field selector `$key` parameter `$recvName` does not alias a caller-visible location"
+                    )
+                }
+                val scopeKey = argBase ?: recvName
                 // a `C.f` static of another class is not tracked by the query; the
                 // constructed class's own statics belong to the fresh object's class
-                val recv = env[recvName]
+                val recv = env[scopeKey]
                     ?: throw unsupportedFrame(
                         loc,
                         "field selector `$key` does not denote a caller-visible location"
                     )
                 val sType = try {
-                    fieldSelectorType(recv, recvName, fieldName).second
+                    fieldSelectorType(recv, scopeKey, fieldName).second
                 } catch (e: Exception) {
                     throw unsupportedFrame(
                         loc,
@@ -9187,7 +9496,7 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         guard: SExpr,
         mode: Mode,
     ) {
-        if (!trackHeapWrites || inlineDepth > 0) return
+        if (!trackHeapWrites) return
         for (key in calleeFrameFieldKeys(loc, call, decl, receiverPrefix)) {
             recordHeapWriteAt(key, isArray = false, index = null, origin = call, guard = guard, mode = mode)
         }
@@ -9734,7 +10043,38 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
         // keys introduced by callee-local declarations are not aliased caller state
         val calleeDeclared = HashSet<String>()
         collectCalleeDeclaredKeys(nf, calleeDeclared)
+        // Remap heap writes of the inlined body (and nested calls) from the callee
+        // environment keys back to the caller's location keys for the caller frame
+        // self-check. Writes to fresh callee-local objects are dropped.
+        heapKeyMappers.add { raw ->
+            when {
+                raw.startsWith("this.") && receiverPrefix != null ->
+                    receiverPrefix + raw.removePrefix("this.")
+
+                raw.startsWith("this.") || raw == "this" -> raw
+
+                raw == ExprTranslator.RESULT || raw == ExprTranslator.RET || raw.startsWith("$") -> null
+
+                else -> {
+                    val base = raw.substringBefore('.')
+                    val rest = raw.removePrefix(base)
+                    when {
+                        base in calleeDeclared -> null
+
+                        base in calleeParams -> {
+                            val mapped = origin[base]
+                            if (mapped != null) mapped + rest else null
+                        }
+
+                        origin.containsKey(base) -> origin[base]!! + rest
+
+                        else -> raw
+                    }
+                }
+            }
+        }
         exec(nf, guard, mode)
+        heapKeyMappers.removeAt(heapKeyMappers.size - 1)
         inlineDepth--
         val result = env[ExprTranslator.RESULT] ?: term.variable(sRet, jRet, name)
         val retFlag = env[ExprTranslator.RET] ?: term.makeFalse()
@@ -9829,8 +10169,11 @@ class Vcg(private val ctx: VcgContext, private val options: VcgOptions) {
                     collectCalleeDeclaredKeys(s.elseStmts, out)
                 }
 
+                is NfScope -> collectCalleeDeclaredKeys(s.body, out)
+
                 is NfLoop -> {
                     collectCalleeDeclaredKeys(s.prologue, out)
+                    collectCalleeDeclaredKeys(s.condPrefix, out)
                     collectCalleeDeclaredKeys(s.body, out)
                 }
 

@@ -10,6 +10,7 @@ import com.github.javaparser.ast.expr.AssignExpr
 import com.github.javaparser.ast.expr.MethodCallExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
+import com.github.javaparser.ast.jml.clauses.JmlSignalsClause
 import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
 import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
 import com.github.javaparser.ast.nodeTypes.NodeWithModifiers
@@ -31,11 +32,14 @@ import kotlin.jvm.optionals.getOrNull
  * ### Checked cases
  *
  * The rule walks the expression of every simple expression clause (e.g.
- * `requires`, `ensures`, `loop_invariant`), every class invariant, and every
- * JML expression statement (e.g. `assert`, `assume`, `set`), and reports:
+ * `requires`, `ensures`, `loop_invariant`), every class invariant, every
+ * `signals` clause, and every JML expression statement (e.g. `assert`,
+ * `assume`, `set`), and reports:
  *
  *  - **Assignments** &mdash; an assignment (`=`, `+=`, ...) always modifies
- *    state and is never pure.
+ *    state and is never pure. The assignment target of a ghost `set`
+ *    statement is the one exception: `set x = expr;` is a legitimate ghost
+ *    update, so only the right-hand side `expr` is checked for purity.
  *
  *  - **Increment/decrement operators** &mdash; `++` and `--` (prefix and
  *    postfix) modify the operand; they are never pure.
@@ -52,8 +56,8 @@ import kotlin.jvm.optionals.getOrNull
  *    traversal stops at the offending subexpression.
  *  - Assignments are reported without a specific hint; only the general
  *    message is given.
- *  - A method call that cannot be resolved aborts the check of the enclosing
- *    expression with an internal error.
+ *  - A method call that cannot be resolved is conservatively reported as
+ *    possibly impure instead of aborting the rule.
  *  - Purity is not checked for other constructs, e.g. object creation, field
  *    accesses on the left-hand side of store-ref expressions, or
  *    constructor calls.
@@ -66,6 +70,11 @@ import kotlin.jvm.optionals.getOrNull
  * //@ ensures \result == Math.abs(n);
  * /*@ pure */
  * public int abs(int n) { ... }
+ * ```
+ *
+ * Good &mdash; ghost update whose right-hand side is pure:
+ * ```java
+ * //@ set rep = x;
  * ```
  *
  * Bad &mdash; assignment inside a clause:
@@ -92,36 +101,44 @@ class PurityValidator : LintRuleVisitor() {
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
         get() = object : VoidVisitorAdapter<LintProblemReporter>() {
             override fun visit(n: JmlSimpleExprClause, arg: LintProblemReporter) {
-                val r = PurityVisitor()
-                n.expression.accept(r, null)
-                if (r.reason != null) {
-                    arg.error(r.reason!!, "", "", "Expression in JML clause must be pure." + r.text)
-                }
+                checkExpression(n.expression, "Expression in JML clause must be pure.", arg)
+            }
+
+            override fun visit(n: JmlSignalsClause, arg: LintProblemReporter) {
+                checkExpression(n.expression, "Expression in JML signals clause must be pure.", arg)
             }
 
             override fun visit(n: JmlClassExprDeclaration, arg: LintProblemReporter) {
-                val r = PurityVisitor()
-                n.invariant.accept(r, null)
-                if (r.reason != null) {
-                    arg.error(r.reason!!, "", "", "Expression in JML invariant clause must be pure." + r.text)
-                }
+                checkExpression(n.invariant, "Expression in JML invariant clause must be pure.", arg)
             }
 
             override fun visit(n: JmlExpressionStmt, arg: LintProblemReporter) {
-                val r = PurityVisitor()
-                n.expression.accept(r, null)
-                if (r.reason != null) {
-                    arg.error(r.reason!!, "", "", "Expression in JML statements must be pure." + r.text)
+                val expr = if (n.kind == JmlExpressionStmt.JmlStmtKind.SET) {
+                    val assignment = n.expression as? AssignExpr
+                    assignment?.value ?: n.expression
+                } else {
+                    n.expression
                 }
+                checkExpression(expr, "Expression in JML statements must be pure.", arg)
             }
         }
 
+    private fun checkExpression(expr: Node, prefix: String, arg: LintProblemReporter) {
+        val r = PurityVisitor()
+        expr.accept(r, null)
+        val reason = r.reason
+        if (reason != null) {
+            arg.error(reason, "", "", "%s%s", prefix, r.text.orEmpty())
+        }
+    }
+
     private class PurityVisitor : VoidVisitorAdapter<Void?>() {
         var reason: Node? = null
-        var text: String? = null
+        var text: String = ""
 
         override fun visit(n: AssignExpr, arg: Void?) {
             reason = n
+            text = ASSIGNMENT_NOT_PURE
         }
 
         override fun visit(n: UnaryExpr, arg: Void?) {
@@ -141,7 +158,11 @@ class PurityValidator : LintRuleVisitor() {
         }
 
         override fun visit(n: MethodCallExpr, arg: Void?) {
-            val r = n.resolve().toAst().getOrNull()
+            val r = try {
+                n.resolve().toAst().getOrNull()
+            } catch (_: Exception) {
+                null
+            }
             val mods = r as? NodeWithModifiers<*>
 
             if (mods?.hasModifier(Modifier.DefaultKeyword.JML_PURE) == true ||

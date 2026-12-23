@@ -90,130 +90,15 @@ import java.util.*
  * @version 1 (13.10.22)
  */
 class AllowedJmlClauses : LintRuleVisitor() {
-    private val LOOP_INVARIANT_CLAUSES: EnumSet<JmlClauseKeyword> = EnumSet.of(
-        DECREASES,
-        MODIFIES,
-        MODIFIABLE,
-        ASSIGNABLE,
-        ACCESSIBLE,
-        MAINTAINING,
-        MAINTAINING_REDUNDANTLY,
-        DECREASING,
-        DECREASES_REDUNDANTLY,
-        LOOP_INVARIANT,
-        LOOP_INVARIANT_FREE,
-        LOOP_INVARIANT_REDUNDANTLY
-    )
+    private val LOOP_INVARIANT_CLAUSES: EnumSet<JmlClauseKeyword> =
+        clausesFor(
+            ContractType.LOOP_INV,
+            LOOPS_INVARIANT_EXTRAS + INF_FLOW_CLAUSES + VARIANT_FAMILY_EXTRAS,
+        )
 
-    private val LOOP_CONTRACT_CLAUSES: EnumSet<JmlClauseKeyword> = EnumSet.of(
-        ENSURES,
-        ENSURES_FREE,
-        ENSURES_REDUNDANTLY,
-        REQUIRES,
-        REQUIRES_FREE,
-        REQUIRES_REDUNDANTLY,
-        DECREASES,
-        MODIFIES,
-        MODIFIABLE,
-        ASSIGNABLE,
-        ACCESSIBLE,
-        PRE,
-        POST,
-        PRE_REDUNDANTLY,
-        POST_REDUNDANTLY,
-        MAINTAINING,
-        MAINTAINING_REDUNDANTLY,
-        DECREASING,
-        DECREASES_REDUNDANTLY,
-        LOOP_INVARIANT,
-        LOOP_INVARIANT_FREE,
-        LOOP_INVARIANT_REDUNDANTLY,
-        MEASURED_BY,
-        RETURNS,
-        RETURNS_REDUNDANTLY,
-        BREAKS,
-        BREAKS_REDUNDANTLY,
-        CONTINUES,
-        CONTINUES_REDUNDANTLY,
-        OLD,
-        FORALL,
-        SIGNALS,
-        SIGNALS_REDUNDANTLY,
-        SIGNALS_ONLY,
-        WHEN,
-        WORKING_SPACE,
-        WORKING_SPACE_REDUNDANTLY,
-        CAPTURES,
-        CAPTURES_REDUNDANTLY,
-        INITIALLY,
-        INVARIANT_REDUNDANTLY,
-        INVARIANT,
-        ASSIGNABLE_REDUNDANTLY,
-        MODIFIABLE_REDUNDANTLY,
-        MODIFIES_REDUNDANTLY,
-        CALLABLE,
-        CALLABLE_REDUNDANTLY,
-        DIVERGES,
-        DIVERGES_REDUNDANTLY,
-        DURATION,
-        DURATION_REDUNDANTLY
-    )
+    private val LOOP_CONTRACT_CLAUSES: EnumSet<JmlClauseKeyword> = blockOrLoopClauses(ContractType.LOOP)
 
-    private val BLOCK_CONTRACT_CLAUSES: EnumSet<JmlClauseKeyword> = EnumSet.of(
-        ENSURES,
-        ENSURES_FREE,
-        ENSURES_REDUNDANTLY,
-        REQUIRES,
-        REQUIRES_FREE,
-        REQUIRES_REDUNDANTLY,
-        DECREASES,
-        MODIFIES,
-        MODIFIABLE,
-        ASSIGNABLE,
-        ACCESSIBLE,
-        PRE,
-        POST,
-        PRE_REDUNDANTLY,
-        POST_REDUNDANTLY,
-        MAINTAINING,
-        MAINTAINING_REDUNDANTLY,
-        DECREASING,
-        DECREASES_REDUNDANTLY,
-        LOOP_INVARIANT,
-        LOOP_INVARIANT_FREE,
-        LOOP_INVARIANT_REDUNDANTLY,
-        MEASURED_BY,
-        RETURNS,
-        RETURNS_REDUNDANTLY,
-        BREAKS,
-        BREAKS_REDUNDANTLY,
-        CONTINUES,
-        CONTINUES_REDUNDANTLY,
-        OLD,
-        FORALL,
-        SIGNALS,
-        SIGNALS_REDUNDANTLY,
-        SIGNALS_ONLY,
-        WHEN,
-        WORKING_SPACE,
-        WORKING_SPACE_REDUNDANTLY,
-        CAPTURES,
-        CAPTURES_REDUNDANTLY,
-        INITIALLY,
-        INVARIANT_REDUNDANTLY,
-        INVARIANT,
-        ASSIGNABLE_REDUNDANTLY,
-        MODIFIABLE_REDUNDANTLY,
-        MODIFIES_REDUNDANTLY,
-        CALLABLE,
-        CALLABLE_REDUNDANTLY,
-        DIVERGES,
-        DIVERGES_REDUNDANTLY,
-        DURATION,
-        DURATION_REDUNDANTLY
-    )
-
-    private val currentlyAllowed: Set<JmlClauseKind> = HashSet<JmlClauseKind>()
+    private val BLOCK_CONTRACT_CLAUSES: EnumSet<JmlClauseKeyword> = blockOrLoopClauses(ContractType.BLOCK)
 
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
         get() = object : VoidVisitorAdapter<LintProblemReporter>() {
@@ -260,44 +145,96 @@ class AllowedJmlClauses : LintRuleVisitor() {
     }
 
     companion object {
-        val METHOD_CONTRACT_CLAUSES: EnumSet<JmlClauseKeyword> = EnumSet.of(
-            ENSURES,
-            ENSURES_FREE,
-            ENSURES_REDUNDANTLY,
-            REQUIRES,
-            REQUIRES_FREE,
-            REQUIRES_REDUNDANTLY,
+        /** Clause kinds valid in loop invariants beyond [ContractType.LOOP_INV]. */
+        private val LOOPS_INVARIANT_EXTRAS: EnumSet<JmlClauseKeyword> = EnumSet.of(
             DECREASES,
+            MAINTAINING,
+            MAINTAINING_REDUNDANTLY,
             MODIFIES,
             MODIFIABLE,
             ASSIGNABLE,
             ACCESSIBLE,
-            PRE,
-            POST,
+        )
+
+        /** Information-flow clauses accepted by method contracts. */
+        private val INF_FLOW_CLAUSES: EnumSet<JmlClauseKeyword> = EnumSet.of(
+            DETERMINES,
+            SEPARATES,
+        )
+
+        /** Information-flow clauses accepted by loop and block contracts, including loop variants. */
+        private val LOOP_INF_FLOW_CLAUSES: EnumSet<JmlClauseKeyword> = EnumSet.of(
+            DETERMINES,
+            SEPARATES,
+            LOOP_DETERMINES,
+            LOOP_SEPARATES,
+        )
+
+        /** Free/redundantly clauses accepted wherever their base clause is valid. */
+        private val VARIANT_FAMILY_EXTRAS: Set<JmlClauseKeyword> = setOf(
             PRE_REDUNDANTLY,
             POST_REDUNDANTLY,
-            DECREASING,
-            DECREASES_REDUNDANTLY,
-            MEASURED_BY,
-            OLD,
-            FORALL,
-            SIGNALS,
             SIGNALS_REDUNDANTLY,
-            SIGNALS_ONLY,
-            WHEN,
-            WORKING_SPACE,
             WORKING_SPACE_REDUNDANTLY,
-            CAPTURES,
             CAPTURES_REDUNDANTLY,
-            ASSIGNABLE_REDUNDANTLY,
-            MODIFIABLE_REDUNDANTLY,
-            MODIFIES_REDUNDANTLY,
-            CALLABLE,
             CALLABLE_REDUNDANTLY,
-            DIVERGES,
             DIVERGES_REDUNDANTLY,
-            DURATION,
-            DURATION_REDUNDANTLY
+            DURATION_REDUNDANTLY,
         )
+
+        /** Variants derived from a valid base clause kind not all present in [ContractType]. */
+        private val CLAUSE_VARIANTS: Map<JmlClauseKeyword, Set<JmlClauseKeyword>> = mapOf(
+            REQUIRES to setOf(REQUIRES_FREE, REQUIRES_REDUNDANTLY),
+            ENSURES to setOf(ENSURES_FREE, ENSURES_REDUNDANTLY),
+            ASSIGNABLE to setOf(ASSIGNABLE_FREE, ASSIGNABLE_REDUNDANTLY),
+            MODIFIES to setOf(MODIFIES_REDUNDANTLY),
+            MODIFIABLE to setOf(MODIFIABLE_REDUNDANTLY),
+            DECREASES to setOf(DECREASES_REDUNDANTLY, DECREASING, DECREASING_REDUNDANTLY),
+            DECREASING to setOf(DECREASING_REDUNDANTLY),
+            PRE to setOf(PRE_REDUNDANTLY),
+            POST to setOf(POST_REDUNDANTLY),
+            SIGNALS to setOf(SIGNALS_REDUNDANTLY),
+            WORKING_SPACE to setOf(WORKING_SPACE_REDUNDANTLY),
+            CAPTURES to setOf(CAPTURES_REDUNDANTLY),
+            CALLABLE to setOf(CALLABLE_REDUNDANTLY),
+            DIVERGES to setOf(DIVERGES_REDUNDANTLY),
+            DURATION to setOf(DURATION_REDUNDANTLY),
+            MAINTAINING to setOf(MAINTAINING_REDUNDANTLY),
+            LOOP_INVARIANT to setOf(LOOP_INVARIANT_FREE, LOOP_INVARIANT_REDUNDANTLY),
+            RETURNS to setOf(RETURNS_REDUNDANTLY),
+            BREAKS to setOf(BREAKS_REDUNDANTLY),
+            CONTINUES to setOf(CONTINUES_REDUNDANTLY),
+            INVARIANT to setOf(INVARIANT_REDUNDANTLY),
+        )
+
+        val METHOD_CONTRACT_CLAUSES: EnumSet<JmlClauseKeyword> = clausesFor(
+            ContractType.METHOD,
+            INF_FLOW_CLAUSES + setOf(MEASURED_BY) + VARIANT_FAMILY_EXTRAS,
+        )
+
+        private fun blockOrLoopClauses(type: ContractType): EnumSet<JmlClauseKeyword> = clausesFor(
+            type,
+            METHOD_CONTRACT_CLAUSES + LOOP_INF_FLOW_CLAUSES + LOOPS_INVARIANT_EXTRAS +
+                VARIANT_FAMILY_EXTRAS + setOf(MEASURED_BY, INVARIANT, INITIALLY),
+        )
+
+        /**
+         * Allowed clause kinds of a contract, derived from the parser's [ContractType]
+         * metadata plus shared free/redundantly and information-flow extras.
+         */
+        private fun clausesFor(
+            type: ContractType,
+            extras: Set<JmlClauseKeyword>,
+        ): EnumSet<JmlClauseKeyword> {
+            val result = EnumSet.noneOf(JmlClauseKeyword::class.java)
+            for (keyword in JmlClauseKeyword.values()) {
+                if (keyword == NONE) continue
+                if (type.isValidClauseKind(keyword) || keyword in extras) {
+                    result.add(keyword)
+                    CLAUSE_VARIANTS[keyword]?.let { result.addAll(it) }
+                }
+            }
+            return result
+        }
     }
 }

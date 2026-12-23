@@ -156,19 +156,21 @@ internal class LinterTest : TestWithJavaParser() {
     @Test
     fun allowedJmlClauses() {
         val result = parser.parse(javaClass.getResourceAsStream("AllowedJmlClauses.java"))
-        result.problems.forEach { System.err.println(it) }
-        Assumptions.assumeTrue(result.isSuccessful)
+        assertTrue(result.isSuccessful, result.problems.toString())
         val actual = JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get()))
         val messages = actual.map { it.message }.filter { it.contains("not allowed in a") }
         messages.forEach { println("CLAUSE: $it") }
 
         assertTrue(
-            messages.any { it.contains("constructor contract") },
-            "Expected misplaced clause on constructor contract to be reported, got: $messages"
+            messages.any { it.contains("requires clause") && it.contains("loop_invariant contract") },
+            "Expected misplaced requires on loop_invariant contract to be reported, got: $messages"
         )
         assertTrue(
-            messages.any { it.contains("method contract") },
-            "Expected misplaced clause on nested contract to be reported, got: $messages"
+            messages.none {
+                it.contains("assignable_free clause") || it.contains("determines clause") ||
+                    it.contains("decreasing_redundantly clause")
+            },
+            "Valid assignable_free, determines and decreasing_redundantly clauses must be accepted, got: $messages"
         )
     }
 

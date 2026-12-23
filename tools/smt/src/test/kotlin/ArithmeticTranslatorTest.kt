@@ -176,6 +176,40 @@ class ArithmeticTranslatorTest {
     }
 
     @Test
+    fun unboundedNegativeLiteralsUseStandardSmtLibSyntax() {
+        val translator = IntArithmeticTranslator(SmtQuery())
+        val negativeInt = translator.makeInt(-1L)
+        assertEquals("(- 1)", negativeInt.toString())
+        assertEquals(SmtType.INT, negativeInt.smtType)
+        assertEquals(ResolvedPrimitiveType.INT, negativeInt.javaType)
+
+        val negativeLong = translator.makeLong(BigInteger.valueOf(-1))
+        assertEquals("(- 1)", negativeLong.toString())
+        assertEquals(SmtType.INT, negativeLong.smtType)
+        assertEquals(ResolvedPrimitiveType.LONG, negativeLong.javaType)
+
+        val minInt = translator.makeInt(BigInteger.valueOf(Int.MIN_VALUE.toLong()))
+        assertEquals("(- 2147483648)", minInt.toString())
+    }
+
+    @Test
+    fun unboundedUnaryOperatorsPreserveLongTypeMetadata() {
+        val translator = IntArithmeticTranslator(SmtQuery())
+        val longVar = SmtTermFactory.variable(SmtType.INT, ResolvedPrimitiveType.LONG, "longVar")
+        for (operator in listOf(
+            UnaryExpr.Operator.PLUS,
+            UnaryExpr.Operator.MINUS,
+            UnaryExpr.Operator.BITWISE_COMPLEMENT
+        )) {
+            val term = translator.unary(operator, longVar)
+            assertEquals(ResolvedPrimitiveType.LONG, term.javaType, "operator $operator")
+            assertEquals(SmtType.INT, term.smtType, "operator $operator")
+            val cast = translator.cast(term, ResolvedPrimitiveType.INT)
+            assertTrue(cast.toString().contains("mod"), "$operator cast to int must wrap: $cast")
+        }
+    }
+
+    @Test
     fun quantifierBinderShadowsFieldWithADifferentType() {
         // Test.java declares a field `Object a`; the binder `int a` must shadow it.
         val result = parser.parseJmlExpression<Expression>("(\\forall int a; a > 0)")

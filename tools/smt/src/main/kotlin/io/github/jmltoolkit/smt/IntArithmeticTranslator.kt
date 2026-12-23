@@ -9,7 +9,6 @@ import com.github.javaparser.ast.expr.IntegerLiteralExpr
 import com.github.javaparser.ast.expr.LongLiteralExpr
 import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
-import io.github.jmltoolkit.smt.model.SAtom
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SmtType
 import java.math.BigInteger
@@ -28,17 +27,34 @@ import java.math.BigInteger
 class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(smtLog) {
     private val term: SmtTermFactory = SmtTermFactory
 
+    /**
+     * Java unary numeric promotion of [accept]: `long` stays `long`, while
+     * byte/short/char promote to `int` (JLS 5.6.1). All numeric values share the
+     * mathematical `Int` sort in UNBOUNDED mode, so only the Java type metadata
+     * carries the distinction (needed e.g. for `(int) -longVar` wrapping).
+     */
+    private fun promotedUnaryJavaType(accept: SExpr): ResolvedPrimitiveType =
+        if ((accept.javaType as? ResolvedPrimitiveType) == ResolvedPrimitiveType.LONG) {
+            ResolvedPrimitiveType.LONG
+        } else {
+            ResolvedPrimitiveType.INT
+        }
+
     override fun unary(operator: UnaryExpr.Operator, accept: SExpr): SExpr {
         if (term.isFp(accept.smtType)) return super.unary(operator, accept)
         return when (operator) {
             // `-x` in UNBOUNDED mode is `0 - x` for the mathematical integers.
             UnaryExpr.Operator.MINUS ->
-                term.retype(term.subtract(term.makeInt("0"), accept), ResolvedPrimitiveType.INT, SmtType.INT)
+                term.retype(
+                    term.subtract(term.makeInt("0"), accept),
+                    promotedUnaryJavaType(accept),
+                    SmtType.INT
+                )
 
             // Unary plus promotes byte/short/char to int; values already share the
             // mathematical `Int` sort, so only the Java type metadata changes.
             UnaryExpr.Operator.PLUS ->
-                term.retype(accept, ResolvedPrimitiveType.INT, SmtType.INT)
+                term.retype(accept, promotedUnaryJavaType(accept), SmtType.INT)
 
             UnaryExpr.Operator.PREFIX_INCREMENT, UnaryExpr.Operator.PREFIX_DECREMENT -> {
                 val updated = if (operator == UnaryExpr.Operator.PREFIX_INCREMENT) {
@@ -63,14 +79,16 @@ class IntArithmeticTranslator(smtLog: SmtQuery) : BitVectorArithmeticTranslator(
             UnaryExpr.Operator.BITWISE_COMPLEMENT ->
                 term.retype(
                     term.subtract(term.makeInt("0"), term.add(accept, term.makeInt("1"))),
-                    ResolvedPrimitiveType.INT,
+                    promotedUnaryJavaType(accept),
                     SmtType.INT
                 )
         }
     }
 
-    private fun intLiteral(text: String, javaType: ResolvedPrimitiveType): SAtom =
-        SAtom(SmtType.INT, javaType, text)
+    private fun intLiteral(text: String, javaType: ResolvedPrimitiveType): SExpr =
+        // Route through SmtTermFactory so negative literals use standard SMT-LIB
+        // `(- n)` syntax (validated there) instead of raw `-n` atoms.
+        term.retype(term.makeInt(text), javaType, SmtType.INT)
 
     override fun makeChar(n: CharLiteralExpr): SExpr =
         intLiteral(n.asChar().code.toString(), ResolvedPrimitiveType.CHAR)

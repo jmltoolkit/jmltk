@@ -9,6 +9,9 @@ import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.*
+import com.github.javaparser.ast.key.KeyEscapeExpression
+import com.github.javaparser.ast.key.KeyPassiveExpression
+import com.github.javaparser.ast.key.sv.KeyExpressionSV
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.expr.*
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
@@ -390,6 +393,18 @@ class JmlExpr2Smt(
     override fun visit(n: RecordPatternExpr, arg: Any?): SExpr = unsupported(n)
 
     override fun visit(n: TypePatternExpr, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: MatchAllPatternExpr, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: JmlSetComprehensionExpr, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: VariableDeclarationExpr, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: KeyEscapeExpression, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: KeyExpressionSV, arg: Any?): SExpr = unsupported(n)
+
+    override fun visit(n: KeyPassiveExpression, arg: Any?): SExpr = unsupported(n)
 
     override fun visit(n: JmlQuantifiedExpr, arg: Any?): SExpr? {
         if (JmlQuantifierDesugarer.isElementQuantifier(n)) {

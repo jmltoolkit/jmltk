@@ -7,7 +7,14 @@ package io.github.jmltoolkit.smt
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.Node
+import com.github.javaparser.ast.body.VariableDeclarator
+import com.github.javaparser.ast.expr.BinaryExpr
+import com.github.javaparser.ast.expr.BooleanLiteralExpr
 import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.ast.expr.IntegerLiteralExpr
+import com.github.javaparser.ast.expr.VariableDeclarationExpr
+import com.github.javaparser.ast.jml.expr.JmlSetComprehensionExpr
+import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver
@@ -141,6 +148,26 @@ class JmlExpr2SmtTest {
             translate("a.toString()", true)
         }
         assertTrue(error.message!!.contains("a.toString()"), error.message)
+    }
+
+    @Test
+    fun nestedUnsupportedExpressionsThrowUnsupportedFeatureException() {
+        val binding = VariableDeclarator(PrimitiveType(PrimitiveType.Primitive.INT), "i")
+        val comprehension = JmlSetComprehensionExpr(binding, BooleanLiteralExpr(true))
+        val nestedComprehension = BinaryExpr(IntegerLiteralExpr("1"), comprehension, BinaryExpr.Operator.PLUS)
+        val comprehensionError = assertThrows(UnsupportedFeatureException::class.java) {
+            SMTFacade.toSmt(nestedComprehension, SmtQuery(), true)
+        }
+        assertTrue(comprehensionError.message!!.contains(comprehension.toString()), comprehensionError.message)
+
+        val declaration = VariableDeclarationExpr(
+            VariableDeclarator(PrimitiveType(PrimitiveType.Primitive.INT), "x", IntegerLiteralExpr("1"))
+        )
+        val nestedDeclaration = BinaryExpr(IntegerLiteralExpr("1"), declaration, BinaryExpr.Operator.PLUS)
+        val declarationError = assertThrows(UnsupportedFeatureException::class.java) {
+            SMTFacade.toSmt(nestedDeclaration, SmtQuery(), true)
+        }
+        assertTrue(declarationError.message!!.contains(declaration.toString()), declarationError.message)
     }
 
     @Test

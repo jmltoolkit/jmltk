@@ -11,162 +11,240 @@ import java.io.IOException
 import java.io.PushbackReader
 import java.io.Reader
 import java.io.StringReader
-import java.util.function.Predicate
+import java.math.BigDecimal
+import java.math.BigInteger
 
+/**
+ * Incremental parser for the SMT-LIB 2 s-expression syntax used in solver
+ * responses, e.g. `unsat`, `(error "boom")` or `(get-value ((x (- 7))))`.
+ *
+ * The parser follows SMT-LIB lexical rules:
+ *  * simple symbols (`_i`, `__RAND_1`, `<=?`, `$field.name`, `(- ...)` operators)
+ *    and quoted symbols (`|my sym|`),
+ *  * numerals (arbitrary precision; never truncated to `Int`), decimals (`1.5`),
+ *    and bit-vector literals (`#x1f`, `#b101`),
+ *  * string literals with `""` escaping a quote,
+ *  * `;` line comments and arbitrary whitespace between tokens.
+ *
+ * A negative numeral is the SMT-LIB list `(- 7)` and is parsed as a list, not as
+ * a single atom. End of input is signalled internally with `-1` (never a
+ * character sentinel).
+ */
 object SExprParser {
+    /**
+     * Parses a single s-expression from [input].
+     *
+     * This is a one-shot convenience overload: trailing forms are ignored. Use
+     * [parseAll] or [parse] on a persistent [PushbackReader] to read several forms.
+     *
+     * @return the parsed expression, or `null` when [input] contains only whitespace/comments
+     */
     @Throws(IOException::class)
-    fun parse(input: String): SExpr? = parse(StringReader(input))
+    fun parse(input: String): SExpr? = parse(PushbackReader(StringReader(input), 2))
 
+    /**
+     * Parses a single s-expression from [reader]. The reader is wrapped in a
+     * fresh [PushbackReader], so characters after the first form are not
+     * preserved for later calls on the same stream (this overload is one-shot).
+     * For incremental parsing pass a persistent [PushbackReader] directly.
+     *
+     * @return the parsed expression, or `null` at end of input
+     */
     @Throws(IOException::class)
-    fun parse(reader: Reader): SExpr? = parse(PushbackReader(reader))
+    fun parse(reader: Reader): SExpr? = parse(PushbackReader(reader, 2))
 
+    /**
+     * Parses the next s-expression from the persistent [reader], leaving the
+     * remaining input buffered for subsequent calls.
+     *
+     * @return the parsed expression, or `null` at end of input
+     * @throws IllegalArgumentException on malformed input
+     */
     @Throws(IOException::class)
-    fun parse(reader: PushbackReader): SExpr? {
-        val eof = (-1).toChar().code
-        var c = peekChar(reader)
-        if (c == eof) {
-                // end of input
-            return null
-        } else if (c == '('.code) {
-            consumeChar(reader) // consume '('
-            val seq = arrayListOf<SExpr>()
-            do {
-                c = peekChar(reader)
-                if (c == ')'.code) {
-                    consumeChar(reader)
-                    break
-                }
-                val child: SExpr = parse(reader) ?: throw IllegalArgumentException("List not closed.")
-                seq.add(child)
-            } while (true)
-            return SList(null, null, seq)
-        } else if (Character.isDigit(c) || c == '-'.code) {
-            return parseNumber(reader)
-        } else if (Character.isAlphabetic(c) || c == ':'.code) {
-            return parseSymbol(reader)
-        } else if (c == '"'.code) {
-            return parseString(reader)
-        } else {
-        }
-        throw IllegalStateException(String.format("Unexpected character: %c (%d)", c, c))
-    }
+    fun parse(reader: PushbackReader): SExpr? = parseExpr(reader)
 
-    @Throws(IOException::class)
-    private fun parseString(reader: PushbackReader): SExpr {
-        val symbol = StringBuilder("\"")
-        consumeChar(reader)
-        var c: Int
-        do {
-            c = reader.read()
-            if (c == -1) throw RuntimeException("String literal early aborted")
-            symbol.append(c.toChar())
-        } while (c != '"'.code)
-        return SAtom(null, null, symbol.toString())
-    }
-
-    @Throws(IOException::class)
-    private fun consumeChar(reader: PushbackReader): Int = reader.read()
-
-    @Throws(IOException::class)
-    private fun peekChar(reader: PushbackReader): Int {
-        consumeEmptiness(reader)
-        val c = reader.read()
-        reader.unread(c)
-        return c
-    }
-
-    @Throws(IOException::class)
-    private fun consumeEmptiness(reader: PushbackReader) {
-        var c: Int
-        do {
-            consumeWhitespace(reader)
-            consumeComment(reader)
-            c = reader.read()
-            reader.unread(c)
-        } while (Character.isWhitespace(c) || c == ';'.code)
-    }
-
-    @Throws(IOException::class)
-    private fun consumeWhitespace(reader: PushbackReader) {
-        consumeUntil(reader) { x: Int? ->
-            !Character.isWhitespace(
-                x!!
-            )
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun consumeComment(reader: PushbackReader) {
-        val c: Int = reader.read()
-        if (c == ';'.code) {
-            consumeUntil(reader) { x: Int -> x != '\n'.code }
-        } else {
-            reader.unread(c)
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun consumeUntil(reader: PushbackReader, pred: Predicate<Int>): Int {
-        var c: Int
-        do {
-            c = reader.read()
-        } while (!pred.test(c) && c != -1)
-        reader.unread(c)
-        return c
-    }
-
-    @Throws(IOException::class)
-    private fun parseNumber(reader: PushbackReader): SExpr {
-        var num = 0
-        var factor = 1
-        var c: Int = reader.read()
-        if (c == '-'.code) {
-            factor = -1
-        } else {
-            reader.unread(c)
-        }
-
-        do {
-            c = reader.read()
-            if (c == -1) break
-            if (c == ')'.code || Character.isWhitespace(c) || c == ':'.code) {
-                reader.unread(c)
-                break
-            }
-            if (Character.isDigit(c)) {
-                num = (num * 10) + (c - '0'.code)
-            } else {
-                throw IllegalStateException("Given number is invalid. Char " + c.toChar() + " found")
-            }
-        } while (true)
-        return SAtom(null, null, "" + (num * factor))
-    }
-
-    @Throws(IOException::class)
-    private fun parseSymbol(reader: PushbackReader): SExpr {
-        val symbol = StringBuilder()
-        do {
-            val c: Int = reader.read()
-            if (c == -1) break
-            if (c == ')'.code || Character.isWhitespace(c)) {
-                reader.unread(c)
-                break
-            }
-            symbol.append(c.toChar())
-        } while (true)
-        return SAtom(null, null, symbol.toString())
-    }
-
+    /**
+     * Parses all s-expressions in [input], e.g. the multiple answers of a solver
+     * session.
+     */
     @Throws(IOException::class)
     fun parseAll(input: Reader): List<SExpr> {
-        val r = PushbackReader(input)
-        val exprs: MutableList<SExpr> = ArrayList(1024)
-        var c: Int
-        while ((r.read().also { c = it }) != -1) {
-            r.unread(c)
-            val sexpr: SExpr = parse(r) ?: break
-            exprs.add(sexpr)
+        val reader = PushbackReader(input, 2)
+        val expressions = ArrayList<SExpr>()
+        while (true) {
+            val expression = parse(reader) ?: break
+            expressions.add(expression)
         }
-        return exprs
+        return expressions
     }
+
+    private sealed interface Token
+    private object LeftParen : Token
+    private object RightParen : Token
+    private data class AtomToken(val text: String) : Token
+
+    @Throws(IOException::class)
+    private fun parseExpr(reader: PushbackReader): SExpr? =
+        when (val token = nextToken(reader)) {
+            null -> null
+            LeftParen -> parseList(reader)
+            RightParen -> throw IllegalArgumentException("Unexpected ')'")
+            is AtomToken -> SAtom(null, null, token.text)
+        }
+
+    @Throws(IOException::class)
+    private fun parseList(reader: PushbackReader): SList {
+        val elements = ArrayList<SExpr>()
+        while (true) {
+            when (val token = nextToken(reader)) {
+                null -> throw IllegalArgumentException("Unterminated list: expected ')'")
+                RightParen -> return SList(null, null, elements)
+                LeftParen -> elements.add(parseList(reader))
+                is AtomToken -> elements.add(SAtom(null, null, token.text))
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun nextToken(reader: PushbackReader): Token? {
+        while (true) {
+            val c = reader.read()
+            if (c == -1) return null
+            if (Character.isWhitespace(c)) continue
+            if (c == ';'.code) {
+                skipLineComment(reader)
+                continue
+            }
+            return when (c) {
+                '('.code -> LeftParen
+                ')'.code -> RightParen
+                '"'.code -> AtomToken(readString(reader))
+                '|'.code -> AtomToken(readQuotedSymbol(reader))
+                else -> AtomToken(readAtom(reader, c))
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun skipLineComment(reader: PushbackReader) {
+        while (true) {
+            val c = reader.read()
+            if (c == -1 || c == '\n'.code) return
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun readString(reader: PushbackReader): String {
+        val sb = StringBuilder("\"")
+        while (true) {
+            val c = reader.read()
+            if (c == -1) throw IllegalArgumentException("Unterminated string literal")
+            val ch = c.toChar()
+            sb.append(ch)
+            if (ch == '"') {
+                val next = reader.read()
+                if (next == '"'.code) {
+                    // `""` is an escaped quote inside an SMT-LIB string literal.
+                    sb.append('"')
+                    continue
+                }
+                expectDelimiterOrPushBack(reader, next, "string literal")
+                return sb.toString()
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun readQuotedSymbol(reader: PushbackReader): String {
+        val sb = StringBuilder("|")
+        while (true) {
+            val c = reader.read()
+            if (c == -1) throw IllegalArgumentException("Unterminated quoted symbol")
+            val ch = c.toChar()
+            if (ch == '|') {
+                sb.append(ch)
+                expectDelimiterOrPushBack(reader, reader.read(), "quoted symbol")
+                return sb.toString()
+            }
+            sb.append(ch)
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun expectDelimiterOrPushBack(reader: PushbackReader, next: Int, what: String) {
+        if (next == -1) return
+        if (!isDelimiter(next)) {
+            throw IllegalArgumentException(
+                "Unexpected character '${next.toChar()}' after $what"
+            )
+        }
+        reader.unread(next)
+    }
+
+    @Throws(IOException::class)
+    private fun readAtom(reader: PushbackReader, first: Int): String {
+        val sb = StringBuilder()
+        sb.append(first.toChar())
+        while (true) {
+            val c = reader.read()
+            if (c == -1) break
+            if (isDelimiter(c)) {
+                reader.unread(c)
+                break
+            }
+            sb.append(c.toChar())
+        }
+        val token = sb.toString()
+        validateAtom(token)
+        return token
+    }
+
+    private fun validateAtom(token: String) {
+        val first = token[0]
+        when {
+            first.isDigit() -> {
+                if (NUMERAL.matches(token)) {
+                    // Validate arbitrary-precision numerals (never overflow Int).
+                    BigInteger(token)
+                } else if (DECIMAL.matches(token)) {
+                    BigDecimal(token)
+                } else {
+                    throw IllegalArgumentException("Invalid numeral or decimal literal: $token")
+                }
+            }
+
+            first == '#' -> {
+                if (!HEX_LITERAL.matches(token) && !BIN_LITERAL.matches(token)) {
+                    throw IllegalArgumentException("Invalid bit-vector literal: $token")
+                }
+            }
+
+            first == ':' -> {
+                if (token.length == 1 || !token.substring(1).all { isSimpleSymbolChar(it) }) {
+                    throw IllegalArgumentException("Invalid keyword: $token")
+                }
+            }
+
+            isSimpleSymbolChar(first) -> {
+                if (!token.all { isSimpleSymbolChar(it) }) {
+                    throw IllegalArgumentException("Invalid symbol: $token")
+                }
+            }
+
+            else -> throw IllegalArgumentException("Unexpected character: $first ($token)")
+        }
+    }
+
+    private fun isDelimiter(c: Int): Boolean =
+        c == '('.code || c == ')'.code || c == ';'.code || Character.isWhitespace(c)
+
+    private fun isSimpleSymbolChar(ch: Char): Boolean =
+        ch.isLetterOrDigit() || ch in SIMPLE_SYMBOL_CHARS
+
+    private const val SIMPLE_SYMBOL_CHARS = "~!@$%^&*_-+=<>.?/"
+
+    private val NUMERAL = Regex("[0-9]+")
+    private val DECIMAL = Regex("[0-9]+\\.[0-9]+")
+    private val HEX_LITERAL = Regex("#x[0-9a-fA-F]+")
+    private val BIN_LITERAL = Regex("#b[01]+")
 }

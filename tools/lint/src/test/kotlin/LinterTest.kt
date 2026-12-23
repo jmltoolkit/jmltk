@@ -344,6 +344,32 @@ internal class LinterTest : TestWithJavaParser() {
     }
 
     @Test
+    fun assignableValidator() {
+        val result = parser.parse(javaClass.getResourceAsStream("Locsets.java"))
+        assertTrue(result.isSuccessful, result.problems.toString())
+        val actual = JmlLintingFacade(JmlLintingConfig()).lint(listOf(result.result.get()))
+        val messages = actual.map { it.message }
+        messages.forEach { println("ASSIGNABLE: $it") }
+
+        assertTrue(
+            messages.any { it.contains("Array access to non-array") && it.contains("int") },
+            "Expected non-array indexed assignable to be reported, got: $messages"
+        )
+        assertTrue(
+            messages.any { it.contains("This reference is not re-assignable") },
+            "Expected assignable this to be reported, got: $messages"
+        )
+        assertTrue(
+            !messages.any { it.contains("this.x") || it.contains("box.value") },
+            "this field and qualified field frames must not be reported, got: $messages"
+        )
+        assertTrue(
+            messages.none { it.contains("could not be resolved") || it.contains("Strange expression") },
+            "Special frame literals must be accepted, got: $messages"
+        )
+    }
+
+    @Test
     fun locsetClauses() {
         val result = parser.parse(javaClass.getResourceAsStream("Locsets.java"))
         result.problems.forEach { System.err.println(it) }

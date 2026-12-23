@@ -7,6 +7,19 @@ package io.github.jmltoolkit.xpath
 import com.github.javaparser.ast.CompilationUnit
 import org.w3c.dom.*
 
+/**
+ * Synthetic DOM root element (`<project>`) exposing one compilation unit per child element.
+ *
+ * The root has the owning [JPDocument] as its document and parent. Child elements correspond to the
+ * wrapped [CompilationUnit] instances in construction order; each child's sibling links follow that
+ * order. The root carries no attributes.
+ *
+ * Example:
+ * ```kotlin
+ * val root = DocumentFactories.getDocument(cu).documentElement
+ * val units = root.childNodes // one CompilationUnit element per wrapped unit
+ * ```
+ */
 class JPRootElement(private val nodes: List<CompilationUnit>, private val document: JPDocument) : Element {
     private val elements: List<Element> by lazy {
         nodes.map { DocumentFactories.getElement(it, this) }
@@ -68,8 +81,7 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
 
     override fun getNodeName(): String = tagName
 
-    @Throws(DOMException::class)
-    override fun getNodeValue(): String = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun getNodeValue(): String? = null
 
     @Throws(DOMException::class)
     override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
@@ -135,10 +147,9 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
     @Throws(DOMException::class)
     override fun setTextContent(textContent: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
 
-    override fun isSameNode(other: Node): Boolean = other is JPRootElement &&
-                this.document === other.document
+    override fun isSameNode(other: Node): Boolean = this === other
 
-    override fun lookupPrefix(namespaceURI: String): String = ""
+    override fun lookupPrefix(namespaceURI: String): String? = null
 
     override fun isDefaultNamespace(namespaceURI: String): Boolean = false
 

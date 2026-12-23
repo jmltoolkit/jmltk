@@ -7,6 +7,19 @@ package io.github.jmltoolkit.xpath
 import com.github.javaparser.ast.CompilationUnit
 import org.w3c.dom.*
 
+/**
+ * Read-only W3C DOM document wrapping a single JavaParser [CompilationUnit].
+ *
+ * The document exposes a synthetic `<project>` root element ([documentElement]) whose only child is
+ * the wrapped compilation unit. The document has no parent and no owner document, matching the DOM
+ * specification.
+ *
+ * Example:
+ * ```kotlin
+ * val document = DocumentFactories.getDocument(cu)
+ * val classes = XPathFacade.query(cu, "//ClassOrInterfaceDeclaration")
+ * ```
+ */
 class JPDocument(node: CompilationUnit) : Document {
     private val root: JPRootElement = JPRootElement(listOf(node), this)
 
@@ -88,13 +101,12 @@ class JPDocument(node: CompilationUnit) : Document {
 
     override fun getNodeName(): String = "#document"
 
-    @Throws(DOMException::class)
-    override fun getNodeValue(): String = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun getNodeValue(): String? = null
 
     @Throws(DOMException::class)
     override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
 
-    override fun getNodeType(): Short = Node.DOCUMENT_TYPE_NODE
+    override fun getNodeType(): Short = Node.DOCUMENT_NODE
 
     override fun getParentNode(): Node? = null
 
@@ -110,7 +122,7 @@ class JPDocument(node: CompilationUnit) : Document {
 
     override fun getAttributes(): NamedNodeMap? = null
 
-    override fun getOwnerDocument(): Document = this
+    override fun getOwnerDocument(): Document? = null
 
     @Throws(DOMException::class)
     override fun insertBefore(newChild: Node, refChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
@@ -157,7 +169,7 @@ class JPDocument(node: CompilationUnit) : Document {
     override fun setTextContent(textContent: String) {
     }
 
-    override fun isSameNode(other: Node): Boolean = false
+    override fun isSameNode(other: Node): Boolean = this === other
 
     override fun lookupPrefix(namespaceURI: String): String? = null
 

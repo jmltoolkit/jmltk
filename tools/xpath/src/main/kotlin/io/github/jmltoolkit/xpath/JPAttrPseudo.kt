@@ -8,8 +8,18 @@ import org.w3c.dom.*
 import java.util.function.Supplier
 
 /**
- * @author Alexander Weigl
- * @version 1 (01.12.22)
+ * Read-only DOM pseudo-attribute whose value is computed from the AST instead of a
+ * [com.github.javaparser.metamodel.PropertyMetaModel].
+ *
+ * Pseudo-attributes are supplied by [PseudoAttributeProvider]s (for example [AttribNodeWithName]
+ * and [AttribModifier]). They follow the same DOM contract as real attributes: node type
+ * [Node.ATTRIBUTE_NODE], `ownerElement` = the owning element, `ownerDocument` = the owning element's
+ * document, and `parentNode` = `null`. The value is re-evaluated on every read through [supplier].
+ *
+ * Example:
+ * ```kotlin
+ * val attr = element.getAttributeNode("PUBLIC") // pseudo-attribute, value "true" or "false"
+ * ```
  */
 class JPAttrPseudo(private val _name: String, private val supplier: Supplier<String>, private val owner: Element) : Attr {
     override fun getName(): String = _name
@@ -37,7 +47,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
 
     override fun getNodeType(): Short = Node.ATTRIBUTE_NODE
 
-    override fun getParentNode(): Node = ownerElement
+    override fun getParentNode(): Node? = null
 
     override fun getChildNodes(): NodeList = DocumentFactories.wrap()
 
@@ -51,7 +61,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
 
     override fun getAttributes(): NamedNodeMap? = null
 
-    override fun getOwnerDocument(): Document = parentNode.ownerDocument
+    override fun getOwnerDocument(): Document? = owner.ownerDocument
 
     @Throws(DOMException::class)
     override fun insertBefore(newChild: Node, refChild: Node): Node? = null
@@ -98,7 +108,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun setTextContent(textContent: String) {
     }
 
-    override fun isSameNode(other: Node): Boolean = false
+    override fun isSameNode(other: Node): Boolean = this === other
 
     override fun lookupPrefix(namespaceURI: String): String? = null
 

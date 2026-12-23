@@ -11,8 +11,19 @@ import com.github.javaparser.metamodel.PropertyMetaModel
 import org.w3c.dom.*
 
 /**
- * @author Alexander Weigl
- * @version 1 (30.11.22)
+ * Read-only DOM element adapting a JavaParser AST [Node].
+ *
+ * The element's tag name is the AST metamodel type name (for example `ClassOrInterfaceDeclaration`
+ * or `FieldDeclaration`). AST node/list properties become child elements; non-node properties become
+ * real attributes backed by [PropertyMetaModel] values, and registered [PseudoAttributeProvider]s add
+ * synthetic pseudo-attributes such as `name` and modifier keywords.
+ *
+ * Example:
+ * ```kotlin
+ * val element = JPElement(cu, root)
+ * val kind = element.tagName // "CompilationUnit"
+ * val value = element.getAttribute("isInterface") // "false" or "true"
+ * ```
  */
 class JPElement(val astNode: Node, private val parent: Element) : Element {
     private val meta: NodeMetaModel = astNode.metaModel
@@ -115,8 +126,7 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
 
     override fun getNodeName(): String = tagName
 
-    @Throws(DOMException::class)
-    override fun getNodeValue(): String = ""
+    override fun getNodeValue(): String? = null
 
     @Throws(DOMException::class)
     override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
@@ -186,6 +196,10 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
     @Throws(DOMException::class)
     override fun compareDocumentPosition(other: org.w3c.dom.Node): Short = 0
 
+    /**
+     * Returns `null`: the adapter maps AST structure and attributes only, it does not synthesize
+     * DOM text nodes.
+     */
     @Throws(DOMException::class)
     override fun getTextContent(): String? = null
 
@@ -193,7 +207,7 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
     override fun setTextContent(textContent: String) {
     }
 
-    override fun isSameNode(other: org.w3c.dom.Node): Boolean = false
+    override fun isSameNode(other: org.w3c.dom.Node): Boolean = this === other
 
     override fun lookupPrefix(namespaceURI: String): String? = null
 

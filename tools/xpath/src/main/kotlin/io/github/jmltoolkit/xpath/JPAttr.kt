@@ -8,10 +8,17 @@ import com.github.javaparser.metamodel.PropertyMetaModel
 import org.w3c.dom.*
 
 /**
- * Wraps a class attribute into the XML world.
+ * Read-only DOM attribute backed by a JavaParser [PropertyMetaModel] of an AST node.
  *
- * @author Alexander Weigl
- * @version 1 (30.11.22)
+ * The attribute's name is the metamodel property name and its value is the property's value on the
+ * owning element's AST node. Per the DOM specification it is an [Node.ATTRIBUTE_NODE] with a null
+ * parent, the owning element as `ownerElement`, and the owning element's document as
+ * `ownerDocument`.
+ *
+ * Example:
+ * ```kotlin
+ * val attr = element.getAttributeNode("isInterface") // value "false" or "true"
+ * ```
  */
 internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     private val attr: PropertyMetaModel = metaModel
@@ -40,7 +47,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     @Throws(DOMException::class)
     override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
 
-    override fun getNodeType(): Short = 0
+    override fun getNodeType(): Short = Node.ATTRIBUTE_NODE
 
     override fun getParentNode(): Node? = null
 
@@ -56,7 +63,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
 
     override fun getAttributes(): NamedNodeMap? = null
 
-    override fun getOwnerDocument(): Document? = null
+    override fun getOwnerDocument(): Document? = parent.ownerDocument
 
     @Throws(DOMException::class)
     override fun insertBefore(newChild: Node, refChild: Node): Node? = null
@@ -102,7 +109,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     @Throws(DOMException::class)
     override fun setTextContent(textContent: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
 
-    override fun isSameNode(other: Node): Boolean = false
+    override fun isSameNode(other: Node): Boolean = this === other
 
     override fun lookupPrefix(namespaceURI: String): String? = null
 

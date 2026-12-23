@@ -10,7 +10,7 @@ import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.Expression
-import com.github.javaparser.ast.expr.SimpleName
+import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.type.ArrayType
@@ -26,8 +26,6 @@ import kotlin.jvm.optionals.getOrNull
  * @version 1 (02.07.22)
  */
 object JMLUtils {
-    const val GENERATED_COMBINED: String = "_generated_combined_"
-
     // Returns true iff the node is in side a JML context
     tailrec fun Node?.isInJML(): Boolean = when (this) {
             null -> false
@@ -68,45 +66,63 @@ object JMLUtils {
         return e!!
     }
 
+    /**
+     * Flattens nested JML contracts in place, replacing the contents of [old] with detached clones of the leaves.
+     *
+     * Flattening is otherwise pure: the input contracts and clauses are not modified. A contract without
+     * sub-contracts becomes a clone of itself. A parent contract with sub-contracts contributes clones of its clauses
+     * to every flattened leaf, appended after the leaf's own clauses (and after clauses inherited from inner parents),
+     * in source order. Parent metadata (a behaviour keyword other than none, a name, modifiers or JML tags) would be
+     * lost silently, so such a parent is rejected with [IllegalArgumentException].
+     *
+     * Example:
+     * ```kotlin
+     * // requires x > 0; {| ensures \result > 0; |}
+     * JMLUtils.unroll(callable.contracts)
+     * // callable.contracts now holds one leaf with clauses [ensures \result > 0, requires x > 0]
+     * ```
+     */
     fun unroll(old: NodeList<JmlContract>) {
         if (old.isEmpty()) return
-        val target: ArrayList<JmlContract> = ArrayList<JmlContract>(128)
-        for (c in old) {
-            target.addAll(unroll(c))
-        }
+        val target = flattenContracts(old)
         old.clear()
         old.addAll(target)
     }
 
-    private fun unroll(c: JmlContract): List<JmlContract> {
-        if (c.subContracts.isEmpty()) return listOf<JmlContract>(c)
-        val seq = c.subContracts.stream()
-            .flatMap { e -> unroll(e).stream() }
-            .toList()
-        for (sub in seq) {
+    /**
+     * Returns a flattened clone of every contract in [contracts] without mutating the inputs.
+     *
+     * Clauses of a nested parent contract are appended after the leaf clauses (inner-to-outer order). Parent
+     * metadata that would be lost is rejected with [IllegalArgumentException]. See [unroll] for the in-place variant.
+     */
+    fun flattenContracts(contracts: List<JmlContract>): List<JmlContract> = contracts.flatMap { flattenContract(it) }
+
+    private fun flattenContract(c: JmlContract): List<JmlContract> {
+        if (c.subContracts.isEmpty()) return listOf(c.clone())
+        validateFlattenableParent(c)
+        val leaves = c.subContracts.flatMap { flattenContract(it) }
+        for (leaf in leaves) {
             for (clause in c.clauses) {
-                sub.clauses.add(clause.clone())
+                leaf.clauses.add(clause.clone())
             }
         }
-        return seq
+        return leaves
     }
 
-    @Suppress("unused")
-    fun createJointContract(m: NodeList<JmlContract>): JmlContract {
-        val find = m.stream()
-            .filter { name ->
-                name.name.map { simpleName -> simpleName.asString().equals(GENERATED_COMBINED) }
-                    .orElse(false)
-            }.findFirst()
-        if (find.isPresent) return find.get()
-
-        unroll(m)
-
-        val contract = JmlContract()
-        contract.setName(SimpleName(GENERATED_COMBINED))
-        // TODO weigl combine all requires, ensures ... clauses
-        m.add(contract)
-        return contract
+    private fun validateFlattenableParent(c: JmlContract) {
+        val metadata = ArrayList<String>()
+        val behavior = c.behavior.orElse(null)
+        if (behavior != null && behavior.value != JmlBehaviorKeyword.NONE) {
+            metadata.add("behavior `${behavior.value.jmlSymbol()}`")
+        }
+        c.name.ifPresent { metadata.add("name `${it.asString()}`") }
+        if (c.modifiers.isNotEmpty()) metadata.add("modifiers")
+        if (c.jmlTags.isNotEmpty()) metadata.add("jml tags")
+        if (metadata.isNotEmpty()) {
+            throw IllegalArgumentException(
+                "Cannot flatten nested contract without losing parent metadata: ${metadata.joinToString(", ")}"
+            )
+        }
     }
 
     /**

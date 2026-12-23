@@ -7,6 +7,7 @@ package io.github.jmltoolkit.utils
 import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.StaticJavaParser
+import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.MethodDeclaration
 import com.github.javaparser.ast.body.VariableDeclarator
@@ -14,6 +15,12 @@ import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.BooleanLiteralExpr
 import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.expr.SimpleName
+import com.github.javaparser.ast.jml.clauses.JmlClause
+import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
+import com.github.javaparser.ast.jml.clauses.JmlContract
+import com.github.javaparser.ast.jml.clauses.JmlContractBehavior
+import com.github.javaparser.ast.jml.clauses.JmlBehaviorKeyword
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.Type
@@ -116,6 +123,85 @@ internal class JMLUtilsTest {
         assertThatThrownBy { JMLUtils.resolvedType2Type(voidType) }
             .isInstanceOf(IllegalArgumentException::class.java)
             .hasMessage("Unsupported type: void")
+    }
+
+    @Test
+    fun `nested contracts flatten in deterministic order and leave inputs untouched`() {
+        val parent = contract(clause("requires x > 0;"))
+        val firstChild = contract(clause("ensures \\result > 0;"))
+        val secondChild = contract(clause("ensures true;"))
+        parent.setSubContracts(NodeList<JmlContract>(firstChild, secondChild))
+
+        val flattened = JMLUtils.flattenContracts(listOf(parent))
+
+        assertThat(flattened).hasSize(2)
+        assertThat(flattened[0].clauses.map { it.kind.value })
+            .containsExactly(JmlClauseKeyword.ENSURES, JmlClauseKeyword.REQUIRES)
+        assertThat(flattened[1].clauses.map { it.kind.value })
+            .containsExactly(JmlClauseKeyword.ENSURES, JmlClauseKeyword.REQUIRES)
+        assertThat(flattened[0].clauses[0].toString()).contains("result > 0")
+        assertThat(flattened[0]).isNotSameAs(firstChild)
+        assertThat(flattened[1]).isNotSameAs(secondChild)
+
+        assertThat(parent.clauses).hasSize(1)
+        assertThat(parent.subContracts).containsExactly(firstChild, secondChild)
+        assertThat(firstChild.clauses).hasSize(1)
+        assertThat(secondChild.clauses).hasSize(1)
+    }
+
+    @Test
+    fun `unroll does not leave stale subContracts ownership`() {
+        val parent = contract(clause("requires x > 0;"))
+        val child = contract(clause("ensures \\result > 0;"))
+        parent.setSubContracts(NodeList(child))
+        val list = NodeList<JmlContract>().apply { add(parent) }
+
+        JMLUtils.unroll(list)
+
+        assertThat(list).hasSize(1)
+        val leaf = list.single()
+        assertThat(leaf).isNotSameAs(parent)
+        assertThat(leaf).isNotSameAs(child)
+        assertThat(leaf.subContracts).isEmpty()
+        assertThat(leaf.parentNode).isEmpty()
+        assertThat(leaf.clauses.map { it.kind.value })
+            .containsExactly(JmlClauseKeyword.ENSURES, JmlClauseKeyword.REQUIRES)
+        assertThat(parent.subContracts).containsExactly(child)
+    }
+
+    @Test
+    fun `flattening rejects parent metadata instead of dropping it`() {
+        val child = contract(clause("ensures true;"))
+
+        val withBehavior = contract(clause("requires x > 0;")).apply {
+            setSubContracts(NodeList(child))
+            setBehavior(JmlContractBehavior(JmlBehaviorKeyword.NORMAL))
+        }
+        assertThatThrownBy { JMLUtils.flattenContracts(listOf(withBehavior)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("behavior")
+
+        val withName = contract(clause("requires x > 0;")).apply {
+            setSubContracts(NodeList(child))
+            setName(SimpleName("case"))
+        }
+        assertThatThrownBy { JMLUtils.flattenContracts(listOf(withName)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("name")
+
+        val withModifier = contract(clause("requires x > 0;")).apply {
+            setSubContracts(NodeList(child))
+            setModifiers(NodeList(Modifier(Modifier.DefaultKeyword.PUBLIC)))
+        }
+        assertThatThrownBy { JMLUtils.flattenContracts(listOf(withModifier)) }
+            .isInstanceOf(IllegalArgumentException::class.java)
+            .hasMessageContaining("modifiers")
+    }
+
+    private fun clause(text: String): JmlClause = StaticJavaParser.parseJmlClause(text)
+
+    private fun contract(vararg clauses: JmlClause): JmlContract = JmlContract().apply {
+        setClauses(NodeList(clauses.toList()))
     }
 
     private fun parseFieldTypes(): Map<String, Type> {

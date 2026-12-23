@@ -9,7 +9,6 @@ import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.VariableDeclarator
 import com.github.javaparser.ast.expr.*
-import com.github.javaparser.ast.jml.NodeWithContracts
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
 import com.github.javaparser.ast.jml.expr.*
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr.JmlDefaultBinder
@@ -22,7 +21,6 @@ import io.github.jmltoolkit.smt.model.SList
 import io.github.jmltoolkit.smt.model.SmtType
 import io.github.jmltoolkit.utils.JMLUtils
 import java.math.BigInteger
-import kotlin.jvm.optionals.getOrNull
 
 /**
  * @author Alexander Weigl
@@ -197,13 +195,6 @@ class JmlExpr2Smt(
         }
         val method = n.resolve()
         val variable: SExpr = translator.makeVar(method.returnType)
-        val ast = method.toAst().getOrNull()
-        if (ast is NodeWithContracts<*>) {
-            val contract = JMLUtils.createJointContract(ast.contracts)
-            // TODO weigl add assertion for the return variable
-            // TODO weigl add assertion for each parameter
-            // smtLog.addAssert();
-        }
         return variable
     }
 
@@ -339,7 +330,17 @@ class JmlExpr2Smt(
         }
     }
 
-    override fun visit(n: JmlMultiCompareExpr, arg: Any?): SExpr = JMLUtils.unroll(n).accept(this, arg)
+    override fun visit(n: JmlMultiCompareExpr, arg: Any?): SExpr {
+        val unrolled = JMLUtils.unroll(n)
+        val parent = n.parentNode.orElse(null)
+        // The unrolled tree is detached; attach it temporarily so symbol resolution can still find the CU.
+        if (parent != null) unrolled.setParentNode(parent)
+        try {
+            return unrolled.accept(this, arg)
+        } finally {
+            unrolled.setParentNode(null)
+        }
+    }
 
     override fun visit(n: JmlBinaryInfixExpr, arg: Any?): SExpr {
         val left: SExpr = n.left.accept(this, arg)

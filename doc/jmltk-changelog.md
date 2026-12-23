@@ -258,6 +258,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
   * [Fixed] tools/wd: quantified well-definedness binds all declared variables and separates filters from the body, and method-call well-definedness includes receiver scope checks (`5c5726974`, PR #190).
 
 * Area `tools/stat`
+  * [Fixed] tools/stat: expression complexity, `SPEC_LINES` ownership and parser-doc independence, model-method rows, XML attributes and class-level statistics, eager typed statistic keys, and TEXT/JSON/CSV escaping/locale/state handling were corrected so statistics are crash-free and reconcile across outputs (feature branch `fix/tools-review-stat`, commits `cb3fccce0`, `e4145a559`, `3f41b7fa4`, `ac593db6a`, `7b699c721`, pre-merge).
   * [Changed] tools/stat: XML output recurses into refining blocks, so the contract and enclosed statements appear under the `jml-refining` element instead of being omitted (feature branch `feat/refining-blocks`, commit `3857398ab`, PR #138).
   * [Added] `tools/stat`: new AST-only specification metrics — `SPEC_LINES`, `SPEC_NODES`, `SPEC_COMPLEXITY`, top-level requires/ensures disjuncts, quantifier depth/alternations/rebindings/polarity flips, and model-method usages/unused models; `jmltk stat` now also supports `-t json`/`-t csv` and a working `--column` filter (`932c913`, feature branch `weigl/stat-spec-metrics`).
 

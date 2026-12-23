@@ -162,7 +162,6 @@ internal class JmlStatisticsReporterTest {
             """.trimIndent()
         val cu = parse(code)
         val stats = computeStatistics(cu)
-        println(stats)
         assertThat(stats[JmlClauseKeyword.ENSURES]).isEqualTo(2)
     }
 
@@ -649,8 +648,7 @@ internal class JmlStatisticsReporterTest {
     private fun parse(code: String): CompilationUnit {
         val parse = javaParser.parse(code)
         require(parse.isSuccessful) {
-            parse.problems.forEach(::println)
-            "Parsing failed!"
+            "Parsing failed: ${parse.problems.joinToString()}"
         }
         return parse.result.orElseThrow()
     }

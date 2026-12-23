@@ -15,6 +15,7 @@ import com.github.javaparser.ast.jml.body.JmlClassLevelDeclaration
 import com.github.javaparser.ast.jml.body.JmlMethodDeclaration
 import com.github.javaparser.ast.jml.clauses.JmlContract
 import com.github.javaparser.ast.jml.doc.JmlDoc
+import com.github.javaparser.ast.jml.doc.JmlDocType
 import com.github.javaparser.ast.jml.stmt.JmlStatement
 
 /**
@@ -105,11 +106,19 @@ internal object SpecLinesAnalyzer {
     }
 
     private fun jmlCommentRanges(cu: CompilationUnit): List<IntRange> {
-        val tokenRange = cu.tokenRange.orElse(null) ?: return emptyList()
-        return tokenRange.mapNotNull { token ->
-            if (token.kind !in JML_COMMENT_KINDS) return@mapNotNull null
-            token.range.map { it.begin.line..it.end.line }.orElse(null)
+        val ranges = mutableListOf<IntRange>()
+        val tokenRange = cu.tokenRange.orElse(null)
+        tokenRange?.forEach { token ->
+            if (token.kind in JML_COMMENT_KINDS) {
+                token.range.ifPresent { ranges.add(it.begin.line..it.end.line) }
+            }
         }
+        if (ranges.isEmpty()) {
+            cu.findAll(JmlDoc::class.java).forEach { doc ->
+                rangeOf(doc)?.let(ranges::add)
+            }
+        }
+        return ranges
     }
 
     private fun docOwner(cu: CompilationUnit, commentRange: IntRange): Node? {
@@ -129,7 +138,7 @@ internal object SpecLinesAnalyzer {
             val resolved = owner ?: return
             declarations.add(range to resolved)
         }
-        cu.findAll(TypeDeclaration::class.java).forEach { add(it, it) }
+        cu.findAll(TypeDeclaration::class.java).filter { it !is JmlDocType }.forEach { add(it, it) }
         cu.findAll(MethodDeclaration::class.java).forEach { add(it, it) }
         cu.findAll(ConstructorDeclaration::class.java).forEach { add(it, it) }
         cu.findAll(FieldDeclaration::class.java).forEach { add(it, ownerOf(it)) }
@@ -183,6 +192,7 @@ internal object SpecLinesAnalyzer {
                 is MethodDeclaration -> return current
                 is ConstructorDeclaration -> return current
                 is JmlMethodDeclaration -> return current.methodDeclaration
+                is JmlDocType -> {}
                 is TypeDeclaration<*> -> return current
                 is CompilationUnit -> return current
             }

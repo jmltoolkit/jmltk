@@ -47,6 +47,7 @@ data class Statistics(
 
     private fun raw(key: StatisticKey<*>): Any = data[key] ?: key.defValue
 
+    /** Aggregates two statistic maps, touching only keys present in either operand. */
     operator fun plus(x: Statistics): Statistics {
         val newStat = Statistics()
         val keys = LinkedHashSet<StatisticKey<*>>()
@@ -66,11 +67,13 @@ data class Statistics(
         return newStat
     }
 
+    /** Creates a child statistic, attaches it to [n] under [DATA_KEY_STATISTICS], and returns it. */
     fun subStat(n: Node): Statistics = Statistics().also {
         this.children.add(it)
         n.setData(DATA_KEY_STATISTICS, it)
     }
 
+    /** Returns an immutable view of the keys explicitly stored on this node. */
     fun data(): Map<StatisticKey<*>, Any> = data.toMap()
 
     fun inc(key: StatisticKey<*>) {
@@ -86,6 +89,7 @@ data class Statistics(
         inc(StatisticKeys.modifier(n.keyword))
     }
 
+    /** Returns this node's statistics combined with the summaries of all children. */
     fun summary(): Statistics {
         var copy = this
         for (c in children) {

@@ -6,7 +6,15 @@ package io.github.jmltoolkit.stat
 
 import java.io.PrintWriter
 
-/** Renders collected statistic rows as a JSON array. */
+/**
+ * Renders collected statistic rows as a JSON array of objects, escaping keys and string values.
+ * Example output:
+ * ```json
+ * [
+ *   {"TYPE": "T", "NAME": " Example", "SPEC_LINES": 1}
+ * ]
+ * ```
+ */
 class StatisticsJsonOutput(val out: PrintWriter, statSelect: Set<String>?) : CollectingStatisticOutput(statSelect) {
     override fun start() {}
 
@@ -22,7 +30,7 @@ class StatisticsJsonOutput(val out: PrintWriter, statSelect: Set<String>?) : Col
                             NAME -> row.name
                             else -> row.values[key]
                         }
-                    "\"$key\": ${jsonValue(value)}"
+                    "${jsonValue(key)}: ${jsonValue(value)}"
                 }
             out.print("  {")
             out.print(fields.joinToString(", "))

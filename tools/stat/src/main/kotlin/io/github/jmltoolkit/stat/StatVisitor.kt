@@ -31,6 +31,17 @@ import org.w3c.dom.Element
 import java.util.*
 
 /**
+ * Legacy XML statistics visitor that serializes selected JML constructs under the supplied DOM
+ * root. For example:
+ * ```
+ * val root = document.createElement("statistics-model")
+ * cu.accept(StatVisitor(document, emptyList(), ExpressionCosts()), root)
+ * ```
+ * The legacy XML shape is documented as partial: it emits elements for JML-tagged declarations,
+ * clauses, statements, and Java type/method/constructor wrappers, while plain Java fields,
+ * initializers, and non-JML expressions are not represented. Use [JmlStatisticsReporter] for the
+ * complete table/JSON/CSV metrics.
+ *
  * @author Alexander Weigl
  * @version 1 (24.05.22)
  */

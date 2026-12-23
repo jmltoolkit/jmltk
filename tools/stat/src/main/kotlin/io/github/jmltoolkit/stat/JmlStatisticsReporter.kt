@@ -32,11 +32,20 @@ import com.github.javaparser.ast.jml.proof.JmlProofObtainStmt
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 
-/** Statistics are stored inside the AST */
+/** AST data key under which a node's own [Statistics] are stored, e.g. `node.getData(DATA_KEY_STATISTICS)`. */
 val DATA_KEY_STATISTICS = object : DataKey<Statistics>() {}
 
 /**
- * Computes the statistics resursively for each node of interest.
+ * Computes specification statistics recursively for each node of interest and attaches a
+ * [Statistics] object to the visited declarations via [DATA_KEY_STATISTICS]. For example:
+ * ```
+ * val stats = Statistics()
+ * JmlStatisticsReporter().visit(compilationUnit, stats)
+ * val totalMethods: Int = stats.summary()[StatisticKey.TOTAL_METHODS]
+ * ```
+ * Model-method wrappers (`JmlMethodDeclaration`) delegate their statistics to the inner
+ * `MethodDeclaration`; [SpecLinesAnalyzer] reads JML comment tokens directly, so results do not
+ * require `ParserConfiguration.keepJmlDocs=true`.
  *
  * @author Alexander Weigl
  * @version 1 (7/19/26)

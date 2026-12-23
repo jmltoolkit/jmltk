@@ -356,8 +356,8 @@ internal class RecordClassBuilderTest {
     }
 
     @Test
-    fun localRecordBecomesStaticClass() {
-        val record = parseRecord(
+    fun localRecordBecomesNonStaticLocalClass() {
+        val cu = parse(
             """
             class Outer {
                 void m() {
@@ -366,11 +366,15 @@ internal class RecordClassBuilderTest {
             }
             """
         )
+        val record = cu.findFirst(RecordDeclaration::class.java).orElseThrow()
 
         val clazz = RecordClassBuilder().apply(record) as ClassOrInterfaceDeclaration
 
         assertThat(clazz.modifiers.map { it.keyword })
-            .contains(Modifier.DefaultKeyword.STATIC, Modifier.DefaultKeyword.FINAL)
+            .contains(Modifier.DefaultKeyword.FINAL)
+            .doesNotContain(Modifier.DefaultKeyword.STATIC)
+        assertThat(clazz.parentNode.orElseThrow()).isInstanceOf(LocalClassDeclarationStmt::class.java)
+        verifyReparseAndCompile(cu.toString())
     }
 
     @Test

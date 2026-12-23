@@ -378,6 +378,100 @@ internal class LambdaReplacerTest {
         val methods = predicateClasses.map { it.methods.single() }
         assertThat(methods.map { it.nameAsString }).containsOnly("test")
         assertThat(methods.map { it.type.asString() }).containsOnly("boolean")
+
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
+    fun rewritesExplicitThisAndSuperToEnclosingInstance() {
+        val cu = transform(
+            """
+            class Base {
+                String name() { return "base"; }
+            }
+            class A extends Base {
+                void consume(A other) { }
+                @Override
+                String name() { return "a"; }
+                void m() {
+                    Runnable r = () -> consume(this);
+                    java.util.function.Supplier<String> s1 = () -> this.name();
+                    java.util.function.Supplier<String> s2 = () -> super.name();
+                    java.util.function.Supplier<java.util.function.Supplier<String>> nested =
+                        () -> () -> this.name();
+                    r.run();
+                }
+            }
+            """
+        )
+
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
+    fun genericReceiverLambdaResolvesSubstitutedParameterTypes() {
+        val cu = transform(
+            """
+            import java.util.ArrayList;
+            import java.util.List;
+            class A {
+                void m() {
+                    List<String> xs = new ArrayList<>();
+                    xs.forEach(s -> System.out.println(s.length()));
+                    List<Integer> lengths = xs.stream().map(s -> s.length()).toList();
+                    lengths.size();
+                }
+            }
+            """
+        )
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
+    fun interfaceDefaultLambdaBindsOuterInstanceAndTypeVariable() {
+        val cu = transform(
+            """
+            class A {
+                interface Predicate<T> {
+                    boolean test(T value);
+                    default Predicate<T> and(Predicate<? super T> other) {
+                        return value -> test(value) && other.test(value);
+                    }
+                }
+            }
+            """
+        )
+        val generated = generatedClasses(cu)
+        assertThat(generated).isNotEmpty()
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
+    }
+
+    @Test
+    fun carriesFunctionalThrowsClauseToGeneratedMethod() {
+        val cu = transform(
+            """
+            import java.io.IOException;
+            class A {
+                @FunctionalInterface
+                interface Thrower<T> {
+                    T get() throws IOException;
+                }
+                void m() {
+                    Thrower<String> t = () -> { throw new IOException("boom"); };
+                }
+            }
+            """
+        )
+        val clazz = generatedClasses(cu).single()
+        val method = clazz.methods.single()
+        assertThat(method.thrownExceptions.map { it.asString() }).containsExactly("java.io.IOException")
+
+        val (ok, diagnostics) = compile(cu.toString())
+        assertThat(ok).withFailMessage("$diagnostics\n$cu").isTrue()
     }
 
     @Test

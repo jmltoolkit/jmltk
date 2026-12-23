@@ -91,11 +91,6 @@ class RecordClassBuilder(
                 val clazz = transform(node)
                 val parent = node.parentNode.orElse(null)
                 if (parent is LocalRecordDeclarationStmt) {
-                    // A local class cannot carry the `static` modifier even though local records are
-                    // implicitly static; remove it so the rewritten method still parses/compiles.
-                    if (node !== a) {
-                        clazz.modifiers.removeAll { it.keyword == STATIC }
-                    }
                     if (parent.parentNode.isPresent) {
                         parent.replace(LocalClassDeclarationStmt(clazz))
                     }
@@ -124,9 +119,7 @@ class RecordClassBuilder(
         if (clazz.modifiers.none { it.keyword == FINAL }) {
             clazz.addModifier(FINAL)
         }
-        if ((recordDeclaration.isNestedType || recordDeclaration.isLocalRecordDeclaration) &&
-            clazz.modifiers.none { it.keyword == STATIC }
-        ) {
+        if (recordDeclaration.isNestedType && clazz.modifiers.none { it.keyword == STATIC }) {
             clazz.addModifier(STATIC)
         }
         if (!addBodies && clazz.modifiers.none { it.keyword == ABSTRACT }) {

@@ -8,7 +8,7 @@ import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.Node
 import com.github.javaparser.metamodel.PropertyMetaModel
 import org.w3c.dom.*
-import java.util.*
+import java.util.ServiceLoader
 
 /**
  * Factory and adapter helpers creating the read-only W3C DOM view of the JavaParser/JML AST.

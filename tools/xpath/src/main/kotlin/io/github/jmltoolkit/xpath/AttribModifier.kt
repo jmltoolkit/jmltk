@@ -10,15 +10,34 @@ import com.github.javaparser.ast.nodeTypes.NodeWithModifiers
 import org.w3c.dom.Element
 
 /**
- * @author Alexander Weigl
- * @version 1 (11.02.23)
+ * Pseudo-attribute provider exposing JavaParser [Modifier.DefaultKeyword] modifiers.
+ *
+ * Every default keyword is exposed as a separate pseudo-attribute whose value is the lowercase
+ * string `"true"` or `"false"`, so an attribute is *always present* on nodes implementing
+ * [NodeWithModifiers]. XPath queries must therefore use value predicates such as
+ * `//ClassOrInterfaceDeclaration[@PUBLIC='true']`; a pure presence test like `[@PUBLIC]` matches
+ * every node with modifiers regardless of whether the keyword is actually set.
+ *
+ * Example:
+ * ```kotlin
+ * val publicClasses = XPathFacade.query(cu, "//ClassOrInterfaceDeclaration[@PUBLIC='true']")
+ * ```
  */
 class AttribModifier : PseudoAttributeProvider {
+    /**
+     * Returns one pseudo-attribute per [DefaultKeyword] value (`"true"`/`"false"`) when [node]
+     * implements [NodeWithModifiers], and an empty collection otherwise.
+     *
+     * Example:
+     * ```kotlin
+     * val attributes = AttribModifier().attributeForNode(classNode, element)
+     * ```
+     */
     override fun attributeForNode(node: Node, owner: Element): Collection<JPAttrPseudo> {
         if (node is NodeWithModifiers<*>) {
             return DefaultKeyword.entries
-                .map { JPAttrPseudo(it.name, { "" + node.hasModifier(it) }, owner) }
+                .map { JPAttrPseudo(it.name, { node.hasModifier(it).toString() }, owner) }
         }
-        return listOf()
+        return emptyList()
     }
 }

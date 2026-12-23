@@ -148,6 +148,15 @@ class JPElement(val astNode: Node, private val parent: Element) : Element {
 
     override fun getNodeName(): String = tagName
 
+    /**
+     * Returns `null` per the DOM specification; AST element values are exposed as attributes or
+     * child elements instead.
+     *
+     * Example:
+     * ```kotlin
+     * element.nodeValue // null
+     * ```
+     */
     override fun getNodeValue(): String? = null
 
     @Throws(DOMException::class)

@@ -24,6 +24,15 @@ import org.w3c.dom.Element
  * ```
  */
 abstract class PseudoAttributeHelper<T : Node?> protected constructor(private val clazz: Class<T>) : PseudoAttributeProvider {
+    /**
+     * Delegates to [attributes] when [node] is an instance of [clazz] (including subclasses), and
+     * returns an empty collection otherwise.
+     *
+     * Example:
+     * ```kotlin
+     * val attributes = provider.attributeForNode(node, element)
+     * ```
+     */
     @Suppress("UNCHECKED_CAST")
     override fun attributeForNode(node: Node, owner: Element): Collection<JPAttrPseudo> {
         if (clazz.isInstance(node)) {

@@ -11,9 +11,9 @@ import org.w3c.dom.*
  * Read-only DOM attribute backed by a JavaParser [PropertyMetaModel] of an AST node.
  *
  * The attribute's name is the metamodel property name and its value is the property's value on the
- * owning element's AST node. Per the DOM specification it is an [Node.ATTRIBUTE_NODE] with a null
- * parent, the owning element as `ownerElement`, and the owning element's document as
- * `ownerDocument`.
+ * owning element's AST node, converted with `toString()`; a `null` property value maps to the
+ * empty string. Per the DOM specification it is an [Node.ATTRIBUTE_NODE] with a null parent, the
+ * owning element as `ownerElement`, and the owning element's document as `ownerDocument`.
  *
  * Example:
  * ```kotlin
@@ -28,7 +28,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
 
     override fun getSpecified(): Boolean = true
 
-    override fun getValue(): String = attr.getValue(parent.astNode).toString()
+    override fun getValue(): String = attr.getValue(parent.astNode)?.toString() ?: ""
 
     @Throws(DOMException::class)
     override fun setValue(value: String): Unit = readOnlyDom()
@@ -42,7 +42,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getNodeName(): String = name
 
     @Throws(DOMException::class)
-    override fun getNodeValue(): String = attr.getValue(parent.astNode).toString()
+    override fun getNodeValue(): String = value
 
     @Throws(DOMException::class)
     override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()

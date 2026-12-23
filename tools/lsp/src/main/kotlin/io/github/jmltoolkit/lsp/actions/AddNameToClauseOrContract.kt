@@ -39,45 +39,53 @@ class AddNameToClauseOrContract : LspAction {
             else -> false
         }
 
-    override fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? {
+    override fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? =
+        createCodeAction(uri, node, snippetSupport = true)
+
+    override fun createCodeAction(
+        uri: String,
+        node: Node,
+        snippetSupport: Boolean
+    ): Either<Command, CodeAction>? {
         if (isCallableForNode(node) && !hasName(node)) {
+            val afterNode = insertionPoint(node) ?: return null
+            val range = Range(afterNode, afterNode)
+            val edit: Either<TextEdit, SnippetTextEdit> =
+                if (snippetSupport) {
+                    SnippetTextEdit(
+                        range,
+                        StringValue(StringValueKind.SNIPPET, " \${1:name}:")
+                    ).asRight()
+                } else {
+                    TextEdit(range, " name:").asLeft()
+                }
             return CodeAction(title)
                 .also {
                     it.kind = kind
-                    val edit = TextDocumentEdit(
+                    val documentEdit = TextDocumentEdit(
                         VersionedTextDocumentIdentifier(uri, null),
-                        listOf(createEdit(node).asRight())
+                        listOf(edit)
                     )
-                    it.edit = WorkspaceEdit(listOf(edit.asLeft()))
+                    it.edit = WorkspaceEdit(listOf(documentEdit.asLeft()))
                 }
                 .asRight()
         }
         return null
     }
 
-    private fun createEdit(node: Node): SnippetTextEdit {
-        // just after the keyword (an inclusive end); a contract without modifiers or
-        // behavior keyword gets the name at its start
-        val afterNode: Position? = when (node) {
-            is JmlContract ->
-                listOfNotNull(
-                    node.modifiers().lastOrNull()?.end?.getOrNull(),
-                    node.behavior()?.end?.getOrNull()
-                ).lastOrNull()?.asAfterPosition ?: node.begin.getOrNull()?.asPosition
+    // just after the keyword (an inclusive end); a contract without modifiers or
+    // behavior keyword gets the name at its start
+    private fun insertionPoint(node: Node): Position? = when (node) {
+        is JmlContract ->
+            listOfNotNull(
+                node.modifiers().lastOrNull()?.end?.getOrNull(),
+                node.behavior()?.end?.getOrNull()
+            ).lastOrNull()?.asAfterPosition ?: node.begin.getOrNull()?.asPosition
 
-            is JmlClause -> node.kind.end.getOrNull()?.asAfterPosition
+        is JmlClause -> node.kind.end.getOrNull()?.asAfterPosition
 
-            is JmlClassExprDeclaration -> node.kind.end.getOrNull()?.asAfterPosition
+        is JmlClassExprDeclaration -> node.kind.end.getOrNull()?.asAfterPosition
 
-            else -> error("Unexpected node: $node")
-        }
-
-        return SnippetTextEdit(
-            Range(afterNode, afterNode),
-            StringValue(
-            StringValueKind.SNIPPET,
-            " \${1:name}: "
-        )
-        )
+        else -> null
     }
 }

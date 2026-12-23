@@ -29,4 +29,11 @@ interface LspAction {
     fun createCodeLens(uri: String, node: Node): CodeLens? = null
     fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any>
     fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? = null
+
+    /**
+     * Creates a code action for [node], using plain `TextEdit`s when [snippetSupport] is
+     * false (clients without snippet support reject `SnippetTextEdit`s).
+     */
+    fun createCodeAction(uri: String, node: Node, snippetSupport: Boolean): Either<Command, CodeAction>? =
+        createCodeAction(uri, node)
 }

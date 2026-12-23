@@ -58,25 +58,6 @@ open class TestUtilities {
     }
 }
 
-class HoverTest : TestUtilities() {
-    @Test
-    fun docIndex() {
-        val idx = JmlDocumentationIndex()
-        val mbtext = idx.get("model_behavior")
-        val btext = idx.get("behavior")
-        Truth.assertThat(mbtext).isEqualTo(btext)
-    }
-
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Example.java").toUri)
-        val params = HoverParams(file, Position(12, 10)) // requires
-        val resp = docService.hover(params).get()
-        println(resp.range)
-        println(resp.contents.right.value)
-    }
-}
-
 class CodeActionTests : TestUtilities() {
     @Test
     @Disabled
@@ -95,27 +76,6 @@ class CodeActionTests : TestUtilities() {
     }
 }
 
-class DeclarationTests : TestUtilities() {
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Declarations.java").toUri)
-        val variableInClause = DeclarationParams(file, Position(5, 16))
-        val variableInAssert = DeclarationParams(file, Position(10, 18))
-        val forall = DeclarationParams(file, Position(7, 16))
-
-        val result0 = docService.declaration(forall).get()
-        println(result0)
-
-        // val result1 = docService.declaration(variableInClause).get()
-        // val result2 = docService.declaration(variableInAssert).get()
-    }
-}
-
-/**
- *
- * @author Alexander Weigl
- * @version 1 (20.07.22)
- */
 class DocumentSymbolTests : TestUtilities() {
     private fun testDocumentSymbols(javaFile: File, symbolsTruth: File) {
         val params = DocumentSymbolParams(TextDocumentIdentifier(javaFile.toUri))

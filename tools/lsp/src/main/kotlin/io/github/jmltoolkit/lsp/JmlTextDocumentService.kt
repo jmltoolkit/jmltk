@@ -555,11 +555,19 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         }
         return repo[params.textDocument]
             .thenApplyAsync { findSymbol(params.position, it) }
-            .thenApplyAsync { resolveSymbolInDocument(it) }
-            .exceptionally { resolveSymbolInDocument(null) }
+            .thenApplyAsync {
+                resolveSymbolInDocument(
+                    it,
+                    linkSupport = server.capabilities.textDocument?.declaration?.linkSupport == true
+                )
+            }
+            .exceptionally { resolveSymbolInDocument(null, linkSupport = false) }
     }
 
-    private fun resolveSymbolInDocument(nameExpr: NameExpr?): Either<MutableList<out Location>, MutableList<out LocationLink>> {
+    private fun resolveSymbolInDocument(
+        nameExpr: NameExpr?,
+        linkSupport: Boolean
+    ): Either<MutableList<out Location>, MutableList<out LocationLink>> {
         if (nameExpr != null) {
             val r = runCatching { nameExpr.resolve() }.getOrElse {
                 // An unresolved name is a normal answer for "go to declaration", not an error.
@@ -568,11 +576,19 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
             }
             if (r is AssociableToAST && r.toAst().isPresent) {
                 val ast = r.toAst().get()
-                val targetUri = "file://${ast.findCompilationUnit().get().storage.get().path.toFile()}"
+                val targetUri = ast.findCompilationUnit().get().storage.get().path.toUri().toString()
                 val targetRange = ast.asRange
                 val targetSelectionRange = targetRange
                 // TODO be more specific dependening targeted type
-                return Either.forRight(arrayListOf(LocationLink(targetUri, targetRange, targetSelectionRange)))
+                return if (linkSupport) {
+                    Either.forRight(
+                        arrayListOf(LocationLink(targetUri, targetRange, targetSelectionRange)) as MutableList<out LocationLink>
+                    )
+                } else {
+                    Either.forLeft(
+                        arrayListOf(Location(targetUri, targetRange)) as MutableList<out Location>
+                    )
+                }
             }
         }
         return Either.forLeft(arrayListOf())
@@ -653,7 +669,13 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         return repo[uri]
             .thenApplyAsync {
                 val project = server.config.get(uri.path)
-                CodeActionCollector(server.actions, project?.disabledCodeActions ?: emptySet())
+                val snippetSupport = server.capabilities.textDocument
+                    ?.completion?.completionItem?.snippetSupport == true
+                CodeActionCollector(
+                    server.actions,
+                    project?.disabledCodeActions ?: emptySet(),
+                    snippetSupport
+                )
                     .collect(params.textDocument.uri, it, params.range)
                     .toMutableList().also { actions -> actions.addAll(universalCommands(uri)) }
             }

@@ -29,6 +29,7 @@ import java.util.*
 class CodeActionCollector(
     private val actions: List<LspAction>,
     private val disabled: Set<String> = emptySet(),
+    private val snippetSupport: Boolean = true,
 ) {
     private val enabledActions = actions.filterNot { it.id in disabled }
 
@@ -53,7 +54,14 @@ class CodeActionCollector(
         return result
     }
 
-    fun createCodeAction(uri: String, node: Node): List<Either<Command, CodeAction>> {
+    fun createCodeAction(uri: String, node: Node): List<Either<Command, CodeAction>> =
+        createCodeAction(uri, node, snippetSupport)
+
+    fun createCodeAction(
+        uri: String,
+        node: Node,
+        snippetSupport: Boolean
+    ): List<Either<Command, CodeAction>> {
         val actions = actionTable.computeIfAbsent(node.javaClass) {
             enabledActions.filter { action ->
                 try {
@@ -70,7 +78,7 @@ class CodeActionCollector(
         }
         return actions.mapNotNull { action ->
             try {
-                action.createCodeAction(uri, node)
+                action.createCodeAction(uri, node, snippetSupport)
             } catch (e: Exception) {
                 Logger.error(e)
                 Logger.error(

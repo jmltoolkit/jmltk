@@ -98,6 +98,17 @@ class HighlighterTest {
     }
 
     @Test
+    fun `classifies labels only at statement start`() {
+        val src = "class A { int f(int x) { return x > 0 ? y : z; } void g(int x) { switch (x) { case FOO: return; } } }"
+        assertThat(styleOf(src, "y")).isEqualTo(StyleClass.NAME)
+        assertThat(styleOf(src, "z")).isEqualTo(StyleClass.NAME)
+        assertThat(styleOf(src, "FOO")).isEqualTo(StyleClass.NAME)
+
+        val labelSrc = "class A { void f() { loop: while (true) { break loop; } } }"
+        assertThat(spans(labelSrc).first { it.text == "loop" }.style).isEqualTo(StyleClass.NAME_LABEL)
+    }
+
+    @Test
     fun `highlights tagged jml comments`() {
         val lineSrc = "class A {\n//+KEY@ ghost x;\nint y;\n}"
         val lineSpans = spans(lineSrc)

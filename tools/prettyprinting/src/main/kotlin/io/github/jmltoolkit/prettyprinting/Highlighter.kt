@@ -160,7 +160,7 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
             previous == "@" -> StyleClass.NAME_DECORATOR
             previous == "." -> StyleClass.NAME_ATTRIBUTE
             next == "(" -> StyleClass.NAME_FUNCTION
-            next == ":" -> StyleClass.NAME_LABEL
+            next == ":" && (previous == null || previous in STATEMENT_START) -> StyleClass.NAME_LABEL
             else -> StyleClass.NAME
         }
     }
@@ -280,5 +280,6 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
         val CONSTANT_KEYWORDS = setOf("true", "false", "null")
         val NAMESPACE_KEYWORDS = setOf("package", "import")
         val CLASS_KEYWORDS = setOf("class", "interface", "enum", "record", "new")
+        val STATEMENT_START = setOf("{", "}", ";")
     }
 }

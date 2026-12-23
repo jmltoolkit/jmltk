@@ -10,9 +10,11 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
-import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.ast.CompilationUnit
+import io.github.jmltoolkit.stat.CollectingStatisticOutput
 import io.github.jmltoolkit.stat.JmlStatisticsReporter
+import io.github.jmltoolkit.stat.NAME
+import io.github.jmltoolkit.stat.TYPE
 import io.github.jmltoolkit.stat.Statistics
 import io.github.jmltoolkit.stat.StatisticsCsvOutput
 import io.github.jmltoolkit.stat.StatisticsJsonOutput
@@ -83,37 +85,44 @@ class StatCommand : FileBasedCommand("stat") {
             OutputFormat.TEXT -> runOutput(StatisticsTxtOutput(writer, columns))
             OutputFormat.JSON -> runOutput(StatisticsJsonOutput(writer, columns))
             OutputFormat.CSV -> runOutput(StatisticsCsvOutput(writer, columns))
-            OutputFormat.XML -> generateXmlOutput(nodes, config)
+            OutputFormat.XML -> runOutput(StatisticsXmlOutput(writer, columns))
         }
         writer.flush()
     }
+}
 
-    private fun generateXmlOutput(
-        nodes: Collection<CompilationUnit>,
-        config: ParserConfiguration
-    ) {
-        val builderFactory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
-        val builder = builderFactory.newDocumentBuilder()
-        val xmlDocument = builder.newDocument()
-        val xmlRoot = xmlDocument.createElement("statistics-model")
+/** Renders collected statistic rows as XML, honouring the selected columns. */
+private class StatisticsXmlOutput(
+    private val out: PrintWriter,
+    statSelect: Set<String>?
+) : CollectingStatisticOutput(statSelect) {
+    override fun start() {
+        out.print("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<statistics>\n")
+    }
 
-        val costs = io.github.jmltoolkit.stat.ExpressionCosts()
-        for (key in config.jmlKeys) {
-            val statVisitor = io.github.jmltoolkit.stat.StatVisitor(xmlDocument, key, costs)
-            val e = xmlDocument.createElement("settings")
-            e.setAttribute("keys", "" + key)
-            xmlRoot.appendChild(e)
-            for (node in nodes) {
-                node.accept(statVisitor, e)
+    override fun end() {
+        val keys = columns().filter { it != TYPE && it != NAME }
+        rows.forEach { row ->
+            out.print("  <row type=\"${xmlEscape(row.type)}\" name=\"${xmlEscape(row.name)}\">\n")
+            keys.forEach { key ->
+                val value = row.values[key]?.let { textValue(key, it) } ?: ""
+                out.print("    <column name=\"${xmlEscape(key)}\" value=\"${xmlEscape(value)}\"/>\n")
+            }
+            out.print("  </row>\n")
+        }
+        out.print("</statistics>\n")
+    }
+
+    private fun xmlEscape(value: String): String = buildString {
+        for (c in value) {
+            when (c) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&apos;")
+                else -> append(c)
             }
         }
-
-        val transformer = javax.xml.transform.TransformerFactory.newInstance().newTransformer()
-        transformer.setOutputProperty(javax.xml.transform.OutputKeys.INDENT, "yes")
-        transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "2")
-        val result = javax.xml.transform.stream.StreamResult(java.io.StringWriter())
-        val source = javax.xml.transform.dom.DOMSource(xmlRoot)
-        transformer.transform(source, result)
-        println(result.writer.toString())
     }
 }

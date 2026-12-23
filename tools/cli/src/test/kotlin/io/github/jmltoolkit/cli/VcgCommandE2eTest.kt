@@ -203,6 +203,25 @@ class VcgCommandE2eTest {
     }
 
     @Test
+    fun nonPositiveNumericOptionsAreRejectedBeforeVerification() {
+        val fixture = fixture("10-SITA", "SITA3.java").toString()
+        for ((option, value) in listOf(
+            "--loop-unroll" to "0",
+            "--loop-unroll" to "-1",
+            "--vcg-timeout" to "0",
+            "--vcg-timeout" to "-3",
+        )) {
+            val res = runCli(fixture, option, value, timeoutMillis = 60_000L)
+            assertTrue(res.exitCode != 0, "$option $value was accepted:\n${res.output}")
+            assertTrue(res.output.contains(option), "missing diagnostic for $option $value:\n${res.output}")
+            assertTrue(
+                !res.output.contains("conditions,") && !res.output.contains("  ok   "),
+                "$option $value produced a verification result:\n${res.output}"
+            )
+        }
+    }
+
+    @Test
     fun failingConditionExitsNonzero() {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         val file = java.nio.file.Files.createTempFile("FailingContract", ".java")

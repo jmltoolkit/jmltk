@@ -17,17 +17,12 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.file
-import com.github.ajalt.clikt.parameters.types.int
 import com.github.javaparser.JavaParser
 import com.github.javaparser.JmlTkBuild
 import com.github.javaparser.ParseResult
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.Problem
 import com.github.javaparser.ast.CompilationUnit
-import com.github.javaparser.ast.Node
-import io.github.jmltoolkit.lint.JmlLintingConfig
-import io.github.jmltoolkit.lint.JmlLintingFacade
-import io.github.jmltoolkit.lint.LintProblem
 import io.github.jmltoolkit.prettyprinting.PpCommand
 import java.io.File
 import java.io.FileNotFoundException
@@ -71,19 +66,8 @@ class Main : CliktCommand("jmltk") {
 
 abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     val activeJmlKeys by option("--jml-key").multiple()
-    val verbose by option("--verbose", "-v", help = "Level of verbosity").int().default(1)
     val disableJml by option("--disable-jml").flag()
     val files by argument("").file().multiple()
-
-    fun lint(nodes: Collection<Node>) {
-        val lconfig: JmlLintingConfig = createLinterConfiguration()
-        val problems = JmlLintingFacade(lconfig).lint(nodes)
-        for (problem in problems) {
-            report(problem)
-        }
-    }
-
-    private fun createLinterConfiguration(): JmlLintingConfig = JmlLintingConfig()
 
     internal var parseFailed: Boolean = false
         private set
@@ -173,10 +157,6 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     }
 
     private fun report(problem: Problem) {
-        echo(problem.toString(), err = true)
-    }
-
-    private fun report(problem: LintProblem) {
         echo(problem.toString(), err = true)
     }
 }

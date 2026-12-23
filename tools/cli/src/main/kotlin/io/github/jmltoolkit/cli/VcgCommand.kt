@@ -6,6 +6,7 @@ package io.github.jmltoolkit.cli
 
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
@@ -120,6 +121,12 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         "Verification condition generation for Java + JML (SMT backend, experimental)."
 
     override fun run() {
+        if (unroll <= 0) {
+            throw UsageError("--loop-unroll must be a positive integer (got $unroll)")
+        }
+        if (vcgTimeout <= 0) {
+            throw UsageError("--vcg-timeout must be a positive integer (got $vcgTimeout)")
+        }
         if (files.isEmpty()) {
             throw CliktError("no input files", statusCode = 1)
         }

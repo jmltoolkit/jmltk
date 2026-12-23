@@ -57,7 +57,6 @@ fun CreateStartScripts.shortenWindowsClasspathLine() {
 fun createLauncher(name: String, mainClassName: String) =
     tasks.register<CreateStartScripts>("${name}StartScripts") {
         description = "Create a start script for $name"
-        classpath = tasks.named<CreateStartScripts>("startScripts").get().classpath
         defaultJvmOpts = listOf("--enable-native-access=ALL-UNNAMED") + googleJavaFormatExports
         applicationName = name
         mainClass.set(mainClassName)
@@ -86,11 +85,11 @@ distributions {
 
             from("distribution") {
                 into(".")
+                exclude(".jmltk-release-date")
+            }
+            from("distribution/.jmltk-release-date") {
+                into(".")
                 expand(
-                    "name" to rootProject.name,
-                    "version" to rootProject.version,
-                    "groupId" to rootProject.group,
-                    "artifactId" to "jmlparser-core",
                     "date" to LocalDateTime.now(ZoneId.of("UTC")).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
                 )
             }

@@ -22,6 +22,7 @@ import com.github.javaparser.ast.jml.expr.JmlBinaryInfixExpr
 import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlMatchArm
 import com.github.javaparser.ast.jml.expr.JmlMatchExpr
+import com.github.javaparser.ast.jml.body.JmlPredicateDeclaration
 import com.github.javaparser.ast.jml.expr.JmlMultiCompareExpr
 import com.github.javaparser.ast.jml.expr.JmlSetComprehensionExpr
 import com.github.javaparser.ast.jml.expr.JmlWildcardPattern
@@ -37,6 +38,7 @@ import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SList
 import io.github.jmltoolkit.smt.model.SmtType
 import io.github.jmltoolkit.smt.solver.SExprParser
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -465,6 +467,29 @@ internal class WDVisitorExprTest {
         assertTrue(parsed.right === right, "right operand was replaced")
         assertTrue(left.parentNode.orElse(null) === parsed, "left operand was reparented")
         assertTrue(right.parentNode.orElse(null) === parsed, "right operand was reparented")
+    }
+
+    @Test
+    fun predicateWellDefinednessDelegatesToBody() {
+        val config = ParserConfiguration()
+        config.isProcessJml = true
+        val parser = JavaParser(config)
+        val cu = parser.parse(
+            """
+            public class P {
+                //@ instance predicate Pred(int i) = i > 0;
+            }
+            """.trimIndent()
+        ).result.orElseThrow()
+        val predicate = cu.findAll(JmlPredicateDeclaration::class.java).single()
+
+        val query = SmtQuery()
+        val visitor = WDVisitorExpr(query, BitVectorArithmeticTranslator(query))
+        // The well-definedness of a predicate declaration is the well-definedness of its body.
+        assertEquals(
+            predicate.body.accept(visitor, null).toString(),
+            predicate.accept(visitor, null).toString()
+        )
     }
 
     private fun assertTrueTerm(term: SExpr, message: String = "") {

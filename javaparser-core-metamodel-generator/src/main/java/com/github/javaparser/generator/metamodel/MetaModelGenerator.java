@@ -258,6 +258,7 @@ public class MetaModelGenerator extends AbstractGenerator {
             add(JmlRepresentsDeclaration.class);
             add(JmlClassAccessibleDeclaration.class);
             add(JmlLemmaDeclaration.class);
+            add(JmlPredicateDeclaration.class);
 
             // KEY
             add(KeyAbstractExecutionContext.class);

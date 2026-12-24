@@ -398,4 +398,6 @@ public interface VoidVisitor<A> {
     void visit(JmlVariablePattern n, A arg);
 
     void visit(JmlWildcardPattern n, A arg);
+
+    void visit(JmlPredicateDeclaration n, A arg);
 }

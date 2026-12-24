@@ -954,4 +954,9 @@ public abstract class VoidVisitorWithDefaults<A> implements VoidVisitor<A> {
     public void visit(final JmlWildcardPattern n, final A arg) {
         defaultAction(n, arg);
     }
+
+    @Override
+    public void visit(final JmlPredicateDeclaration n, final A arg) {
+        defaultAction(n, arg);
+    }
 }

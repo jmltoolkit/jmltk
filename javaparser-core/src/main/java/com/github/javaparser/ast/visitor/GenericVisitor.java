@@ -402,4 +402,6 @@ public interface GenericVisitor<R, A> {
     R visit(JmlVariablePattern n, A arg);
 
     R visit(JmlWildcardPattern n, A arg);
+
+    R visit(JmlPredicateDeclaration n, A arg);
 }

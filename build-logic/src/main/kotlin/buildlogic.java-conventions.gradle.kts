@@ -1,5 +1,6 @@
 @file:Suppress("UnstableApiUsage")
 
+import net.ltgt.gradle.errorprone.errorprone
 import com.diffplug.spotless.LineEnding
 import org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier
 
@@ -14,6 +15,7 @@ plugins {
     id("com.github.ben-manes.versions")
     id("org.jetbrains.dokka")
     jacoco
+    id("net.ltgt.errorprone")
 }
 
 val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
@@ -26,6 +28,8 @@ repositories {
 }
 
 dependencies {
+    implementation("com.google.errorprone:error_prone_core:2.50.0")
+
     // Mordant < 3.1.0 uses the JDK 22 FFM MemoryLayout.varHandle signature and crashes with
     // ClassCastException on JDK 21 terminals; 3.1.x falls back to JNA below JDK 22.
     constraints {
@@ -67,6 +71,12 @@ tasks.withType<JavaCompile> {
     //options.compilerArgs.add("-Xlint:all,-deprecation,-removal")
     options.compilerArgs.add("-Xlint:-dep-ann")
     //"-Werror", // Terminates compilation when warnings occur.
+    options.errorprone {
+        disableWarningsInGeneratedCode = true
+    }
+    options.compilerArgs.addAll(listOf(
+        "--should-stop=ifError=FLOW",
+        "-XDaddTypeAnnotationsToSymbol=true"))
 }
 
 tasks.withType<Javadoc> {

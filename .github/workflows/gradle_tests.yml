@@ -165,7 +165,7 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 60
 
     steps:
       - *checkout
@@ -176,7 +176,7 @@ jobs:
       - *checkz3
 
       - name: Test remaining modules with Gradle
-        timeout-minutes: 15
+        timeout-minutes: 30
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |

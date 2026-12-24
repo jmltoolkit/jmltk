@@ -339,7 +339,13 @@ class AstRepository(val server: JmlLanguageServer) {
 
     fun getParseResult(path: Uri): CompletableFuture<ParseResult<CompilationUnit>> {
         synchronized(inParsing) {
-            inParsing[path]?.let { return it }
+            inParsing[path]?.let { existing ->
+                // A failed parse can complete just before whenComplete removes it from the map;
+                // never hand that completed failure to a later request (the file may now exist
+                // or the failure may have been transient).
+                if (!existing.isCompletedExceptionally) return existing
+                inParsing.remove(path, existing)
+            }
             val future = CompletableFuture.supplyAsync { parseSync(path) }
             // Publish the future before attaching the cleanup, so a parse that completes on
             // another thread can never be re-inserted into the map after its removal.

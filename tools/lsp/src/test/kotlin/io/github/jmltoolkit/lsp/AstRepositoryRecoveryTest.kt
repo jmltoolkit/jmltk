@@ -4,11 +4,15 @@
  */
 package io.github.jmltoolkit.lsp
 
+import com.github.javaparser.ParseResult
+import com.github.javaparser.ast.CompilationUnit
 import com.google.common.truth.Truth.assertThat
 import org.eclipse.lsp4j.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 
 class AstRepositoryRecoveryTest : TestUtilities() {
     // `documentSymbol` returns the file symbol with the types as children, so collect the whole tree.
@@ -28,6 +32,17 @@ class AstRepositoryRecoveryTest : TestUtilities() {
         docService.hover(HoverParams(TextDocumentIdentifier(uri), Position(0, 0))).get()
         target.toFile().writeText("class Later { int a; }")
         assertThat(names(uri)).contains("Later")
+    }
+
+    @Test
+    fun `a completed failed parse in the in-flight map is not reused`(@TempDir dir: Path) {
+        val target = dir.resolve("Later.java").also { it.toFile().writeText("class Later { int a; }") }
+        val uri = Uri(target.toUri().toString())
+        val repo = (docService as JmlTextDocumentService).repo
+        val failed = CompletableFuture<ParseResult<CompilationUnit>>()
+        failed.completeExceptionally(IOException("missing"))
+        repo.inParsing[uri] = failed
+        assertThat(repo.getParseResult(uri).get().isSuccessful).isTrue()
     }
 
     @Test

@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.prettyprinting
 
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 
 class LatexRendererTest {
@@ -29,6 +30,20 @@ class LatexRendererTest {
         )
         assertThat(LatexRenderer(raw = false).render(spans))
             .isEqualTo("\\PYG{p}{\\PYGZob{}}\\PYG{n}{a\\PYGZus{}b}\\PYG{s}{\\PYGZbs{}}\\PYG{o}{\\PYGZlt{}}")
+    }
+
+    @Test
+    fun `minted mode escapes text spans with pygments macros`() {
+        val spans = listOf(Span("\\{ '&_"))
+        assertThat(LatexRenderer(raw = false).render(spans))
+            .isEqualTo("\\PYGZbs{}\\PYGZob{} \\PYGZsq{}\\PYGZam{}\\PYGZus{}")
+    }
+
+    @Test
+    fun `raw mode matches pygments macros for text spans with latex escaping`() {
+        val spans = listOf(Span("\\{ '&_"))
+        assertThat(LatexRenderer(raw = true).render(spans))
+            .isEqualTo("\\textbackslash{}\\{ \\textquotesingle{}\\&\\_")
     }
 
     @Test
@@ -66,10 +81,35 @@ class LatexRendererTest {
     }
 
     @Test
+    fun `preamble requires raw mode`() {
+        assertThatThrownBy { LatexRenderer(raw = false).preamble() }
+            .isInstanceOf(IllegalArgumentException::class.java)
+    }
+
+    @Test
     fun `minted mode keeps newlines outside macros`() {
         val out = LatexRenderer(raw = false).render(
             listOf(Span("/* a\nb */", StyleClass.COMMENT_MULTILINE))
         )
         assertThat(out).isEqualTo("\\PYG{cm}{/* a}\n\\PYG{cm}{b */}")
+    }
+
+    @Test
+    fun `minted mode keeps crlf outside macros`() {
+        val out = LatexRenderer(raw = false).render(
+            listOf(Span("/* a\r\nb */", StyleClass.COMMENT_MULTILINE))
+        )
+        assertThat(out).isEqualTo("\\PYG{cm}{/* a}\r\n\\PYG{cm}{b */}")
+        assertThat(out).doesNotContain("\r\\")
+        assertThat(Regex("(?<!\r)\n").containsMatchIn(out)).isFalse()
+    }
+
+    @Test
+    fun `raw mode keeps crlf outside macros`() {
+        val out = LatexRenderer(raw = true).render(
+            listOf(Span("/* a\r\nb */", StyleClass.COMMENT_MULTILINE))
+        )
+        assertThat(out).isEqualTo("\\jmlcm{/* a}\r\n\\jmlcm{b */}")
+        assertThat(Regex("(?<!\r)\n").containsMatchIn(out)).isFalse()
     }
 }

@@ -120,12 +120,17 @@ class PerInstanceTimeoutTest {
     }
 
     @Test
-    fun aMemoizedResultIgnoresALaterTimeout() {
+    fun memoizationKeysOnSolverAndTimeout() {
         val first = CapturingSolver(listOf(unsat()))
         val res = result(listOf("assert"))
         val memoized = res.check(first, timeoutMillis = 1234L)
-        val other = CapturingSolver(emptyList())
-        assertEquals(memoized, res.check(other, timeoutMillis = 999L))
-        assertEquals(emptyList<Long>(), other.captured, "a memoized result must not re-run the solver")
+        assertEquals(memoized, res.check(first, timeoutMillis = 1234L))
+        assertEquals(listOf(1234L), first.captured, "same solver and timeout must reuse the memoized result")
+        val otherTimeout = res.check(first, timeoutMillis = 999L)
+        assertEquals(listOf(1234L, 999L), first.captured, "a different timeout must re-run the solver")
+        assertEquals(memoized, otherTimeout)
+        val other = CapturingSolver(listOf(unsat()))
+        res.check(other, timeoutMillis = 1234L)
+        assertEquals(listOf(1234L), other.captured, "a different solver must run")
     }
 }

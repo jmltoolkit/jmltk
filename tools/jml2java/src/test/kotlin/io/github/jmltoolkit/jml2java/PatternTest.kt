@@ -4,6 +4,11 @@
  */
 package io.github.jmltoolkit.jml2java
 
+import com.github.javaparser.StaticJavaParser
+import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.stmt.ExpressionStmt
+import com.github.javaparser.ast.stmt.IfStmt
+import com.google.common.truth.Truth
 import io.github.jmltoolkit.utils.Pattern
 import org.junit.jupiter.api.Test
 
@@ -14,16 +19,20 @@ import org.junit.jupiter.api.Test
 internal class PatternTest {
     @Test
     fun matchIf() {
-        val cond = com.github.javaparser.ast.expr.NameExpr("_")
-        val then = com.github.javaparser.ast.stmt.ExpressionStmt()
-        val other = com.github.javaparser.ast.stmt.ExpressionStmt()
-        val ifPattern = Pattern(com.github.javaparser.ast.stmt.IfStmt(cond, then, other))
+        val cond = NameExpr("_")
+        val then = ExpressionStmt()
+        val other = ExpressionStmt()
+        val ifPattern = Pattern(IfStmt(cond, then, other))
         ifPattern.addPlaceholder(cond, "c")
         ifPattern.addPlaceholder(then, "t")
         ifPattern.addPlaceholder(other, "o")
 
-        val candidate = com.github.javaparser.StaticJavaParser.parseStatement("if(a<b+1) print(a); else print(b);")
-        val result1 = ifPattern.match(candidate)
-        println(result1)
+        val candidate = StaticJavaParser.parseStatement("if(a<b+1) print(a); else print(b);")
+        val result = ifPattern.match(candidate)
+        Truth.assertThat(result).isNotNull()
+        Truth.assertThat(result!!["c"].toString()).isEqualTo("a < b + 1")
+        Truth.assertThat(result["t"].toString()).contains("print(a)")
+        Truth.assertThat(result["o"].toString()).contains("print(b)")
+        Truth.assertThat(ifPattern.match(StaticJavaParser.parseStatement("while (a < b) ;"))).isNull()
     }
 }

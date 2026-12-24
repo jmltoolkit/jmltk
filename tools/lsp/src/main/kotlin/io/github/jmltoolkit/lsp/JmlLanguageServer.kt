@@ -12,28 +12,84 @@ import org.eclipse.lsp4j.services.*
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.*
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 /**
  * Cancellation token for an in-flight server-initiated task (e.g. a VCG verification).
+ *
  * The client references it through the `window/workDoneProgress` token; when the client
- * sends `window/workDoneProgress/cancel` the LSP server flips the flag and the running
- * solver process is torn down.
+ * sends `window/workDoneProgress/cancel` the LSP server flips the flag, invokes the
+ * registered cancellation listeners (which interrupt the verification thread/cancel its
+ * future) and tears down the running solver process.
  */
 internal class VerificationHandle(val token: String) {
     private val flag = AtomicBoolean(false)
+    private val cancellationListeners = CopyOnWriteArrayList<() -> Unit>()
+
+    /** Marks this handle cancelled and runs every registered listener exactly once. */
     fun cancel() {
-        flag.set(true)
+        if (flag.compareAndSet(false, true)) {
+            cancellationListeners.forEach { listener -> runCatching { listener() } }
+        }
     }
 
+    /** Whether [cancel] has been called. */
     fun isCancelled(): Boolean = flag.get()
+
+    /**
+     * Registers [action] to run when this handle is cancelled. When the handle is already
+     * cancelled the action runs immediately, so the flag and the work are never out of sync.
+     */
+    fun onCancel(action: () -> Unit) {
+        cancellationListeners.add(action)
+        if (flag.get()) runCatching { action() }
+    }
+
+    /**
+     * Runs [task] on a daemon thread controlled by this handle. Cancelling the handle
+     * interrupts that thread (stopping the underlying blocking/async work) and cancels
+     * the returned future. A task that completes after cancellation is reported as a
+     * [CancellationException], and the thread is a daemon so shutdown can never leak it.
+     */
+    fun <T> startAsync(taskName: String, task: () -> T): CompletableFuture<T> {
+        val future = CompletableFuture<T>()
+        val thread = Thread({
+            try {
+                if (isCancelled()) throw CancellationException("verification cancelled")
+                future.complete(task())
+            } catch (t: Throwable) {
+                if (future.isCancelled) return@Thread
+                if (isCancelled() && t !is CancellationException) {
+                    future.completeExceptionally(CancellationException("verification cancelled").apply { initCause(t) })
+                } else if (t is CancellationException) {
+                    future.completeExceptionally(t)
+                } else {
+                    future.completeExceptionally(t)
+                }
+            }
+        }, "jml-$taskName-$token").apply { isDaemon = true }
+        onCancel {
+            thread.interrupt()
+            future.cancel(true)
+        }
+        if (isCancelled()) {
+            future.cancel(true)
+        } else {
+            thread.start()
+        }
+        return future
+    }
 }
 
-class JmlLanguageServer :
-    LanguageServer,
+class JmlLanguageServer(
+    /** Opt-in: create a default `jmlproject.json` in each workspace folder during [initialize]. */
+    private val createProjectFile: Boolean = false
+) : LanguageServer,
     LanguageClientAware {
     internal val jmlTextDocumentService by lazy { JmlTextDocumentService(this) }
     internal val jmlWorkspaceService by lazy { JmlWorkspaceService(this) }
@@ -43,16 +99,24 @@ class JmlLanguageServer :
     internal lateinit var workspaceFolders: List<WorkspaceFolder>
     internal lateinit var capabilities: ClientCapabilities
 
-    internal val jmlNotebookDocumentServices by lazy { JmlNotebookDocumentServices() }
+    /** Workspace folders collected so far (`emptyList()` before initialization). */
+    internal val initializedWorkspaceFolders: List<WorkspaceFolder>
+        get() = if (::workspaceFolders.isInitialized) workspaceFolders else emptyList()
 
     internal val config = ProjectDefinitionService()
+
+    /** Whether this server was configured to create missing `jmlproject.json` files. */
+    internal val createProjectFileOptIn: Boolean
+        get() = createProjectFile || initializationCreateProjectFile
+
+    private var initializationCreateProjectFile: Boolean = false
 
     internal val actions by lazy {
         ServiceLoader.load(LspAction::class.java).toList()
     }
 
     /** Cancellation handles of in-flight verifications, keyed by progress token. */
-    private val runningVerifications = ConcurrentHashMap<String, VerificationHandle>()
+    internal val runningVerifications = ConcurrentHashMap<String, VerificationHandle>()
 
     /** Starts a new cancellable verification session; call [endVerification] when done. */
     internal fun beginVerification(): VerificationHandle {
@@ -73,20 +137,22 @@ class JmlLanguageServer :
     }
 
     override fun initialize(params: InitializeParams): CompletableFuture<InitializeResult> {
-        rootFolder = params.rootUri?.let { Uri(it).path }
-            ?: params.rootPath?.let { Paths.get(it) }
-            ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
-
         val declared = params.workspaceFolders?.takeIf { it.isNotEmpty() }
         val folders = declared
             ?: params.rootUri?.let { listOf(WorkspaceFolder(it, "root")) }
             ?: params.rootPath?.let { listOf(WorkspaceFolder(Paths.get(it).toUri().toString(), "root")) }
             ?: emptyList()
         workspaceFolders = folders
-        capabilities = params.capabilities
+        rootFolder = params.rootUri?.let { Uri(it).path }
+            ?: folders.firstOrNull()?.let { Uri(it.uri).path }
+            ?: params.rootPath?.let { Paths.get(it) }
+            ?: Paths.get(".").toAbsolutePath() // no better clue what to-do
+        capabilities = params.capabilities ?: ClientCapabilities()
 
+        val options = params.initializationOptions as? Map<*, *>
+        initializationCreateProjectFile = options?.get("createProjectFile") == true
         // a bare rootUri/rootPath supplies an existing config, but gets no default file written
-        config.update(folders.map { Uri(it.uri) }, createMissing = declared != null)
+        config.update(folders.map { Uri(it.uri) }, createMissing = declared != null || createProjectFileOptIn)
 
         return CompletableFuture.supplyAsync {
             val capabilities = ServerCapabilities()
@@ -115,7 +181,9 @@ class JmlLanguageServer :
             capabilities.semanticTokensProvider = SemanticTokensWithRegistrationOptions(
                 LEGEND, SemanticTokensServerFull(false), false,
                 listOf(
-                    DocumentFilter("java", "file", Either.forLeft("**/*.{jml,java}")),
+                    // `.jml` is intentionally not advertised until the `.jml` document type is
+                    // parsed/highlighted; currently only Java/JML comments are supported.
+                    DocumentFilter("java", "file", Either.forLeft("**/*.java")),
                     DocumentFilter("key", "file", Either.forLeft("**/*.key")),
                 )
             )
@@ -128,15 +196,16 @@ class JmlLanguageServer :
     }
 
     override fun shutdown(): CompletableFuture<Any> {
+        val handles = runningVerifications.values.toList()
+        runningVerifications.clear()
+        handles.forEach { it.cancel() }
         config.close()
-        return CompletableFuture.completedFuture("ok")
+        return CompletableFuture.completedFuture(null)
     }
 
     override fun exit() {
         exitProcess(0)
     }
-
-    override fun getNotebookDocumentService(): NotebookDocumentService = jmlNotebookDocumentServices
 
     override fun getTextDocumentService(): TextDocumentService = jmlTextDocumentService
 

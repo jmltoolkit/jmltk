@@ -9,7 +9,8 @@ package io.github.jmltoolkit.lint.rules.locset
  *
  * A locset denotes a set of memory locations (as used in `assignable`, `accessible`,
  * `modifiable` and `modifies` clauses). We approximate the concrete semantics
- * `P(Set<Location>)` by a reduced product of two independent three-level chains:
+ * `P(Set<Location>)` by a reduced product of two independent three-level chains,
+ * plus a lightweight shape tag to keep distinct wildcard patterns apart:
  *
  * ```
  *              Emptiness                     Universality
@@ -68,10 +69,29 @@ enum class Universality {
 }
 
 /**
- * One abstract locset value: the product of [Emptiness] and [Universality].
+ * The shape of a locset expression, kept so that `a[*]` and `o.*` (which have the
+ * same emptiness/universality abstraction) remain distinguishable.
+ */
+enum class LocShape {
+    /** No specific shape information. */
+    UNKNOWN,
+
+    /** One concrete location (`this`, `o.f`, `a[i]`). */
+    SINGLE,
+
+    /** All elements of one array (`a[*]`, `a[0..n]`). */
+    ARRAY_ELEMENTS,
+
+    /** All fields of one object (`o.*`). */
+    OBJECT_FIELDS,
+}
+
+/**
+ * One abstract locset value: the product of [Emptiness] and [Universality],
+ * with an optional [LocShape] tag.
  *
  * The standard library values are:
- *  - [NOTHING] — `\\nothing` / `\\strictly_nothing`,
+ *  - [NOTHING] — `\\nothing` / `\\strictly_nothing` / `\\empty`,
  *  - [EVERYTHING] — `\\everything`,
  *  - [SINGLE_LOCATION] — one concrete location (a field, an array cell, `this`),
  *  - [ALL_ARRAY_ELEMENTS] — `a[*]`, all elements of one array,
@@ -79,8 +99,11 @@ enum class Universality {
  *  - [TOP] — no information,
  *  - [BOTTOM] — contradictory, concretizes to the empty set family.
  */
-data class AbsLoc(val empty: Emptiness, val univ: Universality) {
-
+data class AbsLoc(
+    val empty: Emptiness,
+    val univ: Universality,
+    val shape: LocShape = LocShape.UNKNOWN,
+) {
     /** The locset is provably empty: it cannot denote any location. */
     val alwaysEmpty: Boolean get() = empty == Emptiness.DEF_EMPTY
 
@@ -94,37 +117,57 @@ data class AbsLoc(val empty: Emptiness, val univ: Universality) {
      * Set union, the semantics of the comma-separated expression list of a frame
      * clause (`assignable e1, e2` = `e1 ∪ e2`):
      *  - the union is empty iff both parts are empty (`∅ ∪ S = S`),
-     *  - the union contains everything iff either part does.
+     *  - the union contains everything iff either part does,
+     *  - the union does not contain everything iff neither part does or one is unknown.
      */
     infix fun union(that: AbsLoc): AbsLoc {
         val e = when {
+            this.empty == Emptiness.DEF_NONEMPTY || that.empty == Emptiness.DEF_NONEMPTY ->
+                Emptiness.DEF_NONEMPTY
+
             this.empty == Emptiness.MAYBE || that.empty == Emptiness.MAYBE -> Emptiness.MAYBE
-            this.empty == Emptiness.DEF_EMPTY -> that.empty
-            that.empty == Emptiness.DEF_EMPTY -> this.empty
-            else -> Emptiness.DEF_NONEMPTY
+
+            else -> Emptiness.DEF_EMPTY
         }
         val u = when {
-            this.univ == Universality.MAYBE || that.univ == Universality.MAYBE -> Universality.MAYBE
-
             this.univ == Universality.DEF_UNIV || that.univ == Universality.DEF_UNIV ->
                 Universality.DEF_UNIV
 
+            this.univ == Universality.MAYBE || that.univ == Universality.MAYBE ->
+                Universality.MAYBE
+
             else -> Universality.DEF_NOT_UNIV
         }
-        return AbsLoc(e, u)
+        val s = when {
+            this.empty == Emptiness.DEF_EMPTY && that.empty == Emptiness.DEF_EMPTY ->
+                LocShape.UNKNOWN
+
+            this.empty == Emptiness.DEF_EMPTY -> that.shape
+
+            that.empty == Emptiness.DEF_EMPTY -> this.shape
+
+            u == Universality.DEF_UNIV -> LocShape.UNKNOWN
+
+            this.shape == that.shape -> this.shape
+
+            else -> LocShape.UNKNOWN
+        }
+        return AbsLoc(e, u, s)
     }
 
     /**
      * Set intersection: dual to [union].
      *  - empty if either part is empty,
-     *  - contains everything iff both parts do (and is then non-empty).
+     *  - contains everything iff both parts do (and is then non-empty),
+     *  - does not contain everything if either part definitely does not.
      */
     infix fun intersect(that: AbsLoc): AbsLoc {
         val u = when {
-            this.univ == Universality.MAYBE || that.univ == Universality.MAYBE -> Universality.MAYBE
-
             this.univ == Universality.DEF_NOT_UNIV || that.univ == Universality.DEF_NOT_UNIV ->
                 Universality.DEF_NOT_UNIV
+
+            this.univ == Universality.MAYBE || that.univ == Universality.MAYBE ->
+                Universality.MAYBE
 
             else -> Universality.DEF_UNIV
         }
@@ -134,10 +177,14 @@ data class AbsLoc(val empty: Emptiness, val univ: Universality) {
 
             u == Universality.DEF_UNIV -> Emptiness.DEF_NONEMPTY
 
-            // everything ∈ S ∩ T
             else -> Emptiness.MAYBE
         }
-        return AbsLoc(e, u)
+        val s = when {
+            e == Emptiness.DEF_EMPTY || u == Universality.DEF_UNIV -> LocShape.UNKNOWN
+            this.shape == that.shape -> this.shape
+            else -> LocShape.UNKNOWN
+        }
+        return AbsLoc(e, u, s)
     }
 
     /**
@@ -145,56 +192,66 @@ data class AbsLoc(val empty: Emptiness, val univ: Universality) {
      *  - empty if this is empty,
      *  - empty if that contains everything and this is definitely finite,
      *  - unchanged if that is empty,
+     *  - can not contain `\everything` if that contains `\everything`,
      *  - contains everything if this contains everything and that is empty.
      */
     infix fun minus(that: AbsLoc): AbsLoc {
         val e = when {
             this.empty == Emptiness.DEF_EMPTY -> Emptiness.DEF_EMPTY
 
-            that.univ == Universality.DEF_UNIV && this.univ == Universality.DEF_NOT_UNIV ->
-                Emptiness.DEF_EMPTY
+            that.univ == Universality.DEF_UNIV &&
+                this.univ == Universality.DEF_NOT_UNIV -> Emptiness.DEF_EMPTY
 
             that.empty == Emptiness.DEF_EMPTY -> this.empty
 
             else -> Emptiness.MAYBE
         }
         val u = when {
-            this.univ == Universality.DEF_UNIV && that.empty == Emptiness.DEF_EMPTY ->
-                Universality.DEF_UNIV
+            that.univ == Universality.DEF_UNIV -> Universality.DEF_NOT_UNIV
 
             this.univ == Universality.DEF_NOT_UNIV -> Universality.DEF_NOT_UNIV
 
+            this.univ == Universality.DEF_UNIV && that.empty == Emptiness.DEF_EMPTY ->
+                Universality.DEF_UNIV
+
             else -> Universality.MAYBE
         }
-        return AbsLoc(e, u)
+        val s = when {
+            e == Emptiness.DEF_EMPTY -> LocShape.UNKNOWN
+            that.empty == Emptiness.DEF_EMPTY -> this.shape
+            else -> LocShape.UNKNOWN
+        }
+        return AbsLoc(e, u, s)
     }
 
-    override fun toString(): String = when {
-        isBottom -> "BOTTOM"
-        alwaysEmpty -> "NOTHING"
-        containsEverything -> "EVERYTHING"
-        this == TOP -> "TOP"
-        this == SINGLE_LOCATION -> "SINGLE_LOCATION"
-        this == ALL_ARRAY_ELEMENTS -> "ALL_ARRAY_ELEMENTS"
-        this == ALL_OBJECT_FIELDS -> "ALL_OBJECT_FIELDS"
-        else -> "($empty, $univ)"
+    override fun toString(): String = when (this) {
+        BOTTOM -> "BOTTOM"
+        NOTHING -> "NOTHING"
+        EVERYTHING -> "EVERYTHING"
+        SINGLE_LOCATION -> "SINGLE_LOCATION"
+        ALL_ARRAY_ELEMENTS -> "ALL_ARRAY_ELEMENTS"
+        ALL_OBJECT_FIELDS -> "ALL_OBJECT_FIELDS"
+        TOP -> "TOP"
+        else -> "($empty, $univ, $shape)"
     }
 
     companion object {
         /** `α(∅)` — the empty locset. */
         val NOTHING = AbsLoc(Emptiness.DEF_EMPTY, Universality.DEF_NOT_UNIV)
 
-        /** `α({\\everything})` — the full locset. */
+        /** `α({everything})` — the full locset. */
         val EVERYTHING = AbsLoc(Emptiness.DEF_NONEMPTY, Universality.DEF_UNIV)
 
-        /** One concrete location: a field, an array cell, `this`, `\\result`. */
-        val SINGLE_LOCATION = AbsLoc(Emptiness.DEF_NONEMPTY, Universality.DEF_NOT_UNIV)
+        /** One concrete location: a field, an array cell, `this`, `\result`. */
+        val SINGLE_LOCATION = AbsLoc(Emptiness.DEF_NONEMPTY, Universality.DEF_NOT_UNIV, LocShape.SINGLE)
 
         /** `a[*]`: all elements of a single array. A zero-length array yields no locations. */
-        val ALL_ARRAY_ELEMENTS = AbsLoc(Emptiness.MAYBE, Universality.DEF_NOT_UNIV)
+        val ALL_ARRAY_ELEMENTS =
+            AbsLoc(Emptiness.MAYBE, Universality.DEF_NOT_UNIV, LocShape.ARRAY_ELEMENTS)
 
         /** `o.*`: all fields of a single object; `o` may be null. */
-        val ALL_OBJECT_FIELDS = AbsLoc(Emptiness.MAYBE, Universality.DEF_NOT_UNIV)
+        val ALL_OBJECT_FIELDS =
+            AbsLoc(Emptiness.MAYBE, Universality.DEF_NOT_UNIV, LocShape.OBJECT_FIELDS)
 
         /** No information. */
         val TOP = AbsLoc(Emptiness.MAYBE, Universality.MAYBE)

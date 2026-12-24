@@ -8,10 +8,10 @@ import com.github.javaparser.JavaParser
 import com.github.javaparser.ParserConfiguration
 import com.google.common.truth.Truth.assertThat
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.nio.file.Paths
-import kotlin.io.path.readText
+import java.util.Locale
 
 /**
  * Test cases for StatisticsTxtOutput.
@@ -37,10 +37,79 @@ internal class StatisticsTxtOutputTest {
     }
 
     @Test
+    fun testColumnNamesWithFormatSpecifiersAreRenderedLiterally() {
+        val writer = StringWriter()
+        val output = StatisticsTxtOutput(PrintWriter(writer), null)
+        val stats = Statistics()
+        stats[StatisticKeys.lemma("%s")] = 7
+        output.start()
+        output.reportLine("c", "m()", stats)
+        output.end()
+        assertThat(writer.toString()).contains("LEMMA_%S")
+        assertThat(writer.toString()).contains("7")
+    }
+
+    @Test
+    fun testRepeatedRunReplacesCollectedRows() {
+        val writer = StringWriter()
+        val output = StatisticsTxtOutput(PrintWriter(writer), null)
+        val stats = Statistics()
+        stats[StatisticKey.SPEC_LINES] = 1
+        output.start()
+        output.run(stats, emptyList())
+        output.run(stats, emptyList())
+        output.end()
+
+        val lines = writer.toString().lines().filter { it.contains("TOTAL") }
+        assertThat(lines).hasSize(1)
+    }
+
+    @Test
+    fun testFormattingUsesRootLocaleDigits() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+            val writer = StringWriter()
+            val output = StatisticsTxtOutput(PrintWriter(writer), setOf("SPEC_LINES"))
+            val stats = Statistics()
+            stats[StatisticKey.SPEC_LINES] = 12345
+            output.start()
+            output.reportLine("c", "m()", stats)
+            output.end()
+            assertThat(writer.toString()).contains("12345")
+            assertThat(writer.toString()).doesNotContain("١٢٣٤٥")
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun testWithIndentRestoresIndentAfterFailure() {
+        val output =
+            object : StatisticOutput(null) {
+                override fun start() {}
+
+                override fun end() {}
+
+                override fun reportLine(type: String, repr: String, summary: Statistics) {}
+
+                fun failInside() {
+                    withIndent { throw IllegalStateException("boom") }
+                }
+
+                fun currentIndent(): Int = indent
+            }
+        assertThrows<IllegalStateException> { output.failInside() }
+        assertThat(output.currentIndent()).isEqualTo(0)
+    }
+
+    @Test
     fun testLengthyJmlExampleWithComprehensiveFeatures() {
-        val code = Paths.get("src/test/resources/VerifiedBankAccount.java").readText()
+        val code =
+            javaClass.getResourceAsStream("/VerifiedBankAccount.java")!!
+                .bufferedReader()
+                .use { it.readText() }
         val output = parse(code)
-        println(output)
 
         // Verify classes are detected
         assertThat(output).contains("VerifiedBankAccount")
@@ -69,14 +138,15 @@ internal class StatisticsTxtOutputTest {
 
         // Verify JML-specific statistics are present
         assertThat(output).containsMatch("(?i)(requires|ensures|invariant|pure|ghost|spec)")
+        assertThat(output).doesNotContain("Optional")
+        assertThat(output).doesNotContain("null")
     }
 
     // ==================== Helper Methods ====================
     private fun parse(code: String): String {
         val parse = javaParser.parse(code)
         require(parse.isSuccessful) {
-            parse.problems.forEach(::println)
-            "Parsing failed!"
+            "Parsing failed: ${parse.problems.joinToString()}"
         }
 
         val cu = parse.result.orElseThrow()

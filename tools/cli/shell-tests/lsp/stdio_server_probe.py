@@ -28,7 +28,9 @@ def start_server():
         cmd,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        # Ignore and discard diagnostics so a verbose server can never block on
+        # a full stderr pipe.
+        stderr=subprocess.DEVNULL,
         cwd=ROOT,
     )
 
@@ -51,10 +53,22 @@ def frame_reader(stream, messages):
                 line = line.decode()
                 if line in ("\r\n", "\n"):
                     break
+                if ":" not in line:
+                    raise RuntimeError(f"malformed LSP header: {line!r}")
                 key, value = line.split(":", 1)
                 if key.lower() == "content-length":
-                    length = int(value.strip())
-            messages.put(json.loads(stream.read(length)))
+                    try:
+                        length = int(value.strip())
+                    except ValueError as error:
+                        raise RuntimeError(f"invalid Content-Length: {value!r}") from error
+                    if length < 0:
+                        raise RuntimeError(f"invalid Content-Length: {value!r}")
+            if length is None:
+                raise RuntimeError("missing Content-Length header")
+            payload = stream.read(length)
+            if len(payload) != length:
+                raise RuntimeError(f"truncated message: expected {length} bytes, got {len(payload)}")
+            messages.put(json.loads(payload))
     except Exception as error:  # noqa: BLE001 - reported by the probe
         messages.put(error)
 

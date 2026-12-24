@@ -4,15 +4,19 @@
  */
 package io.github.jmltoolkit.cli
 
+import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 
 /**
+ * Placeholder command for JML well-definedness checks.
+ *
  * @author Alexander Weigl
  * @version 1 (09.04.23)
  */
-class WdCommand : FileBasedCommand(name = "wd") {
-    override fun help(context: Context): String = "Well-definedness check for JML files."
+class WdCommand : CliktCommand(name = "wd") {
+    override fun help(context: Context): String =
+        "Well-definedness check for JML files (not yet implemented)."
 
-    override fun run(): Unit = throw CliktError("The wd command is not yet implemented.")
+    override fun run(): Unit = throw CliktError("The wd command is not yet implemented.", statusCode = 1)
 }

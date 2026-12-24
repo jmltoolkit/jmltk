@@ -101,6 +101,26 @@ internal class SignalsUnionTypeTest : TestWithJavaParser() {
         assertEquals("java.lang.String", field.resolve().type.describe())
     }
 
+    @Test
+    fun `throwable and error subtypes are accepted`() {
+        val problems = signalsProblems(
+            """
+            class MyThrowable extends Throwable {}
+            class C {
+                /*@ signals (Throwable t) true; @*/
+                void a() throws Throwable {}
+
+                /*@ signals (AssertionError e) true; @*/
+                void b() {}
+
+                /*@ signals (MyThrowable e) true; @*/
+                void c() throws MyThrowable {}
+            }
+            """.trimIndent()
+        )
+        assertTrue(problems.isEmpty(), "Throwable subtypes must be accepted, got: $problems")
+    }
+
     private fun signalsProblems(code: String): List<LintProblem> {
         val result = parser.parse(code)
         assertTrue(result.isSuccessful, result.problems.toString())

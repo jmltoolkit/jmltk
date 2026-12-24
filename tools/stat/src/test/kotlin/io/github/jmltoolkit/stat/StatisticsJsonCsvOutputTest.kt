@@ -31,9 +31,9 @@ class StatisticsJsonCsvOutputTest {
     @Test
     fun `json contains selected columns and escapes names`() {
         val json = renderJson(setOf("SPEC_LINES"))
-        assertThat(json).contains("\"TYPE\": \"C\"")
-        assertThat(json).contains("\"NAME\": \"A \\\"quoted\\\", name\"")
-        assertThat(json).contains("\"SPEC_LINES\": 3")
+        assertThat(json).isEqualTo(
+            "[\n  {\"TYPE\": \"C\", \"NAME\": \"A \\\"quoted\\\", name\", \"SPEC_LINES\": 3}\n]\n"
+        )
         assertThat(json).doesNotContain("REQUIRES_DISJUNCTS")
     }
 
@@ -53,5 +53,32 @@ class StatisticsJsonCsvOutputTest {
         assertThat(sw.toString()).isEqualTo(
             "TYPE,NAME,SPEC_LINES\n\"C\",\"A, B\",3\n"
         )
+    }
+
+    @Test
+    fun `json escapes object keys from parameterized statistics`() {
+        val stats = Statistics()
+        stats[StatisticKeys.lemma("A\"B")] = 1
+        val sw = StringWriter()
+        val out = StatisticsJsonOutput(PrintWriter(sw), null)
+        out.start()
+        out.reportLine("T", "A", stats)
+        out.end()
+        val json = sw.toString()
+        assertThat(json).contains("\"LEMMA_A\\\"B\": 1")
+    }
+
+    @Test
+    fun `csv escapes header names containing separators and quotes`() {
+        val stats = Statistics()
+        stats[StatisticKeys.lemma("A,B\"C")] = 1
+        val sw = StringWriter()
+        val out = StatisticsCsvOutput(PrintWriter(sw), null)
+        out.start()
+        out.reportLine("T", "A", stats)
+        out.end()
+        val lines = sw.toString().lines()
+        assertThat(lines.first()).contains("\"LEMMA_A,B\"\"C\"")
+        assertThat(lines.first().split(",\"LEMMA_").size).isEqualTo(2)
     }
 }

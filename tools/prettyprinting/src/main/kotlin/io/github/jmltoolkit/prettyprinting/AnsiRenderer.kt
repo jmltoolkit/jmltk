@@ -4,7 +4,13 @@
  */
 package io.github.jmltoolkit.prettyprinting
 
-/** ANSI renderer using the Pygments `default` palette quantized to xterm-256 colors. */
+/**
+ * ANSI renderer using the Pygments `default` palette quantized to xterm-256 colors.
+ *
+ * ```kotlin
+ * AnsiRenderer(color = true).render(listOf(Span("class", StyleClass.KEYWORD_DECLARATION)))
+ * ```
+ */
 class AnsiRenderer(private val color: Boolean = true) {
     fun render(spans: List<Span>): String =
         buildString {
@@ -35,7 +41,15 @@ class AnsiRenderer(private val color: Boolean = true) {
         }
 }
 
+/** ANSI color enablement policy: `--no-color` or a non-empty `NO_COLOR` disables color. */
 object ColorSupport {
+    /**
+     * Returns whether ANSI styling should be emitted; [env] defaults to `System.getenv`.
+     *
+     * ```kotlin
+     * ColorSupport.enabled(noColorFlag = false) { "1" } // false
+     * ```
+     */
     fun enabled(
         noColorFlag: Boolean,
         env: (String) -> String? = { System.getenv(it) },

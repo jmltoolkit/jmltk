@@ -69,13 +69,13 @@ class AddBoundary : LspAction {
         }
         val name = variable.nameAsString
         val body = quantified.expressions.first()
-        val access = body.findAll(ArrayAccessExpr::class.java)
-            .firstOrNull { (it.index as? NameExpr)?.nameAsString == name }
-            ?: return null
-        val array = access.name
-        if (array !is NameExpr && array !is FieldAccessExpr) {
+        val arrays = mutableListOf<String>()
+        collectArrayAccesses(body, name, arrays)
+        if (arrays.isEmpty()) {
             return null
         }
+        val guards = arrays.distinct().joinToString(" && ") { array -> "$name < $array.length" }
+        val guard = "0 <= $name && $guards; "
         val start = body.begin.getOrNull()?.asPosition ?: return null
         return CodeAction(title)
             .also {
@@ -83,11 +83,30 @@ class AddBoundary : LspAction {
                     listOf(
                         TextDocumentEdit(
                             VersionedTextDocumentIdentifier(uri, null),
-                            listOf(TextEdit(Range(start, start), "0 <= $name && $name < $array.length; ").asLeft())
+                            listOf(TextEdit(Range(start, start), guard).asLeft())
                         ).asLeft()
                     )
                 )
             }
             .asRight()
+    }
+
+    /**
+     * Collects arrays indexed by the bound [name] in [node], in source order, without
+     * descending into nested quantifiers that shadow [name] with their own binder.
+     */
+    private fun collectArrayAccesses(node: Node, name: String, out: MutableList<String>) {
+        if (node is JmlQuantifiedExpr && node.variables.any { it.nameAsString == name }) {
+            return
+        }
+        if (node is ArrayAccessExpr && (node.index as? NameExpr)?.nameAsString == name ) {
+            val array = node.name
+            if (array is NameExpr || array is FieldAccessExpr) {
+                out.add(array.toString())
+            }
+        }
+        for (child in node.childNodes) {
+            collectArrayAccesses(child, name, out)
+        }
     }
 }

@@ -56,6 +56,42 @@ class AddBoundaryTest {
     }
 
     @Test
+    fun `combines guards for multiple arrays without duplicates`() {
+        val action = boundary(
+            """
+            class T {
+                int[] a;
+                int[] b;
+                //@ invariant (\forall int i; a[i] > 0 && b[i] > 0 && a[i] < 10);
+            }
+            """.trimIndent()
+        )!!.right!!
+        val edit = action.edit.documentChanges.single().left.edits.single().left!!
+        assertThat(edit.newText).isEqualTo("0 <= i && i < a.length && i < b.length; ")
+    }
+
+    @Test
+    fun `ignores accesses shadowed by a nested quantifier`() {
+        val code = """
+            class T {
+                int[] a;
+                int[] b;
+                //@ invariant (\forall int i; (\forall int i; a[i] > 0) && b[i] > 0);
+            }
+        """.trimIndent()
+        val cus = JmlTestSupport.parse(code)
+        val quantifiers = cus.findAll(JmlQuantifiedExpr::class.java)
+        val actions = quantifiers.map { AddBoundary().createCodeAction("file:///A.java", it) }
+        assertThat(actions).hasSize(2)
+        val outer = actions.first { it!!.right!!.title == "Add boundary" && it.right!!.edit.documentChanges.single().left.edits.single().left!!.newText.contains("b.length") }
+        assertThat(outer!!.right!!.edit.documentChanges.single().left.edits.single().left!!.newText)
+            .isEqualTo("0 <= i && i < b.length; ")
+        val inner = actions.first { it!!.right!!.edit.documentChanges.single().left.edits.single().left!!.newText.contains("a.length") }
+        assertThat(inner!!.right!!.edit.documentChanges.single().left.edits.single().left!!.newText)
+            .isEqualTo("0 <= i && i < a.length; ")
+    }
+
+    @Test
     fun `offers nothing when a guard is already present`() {
         assertThat(
             boundary(

@@ -27,18 +27,22 @@ internal object SolverTimeouts {
 
     fun solver(): Solver = Solver(perInstanceMillis)
 
-    /** The verdict symbols a condition's answer can be; Z3 also emits `(error …)` forms. */
+    /** The verdict symbols a condition's answer can be; `(error …)` forms are not verdicts. */
     private val VERDICTS = setOf("sat", "unsat", "unknown")
 
     /**
      * Runs [result.query] with the per-instance budget; fails naming the fixture,
      * the budget and the answered/condition counts when the stream is truncated.
-     * Only verdict forms count as answers: Z3 interleaves `(error …)` warnings with
-     * the verdicts, and counting those would hide a truncated verdict stream.
-     * [solver] is injectable so the truncation failure can be tested with a stub.
+     * Only verdict forms count as answers (error forms are rejected separately by
+     * [assertNoSolverErrors]); [solver] is injectable so the truncation failure can
+     * be tested with a stub.
      */
-    fun runQuery(result: VcgResult, solver: Solver = solver()): SolverAnswer {
-        val timeout = perInstanceMillis
+    fun runQuery(
+        result: VcgResult,
+        solver: Solver = solver(),
+        timeoutMillis: Long = perInstanceMillis,
+    ): SolverAnswer {
+        val timeout = timeoutMillis
         val answered = AtomicInteger()
         val started = System.nanoTime()
         val answer = solver.run(
@@ -57,5 +61,88 @@ internal object SolverTimeouts {
             )
         }
         return answer
+    }
+
+    /**
+     * Consumes any `(error ...)` forms at the current answer position and fails the
+     * test with the solver message and the offending query. Test helpers must call
+     * this before reading every verdict: a leaked error means the query is
+     * ill-sorted or semantically invalid and its verdict cannot be trusted.
+     */
+    fun assertNoSolverErrors(answer: SolverAnswer, result: VcgResult, context: String = "") {
+        val errors = try {
+            answer.consumeErrors()
+        } catch (e: Exception) {
+            listOf("malformed solver answer: ${e.message}")
+        }
+        if (errors.isNotEmpty()) {
+            val label = result.conditions.firstOrNull()?.id?.substringBeforeLast('#') ?: "?"
+            throw AssertionError(
+                "VCG instance `$label`${if (context.isEmpty()) "" else " ($context)"}: " +
+                    "solver reported ${errors.size} error(s): ${errors.joinToString("; ")}" +
+                    "\n${result.query}"
+            )
+        }
+    }
+
+    /**
+     * Checks [result] with the real solver and returns the per-condition statuses,
+     * asserting that the solver reports no errors. This is the shared status helper
+     * for semantic tests; [timeoutMillis] is the per-instance solver budget.
+     */
+    fun checkedStatuses(
+        result: VcgResult,
+        timeoutMillis: Long = perInstanceMillis,
+    ): Map<String, VcgResult.Status> {
+        val answer = runQuery(result, Solver(timeoutMillis), timeoutMillis)
+        val map = LinkedHashMap<String, VcgResult.Status>()
+        for (vc in result.conditions) {
+            assertNoSolverErrors(answer, result)
+            val verdict = when {
+                answer.isSymbol("unsat") -> VcgResult.Status.PROVEN
+                answer.isSymbol("sat") -> VcgResult.Status.FAILED
+                else -> VcgResult.Status.UNKNOWN
+            }
+            map[vc.id] = verdict
+            answer.consume()
+        }
+        assertNoSolverErrors(answer, result)
+        return map
+    }
+
+    /**
+     * Like [checkedStatuses], but a truncated answer stream (timeout/cancellation)
+     * leaves the unanswered conditions as [VcgResult.Status.UNKNOWN] instead of
+     * failing: used only by explicitly documented UNKNOWN-allowance negative checks
+     * (see [VcgResult.checkProgressive]). Solver `(error ...)` forms still fail.
+     */
+    fun checkedStatusesPartial(
+        result: VcgResult,
+        timeoutMillis: Long = perInstanceMillis,
+    ): Map<String, VcgResult.Status> {
+        val answer = try {
+            Solver(timeoutMillis).run(
+                result.query,
+                onForm = null,
+                isCancelled = { false },
+                timeoutMillis = timeoutMillis,
+            )
+        } catch (e: java.io.IOException) {
+            // the process failure must surface, not look like a counterexample/UNKNOWN
+            throw AssertionError("solver process failed: ${e.message}", e)
+        }
+        val map = LinkedHashMap<String, VcgResult.Status>()
+        for (vc in result.conditions) {
+            assertNoSolverErrors(answer, result)
+            val verdict = when {
+                answer.isSymbol("unsat") -> VcgResult.Status.PROVEN
+                answer.isSymbol("sat") -> VcgResult.Status.FAILED
+                else -> VcgResult.Status.UNKNOWN
+            }
+            map[vc.id] = verdict
+            answer.consume()
+        }
+        assertNoSolverErrors(answer, result)
+        return map
     }
 }

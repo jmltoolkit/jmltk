@@ -6,4 +6,12 @@ package io.github.jmltoolkit.cli
 
 import io.github.jmltoolkit.prettyprinting.PpCommand
 
+/**
+ * Pretty-prints or syntax-highlights Java/JML source as the `jmltk format` subcommand.
+ *
+ * Example:
+ * ```bash
+ * jmltk format -p Example.java
+ * ```
+ */
 class PrettyPrintCommand : PpCommand(name = "format")

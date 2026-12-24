@@ -4,21 +4,40 @@
  */
 package io.github.jmltoolkit.jmlstub
 
+import com.github.javaparser.JavaParser
+import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.StaticJavaParser
+import com.github.javaparser.ast.CompilationUnit
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.expr.ArrayInitializerExpr
+import com.github.javaparser.ast.expr.CharLiteralExpr
+import com.github.javaparser.ast.expr.ClassExpr
+import com.github.javaparser.ast.expr.IntegerLiteralExpr
+import com.github.javaparser.ast.expr.NullLiteralExpr
+import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
+import com.github.javaparser.ast.jml.clauses.JmlContract
+import com.github.javaparser.ast.jml.clauses.JmlSimpleExprClause
+import com.github.javaparser.ast.stmt.ThrowStmt
+import com.github.javaparser.ast.type.ArrayType
+import com.github.javaparser.ast.type.PrimitiveType
 import com.github.javaparser.printer.DefaultPrettyPrinter
 import com.github.javaparser.printer.configuration.DefaultPrinterConfiguration
+import com.github.javaparser.symbolsolver.JavaSymbolSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import com.google.common.truth.Truth.assertThat
+import fixture.AnnotatedSample
+import fixture.FixtureAnnotation
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import org.junit.jupiter.api.assertThrowsExactly
-import java.io.File
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.util.stream.Collectors
 import kotlin.io.path.*
-import kotlin.streams.asSequence
 
 /**
  * Tests for JmlStubGenerator functionality.
@@ -28,6 +47,9 @@ import kotlin.streams.asSequence
  */
 class JmlStubGeneratorTest {
     private val generator = StubGenerator(StubConfig())
+
+    @TempDir
+    lateinit var tempDir: Path
 
     @Test
     fun `test stub generation from source string`() {
@@ -89,22 +111,111 @@ class JmlStubGeneratorTest {
     }
 
     @Test
-    fun `test stub with JML contract preserved`() {
+    fun `test source stub strips bodies and preserves JML contracts in AST`() {
         val sourceCode = """
             public class ContractClass {
                 /*@ requires x > 0;
                   ensures \result > 0; */
+                public int compute(int x) {
+                    return 42;
+                }
+            }
+        """.trimIndent()
+
+        val cu = parseWithJml(sourceCode)
+        val stub = generator.run(cu)
+        val output = stub.toString()
+        assertThat(output).doesNotContain("return 42")
+
+        val reparsed = parseWithJml(output)
+        val method = reparsed.findAll(MethodDeclaration::class.java).single { it.nameAsString == "compute" }
+        assertThat(method.body.map { it.statements.size }.orElse(0)).isEqualTo(0)
+        assertThat(method.findAll(JmlContract::class.java)).isNotEmpty()
+
+        val clauses = method.findAll(JmlSimpleExprClause::class.java)
+        val requires = clauses.single { it.kind.value == JmlClauseKeyword.REQUIRES }
+        val ensures = clauses.single { it.kind.value == JmlClauseKeyword.ENSURES }
+        assertThat(requires.expression.toString()).isEqualTo("x > 0")
+        assertThat(ensures.expression.toString()).isEqualTo("\\result > 0")
+    }
+
+    @Test
+    fun `test preserveContracts false removes contracts`() {
+        val sourceCode = """
+            public class ContractClass {
+                /*@ requires x > 0;
+                  ensures \result > 0; */
+                public int compute(int x) {
+                    return 42;
+                }
+            }
+        """.trimIndent()
+
+        val generatorWithConfig = StubGenerator(StubConfig(preserveContracts = false))
+        val stub = generatorWithConfig.run(parseWithJml(sourceCode))
+        assertThat(stub.toString()).doesNotContain("requires")
+        val reparsed = parseWithJml(stub.toString())
+        assertThat(reparsed.findAll(JmlContract::class.java)).isEmpty()
+        assertThat(reparsed.findAll(JmlSimpleExprClause::class.java)).isEmpty()
+    }
+
+    @Test
+    fun `test throwUnsupportedForStubs emits throwing bodies`() {
+        val sourceCode = """
+            public class ThrowingStub {
+                public ThrowingStub() {
+                    int unused = 1;
+                }
+
                 public int compute(int x) {
                     return x * 2;
                 }
             }
         """.trimIndent()
 
-        val config = StubConfig(preserveContracts = true)
-        val generatorWithConfig = StubGenerator(config)
-        val cu = StaticJavaParser.parse(sourceCode)
-        val stub = generatorWithConfig.run(cu)
-        assertThat(stub.toString()).contains("compute")
+        val generatorWithConfig = StubGenerator(StubConfig(throwUnsupportedForStubs = true))
+        val stub = generatorWithConfig.run(StaticJavaParser.parse(sourceCode))
+        val reparsed = StaticJavaParser.parse(stub.toString())
+        val methods = reparsed.findAll(MethodDeclaration::class.java)
+        val compute = methods.single { it.nameAsString == "compute" }
+        val statement = compute.body.orElseThrow().statements.single()
+        assertThat(statement is ThrowStmt).isTrue()
+        val ctor = reparsed.findFirst(com.github.javaparser.ast.body.ConstructorDeclaration::class.java).orElseThrow()
+        assertThat(ctor.body.orElseThrow().statements.single() is ThrowStmt).isTrue()
+    }
+
+    @Test
+    fun `excluded types are removed from emitted compilation units`() {
+        val cu = StaticJavaParser.parse("class A { int a() { return 1; } } class B { int b() { return 2; } }")
+        val generatorWithExclusion = StubGenerator(StubConfig(excludeClasses = listOf("B")))
+        val stub = generatorWithExclusion.run(cu)
+        val emitted = stub.findCompilationUnit().orElseThrow()
+        assertThat(emitted.types().map { it.nameAsString }).containsExactly("A")
+        assertThat(emitted.toString()).doesNotContain("class B")
+    }
+
+    @Test
+    fun `all excluded types fail with a clear error`() {
+        val cu = StaticJavaParser.parse("class A {} class B {}")
+        val generatorWithExclusion = StubGenerator(StubConfig(excludeClasses = listOf("A", "B")))
+        val error = assertThrowsExactly<IllegalArgumentException> {
+            generatorWithExclusion.run(cu)
+        }
+        assertThat(error).hasMessageThat().contains("No stub types generated")
+    }
+
+    @Test
+    fun `test parser configuration clears default jml keys and applies configured keys`() {
+        val generatorWithKeys = StubGenerator(StubConfig(jmlKeys = listOf("esc")))
+        val parserConfig = generatorWithKeys.parser.parserConfiguration
+        assertThat(parserConfig.isProcessJml).isTrue()
+        assertThat(parserConfig.jmlKeys).containsExactly(listOf("esc"))
+    }
+
+    private fun parseWithJml(source: String): CompilationUnit {
+        val parserConfig = ParserConfiguration()
+        parserConfig.setProcessJml(true)
+        return JavaParser(parserConfig).parse(source).result.orElseThrow()
     }
 
     @Test
@@ -120,18 +231,44 @@ class JmlStubGeneratorTest {
         val combiner = ClassStubGenerator(Path("build/classes/java/test/TestClass.class"))
         val result = combiner.generate()
         // Normalize line endings: the pretty printer uses the system separator (CRLF on Windows)
-        val text = result.toString().replace("\r\n", "\n")
+        val text = result.toString().replace("\r\n", "\n").lines().joinToString("\n") { it.trimEnd() }
         assertThat(text).isEqualTo(
             """
             public class TestClass {
 
-                public TestClass();
+                public TestClass() {
+                    throw new UnsupportedOperationException();
+                }
 
-                public int getValue();
+                /*@ public normal_behavior
+                    requires true;
+                    ensures true;
+                    assignable \everything;
 
-                public void setValue(int value);
+                */
+                public java.lang.String getName() {
+                    throw new UnsupportedOperationException();
+                }
 
-                public String getName();
+                /*@ public normal_behavior
+                    requires true;
+                    ensures true;
+                    assignable \everything;
+
+                */
+                public int getValue() {
+                    throw new UnsupportedOperationException();
+                }
+
+                /*@ public normal_behavior
+                    requires true;
+                    ensures true;
+                    assignable \everything;
+
+                */
+                public void setValue(int value) {
+                    throw new UnsupportedOperationException();
+                }
             }
 
         """.trimIndent()
@@ -140,24 +277,30 @@ class JmlStubGeneratorTest {
 
     @Test
     fun `test stub generator with directory`() {
-        // Create a temporary test file
-        val tempDir = File.createTempFile("jmlstub_test", "").parentFile
-        val testFile = File(tempDir, "TestClass.java")
-        testFile.writeText(
+        val sourceFile = tempDir.resolve("Sample.java")
+        sourceFile.writeText(
             """
-            public class TestClass {
-                public void test() {}
+            package sample;
+
+            public class Sample {
+                public int value() {
+                    return 42;
+                }
             }
-        """.trimIndent()
+            """.trimIndent()
         )
 
-        try {
-            // val stubs = generator.generateFromDirectory(tempDir)
-            // Truth.assertThat(stubs).isNotEmpty()
-        } finally {
-            testFile.delete()
-            tempDir.delete()
-        }
+        val stubs = StubGenerator(StubConfig(files = listOf(tempDir))).call()
+
+        assertThat(stubs).hasSize(1)
+        val cu = stubs.single()
+        assertThat(cu.packageDeclaration.orElseThrow().nameAsString).isEqualTo("sample")
+        val output = cu.toString()
+        assertThat(output).doesNotContain("return 42")
+        val method = cu.findAll(MethodDeclaration::class.java).single { it.nameAsString == "value" }
+        assertThat(method.body.map { it.statements.size }.orElse(0)).isEqualTo(0)
+        assertThat(Files.exists(tempDir)).isTrue()
+        assertThat(Files.exists(sourceFile)).isTrue()
     }
 
     @Test
@@ -180,11 +323,23 @@ class JmlStubGeneratorTest {
 
     @Test
     fun `test matchesPattern with double wildcard`() {
-        // ** matches anything including dots
+        // ** matches zero or more package segments
         assertThat(matchesPatternForTest("com.example.MyClass", "**.MyClass")).isTrue()
+        assertThat(matchesPatternForTest("MyClass", "**.MyClass")).isTrue()
         assertThat(matchesPatternForTest("com.example.MyClass", "com.**")).isTrue()
+        assertThat(matchesPatternForTest("com", "com.**")).isTrue()
         assertThat(matchesPatternForTest("com.example.subpkg.MyClass", "com.**.MyClass")).isTrue()
+        assertThat(matchesPatternForTest("com.MyClass", "com.**.MyClass")).isTrue()
         assertThat(matchesPatternForTest("com.deep.nested.pkg.MyClass", "**.MyClass")).isTrue()
+    }
+
+    @Test
+    fun `test matchesPattern escapes regex metacharacters including backslash`() {
+        assertThat(matchesPatternForTest("com\\d.MyClass", "com\\d.MyClass")).isTrue()
+        assertThat(matchesPatternForTest("com1.MyClass", "com\\d.MyClass")).isFalse()
+        assertThat(matchesPatternForTest("com.(a+b).MyClass", "com.(a+b).MyClass")).isTrue()
+        assertThat(matchesPatternForTest("com.aab.MyClass", "com.(a+b).MyClass")).isFalse()
+        assertThat(matchesPatternForTest("com.[x].MyClass", "com.[x].MyClass")).isTrue()
     }
 
     @Test
@@ -214,21 +369,158 @@ class JmlStubGeneratorTest {
         assertThat(matchesPatternForTest("javax.servlet.http.HttpServlet", "javax.**.http.*")).isTrue()
     }
 
+    @Test
+    fun `test annotation conversion handles null char arrays class and enum values`() {
+        val annotation = AnnotatedSample::class.java.getAnnotation(FixtureAnnotation::class.java)
+        val imports = mutableSetOf<String>()
+        val expr = annotation.toJavaParser(imports)
+        assertThat(expr).isInstanceOf(com.github.javaparser.ast.expr.NormalAnnotationExpr::class.java)
+        val pairs = (expr as com.github.javaparser.ast.expr.NormalAnnotationExpr).pairs
+            .associateBy { it.nameAsString }
+        assertThat(pairs["letter"]!!.value).isInstanceOf(CharLiteralExpr::class.java)
+        assertThat(pairs["letter"]!!.value.toString()).isEqualTo("'z'")
+        val numbers = pairs["numbers"]!!.value as ArrayInitializerExpr
+        assertThat(numbers.values.map { it.toString() }).containsExactly("1", "2", "3").inOrder()
+        assertThat(numbers.values[0]).isInstanceOf(IntegerLiteralExpr::class.java)
+        val classValue = pairs["type"]!!.value as ClassExpr
+        assertThat(classValue.typeAsString).isEqualTo("java.lang.String")
+        assertThat(pairs["unit"]!!.value.toString()).isEqualTo("java.util.concurrent.TimeUnit.SECONDS")
+        assertThat(pairs["text"]!!.value.toString()).isEqualTo("\"hello\"")
+        assertThat(imports).contains("java.util.concurrent.TimeUnit")
+
+        val nullValue: Any? = null
+        assertThat(nullValue.toExpression()).isInstanceOf(NullLiteralExpr::class.java)
+    }
+
+    @Test
+    fun `test JRE stub preserves type variables generics arrays varargs and annotations`() {
+        val cu = JREClassStubGenerator(AnnotatedSample::class.java).generate()
+        val output = cu.toString()
+        val reparsed = StaticJavaParser.parse(output)
+        val type = reparsed.types().single() as ClassOrInterfaceDeclaration
+
+        val imports = reparsed.imports.map { it.nameAsString }
+        assertThat(imports).contains("java.io.File")
+        assertThat(imports).contains("java.util.List")
+        assertThat(imports).contains("java.util.Map")
+        assertThat(imports).contains("java.util.concurrent.TimeUnit")
+
+        val filesField = type.fields.single { it.variables.single().nameAsString == "files" }
+        val filesType = filesField.variables.single().type
+        assertThat(filesType).isInstanceOf(ArrayType::class.java)
+        assertThat((filesType as ArrayType).componentType.toString()).isEqualTo("java.io.File")
+        assertThat(filesField.annotations).hasSize(1)
+
+        val lookupField = type.fields.single { it.variables.single().nameAsString == "lookup" }
+        assertThat(lookupField.variables.single().type.toString())
+            .isEqualTo("java.util.Map<java.lang.String, java.util.List<java.lang.Integer>>")
+
+        val process = type.methods.single { it.nameAsString == "process" }
+        assertThat(process.typeParameters.map { it.nameAsString }).containsExactly("T")
+        assertThat(process.type.toString()).isEqualTo("java.util.List<T>")
+        assertThat(process.annotations).hasSize(1)
+        assertThat(process.body.isPresent).isTrue()
+        assertThat(process.body.orElseThrow().statements.single()).isInstanceOf(ThrowStmt::class.java)
+
+        val input = process.parameters[0]
+        assertThat(input.type.toString()).isEqualTo("java.util.Map<java.lang.String, T>")
+        assertThat(input.annotations).hasSize(1)
+        val rest = process.parameters[1]
+        assertThat(rest.isVarArgs).isTrue()
+        assertThat(rest.type.toString()).isEqualTo("java.lang.String")
+    }
+
+    @Test
+    fun `test JRE List stub declares type parameter emits generics and resolves`() {
+        val cu = JREClassStubGenerator(Class.forName("java.util.List")).generate()
+        val output = cu.toString()
+        assertThat(output).doesNotContain("$")
+        val reparsed = StaticJavaParser.parse(output)
+        val type = reparsed.types().single() as ClassOrInterfaceDeclaration
+        assertThat(type.typeParameters.map { it.nameAsString }).containsExactly("E")
+
+        val staticOf = type.methods.single { it.nameAsString == "of" && it.parameters.isEmpty() }
+        assertThat(staticOf.type.toString()).isEqualTo("java.util.List<E>")
+        assertThat(staticOf.body.isPresent).isTrue()
+
+        val get = type.methods.single { it.nameAsString == "get" }
+        assertThat(get.type.toString()).isEqualTo("E")
+        assertThat(get.body.isPresent).isFalse()
+
+        val resolved = parseWithResolver(output)
+        val resolvedType = resolved.types().single() as ClassOrInterfaceDeclaration
+        assertThat(resolvedType.typeParameters.map { it.nameAsString }).containsExactly("E")
+        val resolvedOf = resolvedType.methods.single {
+            it.nameAsString == "of" && it.parameters.isEmpty()
+        }
+        assertThat(resolvedOf.typeAsString).contains("java.util.List")
+    }
+
+    @Test
+    fun `test JRE String stub uses nested canonical names array imports and method type parameters`() {
+        val output = JREClassStubGenerator(Class.forName("java.lang.String")).generate().toString()
+        assertThat(output).doesNotContain("$")
+        val reparsed = StaticJavaParser.parse(output)
+        val type = reparsed.types().single() as ClassOrInterfaceDeclaration
+
+        val transform = type.methods.single { it.nameAsString == "transform" }
+        assertThat(transform.typeParameters.map { it.nameAsString }).containsExactly("R")
+        assertThat(transform.type.toString()).isEqualTo("R")
+
+        val resolveConstantDesc = type.methods.single { it.nameAsString == "resolveConstantDesc" }
+        val lookupParam = resolveConstantDesc.parameters.single()
+        assertThat(lookupParam.type.toString()).isEqualTo("java.lang.invoke.MethodHandles.Lookup")
+
+        val serialPersistentFields = type.fields.single {
+            it.variables.single().nameAsString == "serialPersistentFields"
+        }
+        val fieldType = serialPersistentFields.variables.single().type
+        assertThat(fieldType).isInstanceOf(ArrayType::class.java)
+        assertThat((fieldType as ArrayType).componentType.toString()).isEqualTo("java.io.ObjectStreamField")
+        assertThat(reparsed.imports.map { it.nameAsString }).contains("java.io.ObjectStreamField")
+        assertThat(reparsed.imports.map { it.nameAsString })
+            .contains("java.lang.invoke.MethodHandles.Lookup")
+
+        val charAt = type.methods.single { it.nameAsString == "charAt" }
+        assertThat(charAt.parameters.single().type).isInstanceOf(PrimitiveType::class.java)
+        assertThat(charAt.body.isPresent).isTrue()
+
+        val resolved = parseWithResolver(output)
+        val lookup = resolved.findAll(com.github.javaparser.ast.type.ClassOrInterfaceType::class.java)
+            .single { it.toString() == "java.lang.invoke.MethodHandles.Lookup" }
+        assertThat(lookup.resolve().describe()).isEqualTo("java.lang.invoke.MethodHandles.Lookup")
+    }
+
+    @Test
+    fun `test unknown JRE class produces clear error`() {
+        val error = assertThrowsExactly<IllegalArgumentException> {
+            StubGenerator(StubConfig(jreClasses = listOf("no.such.MissingClass"))).call()
+        }
+        assertThat(error).hasMessageThat().contains("no.such.MissingClass")
+    }
+
+    private fun parseWithResolver(source: String): CompilationUnit {
+        val parserConfig = ParserConfiguration()
+        parserConfig.setSymbolResolver(JavaSymbolSolver(ReflectionTypeSolver(true)))
+        return JavaParser(parserConfig).parse(source).result.orElseThrow()
+    }
+
     @TestFactory
-    fun testJREClasses(): Sequence<DynamicTest> {
-        val files = Files.list(Paths.get("src/test/resources/JREstubs/expected"))
-        val target = Paths.get("src/test/resources/JREstubs/actual")
-
-        target.createDirectories()
-
-        return files.asSequence().map {
-            DynamicTest.dynamicTest(it.name) {
-                testJREClass(it, target)
+    fun testJREClasses(): List<DynamicTest> {
+        val expectedDir = Paths.get("src/test/resources/JREstubs/expected")
+        val target = tempDir.resolve("actual")
+        Files.createDirectories(target)
+        val files = Files.list(expectedDir).use { stream ->
+            stream.sorted().collect(Collectors.toList())
+        }
+        return files.map { expected ->
+            DynamicTest.dynamicTest(expected.fileName.toString()) {
+                testJREClass(expected, target)
             }
         }
     }
 
-    val printer = DefaultPrettyPrinter(DefaultPrinterConfiguration())
+    private val printer = DefaultPrettyPrinter(DefaultPrinterConfiguration())
 
     private fun testJREClass(it: Path, target: Path) {
         val name = it.fileName.toString()

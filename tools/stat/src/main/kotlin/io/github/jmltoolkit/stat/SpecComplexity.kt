@@ -11,6 +11,12 @@ import com.github.javaparser.ast.expr.UnaryExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import kotlin.math.max
 
+/**
+ * Heuristic complexity of one specification expression, used by `SPEC_COMPLEXITY`.
+ *
+ * For example, `(\forall int i; i >= 0 ==> (\exists int j; j > i))` contributes `quantifiers = 2`,
+ * `maxDepth = 2`, and one `alternation` between `\forall` and `\exists`.
+ */
 data class SpecComplexity(
     val quantifiers: Int,
     val maxDepth: Int,
@@ -19,6 +25,7 @@ data class SpecComplexity(
     val polarityFlips: Int,
     val size: Int,
 ) {
+    /** Documented additive score: `quantifiers*3 + maxDepth*2 + alternations*5 + rebindings*3 + polarityFlips*2 + ceil(size/10)`. */
     val score: Int
         get() = quantifiers * 3 + maxDepth * 2 + alternations * 5 + rebindings * 3 + polarityFlips * 2 + (size + 9) / 10
 }
@@ -26,7 +33,7 @@ data class SpecComplexity(
 internal object SpecComplexityAnalyzer {
     fun analyze(expression: Expression): SpecComplexity {
         val walker = Walker()
-        walker.walk(expression, 0, emptySet(), true, null)
+        walker.walk(expression, 0, emptySet(), null)
         return walker.result()
     }
 
@@ -42,31 +49,26 @@ internal object SpecComplexityAnalyzer {
             node: Node,
             depth: Int,
             bound: Set<String>,
-            polarity: Boolean,
             parentBinder: JmlQuantifiedExpr.JmlBinder?,
         ) {
             size++
             when (node) {
-                is JmlQuantifiedExpr -> walkQuantified(node, depth, bound, polarity, parentBinder)
+                is JmlQuantifiedExpr -> walkQuantified(node, depth, bound, parentBinder)
 
                 is UnaryExpr -> {
-                    val flip = node.operator == UnaryExpr.Operator.LOGICAL_COMPLEMENT
-                    if (flip) polarityFlips++
-                    walk(node.expression, depth, bound, polarity xor flip, parentBinder)
+                    if (node.operator == UnaryExpr.Operator.LOGICAL_COMPLEMENT) polarityFlips++
+                    walk(node.expression, depth, bound, parentBinder)
                 }
 
                 is BinaryExpr -> {
                     if (node.operator == BinaryExpr.Operator.IMPLICATION) {
                         polarityFlips++
-                        walk(node.left, depth, bound, !polarity, parentBinder)
-                        walk(node.right, depth, bound, polarity, parentBinder)
-                    } else {
-                        walk(node.left, depth, bound, polarity, parentBinder)
-                        walk(node.right, depth, bound, polarity, parentBinder)
                     }
+                    walk(node.left, depth, bound, parentBinder)
+                    walk(node.right, depth, bound, parentBinder)
                 }
 
-                else -> node.childNodes.forEach { walk(it, depth, bound, polarity, parentBinder) }
+                else -> node.childNodes.forEach { walk(it, depth, bound, parentBinder) }
             }
         }
 
@@ -74,7 +76,6 @@ internal object SpecComplexityAnalyzer {
             node: JmlQuantifiedExpr,
             depth: Int,
             bound: Set<String>,
-            polarity: Boolean,
             parentBinder: JmlQuantifiedExpr.JmlBinder?,
         ) {
             quantifiers++
@@ -91,8 +92,8 @@ internal object SpecComplexityAnalyzer {
             val names = node.variables.map { it.nameAsString }
             rebindings += names.count { it in bound }
             val newBound = bound + names
-            node.variables.forEach { walk(it, depth, newBound, polarity, node.binder) }
-            node.expressions.forEach { walk(it, newDepth, newBound, polarity, node.binder) }
+            node.variables.forEach { walk(it, newDepth, newBound, node.binder) }
+            node.expressions.forEach { walk(it, newDepth, newBound, node.binder) }
         }
 
         private fun isLogical(binder: JmlQuantifiedExpr.JmlBinder): Boolean =

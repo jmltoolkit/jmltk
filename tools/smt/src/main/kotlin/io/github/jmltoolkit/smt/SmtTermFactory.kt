@@ -18,6 +18,24 @@ import io.github.jmltoolkit.smt.model.SmtType.BitVec
 import java.math.BigInteger
 
 /**
+ * Factory for well-sorted SMT-LIB terms and commands.
+ *
+ * Example:
+ * ```
+ * val x = SmtTermFactory.variable(SmtType.INT, ResolvedPrimitiveType.INT, "x")
+ * val term = SmtTermFactory.add(x, SmtTermFactory.makeInt("1"))
+ * ```
+ *
+ * Negative integer literals are emitted in standard SMT-LIB syntax as `(- n)`
+ * (SMT-LIB has no signed numeral token): e.g. `makeInt("-7")` prints `(- 7)`.
+ *
+ * The `symbol(...)` / `intValue(non-negative)` / `makeBoolean(...)` helpers
+ * return cached atoms that are shared between callers; their [SExpr.javaType]
+ * and [SExpr.smtType] metadata is immutable-by-convention and must not be
+ * mutated. Use [retype] to obtain a re-typed copy, and prefer the typed
+ * constructors (`variable`, `makeInt`, `select`, `command`, ...) over injecting
+ * raw [SAtom]/[SList] instances with hand-written sort metadata.
+ *
  * @author Alexander Weigl
  * @version 1 (07.08.22)
  */
@@ -36,6 +54,20 @@ object SmtTermFactory {
     //endregion
     fun ite(cond: SExpr, then: SExpr, otherwise: SExpr): SExpr =
         fnApply(then.javaType ?: otherwise.javaType, then.smtType!!, "ite", cond, then, otherwise)
+
+    /**
+     * Returns a copy of [expr] carrying the given [javaType] and [smtType] metadata
+     * (a no-op when both already match). Used by casts and promotions so the source
+     * term is never mutated in place.
+     */
+    fun retype(expr: SExpr, javaType: ResolvedType?, smtType: SmtType? = expr.smtType): SExpr {
+        if (expr.javaType === javaType && expr.smtType == smtType) return expr
+        return when (expr) {
+            is SAtom -> SAtom(smtType, javaType, expr.value)
+            is SList -> SList(smtType, javaType, expr.elements)
+            else -> expr
+        }
+    }
 
     fun fnApply(javaType: ResolvedType?, smtType: SmtType, fn: String, arg: SExpr): SExpr =
         SList(smtType, javaType, listOf(symbol(fn), arg))
@@ -58,6 +90,11 @@ object SmtTermFactory {
         return SList(smtType, javaType, nargs)
     }
 
+    /**
+     * A cached symbol atom (operators/command names). Symbols are syntactic
+     * building blocks, not typed terms: callers must wrap them in a typed
+     * [SList] via [fnApply]/[command] and must not mutate the shared atom.
+     */
     fun symbol(fn: String): SAtom = symbolAndValueCache.get(fn) { SAtom(SmtType.SYMBOL, null, fn) }
 
     fun forall(variables: List<SExpr>, formula: SExpr): SExpr =
@@ -194,11 +231,26 @@ object SmtTermFactory {
 
     //endregion
     //region integer operations
-    fun intValue(svalue: String): SAtom = symbolAndValueCache.get(svalue) { SAtom(SmtType.INT, INT, svalue) }
+    /**
+     * An integer literal atom for a non-negative decimal string, or the standard
+     * SMT-LIB negation `(- n)` for a negative value (validated to be a decimal
+     * integer).
+     */
+    fun intValue(svalue: String): SExpr {
+        val negative = svalue.startsWith("-")
+        val magnitude = if (negative) svalue.substring(1) else svalue
+        require(magnitude.isNotEmpty() && magnitude.all { it.isDigit() }) {
+            "Invalid integer numeral: $svalue"
+        }
+        if (!negative) {
+            return symbolAndValueCache.get(svalue) { SAtom(SmtType.INT, INT, svalue) }
+        }
+        return SList(SmtType.INT, INT, listOf(symbol("-"), intValue(magnitude)))
+    }
 
-    fun intValue(value: Long): SAtom = intValue("" + value)
+    fun intValue(value: Long): SExpr = intValue(value.toString())
 
-    fun intValue(value: BigInteger): SAtom = intValue("" + value)
+    fun intValue(value: BigInteger): SExpr = intValue(value.toString())
 
     fun iadd(left: SExpr, right: SExpr): SExpr = fnApplyToInt("+", left, right)
 
@@ -369,7 +421,7 @@ object SmtTermFactory {
     //region IEEE-754 floating point (SMT-LIB FloatingPoint theory, round-to-nearest-even)
 
     /** True for the two modelled floating-point sorts (binary32/binary64). */
-    fun isFp(type: SmtType?): Boolean = type === SmtType.FP32 || type === SmtType.FP64
+    fun isFp(type: SmtType?): Boolean = type == SmtType.FP32 || type == SmtType.FP64
 
     fun isFp(expr: SExpr): Boolean = isFp(expr.smtType)
 
@@ -555,17 +607,17 @@ object SmtTermFactory {
     //endregion
     private fun isBool(sexpr: SExpr): Boolean = sexpr.smtType == SmtType.BOOL
 
-    private fun isBool(left: SExpr, right: SExpr): Boolean = left.smtType === right.smtType && isBool(left)
+    private fun isBool(left: SExpr, right: SExpr): Boolean = left.smtType == right.smtType && isBool(left)
 
-    private fun isBv(left: SExpr, right: SExpr): Boolean = left.smtType === right.smtType && isBv(left)
+    private fun isBv(left: SExpr, right: SExpr): Boolean = left.smtType == right.smtType && isBv(left)
 
     private fun isBv(left: SExpr): Boolean = left.smtType is BitVec
 
-    private fun isInt(left: SExpr, right: SExpr): Boolean = left.smtType === right.smtType && isInt(left)
+    private fun isInt(left: SExpr, right: SExpr): Boolean = left.smtType == right.smtType && isInt(left)
 
-    private fun isInt(left: SExpr): Boolean = left.smtType === SmtType.INT
+    private fun isInt(left: SExpr): Boolean = left.smtType == SmtType.INT
 
-    private fun isFp(left: SExpr, right: SExpr): Boolean = left.smtType === right.smtType && isFp(left)
+    private fun isFp(left: SExpr, right: SExpr): Boolean = left.smtType == right.smtType && isFp(left)
 
     private fun typeException(): SExpr = throw RuntimeException("Type mismatch!")
 
@@ -617,11 +669,11 @@ object SmtTermFactory {
 
     fun makeInt(value: String): SExpr = intValue(value)
 
-    fun makeNull(): SExpr = symbol("null")
+    fun makeNull(): SExpr = SAtom(SmtType.JAVA_OBJECT, null, "null")
 
-    fun makeThis(): SExpr = symbol("this")
+    fun makeThis(): SExpr = SAtom(SmtType.JAVA_OBJECT, null, "this")
 
-    fun makeSuper(): SExpr = symbol("super")
+    fun makeSuper(): SExpr = SAtom(SmtType.JAVA_OBJECT, null, "super")
 
     fun boolType(): SExpr = symbol("Bool")
 
@@ -632,12 +684,13 @@ object SmtTermFactory {
     fun javaObjectType(): SExpr = symbol("U")
 
     fun type(type: SmtType): SExpr {
-        if (type === SmtType.JAVA_OBJECT) return javaObjectType()
-        if (type === SmtType.INT) return intType()
-        if (type === SmtType.REAL) return realType()
-        if (type === SmtType.FP32) return fpType(8, 24)
-        if (type === SmtType.FP64) return fpType(11, 53)
-        if (type === SmtType.BOOL) return boolType()
+        if (type == SmtType.JAVA_OBJECT) return javaObjectType()
+        if (type == SmtType.INT) return intType()
+        if (type == SmtType.REAL) return realType()
+        if (type == SmtType.STRING) return stringType()
+        if (type == SmtType.FP32) return fpType(8, 24)
+        if (type == SmtType.FP64) return fpType(11, 53)
+        if (type == SmtType.BOOL) return boolType()
         if (type is SmtType.Array) {
             return arrayType(
             type(type.from),
@@ -662,7 +715,11 @@ object SmtTermFactory {
         return typeException()
     }
 
-    private fun realType(): SExpr = symbol("Int")
+    /** The SMT-LIB `Real` sort. */
+    fun realType(): SExpr = symbol("Real")
+
+    /** The SMT-LIB `String` sort (UNBOUNDED native-string model). */
+    fun stringType(): SExpr = symbol("String")
 
     fun variable(type: SmtType, javaType: ResolvedType?, name: String): SExpr =
         // nocache, conflict in type could be created

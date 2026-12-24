@@ -41,4 +41,34 @@ class ElementQuantifierSmtTest {
             SMTFacade.toSmt(e, SmtQuery(), true)
         }
     }
+
+    @Test
+    fun referenceTypeBinderUsesTheObjectSort() {
+        val result = parser.parseJmlExpression<Expression>("(\\forall Object o; o != null)")
+        Assertions.assertTrue(result.isSuccessful, "Error during parsing: ${result.problems}")
+        val expr = result.result.get()
+        expr.setParentNode(parent)
+        val query = SmtQuery()
+        val smt = SMTFacade.toSmt(expr, query, true)
+        Assertions.assertEquals("(declare-sort U 0)\n", query.toString())
+        Assertions.assertEquals("(forall ((o U)) (not (= o null)))", smt.toString())
+    }
+
+    @Test
+    fun aggregateQuantifiersAreRejectedLoudly() {
+        for (input in listOf(
+            "(\\sum int i; 0 <= i && i < ary.length; i)",
+            "(\\product int i; 0 <= i && i < ary.length; i)",
+            "(\\min int i; 0 <= i && i < ary.length; i)",
+            "(\\max int i; 0 <= i && i < ary.length; i)"
+        )) {
+            val result = parser.parseJmlExpression<Expression>(input)
+            Assertions.assertTrue(result.isSuccessful, "Error during parsing $input: ${result.problems}")
+            val expr = result.result.get()
+            expr.setParentNode(parent)
+            Assertions.assertThrows(UnsupportedOperationException::class.java, {
+                SMTFacade.toSmt(expr, SmtQuery(), true)
+            }, "aggregate quantifier must be rejected: $input")
+        }
+    }
 }

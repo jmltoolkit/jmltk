@@ -4,391 +4,32 @@
  */
 package io.github.jmltoolkit.lsp
 
-import com.google.common.truth.Truth
-import org.assertj.core.api.Assertions
+import com.google.common.truth.Truth.assertThat
 import org.eclipse.lsp4j.*
-import org.eclipse.lsp4j.jsonrpc.messages.Either
-import org.eclipse.lsp4j.services.LanguageClient
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.io.File
-import java.nio.file.Paths
-import java.util.concurrent.CompletableFuture
 
 /**
- * Integration test that simulates an Eglot (Emacs LSP client) session.
- * This test reproduces the exact LSP protocol exchange from an Eglot 1.17.30 client
- * connecting to the JML Language Server.
- *
- * Test scenario:
- * 1. Initialize the language server with Eglot capabilities
- * 2. Open Stack.java document
- * 3. Perform multiple hover requests at various positions
- * 4. Simulate a document change (typo correction)
- * 5. Perform a declaration request
- *
- * @author Alexander Weigl
- * @version 1 (17.08.2026)
+ * Integration tests simulating an Eglot (Emacs LSP client) session against the workspace
+ * fixtures: real hover content, declaration links, document-symbol updates after edits,
+ * and semantic tokens. Each test gets a fresh server whose watcher is closed by
+ * [TestUtilities].
  */
-@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class EglotIntegrationTest : TestUtilities() {
 
-    init {
-        /*
-          {
-          "jsonrpc": "2.0",
-          "id": 1,
-          "method": "initialize",
-          "params": {
-            "processId": 4160214,
-            "clientInfo": {
-              "name": "Eglot",
-              "version": "1.17.30"
-            },
-            "rootPath": "/home/weigl/work/emacs-lsp-jml/examples/",
-            "rootUri": "file:///home/weigl/work/emacs-lsp-jml/examples",
-            "initializationOptions": {},
-            "capabilities": {
-              "workspace": {
-                "applyEdit": true,
-                "executeCommand": {
-                  "dynamicRegistration": false
-                },
-                "workspaceEdit": {
-                  "documentChanges": true
-                },
-                "didChangeWatchedFiles": {
-                  "dynamicRegistration": true
-                },
-                "symbol": {
-                  "dynamicRegistration": false
-                },
-                "configuration": true,
-                "workspaceFolders": true
-              },
-              "textDocument": {
-                "synchronization": {
-                  "dynamicRegistration": false,
-                  "willSave": true,
-                  "willSaveWaitUntil": true,
-                  "didSave": true
-                },
-                "completion": {
-                  "dynamicRegistration": false,
-                  "completionItem": {
-                    "snippetSupport": false,
-                    "deprecatedSupport": true,
-                    "resolveSupport": {
-                      "properties": [
-                        "documentation",
-                        "details",
-                        "additionalTextEdits"
-                      ]
-                    },
-                    "tagSupport": {
-                      "valueSet": [
-                        1
-                      ]
-                    }
-                  },
-                  "contextSupport": true
-                },
-                "hover": {
-                  "dynamicRegistration": false,
-                  "contentFormat": [
-                    "plaintext"
-                  ]
-                },
-                "signatureHelp": {
-                  "dynamicRegistration": false,
-                  "signatureInformation": {
-                    "parameterInformation": {
-                      "labelOffsetSupport": true
-                    },
-                    "documentationFormat": [
-                      "plaintext"
-                    ],
-                    "activeParameterSupport": true
-                  }
-                },
-                "references": {
-                  "dynamicRegistration": false
-                },
-                "definition": {
-                  "dynamicRegistration": false,
-                  "linkSupport": true
-                },
-                "declaration": {
-                  "dynamicRegistration": false,
-                  "linkSupport": true
-                },
-                "implementation": {
-                  "dynamicRegistration": false,
-                  "linkSupport": true
-                },
-                "typeDefinition": {
-                  "dynamicRegistration": false,
-                  "linkSupport": true
-                },
-                "documentSymbol": {
-                  "dynamicRegistration": false,
-                  "hierarchicalDocumentSymbolSupport": true,
-                  "symbolKind": {
-                    "valueSet": [              1,              2,              3,              4,              5,
-                      6,              7,              8,              9,              10,              11,              12,
-                      13,              14,              15,              16,              17,              18,              19,
-                      20,              21,              22,              23,              24,              25,              26
-                    ]
-                  }
-                },
-                "documentHighlight": {
-                  "dynamicRegistration": false
-                },
-                "codeAction": {
-                  "dynamicRegistration": false,
-                  "resolveSupport": {
-                    "properties": [
-                      "edit",
-                      "command"
-                    ]
-                  },
-                  "dataSupport": true,
-                  "codeActionLiteralSupport": {
-                    "codeActionKind": {
-                      "valueSet": [
-                        "quickfix",
-                        "refactor",
-                        "refactor.extract",
-                        "refactor.inline",
-                        "refactor.rewrite",
-                        "source",
-                        "source.organizeImports"
-                      ]
-                    }
-                  },
-                  "isPreferredSupport": true
-                },
-                "formatting": {
-                  "dynamicRegistration": false
-                },
-                "rangeFormatting": {
-                  "dynamicRegistration": false
-                },
-                "rename": {
-                  "dynamicRegistration": false
-                },
-                "inlayHint": {
-                  "dynamicRegistration": false
-                },
-                "publishDiagnostics": {
-                  "relatedInformation": false,
-                  "codeDescriptionSupport": false,
-                  "tagSupport": {
-                    "valueSet": [
-                      1,
-                      2
-                    ]
-                  }
-                }
-              },
-              "window": {
-                "showDocument": {
-                  "support": true
-                },
-                "workDoneProgress": true
-              },
-              "general": {
-                "positionEncodings": [
-                  "utf-32",
-                  "utf-8",
-                  "utf-16"
-                ]
-              },
-              "experimental": {}
-            },
-            "workspaceFolders": [
-              {
-                "uri": "file:///home/weigl/work/emacs-lsp-jml/examples",
-                "name": "~/work/emacs-lsp-jml/examples/"
-              }
-            ]
-          }
-        }
-        */
-        val params = InitializeParams().apply {
-            processId = 4160214
-            clientInfo = ClientInfo("Eglot", "1.17.30")
-            rootPath = Paths.get("workspace").toAbsolutePath().toString()
-            rootUri = Paths.get("workspace").toAbsolutePath().toUri().toString()
-            initializationOptions = mapOf<String, Any>()
+    private fun open(file: File, text: String = file.readText()): String {
+        val uri = file.toUri
+        docService.didOpen(DidOpenTextDocumentParams(TextDocumentItem(uri, "java", 1, text)))
+        return uri
+    }
 
-            capabilities = ClientCapabilities().apply {
-                workspace = WorkspaceClientCapabilities().apply {
-                    applyEdit = true
-                    executeCommand = ExecuteCommandCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-                    workspaceEdit = WorkspaceEditCapabilities().apply {
-                        documentChanges = true
-                    }
-                    didChangeWatchedFiles = DidChangeWatchedFilesCapabilities().apply {
-                        dynamicRegistration = true
-                    }
-                    symbol = SymbolCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-                    configuration = true
-                    workspaceFolders = true
-                }
-
-                textDocument = TextDocumentClientCapabilities().apply {
-                    synchronization = SynchronizationCapabilities().apply {
-                        dynamicRegistration = false
-                        willSave = true
-                        willSaveWaitUntil = true
-                        didSave = true
-                    }
-
-                    completion = CompletionCapabilities().apply {
-                        dynamicRegistration = false
-                        completionItem = CompletionItemCapabilities().apply {
-                            snippetSupport = false
-                            deprecatedSupport = true
-                            resolveSupport = CompletionItemResolveSupportCapabilities().apply {
-                                properties = listOf("documentation", "details", "additionalTextEdits")
-                            }
-                            tagSupport = CompletionItemTagSupportCapabilities().apply {
-                                valueSet = listOf(CompletionItemTag.forValue(1))
-                            }
-                        }
-                        contextSupport = true
-                    }
-
-                    hover = HoverCapabilities().apply {
-                        dynamicRegistration = false
-                        contentFormat = listOf(MarkupKind.PLAINTEXT)
-                    }
-
-                    signatureHelp = SignatureHelpCapabilities().apply {
-                        dynamicRegistration = false
-                        signatureInformation = SignatureInformationCapabilities().apply {
-                            parameterInformation = ParameterInformationCapabilities().apply {
-                                labelOffsetSupport = true
-                            }
-                            documentationFormat = listOf(MarkupKind.PLAINTEXT)
-                            activeParameterSupport = true
-                        }
-                    }
-
-                    references = ReferencesCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-
-                    definition = DefinitionCapabilities().apply {
-                        dynamicRegistration = false
-                        linkSupport = true
-                    }
-
-                    declaration = DeclarationCapabilities().apply {
-                        dynamicRegistration = false
-                        linkSupport = true
-                    }
-
-                    implementation = ImplementationCapabilities().apply {
-                        dynamicRegistration = false
-                        linkSupport = true
-                    }
-
-                    typeDefinition = TypeDefinitionCapabilities().apply {
-                        dynamicRegistration = false
-                        linkSupport = true
-                    }
-
-                    documentSymbol = DocumentSymbolCapabilities().apply {
-                        dynamicRegistration = false
-                        hierarchicalDocumentSymbolSupport = true
-                        symbolKind = SymbolKindCapabilities().apply {
-                            valueSet = listOf(
-                                1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
-                                19, 20, 21, 22, 23, 24, 25, 26
-                            ).map { SymbolKind.forValue(it) }
-                        }
-                    }
-
-                    documentHighlight = DocumentHighlightCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-
-                    codeAction = CodeActionCapabilities().apply {
-                        dynamicRegistration = false
-                        resolveSupport = CodeActionResolveSupportCapabilities().apply {
-                            properties = listOf("edit", "command")
-                        }
-                        dataSupport = true
-                        codeActionLiteralSupport = CodeActionLiteralSupportCapabilities().apply {
-                            codeActionKind = CodeActionKindCapabilities().apply {
-                                valueSet = listOf(
-                                    "quickfix", "refactor", "refactor.extract",
-                                    "refactor.inline", "refactor.rewrite", "source",
-                                    "source.organizeImports"
-                                )
-                            }
-                        }
-                        isPreferredSupport = true
-                    }
-
-                    formatting = FormattingCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-
-                    rangeFormatting = RangeFormattingCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-
-                    rename = RenameCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-
-                    inlayHint = InlayHintCapabilities().apply {
-                        dynamicRegistration = false
-                    }
-
-                    publishDiagnostics = PublishDiagnosticsCapabilities().apply {
-                        relatedInformation = false
-                        codeDescriptionSupport = false
-                        tagSupport = Either.forRight(
-                            DiagnosticsTagSupport().apply {
-                                valueSet = listOf(1, 2).map { DiagnosticTag.forValue(it) }
-                            }
-                        )
-                    }
-                }
-
-                window = WindowClientCapabilities().apply {
-                    showDocument = ShowDocumentCapabilities(true)
-                    workDoneProgress = true
-                }
-
-                general = GeneralClientCapabilities().apply {
-                    positionEncodings =
-                        listOf(PositionEncodingKind.UTF32, PositionEncodingKind.UTF8, PositionEncodingKind.UTF16)
-                }
-            }
-
-            workspaceFolders = listOf(
-                WorkspaceFolder(rootUri, rootPath)
-            )
-        }
-        languageServer.connect(EmptyLanguageClient())
-        languageServer.initialize(params).get()
-        // Send initialized notification
-        languageServer.initialized(InitializedParams())
+    private fun close(uri: String) {
+        docService.didClose(DidCloseTextDocumentParams(TextDocumentIdentifier(uri)))
     }
 
     @ParameterizedTest
-    //        76,20
     @CsvSource(
         """
         16,39
@@ -401,93 +42,89 @@ class EglotIntegrationTest : TestUtilities() {
     )
     fun testHover(line: Int, column: Int) {
         val stackFile = File(workspace, "Stack.java")
-        val stackUri = stackFile.toUri
-        val hover0Params = HoverParams(TextDocumentIdentifier(stackUri), Position(line, column))
-        val hover0Resp = docService.hover(hover0Params).get()
-        Truth.assertThat(hover0Resp).isNotNull()
+        val uri = open(stackFile)
+        try {
+            val hover = docService.hover(
+                HoverParams(TextDocumentIdentifier(uri), Position(line, column))
+            ).get()
+            assertThat(hover).isNotNull()
+            val text = hover!!.contents.right.value
+            assertThat(text).isNotEmpty()
+        } finally {
+            close(uri)
+        }
     }
 
     @Test
     fun testEglotDocumentChange() {
         val stackFile = File(workspace, "Stack.java")
-        val stackUri = stackFile.toUri
-
-        // Open document
-        val openParams = DidOpenTextDocumentParams(
-            TextDocumentItem(
-                stackUri,
-                "java",
-                0,
-                stackFile.readText()
-            )
-        )
-        docService.didOpen(openParams)
-
-        // Simulate document change (typo: "demonstrates" -> "demonstreames")
         val originalText = stackFile.readText()
-        val modifiedText = originalText.replace("demonstrates", "demonstreames")
-
-        val changeParams = DidChangeTextDocumentParams(
-            VersionedTextDocumentIdentifier(stackUri, -1),
-            listOf(TextDocumentContentChangeEvent().apply { text = modifiedText })
-        )
-        docService.didChange(changeParams)
-
-        // Verify the change was accepted (no exception thrown)
-        Truth.assertThat(modifiedText).contains("demonstreames")
+        val uri = open(stackFile, originalText)
+        try {
+            val modifiedText = originalText
+                .replace("class Stack", "class ChangedStack")
+                .replace("public Stack(", "public ChangedStack(")
+            docService.didChange(
+                DidChangeTextDocumentParams(
+                    VersionedTextDocumentIdentifier(uri, 2),
+                    listOf(TextDocumentContentChangeEvent().apply { text = modifiedText })
+                )
+            )
+            val names = docService.documentSymbol(DocumentSymbolParams(TextDocumentIdentifier(uri))).get()
+                .mapNotNull { it.right }
+                .flatMap { flatten(it) }
+            assertThat(names).contains("ChangedStack")
+            assertThat(names).doesNotContain("Stack")
+        } finally {
+            close(uri)
+        }
     }
 
     @Test
     fun testEglotDeclaration() {
         val stackFile = File(workspace, "Stack.java")
-        val stackUri = stackFile.toUri
-
-        // Open document
-        val openParams = DidOpenTextDocumentParams(
-            TextDocumentItem(
-                stackUri,
-                "java",
-                0,
-                stackFile.readText()
-            )
-        )
-        docService.didOpen(openParams)
-
-        // Request declaration at line 4, character 21 (Stack class reference)
-        val declarationParams = DeclarationParams(
-            TextDocumentIdentifier(stackUri),
-            Position(4, 21)
-        )
-        val declarationResp = docService.declaration(declarationParams).get()
-
-        // Declaration should return location(s) pointing to the class definition
-        Truth.assertThat(declarationResp).isNotNull()
+        val text = stackFile.readText()
+        val uri = open(stackFile, text)
+        try {
+            val lineIndex = text.lines().indexOfFirst { it.contains("elements = new int") }
+            val column = text.lines()[lineIndex].indexOf("elements")
+            val result = docService.declaration(
+                DeclarationParams(TextDocumentIdentifier(uri), Position(lineIndex, column))
+            ).get()
+            assertThat(result.isRight).isTrue()
+            val links = result.right
+            assertThat(links).isNotEmpty()
+            assertThat(links.first().targetUri).isEqualTo(uri)
+            assertThat(links.first().targetRange.start.line).isAtLeast(0)
+        } finally {
+            close(uri)
+        }
     }
+
+    private fun flatten(symbol: DocumentSymbol): List<String> =
+        listOf(symbol.name) + symbol.children.orEmpty().flatMap { flatten(it) }
 
     @Test
     fun testFullSemanticTokens() {
-        // {"jsonrpc":"2.0","id":3,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":"file:///home/weigl/work/javaparser/tools/lsp/workspace/test.key"}}}
-
         val stackFile = File(workspace, "Stack.java")
-        val stackUri = stackFile.toUri
-        val keyFile = File(workspace, "test.key").toUri
+        val keyFile = File(workspace, "test.key")
+        val stackUri = open(stackFile)
+        val keyUri = open(keyFile, keyFile.readText())
+        try {
+            val tokensJml = docService.semanticTokensFull(
+                SemanticTokensParams(TextDocumentIdentifier(stackUri))
+            ).get()
+            assertThat(tokensJml.data).isNotEmpty()
+            assertThat(tokensJml.data.size % 5).isEqualTo(0)
 
-        val tokensJml = docService.semanticTokensFull(SemanticTokensParams(TextDocumentIdentifier(stackUri))).get()
-        Assertions.assertThat(tokensJml.data)
-            .isNotNull()
-            .isNotEmpty
-
-        val tokensKey = docService.semanticTokensFull(SemanticTokensParams(TextDocumentIdentifier(keyFile))).get()
-        Assertions.assertThat(tokensKey.data).isNotNull().isNotEmpty
-    }
-
-    class EmptyLanguageClient : LanguageClient {
-        override fun telemetryEvent(`object`: Any?) {}
-        override fun publishDiagnostics(diagnostics: PublishDiagnosticsParams?) {}
-        override fun showMessage(messageParams: MessageParams?) {}
-        override fun showMessageRequest(requestParams: ShowMessageRequestParams?): CompletableFuture<MessageActionItem> =
-            CompletableFuture.completedFuture(MessageActionItem("Test!"))
-
-        override fun logMessage(message: MessageParams?) {}
+            val tokensKey = docService.semanticTokensFull(
+                SemanticTokensParams(TextDocumentIdentifier(keyUri))
+            ).get()
+            assertThat(tokensKey.data).isNotEmpty()
+            assertThat(tokensKey.data.size % 5).isEqualTo(0)
+        } finally {
+            close(stackUri)
+            close(keyUri)
+        }
     }
 }

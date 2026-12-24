@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode
+import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -31,6 +32,9 @@ import java.util.concurrent.TimeUnit
  */
 @Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgCommandE2eTest {
+    @TempDir
+    lateinit var tempDir: Path
+
     private val isWindows: Boolean =
         System.getProperty("os.name", "").lowercase(Locale.ROOT).contains("win")
 
@@ -60,7 +64,7 @@ class VcgCommandE2eTest {
      * exit code and the merged stdout/stderr. A watchdog [timeoutMillis] hard-
      * kills the subprocess so a hung solver cannot hang the test suite.
      */
-    private fun runCli(vararg args: String, timeoutMillis: Long = 8 * 60_000L): CliResult {
+    private fun runCli(vararg args: String, timeoutMillis: Long = 4 * 60_000L): CliResult {
         val javaHome = System.getProperty("java.home") ?: throw AssertionError("java.home not set")
         val java = Path.of(javaHome, "bin", if (isWindows) "java.exe" else "java").toString()
         val classpath = System.getProperty("java.class.path")
@@ -69,6 +73,7 @@ class VcgCommandE2eTest {
             java,
             "-cp", classpath,
             "--enable-native-access=ALL-UNNAMED",
+        ) + testJvmExports + listOf(
             "io.github.jmltoolkit.cli.MainKt",
             "vcg",
         ) + args
@@ -105,10 +110,14 @@ class VcgCommandE2eTest {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         // KeY firstTouch 06-BinarySearch: every generated condition (null-checks,
         // array bounds, loop-invariant init/preservation, variant, postcondition)
-        // solves to `ok`; the CLI exits 0 and reports 20 conditions.
-        val res = runCli(fixture("06-BinarySearch", "BinarySearch.java").toString())
+        // solves to `ok` in unbounded invariant mode (mirroring the shell fixture);
+        // the CLI exits 0 and reports 19 conditions.
+        val res = runCli(
+            fixture("06-BinarySearch", "BinarySearch.java").toString(),
+            "--unbounded", "--loop-invariant",
+        )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("20 conditions, 0 failing", res.summary())
+        assertEquals("19 conditions, 0 failing", res.summary(), res.output)
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -123,13 +132,13 @@ class VcgCommandE2eTest {
         // the report to keep this e2e focused on the verified part.
         val res = runCli(
             fixture("10-SITA", "SITA3.java").toString(),
-            "--vcg-exclude", "KeySITA3#rearrange()*",
+            "--unbounded", "--vcg-exclude", "KeySITA3#rearrange()*",
         )
         assertEquals(0, res.exitCode, res.output)
-        // 24 = 10 commonEntry conditions + 14 swap conditions (the two direct
-        // array stores are additionally covered by swap's assignable frame; the
-        // CLI's KeY JML-key parsing yields two spec cases, hence four obligations)
-        assertEquals("24 conditions, 0 failing", res.summary())
+        // 19 = 8 commonEntry conditions + 11 swap conditions (the two direct
+        // array stores are additionally covered by swap's assignable frame; one
+        // spec case yields two assignable obligations)
+        assertEquals("19 conditions, 0 failing", res.summary(), res.output)
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -140,13 +149,13 @@ class VcgCommandE2eTest {
         // recursive SMT summation (`jmlSum`); in UNBOUNDED mode every generated
         // condition solves to `ok` — runtime checks, loop-invariant
         // init/preservation and variant, and the `\sum` postcondition. The CLI
-        // exits 0 and reports 11 conditions.
+        // exits 0 and reports 9 conditions.
         val res = runCli(
             fixture("08-Java5", "For.java").toString(),
             "--unbounded", "--loop-invariant",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("11 conditions, 0 failing", res.summary(), res.output)
+        assertEquals("9 conditions, 0 failing", res.summary(), res.output)
         assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 
@@ -159,14 +168,14 @@ class VcgCommandE2eTest {
         // limitation: the preserved/variant and `\sum` postcondition conditions
         // come back UNKNOWN (`????`). Pre-fix the unguarded step axiom forced every
         // array element to zero, made each query unsat, and reported all of them
-        // vacuously `ok`. Pin the honest verdicts: all 11 conditions are generated,
+        // vacuously `ok`. Pin the honest verdicts: all 9 conditions are generated,
         // none is *falsified* (FAIL), and the sum conditions are not PROVEN.
         val res = runCli(
             fixture("08-Java5", "For.java").toString(),
             "--loop-invariant",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("11 conditions, 0 failing", res.summary(), res.output)
+        assertEquals("9 conditions, 0 failing", res.summary(), res.output)
         assertTrue(
             res.nonOkConditions().none { it.trimStart().startsWith("FAIL") },
             "the BOUNDED limitation must not turn into a falsified condition:\n${res.output}"
@@ -175,6 +184,27 @@ class VcgCommandE2eTest {
             res.nonOkConditions().any { it.contains("#postcondition-") },
             "the \\sum postconditions must not be reported proven in BOUNDED mode:\n${res.output}"
         )
+    }
+
+    @Test
+    fun boundedUnknownFailsOnlyWithFailOnUnknown() {
+        assumeTrue(Z3.z3Installed(), "z3 not installed")
+        // BOUNDED 08-Java5 has UNKNOWN conditions: by default the run stays
+        // successful, while --fail-on-unknown turns them into a nonzero exit.
+        val default = runCli(
+            fixture("08-Java5", "For.java").toString(),
+            "--loop-invariant",
+        )
+        assertEquals(0, default.exitCode, default.output)
+        assertTrue(default.nonOkConditions().isNotEmpty(), default.output)
+
+        val strict = runCli(
+            fixture("08-Java5", "For.java").toString(),
+            "--loop-invariant", "--fail-on-unknown",
+        )
+        assertTrue(strict.exitCode != 0, "expected nonzero exit with --fail-on-unknown:\n${strict.output}")
+        assertEquals("9 conditions, 0 failing", strict.summary(), strict.output)
+        assertTrue(strict.output.contains("unknown condition"), strict.output)
     }
 
     @Test
@@ -190,9 +220,9 @@ class VcgCommandE2eTest {
             "--unbounded", "--loop-invariant",
         )
         assertEquals(0, res.exitCode, res.output)
-        // 35 = all conditions of both contracts (generation-pinned by the goldens):
-        // reverse's two direct stores add four assignable obligations (two spec cases)
-        assertEquals(35, res.summary().substringBefore(" conditions").toInt(), res.output)
+        // 30 = all conditions of both contracts (generation-pinned by the goldens):
+        // reverse's two direct stores add two assignable obligations (one spec case)
+        assertEquals(30, res.summary().substringBefore(" conditions").toInt(), res.output)
         // both VCG-adapted methods are targeted and reported
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse(") }, res.output)
         assertTrue(res.lines.any { it.contains("KeyReverseArray#reverse2(") }, res.output)
@@ -203,15 +233,56 @@ class VcgCommandE2eTest {
     }
 
     @Test
+    fun nonPositiveNumericOptionsAreRejectedBeforeVerification() {
+        val fixture = fixture("10-SITA", "SITA3.java").toString()
+        for ((option, value) in listOf(
+            "--loop-unroll" to "0",
+            "--loop-unroll" to "-1",
+            "--vcg-timeout" to "0",
+            "--vcg-timeout" to "-3",
+        )) {
+            val res = runCli(fixture, option, value, timeoutMillis = 60_000L)
+            assertTrue(res.exitCode != 0, "$option $value was accepted:\n${res.output}")
+            assertTrue(res.output.contains(option), "missing diagnostic for $option $value:\n${res.output}")
+            assertTrue(
+                !res.output.contains("conditions,") && !res.output.contains("  ok   "),
+                "$option $value produced a verification result:\n${res.output}"
+            )
+        }
+    }
+
+    @Test
+    fun failingConditionExitsNonzero() {
+        assumeTrue(Z3.z3Installed(), "z3 not installed")
+        val file = tempDir.resolve("FailingContract.java")
+        java.nio.file.Files.writeString(
+            file,
+            """
+            class FailingContract {
+                /*@ requires true; @*/
+                /*@ ensures \result > 0; @*/
+                int value() { return -1; }
+            }
+            """.trimIndent()
+        )
+        val res = runCli(file.toString())
+        assertTrue(res.exitCode != 0, "expected nonzero exit code, output:\n${res.output}")
+        assertTrue(res.lines.any { it.trimStart().startsWith("FAIL") }, res.output)
+        assertTrue(res.lines.any { it.contains("failing") }, res.output)
+    }
+
+    @Test
     fun vcgTimeoutOptionIsAcceptedAndKeepsTheResult() {
         assumeTrue(Z3.z3Installed(), "z3 not installed")
         // the explicit per-callable budget (60 s, the default) is accepted and does
         // not change the verdicts of a fixture that solves well within it
         val res = runCli(
             fixture("06-BinarySearch", "BinarySearch.java").toString(),
+            "--unbounded", "--loop-invariant",
             "--vcg-timeout", "60",
         )
         assertEquals(0, res.exitCode, res.output)
-        assertEquals("20 conditions, 0 failing", res.summary())
+        assertEquals("19 conditions, 0 failing", res.summary(), res.output)
+        assertTrue(res.nonOkConditions().isEmpty(), "unexpected verdicts:\n${res.output}")
     }
 }

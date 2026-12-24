@@ -5,32 +5,41 @@
 package io.github.jmltoolkit.lsp
 
 import com.google.common.truth.Truth
-import io.github.jmltoolkit.lsp.hover.JmlDocumentationIndex
 import org.eclipse.lsp4j.*
 import org.eclipse.lsp4j.services.LanguageClient
-import org.junit.jupiter.api.Disabled
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.DynamicTest
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import java.io.File
 import java.util.concurrent.CompletableFuture
-import kotlin.test.assertTrue
+import java.util.concurrent.TimeUnit
 
 open class TestUtilities {
     internal val File.toUri: String
         get() = toPath().toUri().toString()
 
-    val workspace = File("workspace")
+    /** Absolute path to the module's `workspace/` fixture directory. */
+    val workspace: File = lspWorkspace()
+
     val languageServer = JmlLanguageServer().also {
         val params = InitializeParams()
         val workspaceFolder = WorkspaceFolder(workspace.toUri, "Test Bed")
         params.workspaceFolders = arrayListOf(workspaceFolder)
         params.rootUri = workspace.toUri
-        params.rootPath = workspace.absolutePath.toString()
+        params.rootPath = workspace.absolutePath
 
         params.capabilities = ClientCapabilities(
             WorkspaceClientCapabilities(),
-            TextDocumentClientCapabilities(),
+            TextDocumentClientCapabilities().apply {
+                documentSymbol = DocumentSymbolCapabilities().apply {
+                    hierarchicalDocumentSymbolSupport = true
+                }
+                hover = HoverCapabilities().apply { contentFormat = listOf(MarkupKind.MARKDOWN) }
+                declaration = DeclarationCapabilities().apply { linkSupport = true }
+                completion = CompletionCapabilities().apply {
+                    completionItem = CompletionItemCapabilities().apply { snippetSupport = true }
+                }
+            },
             WindowClientCapabilities(), false
         )
 
@@ -39,6 +48,12 @@ open class TestUtilities {
     }
 
     val docService = languageServer.textDocumentService
+
+    /** Shuts down the server and its watcher service after every test. */
+    @AfterEach
+    fun shutDownLanguageServer() {
+        runCatching { languageServer.shutdown().get(5, TimeUnit.SECONDS) }
+    }
 
     class EmptyLanguageClient : LanguageClient {
         override fun telemetryEvent(`object`: Any?) {
@@ -53,158 +68,28 @@ open class TestUtilities {
         override fun showMessageRequest(requestParams: ShowMessageRequestParams?): CompletableFuture<MessageActionItem> =
             CompletableFuture.completedFuture(MessageActionItem("Test!"))
 
-        override fun logMessage(message: MessageParams?) {
+        override fun logMessage(messageParams: MessageParams?) {
         }
-    }
-}
-
-class HoverTest : TestUtilities() {
-    @Test
-    fun docIndex() {
-        val idx = JmlDocumentationIndex()
-        val mbtext = idx.get("model_behavior")
-        val btext = idx.get("behavior")
-        Truth.assertThat(mbtext).isEqualTo(btext)
-    }
-
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Example.java").toUri)
-        val params = HoverParams(file, Position(12, 10)) // requires
-        val resp = docService.hover(params).get()
-        println(resp.range)
-        println(resp.contents.right.value)
-    }
-}
-
-class CodeActionTests : TestUtilities() {
-    @Test
-    @Disabled
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Example.java").toUri)
-        val params = CodeActionParams(
-            file, Range(Position(6, 35), Position(6, 35)),
-            CodeActionContext(listOf(), null)
-        )
-        val resp = docService.codeAction(params).get()
-        println(resp)
-        with(Truth.assertThat(resp)) {
-            isNotNull()
-            isNotEmpty()
-        }
-    }
-}
-
-class FileDiagnosticTests : TestUtilities() {
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Errors.java").toUri)
-        val params = DocumentDiagnosticParams(file)
-        val resp = docService.diagnostic(params).get()
-        resp.left.items.forEach {
-            println(it.message)
-        }
-    }
-}
-
-class DeclarationTests : TestUtilities() {
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Declarations.java").toUri)
-        val variableInClause = DeclarationParams(file, Position(5, 16))
-        val variableInAssert = DeclarationParams(file, Position(10, 18))
-        val forall = DeclarationParams(file, Position(7, 16))
-
-        val result0 = docService.declaration(forall).get()
-        println(result0)
-
-        // val result1 = docService.declaration(variableInClause).get()
-        // val result2 = docService.declaration(variableInAssert).get()
-    }
-}
-
-class HighlighterTest : TestUtilities() {
-    data class Entry(
-        val line: Int,
-        val column: Int,
-        val len: Int,
-        val type: Int,
-        val modifiers: Int
-    ) {
-        constructor(pos: Int, data: List<Int>) : this(
-            data[pos],
-            data[pos + 1],
-            data[pos + 2],
-            data[pos + 3],
-            data[pos + 4]
-        )
-    }
-
-    @Test
-    fun test1() {
-        val file = TextDocumentIdentifier(File(workspace, "Declarations.java").toUri)
-        val res = docService.semanticTokensFull(SemanticTokensParams(file)).get()
-
-        assertTrue { res.data.size % 5 == 0 }
-        val entries = mutableListOf<Entry>()
-        for (i in 0 until res.data.size / 5) {
-            val entry = Entry(5 * i, res.data)
-            assertTrue { entry.column >= 0 }
-            assertTrue { entry.line >= 0 }
-            assertTrue { entry.len >= 1 }
-            assertTrue { entry.type >= 0 }
-            entries.add(entry)
-        }
-
-        var line = 0
-        var column = 0
-        val text = Uri(file.uri).file.readText().split("\n")
-
-        for ((line1, column1, len) in entries) {
-            line += line1
-            if (line1 != 0) {
-                column = column1
-            } else {
-                column += column1
-            }
-            val image = text[line].substring(column, column + len)
-            println(image)
-        }
-
-        /*
-            at index 5*i - deltaLine: token line number, relative to the previous token
-            at index 5*i+1 - deltaStart: token start character, relative to the previous token (relative to 0 or the previous
-                token’s start if they are on the same line)
-            at index 5*i+2 - length: the length of the token.
-            at index 5*i+3 - tokenType: will be looked up in SemanticTokensLegend.tokenTypes. We currently ask that tokenType < 65536.
-            at index 5*i+4 - tokenModifiers: each set bit will be looked up in SemanticTokensLegend.tokenModifiers
-         */
     }
 }
 
 /**
- *
- * @author Alexander Weigl
- * @version 1 (20.07.22)
+ * Document symbols against the committed `.symbols` fixtures.
  */
 class DocumentSymbolTests : TestUtilities() {
     private fun testDocumentSymbols(javaFile: File, symbolsTruth: File) {
         val params = DocumentSymbolParams(TextDocumentIdentifier(javaFile.toUri))
         val result = docService.documentSymbol(params).get()
-        val sb = toCsv(result.map { it.right }, javaFile.name)
+        val sb = toCsv(result.mapNotNull { it.right }, javaFile.name)
         // Normalize line endings: expected fixtures may be checked out with CRLF on Windows
         Truth.assertThat(sb.toString().replace("\r\n", "\n"))
             .isEqualTo(symbolsTruth.readText().replace("\r\n", "\n"))
     }
 
     @TestFactory
-    fun documentSymbols(): List<DynamicTest> {
-        println(workspace.absoluteFile)
-
-        return workspace.absoluteFile.walkTopDown().asSequence()
-            .filter {
-                File("$it.symbols").exists()
-            }
+    fun documentSymbols(): List<DynamicTest> =
+        workspace.walkTopDown().asSequence()
+            .filter { File("$it.symbols").exists() }
             .filter { it.name.endsWith(".java") }
             .map { file ->
                 DynamicTest.dynamicTest(file.name) {
@@ -212,7 +97,6 @@ class DocumentSymbolTests : TestUtilities() {
                 }
             }
             .toList()
-    }
 
     private fun toCsv(
         result: List<DocumentSymbol>,

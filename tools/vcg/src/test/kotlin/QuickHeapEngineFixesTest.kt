@@ -225,10 +225,10 @@ class QuickHeapEngineFixesTest {
         val options = VcgOptions(mode = mode, defaultLoopStrategy = LoopStrategy.INVARIANT)
         val result = Vcg(VcgContext.of(method), options).verify()
         assertTrue(result.conditions.isNotEmpty(), "no VCs for $name")
-        // a Wrong method only needs one condition that is not proven, and a timeout
-        // never proves: a short budget keeps its unsettled queries cheap
-        val timeoutMillis = if (name.endsWith("Wrong")) 5_000L else SolverTimeouts.perInstanceMillis
-        return result.checkProgressive(onCondition = { _, _, _ -> }, timeoutMillis = timeoutMillis)
+        // negative fixtures must yield a real FAILED counterexample, so they get
+        // the full per-instance solver budget instead of a short timeout that
+        // would truncate them to UNKNOWN
+        return SolverTimeouts.checkedStatuses(result)
     }
 
     @ParameterizedTest
@@ -245,7 +245,10 @@ class QuickHeapEngineFixesTest {
             val right = statuses("${fixture}Right", mode)
             assertTrue(right.values.all { it == VcgResult.Status.PROVEN }, "${fixture}Right ($mode): $right")
             val wrong = statuses("${fixture}Wrong", mode)
-            assertTrue(wrong.values.any { it != VcgResult.Status.PROVEN }, "${fixture}Wrong ($mode) must not verify: $wrong")
+            assertTrue(
+                wrong.values.any { it == VcgResult.Status.FAILED },
+                "${fixture}Wrong ($mode) must have a real counterexample: $wrong"
+            )
         }
     }
 }

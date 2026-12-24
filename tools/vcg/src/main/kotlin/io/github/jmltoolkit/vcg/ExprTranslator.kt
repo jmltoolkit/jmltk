@@ -44,6 +44,7 @@ import com.github.javaparser.ast.stmt.ThrowStmt
 import com.github.javaparser.ast.stmt.YieldStmt
 import com.github.javaparser.ast.type.Type
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
+import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration
 import com.github.javaparser.resolution.types.ResolvedArrayType
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedReferenceType
@@ -63,6 +64,31 @@ import com.github.javaparser.ast.body.MethodDeclaration
 import io.github.jmltoolkit.smt.model.SExpr
 import io.github.jmltoolkit.smt.model.SList
 import io.github.jmltoolkit.smt.model.SmtType
+
+/** Single allocator for string-literal reference constants. The value is decoded
+ *  with [com.github.javaparser.ast.expr.StringLiteralExpr.asString] (escapes and
+ *  text blocks), the emitted symbol is always a declared SMT-safe `strlit_N`
+ *  constant (never the raw string content such as `true`/`null`), and equal
+ *  literals share the same constant across body and contract translation paths. */
+internal class StringLiteralAllocator(
+    private val smtLog: SmtQuery,
+    private val translator: ArithmeticTranslator,
+    private val onDeclare: (SExpr, String) -> Unit = { _, _ -> },
+) {
+    private val factory = SmtTermFactory
+    private val names = HashMap<String, String>()
+
+    fun term(value: String): SExpr {
+        val existing = names[value]
+        if (existing != null) return factory.variable(SmtType.JAVA_OBJECT, null, existing)
+        val name = "strlit_${names.size}"
+        names[value] = name
+        smtLog.addCommand(factory.command("declare-const", factory.symbol(name), factory.symbol("U")))
+        val v = factory.variable(SmtType.JAVA_OBJECT, null, name)
+        onDeclare(v, value)
+        return v
+    }
+}
 
 /**
  * Translates (JML) expressions to SMT against a given symbol table (SSA versions).
@@ -162,6 +188,26 @@ class ExprTranslator(
     /** Model methods being expanded on the current path (recursion guard), shared
      *  by every derived translator. */
     val expandingModels: MutableSet<MethodDeclaration> = HashSet(),
+    /** When true, an array equality `a == b` assumed from a callee's postcondition
+     *  also equates the array values (same object at the same post-state), so reads
+     *  through the result observe the aliased array's length and elements. */
+    val arrayEqualityImpliesContent: Boolean = false,
+    /** Allocates/declares string-literal constants; shared by all translators of a
+     *  query so contract and body paths observe the same declared symbol. */
+    val stringLiteralHandler: ((String) -> SExpr)? = null,
+    /** Guard-aware selector evaluation for switch expressions (body path evaluates
+     *  the selector under the statement guard/mode). */
+    val switchSelectorEvaluator: ((Expression) -> SExpr)? = null,
+    /** Guard-aware arm evaluation for switch expressions: receives the arm
+     *  expression, pattern bindings and the arm's match condition; arms are only
+     *  evaluated under their match guard. */
+    val switchArmEvaluator: ((Expression, Map<String, SExpr>, SExpr) -> SExpr)? = null,
+    /** Pure translation path for method calls in specification expressions: no
+     *  engine-state havoc or top-level obligations may be emitted there. */
+    val pureCallHandler: ((MethodCallExpr, (Expression) -> SExpr) -> SExpr?)? = null,
+    /** Translates a read of a static field through a type qualifier (`C.f`); the
+     *  scope is a type, not an object value, so it must not become a receiver. */
+    val staticFieldHandler: ((FieldAccessExpr, ResolvedFieldDeclaration) -> SExpr?)? = null,
 ) : GenericVisitorAdapter<SExpr, Any?>() {
     private val term = SmtTermFactory
 
@@ -182,6 +228,12 @@ class ExprTranslator(
             stringPlusHandler = stringPlusHandler, overlayKeys = overlayKeys,
             typeQualifier = typeQualifier, localBinders = newBinders, seqState = seqState,
             modelMethodLookup = modelMethodLookup, expandingModels = expandingModels,
+            arrayEqualityImpliesContent = arrayEqualityImpliesContent,
+            stringLiteralHandler = stringLiteralHandler,
+            switchSelectorEvaluator = switchSelectorEvaluator,
+            switchArmEvaluator = switchArmEvaluator,
+            pureCallHandler = pureCallHandler,
+            staticFieldHandler = staticFieldHandler,
         )
 
     /** Pattern binders installed for the current arm/function body. */
@@ -261,10 +313,21 @@ class ExprTranslator(
         val pattern = PatternSupport.patternOf(n.left)
         if (pattern != null && (n.operator == BinaryExpr.Operator.AND || n.operator == BinaryExpr.Operator.OR)) {
             val instanceOf = n.left as InstanceOfExpr
-            val bindings = PatternSupport.bindings(pattern, instanceOf.expression)
-            val left = PatternSupport.condition(pattern, instanceOf.expression).accept(this, arg)!!
-            val right = PatternSupport.replaceNames(n.right, bindings).accept(this, arg)!!
-            return if (n.operator == BinaryExpr.Operator.AND) term.and(left, right) else term.or(left, right)
+            hintPatternTypes(pattern)
+            val selName = "\$patSc${anonArrayCounter.getAndIncrement()}"
+            val scopeValue = instanceOf.expression.accept(this, arg)!!
+            val selExpr = NameExpr(selName)
+            return withBindings(mapOf(selName to scopeValue)) {
+                val left = PatternSupport.condition(pattern, selExpr).accept(this, arg)!!
+                val values = LinkedHashMap<String, SExpr>()
+                for (binding in PatternSupport.bindings(pattern, selExpr)) {
+                    values[binding.name] = binding.value.accept(this, arg)!!
+                }
+                val right = withBindings(values) {
+                    withEnvBindings { n.right.accept(this, arg)!! }
+                }
+                if (n.operator == BinaryExpr.Operator.AND) term.and(left, right) else term.or(left, right)
+            }
         }
         // `String + …` is a Java string concatenation, not integer addition: the
         // numeric translator would emit an ill-sorted `(bvadd U U)` / `(+ U U)`.
@@ -316,7 +379,13 @@ class ExprTranslator(
                 val lr = arrayRefHandler(left)
                 val rr = arrayRefHandler(right)
                 if (lr != null && rr != null) {
-                    return translator.binary(n.operator, lr, rr)
+                    val refEq = translator.binary(n.operator, lr, rr)
+                    if (arrayEqualityImpliesContent && n.operator == BinaryExpr.Operator.EQUALS &&
+                        left.smtType.toString() == right.smtType.toString()
+                    ) {
+                        return term.and(refEq, term.equality(left, right))
+                    }
+                    return refEq
                 }
             }
         }
@@ -355,6 +424,12 @@ class ExprTranslator(
         val inner = n.expression.accept(this, arg)!!
         val t = n.type
         if (t is JmlLogicType || t.asString().startsWith("\\")) return logicCast(t, inner, n)
+        if (t is com.github.javaparser.ast.type.ArrayType) {
+            throw UnsupportedFeatureException(
+                "unsupported: array cast `$n` is not modeled in specification expressions",
+                n.range.orElse(null)
+            )
+        }
         return if (t.isPrimitiveType || t is com.github.javaparser.ast.type.PrimitiveType) {
             val jType = try {
                 t.resolve() as? ResolvedPrimitiveType
@@ -383,19 +458,29 @@ class ExprTranslator(
                 }
             SList(
                 SmtType.JAVA_OBJECT,
-                javaType,
+                javaType ?: try { t.resolve() } catch (e3: Exception) { null },
                 listOf(term.symbol("cast"), inner, term.symbol(sortName(t)))
             )
         }
     }
 
     override fun visit(n: InstanceOfExpr, arg: Any?): SExpr {
+        val pattern = n.pattern.orElse(null)
+        if (pattern != null) {
+            hintPatternTypes(pattern)
+            val selName = "\$patSc${anonArrayCounter.getAndIncrement()}"
+            val value = n.expression.accept(this, arg)!!
+            return withBindings(mapOf(selName to value)) {
+                // a pattern match includes the record component conditions, not just
+                // the outer `instanceof RecordType` test
+                PatternSupport.condition(pattern, NameExpr(selName)).accept(this, arg)!!
+            }
+        }
         val value = n.expression.accept(this, arg)!!
-        val type = n.pattern.orElse(null)?.let { PatternSupport.typeOf(it) } ?: n.type
         return term.list(
             null, SmtType.BOOL,
             term.symbol("instanceof"), value,
-            term.symbol(sortName(type))
+            term.symbol(sortName(n.type))
         )
     }
 
@@ -410,7 +495,7 @@ class ExprTranslator(
         val resolved = try {
             type.resolve()
         } catch (e: Exception) {
-            castJavaTypes[type.toString()]
+            PatternSupport.resolvedCastType(type) ?: castJavaTypes[type.toString()]
         }
         val qualified = try {
             (resolved as? ResolvedReferenceType)?.qualifiedName
@@ -478,20 +563,21 @@ class ExprTranslator(
 
     override fun visit(n: CharLiteralExpr, arg: Any?): SExpr = translator.makeChar(n)
 
-    override fun visit(n: StringLiteralExpr, arg: Any?): SExpr = stringSymbol(n.asString())
+    override fun visit(n: StringLiteralExpr, arg: Any?): SExpr = stringLiteralTerm(n.asString())
 
-    override fun visit(n: TextBlockLiteralExpr, arg: Any?): SExpr = stringSymbol(n.asString())
+    override fun visit(n: TextBlockLiteralExpr, arg: Any?): SExpr = stringLiteralTerm(n.asString())
 
-    private fun stringSymbol(value: String): SExpr =
-        if (value.isNotEmpty() && value.all { it.isLetterOrDigit() || it == '_' || it == '$' || it == '\\' }) {
-            term.symbol(value)
-        } else {
-            val hex = value.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
-            term.symbol("strlit_hex_$hex")
+    private val ownLiteralAllocator: StringLiteralAllocator by lazy {
+        StringLiteralAllocator(smtLog, translator) { v, _ ->
+            smtLog.addAssert(SmtTermFactory.nonNull(v))
         }
+    }
+
+    private fun stringLiteralTerm(value: String): SExpr =
+        stringLiteralHandler?.invoke(value) ?: ownLiteralAllocator.term(value)
 
     override fun visit(n: SwitchExpr, arg: Any?): SExpr {
-        val selector = n.selector.accept(this, arg)!!
+        val selector = switchSelectorEvaluator?.invoke(n.selector) ?: n.selector.accept(this, arg)!!
         // Translate the selector once and expose it to the lowering through a
         // synthetic name. `PatternSupport` works on expressions, so a NameExpr of
         // this binding is the scope for every condition/binding rewrite instead of
@@ -505,26 +591,90 @@ class ExprTranslator(
                         "unsupported: switch expression has no default arm",
                         n.range.orElse(null)
                     )
-            var result = switchExpressionArm(defaultEntry, arg, emptyMap())
-            for (entry in n.entries.reversed()) {
+            data class Arm(val condition: SExpr, val entry: SwitchEntry, val bindings: Map<String, SExpr>)
+            val arms = ArrayList<Arm>()
+            for (entry in n.entries) {
                 if (entry === defaultEntry) continue
                 if (entry.labels.none { it is PatternExpr }) {
+                    if (entry.labels.isEmpty()) continue
                     // Constant labels share one match condition and one arm
                     // translation (`case 1, 2 -> f()` must call `f` once).
                     val condition =
                         term.or(entry.labels.map { label -> term.equality(selector, label.accept(this, arg)!!) })
-                    result = term.ite(condition, switchExpressionArm(entry, arg, emptyMap()), result)
+                    arms.add(Arm(condition, entry, emptyMap()))
                     continue
                 }
-                // Each pattern label is checked in source order, so the first matching
-                // label wins; labels need their own bindings and arm view.
-                for (label in entry.labels.reversed()) {
+                for (label in entry.labels) {
                     val match = switchLabelMatch(entry, label, selectorExpr, selector, arg)
-                    result = term.ite(match.condition, switchExpressionArm(entry, arg, match.bindings), result)
+                    arms.add(Arm(match.condition, entry, match.bindings))
                 }
+            }
+            val defaultGuard = term.not(
+                arms.fold(term.makeFalse() as SExpr) { acc, arm -> term.or(acc, arm.condition) }
+            )
+            var result = evaluateSwitchArm(defaultEntry, arg, emptyMap(), defaultGuard)
+            for (arm in arms.asReversed()) {
+                result = term.ite(
+                    arm.condition,
+                    evaluateSwitchArm(arm.entry, arg, arm.bindings, arm.condition),
+                    result
+                )
             }
             result
         }
+    }
+
+    private fun evaluateSwitchArm(
+        entry: SwitchEntry,
+        arg: Any?,
+        bindings: Map<String, SExpr>,
+        guard: SExpr,
+    ): SExpr {
+        val expression = switchArmExpression(entry)
+        val evaluator = switchArmEvaluator
+        return if (evaluator != null) {
+            evaluator(expression, bindings, guard)
+        } else {
+            withBindings(bindings) { expression.accept(this, arg)!! }
+        }
+    }
+
+    private fun switchArmExpression(entry: SwitchEntry): Expression {
+        for (statement in entry.statements) {
+            when (statement) {
+                is ThrowStmt ->
+                    throw UnsupportedFeatureException(
+                        "unsupported: switch expression arm with a `throw` statement",
+                        statement.range.orElse(entry.range.orElse(null))
+                    )
+
+                is YieldStmt ->
+                    throw UnsupportedFeatureException(
+                        "unsupported: switch expression arm with a `yield` statement",
+                        statement.range.orElse(entry.range.orElse(null))
+                    )
+
+                is BlockStmt -> {
+                    val construct =
+                        if (statement.findAll(YieldStmt::class.java).isNotEmpty()) {
+                            "a `yield` statement (block arm)"
+                        } else {
+                            "a block body"
+                        }
+                    throw UnsupportedFeatureException(
+                        "unsupported: switch expression arm with $construct",
+                        statement.range.orElse(entry.range.orElse(null))
+                    )
+                }
+
+                else -> {}
+            }
+        }
+        return (entry.statements.singleOrNull() as? ExpressionStmt)?.expression
+            ?: throw UnsupportedFeatureException(
+                "unsupported: switch expression arm must be a single expression",
+                entry.range.orElse(null)
+            )
     }
 
     /** The condition and the translated pattern bindings of one switch label.
@@ -589,69 +739,24 @@ class ExprTranslator(
     ): SExpr {
         val value = binding.value.accept(this, arg)!!
         if (value.javaType == null && binding.type.isReferenceType) {
-            value.javaType =
+            val javaType = try {
+                binding.type.resolve()
+            } catch (e: Exception) {
                 try {
-                    binding.type.resolve()
-                } catch (e: Exception) {
-                    try {
-                        val patternType = PatternSupport.typeOf(pattern)
-                        if (binding.type.toString() == patternType.toString()) patternType.resolve() else null
-                    } catch (e2: Exception) {
-                        null
-                    }
+                    val patternType = PatternSupport.typeOf(pattern)
+                    if (binding.type.toString() == patternType.toString()) patternType.resolve() else null
+                } catch (e2: Exception) {
+                    null
                 }
+            }
+            if (javaType != null) {
+                return SmtTermFactory.retype(value, javaType, value.smtType)
+            }
         }
         return value
     }
 
     private data class LabelMatch(val condition: SExpr, val bindings: Map<String, SExpr>)
-
-    private fun switchExpressionArm(
-        entry: SwitchEntry,
-        arg: Any?,
-        bindings: Map<String, SExpr>,
-    ): SExpr {
-        for (statement in entry.statements) {
-            when (statement) {
-                is ThrowStmt ->
-                    throw UnsupportedFeatureException(
-                        "unsupported: switch expression arm with a `throw` statement",
-                        statement.range.orElse(entry.range.orElse(null))
-                    )
-
-                is YieldStmt ->
-                    throw UnsupportedFeatureException(
-                        "unsupported: switch expression arm with a `yield` statement",
-                        statement.range.orElse(entry.range.orElse(null))
-                    )
-
-                is BlockStmt -> {
-                    val construct =
-                        if (statement.findAll(YieldStmt::class.java).isNotEmpty()) {
-                            "a `yield` statement (block arm)"
-                        } else {
-                            "a block body"
-                        }
-                    throw UnsupportedFeatureException(
-                        "unsupported: switch expression arm with $construct",
-                        statement.range.orElse(entry.range.orElse(null))
-                    )
-                }
-
-                else -> {}
-            }
-        }
-        val expression =
-            (entry.statements.singleOrNull() as? ExpressionStmt)?.expression
-                ?: throw UnsupportedFeatureException(
-                    "unsupported: switch expression arm must be a single expression",
-                    entry.range.orElse(null)
-                )
-        // Translate the original arm AST (never a clone) so symbol resolution still
-        // sees the enclosing compilation unit; pattern names are supplied as SMT
-        // bindings instead of being rewritten in place.
-        return withBindings(bindings) { expression.accept(this, arg)!! }
-    }
 
     override fun visit(n: NullLiteralExpr, arg: Any?): SExpr = term.makeNull()
 
@@ -659,9 +764,34 @@ class ExprTranslator(
 
     override fun visit(n: ConditionalExpr, arg: Any?): SExpr {
         val c = n.condition.accept(this, arg)!!
-        val t = n.thenExpr.accept(this, arg)!!
-        val el = n.elseExpr.accept(this, arg)!!
-        return SList(t.smtType ?: el.smtType, t.javaType, listOf(term.symbol("ite"), c, t, el))
+        var t = n.thenExpr.accept(this, arg)!!
+        var el = n.elseExpr.accept(this, arg)!!
+        val tIsNull = isNull(t)
+        val elIsNull = isNull(el)
+        if (tIsNull != elIsNull) {
+            val nonNull = if (tIsNull) el else t
+            if (nonNull.smtType is SmtType.Array) {
+                val nullArr = arrayNullTerm(nonNull)
+                    ?: throw UnsupportedFeatureException(
+                        "unsupported: conditional with `null` and an array branch",
+                        n.range.orElse(null)
+                    )
+                if (tIsNull) t = nullArr else el = nullArr
+            }
+        }
+        val tb = t.smtType as? SmtType.BitVec
+        val eb = el.smtType as? SmtType.BitVec
+        if (term.isFp(t.smtType) || term.isFp(el.smtType)) {
+            val target = if (t.smtType == SmtType.FP64 || el.smtType == SmtType.FP64) SmtType.FP64 else SmtType.FP32
+            t = translator.convert(t, target)
+            el = translator.convert(el, target)
+        } else if (tb != null && eb != null && tb.width != eb.width) {
+            val width = if (tb.width >= 64 || eb.width >= 64) 64 else 32
+            val target = SmtType.getBitVec(width)
+            t = translator.convert(t, target)
+            el = translator.convert(el, target)
+        }
+        return term.ite(c, t, el)
     }
 
     override fun visit(n: JmlBinaryInfixExpr, arg: Any?): SExpr {
@@ -735,7 +865,22 @@ class ExprTranslator(
             .flatMap { q -> q.variables.map { it.nameAsString } }
             .firstOrNull { it in names }
         if (shadowing != null) reject("rebinds its parameter `$shadowing` in a quantifier")
-        val params = decl.parameters.mapIndexed { i, p -> p.nameAsString to n.arguments[i].accept(this, arg)!! }.toMap()
+        val params = decl.parameters.mapIndexed { i, p ->
+            val pj = try { p.type.resolve() } catch (e: Exception) { null }
+            val raw = n.arguments[i].accept(this, arg)!!
+            val converted = if (pj != null) {
+                try {
+                    val target = translator.getType(pj)
+                    val c = translator.convert(raw, target)
+                    SmtTermFactory.retype(c, pj, c.smtType)
+                } catch (e: Exception) {
+                    raw
+                }
+            } else {
+                raw
+            }
+            p.nameAsString to converted
+        }.toMap()
         expandingModels.add(decl)
         try {
             return ret.accept(derive(env + params, oldEnv, localBinders + params), arg)!!
@@ -863,22 +1008,30 @@ class ExprTranslator(
     private sealed class SumShape {
         abstract val lo: Expression
         abstract val hi: Expression
+        abstract val loInclusive: Boolean
+        abstract val hiInclusive: Boolean
         abstract val array: Expression
 
         class Direct(
             override val lo: Expression,
             override val hi: Expression,
+            override val loInclusive: Boolean,
+            override val hiInclusive: Boolean,
             override val array: Expression
         ) : SumShape()
 
         class Count(
             override val lo: Expression,
             override val hi: Expression,
+            override val loInclusive: Boolean,
+            override val hiInclusive: Boolean,
             override val array: Expression,
             /** the counted value `v`, translated in the outer environment */
             val value: Expression
         ) : SumShape()
     }
+
+    private data class SumBound(val expr: Expression, val inclusive: Boolean)
 
     /**
      * Translates a JML `\sum` as a bounded integer-range sum: `\sum T j; lo <= j
@@ -897,9 +1050,35 @@ class ExprTranslator(
      */
     private fun translateSum(n: JmlQuantifiedExpr, arg: Any?): SExpr {
         val shape = sumShape(n)
+        val loLit = shape.lo.let { literalBoundInt(it) }?.let { if (shape.loInclusive) it else it + java.math.BigInteger.ONE }
+        val hiLit = shape.hi.let { literalBoundInt(it) }?.let { if (shape.hiInclusive) it + java.math.BigInteger.ONE else it }
+        if (loLit != null && hiLit != null && loLit > hiLit) {
+            throw UnsupportedFeatureException(
+                "unsupported: \\sum range is contradictory (lower bound $loLit exceeds upper bound $hiLit)",
+                n.range.orElse(null)
+            )
+        }
         val arr = shape.array.accept(this, arg)!!
-        val lo = shape.lo.accept(this, arg)!!
-        val hi = shape.hi.accept(this, arg)!!
+        val loRaw = shape.lo.accept(this, arg)!!
+        val hiRaw = shape.hi.accept(this, arg)!!
+        val lo = if (shape.loInclusive) {
+            loRaw
+        } else {
+            translator.binary(
+                BinaryExpr.Operator.PLUS,
+                loRaw,
+                translator.makeInt(java.math.BigInteger.ONE)
+            )
+        }
+        val hi = if (shape.hiInclusive) {
+            translator.binary(
+                BinaryExpr.Operator.PLUS,
+                hiRaw,
+                translator.makeInt(java.math.BigInteger.ONE)
+            )
+        } else {
+            hiRaw
+        }
         val arrSort = arr.smtType as? SmtType.Array
             ?: throw UnsupportedFeatureException(
                 "unsupported: \\sum term must index an array (saw ${arr.smtType})",
@@ -940,8 +1119,8 @@ class ExprTranslator(
                 ensureCountFunction(fnName, arrSort)
                 // The count is integer-valued: its result sort is the array's
                 // index sort (Int in UNBOUNDED, BV32 in BOUNDED), not the element
-                // sort. FP elements are fine: the indicator compares them with
-                // SMT-LIB `=`, i.e. bitwise (a `NaN` element counts itself).
+                // sort. FP elements use IEEE-754 equality (`fp.eq`): NaN does not
+                // equal itself and +0.0 equals -0.0.
                 term.list(null, arrSort.from, term.symbol(fnName), arr, lo, hi, value)
             }
         }
@@ -963,50 +1142,90 @@ class ExprTranslator(
             )
         }
         val j = n.variables[0].nameAsString
-        var lo: Expression? = null
-        var hi: Expression? = null
+        var lo: SumBound? = null
+        var hi: SumBound? = null
+        fun setLo(e: Expression, inclusive: Boolean) {
+            if (lo != null) {
+                throw UnsupportedFeatureException(
+                    "unsupported: \\sum range constrains $j by two lower bounds",
+                    e.range.orElse(range)
+                )
+            }
+            if (mentions(e, j)) {
+                throw UnsupportedFeatureException(
+                    "unsupported: \\sum range bounds must not reference the bound variable $j",
+                    e.range.orElse(range)
+                )
+            }
+            lo = SumBound(e, inclusive)
+        }
+        fun setHi(e: Expression, inclusive: Boolean) {
+            if (hi != null) {
+                throw UnsupportedFeatureException(
+                    "unsupported: \\sum range constrains $j by two upper bounds",
+                    e.range.orElse(range)
+                )
+            }
+            if (mentions(e, j)) {
+                throw UnsupportedFeatureException(
+                    "unsupported: \\sum range bounds must not reference the bound variable $j",
+                    e.range.orElse(range)
+                )
+            }
+            hi = SumBound(e, inclusive)
+        }
         for (c in flattenAnd(n.expressions[0])) {
             val uc = unwrap(c)
             when {
                 // j <= hi
                 uc is BinaryExpr && uc.operator == BinaryExpr.Operator.LESS_EQUALS && isName(uc.left, j) ->
-                    hi = single(hi, uc.right, j, range, "upper")
+                    setHi(uc.right, true)
+
+                // hi >= j
+                uc is BinaryExpr && uc.operator == BinaryExpr.Operator.GREATER_EQUALS && isName(uc.right, j) ->
+                    setHi(uc.left, true)
 
                 // lo <= j
                 uc is BinaryExpr && uc.operator == BinaryExpr.Operator.LESS_EQUALS && isName(uc.right, j) ->
-                    lo = single(lo, uc.left, j, range, "lower")
+                    setLo(uc.left, true)
 
                 // j >= lo
                 uc is BinaryExpr && uc.operator == BinaryExpr.Operator.GREATER_EQUALS && isName(uc.left, j) ->
-                    lo = single(lo, uc.right, j, range, "lower")
+                    setLo(uc.right, true)
 
-                // j > lo
+                // j > lo  (strict lower bound: lo < j)
                 uc is BinaryExpr && uc.operator == BinaryExpr.Operator.GREATER && isName(uc.left, j) ->
-                    lo = single(lo, uc.right, j, range, "lower")
+                    setLo(uc.right, false)
 
-                // j < hi
-                uc is BinaryExpr && uc.operator == BinaryExpr.Operator.LESS && isName(uc.left, j) ->
-                    hi = single(hi, uc.right, j, range, "upper")
-
-                // hi > j
+                // lo < j  (strict lower bound)
                 uc is BinaryExpr && uc.operator == BinaryExpr.Operator.LESS && isName(uc.right, j) ->
-                    hi = single(hi, uc.left, j, range, "upper")
+                    setLo(uc.left, false)
+
+                // j < hi  (strict upper bound)
+                uc is BinaryExpr && uc.operator == BinaryExpr.Operator.LESS && isName(uc.left, j) ->
+                    setHi(uc.right, false)
+
+                // hi > j  (strict upper bound)
+                uc is BinaryExpr && uc.operator == BinaryExpr.Operator.GREATER && isName(uc.right, j) ->
+                    setHi(uc.left, false)
 
                 else -> throw UnsupportedFeatureException(
                     "unsupported: \\sum range conjunct `$c` does not bound $j" +
-                        " (supported shapes: lo <= v, v >= lo, v < hi, v <= hi)",
+                        " (supported shapes: lo <= v, v >= lo, lo < v, v > lo, v < hi, v <= hi, hi > v, hi >= v)",
                     c.range.orElse(range)
                 )
             }
         }
-        if (lo == null || hi == null) {
+        val loB = lo
+        val hiB = hi
+        if (loB == null || hiB == null) {
             throw UnsupportedFeatureException(
                 "unsupported: \\sum range must bound $j both below and above" +
                     " (supported shapes: `lo <= v && v < hi`)",
                 range
             )
         }
-        if (mentions(lo, j) || mentions(hi, j)) {
+        if (mentions(loB.expr, j) || mentions(hiB.expr, j)) {
             throw UnsupportedFeatureException(
                 "unsupported: \\sum range bounds must not reference the bound variable $j",
                 range
@@ -1015,7 +1234,7 @@ class ExprTranslator(
         val body = n.expressions[1]
         val termExpr = unwrap(body)
         if (termExpr is ArrayAccessExpr && isName(termExpr.index, j) && !mentions(termExpr.name, j)) {
-            return SumShape.Direct(lo, hi, termExpr.name)
+            return SumShape.Direct(loB.expr, hiB.expr, loB.inclusive, hiB.inclusive, termExpr.name)
         }
         if (termExpr is ConditionalExpr) {
             val count = countTerm(termExpr, j)
@@ -1026,7 +1245,7 @@ class ExprTranslator(
                         " literal branches `1`/`0`)",
                     body.range.orElse(range)
                 )
-            return SumShape.Count(lo, hi, count.first, count.second)
+            return SumShape.Count(loB.expr, hiB.expr, loB.inclusive, hiB.inclusive, count.first, count.second)
         }
         throw UnsupportedFeatureException(
             "unsupported: \\sum term must be a direct array read `a[$j]`" +
@@ -1070,14 +1289,27 @@ class ExprTranslator(
         return u is IntegerLiteralExpr && u.value == value
     }
 
-    private fun single(prev: Expression?, e: Expression, j: String, range: Range?, bound: String): Expression {
-        if (prev != null) {
-            throw UnsupportedFeatureException(
-                "unsupported: \\sum range constrains $j by two $bound bounds",
-                e.range.orElse(range)
-            )
+    private fun literalBoundInt(e: Expression): java.math.BigInteger? {
+        val u = unwrap(e)
+        return when {
+            u is IntegerLiteralExpr -> try {
+                java.math.BigInteger(u.value.replace("_", ""))
+            } catch (ex: Exception) {
+                null
+            }
+
+            u is UnaryExpr && u.operator == UnaryExpr.Operator.MINUS &&
+                unwrap(u.expression) is IntegerLiteralExpr -> {
+                val inner = unwrap(u.expression) as IntegerLiteralExpr
+                try {
+                    java.math.BigInteger(inner.value.replace("_", "")).negate()
+                } catch (ex: Exception) {
+                    null
+                }
+            }
+
+            else -> null
         }
-        return e
     }
 
     /** Flattens a (possibly parenthesized/nested) `&&` conjunction into its conjuncts. */
@@ -1250,9 +1482,9 @@ class ExprTranslator(
      * exactly like [ensureSumFunction]. The step is guarded by [recurrenceGuard]:
      * an unguarded step also constrains the empty range (and, in BOUNDED mode, the
      * signed-maximum wrap), where it is false and would make the whole query unsat —
-     * i.e. prove every obligation vacuously. FP elements stay supported because the
-     * indicator only compares them with SMT-LIB `=` (bitwise, so a `NaN` element
-     * counts itself).
+     * i.e. prove every obligation vacuously. FP elements stay supported; the
+     * indicator uses `fp.eq` (IEEE-754), so `NaN` is not counted as equal to itself
+     * and `+0.0`/`-0.0` compare equal as in Java/JML.
      */
     private fun ensureCountFunction(fnName: String, arrSort: SmtType.Array) {
         if (sumState.contains(fnName)) return
@@ -1272,9 +1504,12 @@ class ExprTranslator(
         val call = { array: SExpr, lo: SExpr, hi: SExpr, v: SExpr ->
             term.list(null, idxSort, term.symbol(fnName), array, lo, hi, v)
         }
-        // indicator: 1 when a[at] == v, else 0
+        // indicator: 1 when a[at] == v, else 0. IEEE-754 equality (`fp.eq`) is
+        // used for FP elements so NaN != NaN and +0.0 == -0.0 as in Java/JML.
         val indicator = { at: SExpr ->
-            term.ite(term.equality(term.select(elemSort, null, aR, at), vR), one, zero)
+            val element = term.select(elemSort, null, aR, at)
+            val matches = if (term.isFp(elemSort)) term.fpEquals(element, vR) else term.equality(element, vR)
+            term.ite(matches, one, zero)
         }
         // definition: jmlCount(a, lo, hi, v) =
         //   ite(hi <= lo, 0, jmlCount(a, lo, hi-1, v) + ite(a[hi-1] == v, 1, 0))
@@ -1341,20 +1576,66 @@ class ExprTranslator(
 
     //endregion
 
-    private fun binderType(t: com.github.javaparser.ast.type.Type): SmtType = try {
-        when (t) {
+    private fun binderType(t: com.github.javaparser.ast.type.Type): SmtType {
+        val resolved = try {
+            t.resolve()
+        } catch (e: Exception) {
+            null
+        }
+        if (resolved != null) {
+            try {
+                return translator.getType(resolved)
+            } catch (e: Exception) {
+                if (resolved.isReferenceType) return SmtType.JAVA_OBJECT
+                throw UnsupportedFeatureException(
+                    "unsupported: quantifier binder type `${t.asString()}` is not modeled",
+                    t.range.orElse(null)
+                )
+            }
+        }
+        return when (t) {
             is com.github.javaparser.ast.type.PrimitiveType ->
                 translator.getType(
                     com.github.javaparser.resolution.types.ResolvedPrimitiveType.byName(t.type.name)
                 )
 
-            is com.github.javaparser.ast.type.ArrayType ->
-                SmtType.Array(SmtType.INT, binderType(t.elementType))
+            is com.github.javaparser.ast.type.ArrayType -> {
+                val indexSort = translator.getType(com.github.javaparser.resolution.types.ResolvedPrimitiveType.INT)
+                SmtType.Array(indexSort, binderType(t.elementType))
+            }
 
-            else -> SmtType.INT
+            is JmlLogicType -> when (t.type) {
+                JmlLogicType.Primitive.BIGINT -> SmtType.INT
+
+                JmlLogicType.Primitive.SEQ -> JmlSeqState.SORT
+
+                else -> throw UnsupportedFeatureException(
+                    "unsupported: quantifier binder logic type `${t.asString()}` is not modeled",
+                    t.range.orElse(null)
+                )
+            }
+
+            is com.github.javaparser.ast.type.ClassOrInterfaceType,
+            is com.github.javaparser.ast.type.WildcardType,
+            is com.github.javaparser.ast.type.UnionType,
+            is com.github.javaparser.ast.type.IntersectionType,
+            -> SmtType.JAVA_OBJECT
+
+            else -> throw UnsupportedFeatureException(
+                "unsupported: quantifier binder type `${t.asString()}` is not modeled",
+                t.range.orElse(null)
+            )
         }
-    } catch (e: Exception) {
-        SmtType.INT
+    }
+
+    private fun promoteModelInt(e: SExpr): SExpr {
+        val target = translator.getType(com.github.javaparser.resolution.types.ResolvedPrimitiveType.INT)
+        if (e.smtType == target) return e
+        return try {
+            translator.convert(e, target)
+        } catch (ex: Exception) {
+            e
+        }
     }
 
     override fun visit(n: NameExpr, arg: Any?): SExpr {
@@ -1390,6 +1671,16 @@ class ExprTranslator(
         // compile-time constants of the language: emit their value instead of an
         // ill-sorted field read of a (non-existent) wrapper-class object.
         JavaConstants.resolve(n, translator)?.let { return it }
+        if (n.scope is NameExpr) {
+            val field = try {
+                n.resolve() as? ResolvedFieldDeclaration
+            } catch (e: Exception) {
+                null
+            }
+            if (field != null && field.isStatic) {
+                staticFieldHandler?.invoke(n, field)?.let { return it }
+            }
+        }
         val scope = n.scope.accept(this, arg)!!
         if (n.nameAsString == "length" && isSeq(scope)) return JmlSeqState.length(scope)
         if (n.nameAsString == "length") {
@@ -1415,7 +1706,7 @@ class ExprTranslator(
 
     override fun visit(n: ArrayAccessExpr, arg: Any?): SExpr {
         val array = n.name.accept(this, arg)!!
-        val index = n.index.accept(this, arg)!!
+        val index = promoteModelInt(n.index.accept(this, arg)!!)
         if (isSeq(array)) return JmlSeqState.get(array, index)
         // The element sort must come from the array's declared sort: bit-vector
         // element in BOUNDED mode, `Int` in UNBOUNDED. Hardcoding `Int` would make
@@ -1451,7 +1742,7 @@ class ExprTranslator(
     override fun visit(n: ArrayCreationExpr, arg: Any?): SExpr {
         val type = translator.getType(n.calculateResolvedType())
         val len = if (n.levels.isNotEmpty() && n.levels[0].dimension.isPresent) {
-            n.levels[0].dimension.get().accept(this, arg)!!
+            promoteModelInt(n.levels[0].dimension.get().accept(this, arg)!!)
         } else {
             null
         }
@@ -1499,6 +1790,9 @@ class ExprTranslator(
             // a recognized `\invariant_for` never falls through to call handling:
             // an unresolved target folds to `true` (vacuously satisfiable)
             return invariantForHandler(recv, a, name == "\\static_invariant_for") ?: term.makeTrue()
+        }
+        pureCallHandler?.let { handler ->
+            handler(n) { e -> e.accept(this, arg)!! }?.let { return it }
         }
         return withEnvBindings { callHandler(n) }
     }

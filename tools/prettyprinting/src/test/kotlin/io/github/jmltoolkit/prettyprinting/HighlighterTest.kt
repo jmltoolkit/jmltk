@@ -98,6 +98,67 @@ class HighlighterTest {
     }
 
     @Test
+    fun `classifies labels only at statement start`() {
+        val src = "class A { int f(int x) { return x > 0 ? y : z; } void g(int x) { switch (x) { case FOO: return; } } }"
+        assertThat(styleOf(src, "y")).isEqualTo(StyleClass.NAME)
+        assertThat(styleOf(src, "z")).isEqualTo(StyleClass.NAME)
+        assertThat(styleOf(src, "FOO")).isEqualTo(StyleClass.NAME)
+
+        val labelSrc = "class A { void f() { loop: while (true) { break loop; } } }"
+        assertThat(spans(labelSrc).first { it.text == "loop" }.style).isEqualTo(StyleClass.NAME_LABEL)
+    }
+
+    @Test
+    fun `highlights tagged jml comments`() {
+        val lineSrc = "class A {\n//+KEY@ ghost x;\nint y;\n}"
+        val lineSpans = spans(lineSrc)
+        assertThat(lineSpans.joinToString("") { it.text }).isEqualTo(lineSrc)
+        assertThat(styleOf(lineSrc, "//+KEY@")).isEqualTo(StyleClass.COMMENT_SINGLE)
+        assertThat(styleOf(lineSrc, "ghost")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+
+        val blockSrc = "class A { /*+KEY@ requires x > 0; @*/ int f() { return 1; } }"
+        val blockSpans = spans(blockSrc)
+        assertThat(blockSpans.joinToString("") { it.text }).isEqualTo(blockSrc)
+        assertThat(styleOf(blockSrc, "/*+KEY@")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(styleOf(blockSrc, "@*/")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(styleOf(blockSrc, "requires")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+    }
+
+    @Test
+    fun `highlights multi-key negative-key and unicode tagged jml comments`() {
+        val lineSrc = "class A {\n//+KEY-ESC@ ghost x;\n//+\$clé@ ghost y;\nint z;\n}"
+        val lineSpans = spans(lineSrc)
+        assertThat(lineSpans.joinToString("") { it.text }).isEqualTo(lineSrc)
+        assertThat(styleOf(lineSrc, "//+KEY-ESC@")).isEqualTo(StyleClass.COMMENT_SINGLE)
+        assertThat(styleOf(lineSrc, "//+\$clé@")).isEqualTo(StyleClass.COMMENT_SINGLE)
+        assertThat(styleOf(lineSrc, "ghost")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+
+        val blockSrc = "class A { /*+key-openjml@ requires x > 0; @*/ int f() { return 1; } }"
+        val blockSpans = spans(blockSrc)
+        assertThat(blockSpans.joinToString("") { it.text }).isEqualTo(blockSrc)
+        assertThat(styleOf(blockSrc, "/*+key-openjml@")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(styleOf(blockSrc, "requires")).isEqualTo(StyleClass.KEYWORD_DECLARATION)
+        assertThat(styleOf(blockSrc, "@*/")).isEqualTo(StyleClass.COMMENT_MULTILINE)
+    }
+
+    @Test
+    fun `does not treat ordinary comments with at signs as jml`() {
+        val src = "class A { /*user@example*/ int x; }"
+        val comment = spans(src).first { it.text == "/*user@example*/" }
+        assertThat(comment.style).isEqualTo(StyleClass.COMMENT_MULTILINE)
+    }
+
+    @Test
+    fun `preserves empty jml block comments`() {
+        val src = "class A { /*@*/ int x; /*+KEY@*/ int y; }"
+        val spans = spans(src)
+        assertThat(spans.joinToString("") { it.text }).isEqualTo(src)
+        assertThat(spans.joinToString("") { it.text }).doesNotContain("@@")
+        assertThat(spans.first { it.text == "/*@" }.style).isEqualTo(StyleClass.COMMENT_MULTILINE)
+        assertThat(spans.first { it.text == "/*+KEY@" }.style).isEqualTo(StyleClass.COMMENT_MULTILINE)
+    }
+
+    @Test
     fun `falls back to one plain span`() {
         val src = "class {"
         val spans = spans(src)

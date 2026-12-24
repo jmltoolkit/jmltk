@@ -86,11 +86,71 @@ class SpecLinesTest {
         }
     }
 
-    private fun parse(code: String) =
+    @Test
+    fun `mixed owner comment counts each line once`() {
+        val code =
+            """
+            class A {
+                int x;
+                /*@ invariant x >= 0;
+                  @ requires x > 0;
+                  @*/
+                void m(int x) {}
+            }
+            """.trimIndent()
+        val cu = parse(code)
+        val global = computeStatistics(cu)
+        assertThat(global[StatisticKey.SPEC_LINES]).isEqualTo(3)
+
+        val method = cu.findFirst(MethodDeclaration::class.java).get()
+        assertThat(method.getData(DATA_KEY_STATISTICS).summary()[StatisticKey.SPEC_LINES]).isEqualTo(2)
+        val cls = cu.getType(0)
+        assertThat(cls.getData(DATA_KEY_STATISTICS).data()[StatisticKey.SPEC_LINES]).isEqualTo(1)
+    }
+
+    @Test
+    fun `default parser without jml docs counts the same lines`() {
+        val code =
+            """
+            class A {
+                int x;
+                /*@ invariant x >= 0;
+                  @ requires x > 0;
+                  @*/
+                void m(int x) {}
+                /*@ requires x > 0;
+                  @ ensures \result > 0;
+                  @*/
+                int n(int x) { return x; }
+            }
+            """.trimIndent()
+        val withDocs = computeStatistics(parse(code))
+        val withoutCu = parse(code, keepDocs = false)
+        val withoutDocs = computeStatistics(withoutCu)
+        assertThat(withoutDocs[StatisticKey.SPEC_LINES]).isEqualTo(withDocs[StatisticKey.SPEC_LINES])
+        assertThat(withoutDocs[StatisticKey.SPEC_LINES]).isEqualTo(6)
+        val methods = withoutCu.findAll(MethodDeclaration::class.java)
+        assertThat(methods[0].getData(DATA_KEY_STATISTICS).summary()[StatisticKey.SPEC_LINES]).isEqualTo(2)
+        assertThat(methods[1].getData(DATA_KEY_STATISTICS).summary()[StatisticKey.SPEC_LINES]).isEqualTo(3)
+    }
+
+    @Test
+    fun `standalone modifier comment is counted`() {
+        val code =
+            """
+            /*@ pure @*/
+            class A {}
+            """.trimIndent()
+        val cu = parse(code)
+        val stats = computeStatistics(cu)
+        assertThat(stats[StatisticKey.SPEC_LINES]).isEqualTo(1)
+    }
+
+    private fun parse(code: String, keepDocs: Boolean = true) =
         com.github.javaparser.JavaParser(
             com.github.javaparser.ParserConfiguration().apply {
                 setProcessJml(true)
-                setKeepJmlDocs(true)
+                setKeepJmlDocs(keepDocs)
             }
         ).parse(code).result.orElseThrow()
 

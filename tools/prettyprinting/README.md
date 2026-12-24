@@ -1,7 +1,5 @@
 # Module prettyprinting
 
-# Pretty printing and highlighting
-
 The `:tools:prettyprinting` module contains the JML-aware google-java-format wrapper (`JmlFmt`), the `jmltk-pp` CLI, and the aggregate CLI's `jmltk pp` / `jmltk format` subcommands. The CLI reads Java or JML from files or stdin, optionally pretty-prints it, and optionally adds syntax highlighting for terminals, HTML, or LaTeX.
 
 ## Invocation
@@ -29,13 +27,12 @@ Without `--format`, the output is plain text. `--pretty-print` is opt-in.
 | `--language java\|jml` | Input language (default: `java`) |
 | `--snippet auto\|cu\|member\|stmt\|expr` | How to interpret Java input (default: `auto`) |
 | `-w`, `--width N` | Pretty-print width (default: `100`) |
-| `--style NAME` | Pygments/minted style name, emitted as `\usemintedstyle` in LaTeX minted mode |
-| `--minted` | LaTeX: emit `\PYG` body content (default) |
+| `--style NAME` | Pygments/minted style name (letters, digits, `_`, `-`, `.`), emitted as `\usemintedstyle` in LaTeX minted mode |
 | `--latex-raw` | LaTeX: emit semantic `\jml<cls>{...}` macros |
 | `--latex-preamble` | LaTeX raw: print the `\definecolor`/`\newcommand` definitions |
 | `--html-full` | HTML: emit a complete document |
-| `--css FILE` | HTML: inline this stylesheet in the full document |
-| `--no-color` | Force plain text (also honors `NO_COLOR`) |
+| `--css FILE` | HTML: inline this stylesheet in the full document (requires `--html-full`) |
+| `--no-color` | Disable ANSI color escapes in ANSI output (also honors `NO_COLOR`; HTML and LaTeX are unaffected) |
 | `--version` | Print the project version |
 
 Multiple inputs are rendered independently and concatenated; in HTML each gets its own `<pre class="highlight">` block.
@@ -63,6 +60,6 @@ jmltk-pp -f latex --latex-raw --latex-preamble > preamble.tex
 printf 'requires x > 0;\nensures \\result > 0;' | jmltk-pp --language jml -f html
 ```
 
-HTML output uses Pygments class names only (`kd`, `kt`, `nc`, `nf`, `mi`, `cm`, `c1`, ...); no CSS is bundled. In minted mode the tool emits `\PYG{class}{text}` content intended for a context where minted's `\PYG` macros are available. In raw mode it emits `\jml<class>{text}` macros such as `\jmlkd{public}`; `--latex-preamble` prints only the `xcolor`/`fontenc` definitions, including the digit-class renames (`c1` -> `cOne`), and ignores its input.
+HTML output uses Pygments class names only (`kd`, `kt`, `nc`, `nf`, `mi`, `cm`, `c1`, ...); no CSS is bundled. LaTeX defaults to minted mode (`\PYG{class}{text}` content intended for a context where minted's `\PYG` macros are available); `--latex-raw` switches to semantic `\jml<class>{text}` macros such as `\jmlkd{public}`. `--latex-preamble` prints only the raw-mode definitions, including `fontenc` (T1), `textcomp`, `xcolor` and the digit-class renames (`c1` -> `cOne`), and ignores its input.
 
-Compilation-unit formatting preserves JML comments, including `//@` line comments, and highlights them inside Java files. Snippet formatting uses JavaParser's pretty printer and may normalize or drop comments around the snippet; use the original text (without `-p`) when comment layout matters. JML clause and expression inputs are lexed by the module's JML lexer.
+Compilation-unit formatting preserves JML comments, including `//@` line comments and key-tagged forms such as `//+KEY@`, and highlights them inside Java files. Snippet formatting formats through a synthetic wrapper with `JmlFmt` and strips the wrapper, preserving comments and formatting statements/members/expressions consistently. JML clause and expression inputs are lexed by the module's JML lexer.

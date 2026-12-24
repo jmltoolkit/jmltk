@@ -4,16 +4,40 @@
  */
 package io.github.jmltoolkit.prettyprinting
 
+/** Returns whether [style] is a safe Pygments/minted style name. */
+internal fun isValidMintedStyle(style: String): Boolean = MINTED_STYLE_NAME.matches(style)
+
+/** Builds the minted style header for [style] using [lineSeparator], rejecting unsafe names. */
+internal fun mintedStylePrefix(
+    style: String,
+    lineSeparator: String = "\n",
+): String {
+    require(isValidMintedStyle(style)) { "Invalid minted style name: $style" }
+    return "\\usemintedstyle{$style}$lineSeparator"
+}
+
+private val MINTED_STYLE_NAME = Regex("[A-Za-z0-9][A-Za-z0-9_.-]*")
+
 /**
  * LaTeX renderer. In minted mode it emits Pygments-compatible `\PYG{class}{...}` body content; in
  * raw mode it emits semantic `\jml<class>{...}` macros whose definitions come from [preamble].
+ *
+ * ```latex
+ * \jmlkd{public} \jmlnc{A}
+ * ```
  */
 class LatexRenderer(private val raw: Boolean = false) {
     fun render(spans: List<Span>): String =
         buildString {
             for ((style, text) in groups(spans)) {
                 if (style == StyleClass.TEXT) {
-                    append(if (text.isBlank()) text else escapeLatex(text))
+                    append(
+                        when {
+                            text.isBlank() -> text
+                            raw -> escapeLatex(text)
+                            else -> escapePygments(text)
+                        }
+                    )
                 } else {
                     appendStyled(this, style, text)
                 }
@@ -25,21 +49,49 @@ class LatexRenderer(private val raw: Boolean = false) {
         style: StyleClass,
         text: String,
     ) {
-        text.split("\n").forEachIndexed { index, line ->
-            if (index > 0) result.append('\n')
-            if (line.isEmpty()) return@forEachIndexed
-            if (raw) {
-                result.append("\\jml").append(style.latexMacro).append("{")
-                result.append(escapeLatex(line)).append("}")
+        var start = 0
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '\r' || c == '\n') {
+                appendStyledLine(result, style, text.substring(start, i))
+                val breakStart = i
+                i = if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i + 2 else i + 1
+                result.append(text, breakStart, i)
+                start = i
             } else {
-                result.append("\\PYG{").append(style.cssClass).append("}{")
-                result.append(escapePygments(line)).append("}")
+                i++
             }
+        }
+        appendStyledLine(result, style, text.substring(start))
+    }
+
+    private fun appendStyledLine(
+        result: StringBuilder,
+        style: StyleClass,
+        line: String,
+    ) {
+        if (line.isEmpty()) return
+        if (raw) {
+            result.append("\\jml").append(style.latexMacro).append("{")
+            result.append(escapeLatex(line)).append("}")
+        } else {
+            result.append("\\PYG{").append(style.cssClass).append("}{")
+            result.append(escapePygments(line)).append("}")
         }
     }
 
-    fun preamble(): String =
-        buildString {
+    /**
+     * Returns the LaTeX preamble defining the `fontenc`/`textcomp`/`xcolor` setup and semantic
+     * `\jml*` macros used in [raw] mode. Only valid for a raw renderer.
+     *
+     * ```latex
+     * \usepackage[T1]{fontenc}
+     * ```
+     */
+    fun preamble(): String {
+        require(raw) { "preamble() requires raw mode" }
+        return buildString {
             append("\\usepackage[T1]{fontenc}\n")
             append("\\usepackage{textcomp}\n")
             append("\\usepackage{xcolor}\n")
@@ -67,6 +119,7 @@ class LatexRenderer(private val raw: Boolean = false) {
                 append("}\n")
             }
         }
+    }
 
     private fun groups(spans: List<Span>): List<Pair<StyleClass, String>> {
         val groups = mutableListOf<Pair<StyleClass, StringBuilder>>()

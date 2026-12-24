@@ -8,6 +8,7 @@ import com.github.javaparser.ast.Node
 import io.github.jmltoolkit.lsp.actions.LspAction
 import org.eclipse.lsp4j.CodeAction
 import org.eclipse.lsp4j.Command
+import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.tinylog.kotlin.Logger
 import java.util.*
@@ -28,23 +29,39 @@ import java.util.*
 class CodeActionCollector(
     private val actions: List<LspAction>,
     private val disabled: Set<String> = emptySet(),
+    private val snippetSupport: Boolean = true,
 ) {
     private val enabledActions = actions.filterNot { it.id in disabled }
 
     private val actionTable = HashMap<Class<out Node>, List<LspAction>>(128)
 
-    fun collect(uri: String, node: Node?): List<Either<Command, CodeAction>> {
+    /**
+     * Collects actions for [node] (usually the compilation unit). When [range] is given,
+     * only candidate nodes whose source range overlaps that requested selection are
+     * considered, so a selection never offers actions for unrelated sibling nodes.
+     */
+    fun collect(uri: String, node: Node?, range: Range? = null): List<Either<Command, CodeAction>> {
         if (node == null) {
             return emptyList()
         }
+        val requested = range?.asRange
         val result: MutableList<Either<Command, CodeAction>> = arrayListOf()
         node.walk { candidate ->
-            result += createCodeAction(uri, candidate)
+            if (requested == null || candidate.range.orElse(null)?.overlapsWith(requested) == true) {
+                result += createCodeAction(uri, candidate)
+            }
         }
         return result
     }
 
-    fun createCodeAction(uri: String, node: Node): List<Either<Command, CodeAction>> {
+    fun createCodeAction(uri: String, node: Node): List<Either<Command, CodeAction>> =
+        createCodeAction(uri, node, snippetSupport)
+
+    fun createCodeAction(
+        uri: String,
+        node: Node,
+        snippetSupport: Boolean
+    ): List<Either<Command, CodeAction>> {
         val actions = actionTable.computeIfAbsent(node.javaClass) {
             enabledActions.filter { action ->
                 try {
@@ -61,7 +78,7 @@ class CodeActionCollector(
         }
         return actions.mapNotNull { action ->
             try {
-                action.createCodeAction(uri, node)
+                action.createCodeAction(uri, node, snippetSupport)
             } catch (e: Exception) {
                 Logger.error(e)
                 Logger.error(

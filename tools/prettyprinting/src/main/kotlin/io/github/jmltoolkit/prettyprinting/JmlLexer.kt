@@ -37,7 +37,7 @@ class JmlLexer {
 
                 c == '\'' -> i = lexString(text, i, '\'', StyleClass.STRING_CHAR, spans)
 
-                c.isDigit() -> {
+                c.isDigit() || (c == '.' && i + 1 < text.length && text[i + 1].isDigit()) -> {
                     val (end, style) = scanNumber(text, i)
                     spans.add(Span(text.substring(i, end), style))
                     i = end
@@ -48,7 +48,9 @@ class JmlLexer {
                     if (c == '\\') {
                         i++
                         while (i < text.length && isIdentifierPart(text[i])) i++
-                        spans.add(Span(text.substring(start, i), StyleClass.KEYWORD))
+                        val word = text.substring(start + 1, i)
+                        val style = if (word in logicalKeywords) StyleClass.KEYWORD else StyleClass.NAME
+                        spans.add(Span(text.substring(start, i), style))
                     } else {
                         i++
                         while (i < text.length && isIdentifierPart(text[i])) i++
@@ -118,6 +120,17 @@ class JmlLexer {
 
     private fun scanNumber(text: String, start: Int): Pair<Int, StyleClass> {
         var i = start
+        if (text[i] == '.') {
+            i++
+            while (i < text.length && (text[i].isDigit() || text[i] == '_')) i++
+            if (i < text.length && (text[i] == 'e' || text[i] == 'E')) {
+                i++
+                if (i < text.length && (text[i] == '+' || text[i] == '-')) i++
+                while (i < text.length && (text[i].isDigit() || text[i] == '_')) i++
+            }
+            if (i < text.length && text[i] in "fFdD") i++
+            return i to StyleClass.NUMBER_FLOAT
+        }
         if (i + 1 < text.length && text[i] == '0' && (text[i + 1] == 'x' || text[i + 1] == 'X')) {
             i += 2
             while (i < text.length && (isHexDigit(text[i]) || text[i] == '_')) i++
@@ -146,7 +159,7 @@ class JmlLexer {
 
         while (i < text.length && (text[i].isDigit() || text[i] == '_')) i++
         var isFloat = false
-        if (i < text.length && text[i] == '.' && i + 1 < text.length && text[i + 1].isDigit()) {
+        if (i < text.length && text[i] == '.' && (i + 1 >= text.length || text[i + 1] != '.')) {
             isFloat = true
             i++
             while (i < text.length && (text[i].isDigit() || text[i] == '_')) i++
@@ -181,7 +194,6 @@ class JmlLexer {
         when (word) {
             "true", "false", "null" -> StyleClass.KEYWORD_CONSTANT
             in clauseKeywords -> StyleClass.KEYWORD_DECLARATION
-            in logicalKeywords -> StyleClass.KEYWORD
             in typeKeywords -> StyleClass.KEYWORD_TYPE
             else -> StyleClass.NAME
         }
@@ -195,10 +207,18 @@ class JmlLexer {
     private companion object {
         val operators =
             listOf(
+                "<=!=>",
                 "<==>",
+                ">>>=",
+                ">>>",
+                "<<=",
+                ">>=",
                 "==>",
-                "<:",
-                "->",
+                "<==",
+                "<#=",
+                "|->",
+                "<->",
+                "...",
                 "..",
                 "==",
                 "!=",
@@ -211,6 +231,22 @@ class JmlLexer {
                 "*=",
                 "/=",
                 "%=",
+                "&=",
+                "|=",
+                "^=",
+                ">>",
+                "<<",
+                "::",
+                "++",
+                "--",
+                "->",
+                "=>",
+                "<-",
+                "<:",
+                "<#",
+                "{|",
+                "|}",
+                ".*",
                 "+",
                 "-",
                 "*",

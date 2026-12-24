@@ -88,10 +88,15 @@ class VcgResultTest {
     private fun sat(n: Int): List<SExpr> = List(n) { SExprParser.parse("sat")!! }
     private fun unknown(n: Int): List<SExpr> = List(n) { SExprParser.parse("unknown")!! }
 
-    private fun allStatuses(result: VcgResult, status: VcgResult.Status): Boolean =
-        result.conditions.isNotEmpty() && result.conditions.all { c ->
-            result.check(timeoutMillis = SolverTimeouts.perInstanceMillis)[c.id] == status
-        }
+    private fun allStatuses(
+        result: VcgResult,
+        status: VcgResult.Status,
+        solver: Solver = Solver(),
+    ): Boolean {
+        if (result.conditions.isEmpty()) return false
+        val map = result.check(solver, timeoutMillis = SolverTimeouts.perInstanceMillis)
+        return result.conditions.all { map[it.id] == status }
+    }
 
     /** A solver stub that counts invocations and returns canned verdicts. */
     private class StubSolver(answers: List<SExpr>) : Solver() {
@@ -425,9 +430,13 @@ class VcgResultTest {
         res.check(solver)
         // the doc contract: a fresh (copied-before-check) result re-invokes the solver
         val fresh = VcgResult(res.query, res.conditions)
-        val afterCopy = fresh.check(solver)
+        val afterCopy = fresh.check(solver, SolverTimeouts.perInstanceMillis)
         assertEquals(2, solver.invocations)
-        assertTrue(allStatuses(fresh, VcgResult.Status.PROVEN))
+        assertTrue(
+            allStatuses(fresh, VcgResult.Status.PROVEN, solver),
+            "fresh result must be memoized after its complete run",
+        )
+        assertEquals(2, solver.invocations, "a complete memoized result must not re-run the solver")
         afterCopy.keys.forEach { assertTrue(afterCopy[it] == VcgResult.Status.PROVEN) }
     }
 

@@ -6,6 +6,7 @@ File format:
 ---
 run: <shell command>
 ignoreStderr: true|false (optional, default: false)
+exitCode: <int> (optional, default: 0)
 timeout: <seconds> (optional, default: 300)
 ---
 
@@ -102,12 +103,19 @@ def resolve_windows_executable(command: str) -> str:
     return command
 
 
-def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
+def normalize_output(text: str) -> str:
+    """Normalize line endings and trailing newlines without stripping indentation."""
+    if not text:
+        return ""
+    return text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+
+
+def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int, int]:
     """
     Parse a test file with YAML-like frontmatter.
-    
+
     Returns:
-        Tuple of (command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds)
+        Tuple of (command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds, expected_exit_code)
     """
     with open(filepath, 'r', encoding='utf-8') as f:
         content = f.read()
@@ -124,14 +132,17 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
     # Extract header content (between first and second ---)
     header_content = parts[1].strip()
     
-    # Everything after the second --- is the expected output
-    expected_output = parts[2].strip() if len(parts) > 2 else ""
+    # Everything after the second --- is the expected output. Only the newline
+    # separating the frontmatter and trailing newlines are removed; indentation
+    # is significant for format comparisons.
+    expected_output = normalize_output(parts[2].lstrip('\n')) if len(parts) > 2 else ""
     
     # Parse command lines and options from header
     command_lines = []
     ignore_stderr = False
     sort_output = False
     timeout_seconds = DEFAULT_TIMEOUT_SECONDS
+    expected_exit_code = 0
 
     for line in header_content.split('\n'):
         line = line.strip()
@@ -151,6 +162,14 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
             # stable, so sorting accepts any completion order.
             value = line[11:].strip().lower()
             sort_output = value in ('true', 'yes', '1')
+        elif line.startswith('exitCode:'):
+            raw = line[9:].strip()
+            try:
+                expected_exit_code = int(raw)
+            except ValueError:
+                raise ValueError(
+                    f"{filepath}: exitCode must be an integer, got {raw!r}"
+                )
         elif line.startswith('timeout:'):
             raw = line[8:].strip()
             try:
@@ -168,7 +187,7 @@ def parse_test_file(filepath: str) -> tuple[list[str], str, bool, bool, int]:
     if not command_lines:
         raise ValueError(f"No 'run:' command found in header: {filepath}")
     
-    return command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds
+    return command_lines, expected_output, ignore_stderr, sort_output, timeout_seconds, expected_exit_code
 
 
 def run_command(
@@ -231,14 +250,14 @@ def run_command(
         output = stdout or ""
         if not ignore_stderr and stderr:
             output += stderr
-        raise CommandTimeoutError(timeout_seconds, output.strip()) from None
+        raise CommandTimeoutError(timeout_seconds, normalize_output(output)) from None
 
     # Return stdout (and optionally stderr) for comparison
     output = stdout or ""
     if not ignore_stderr and stderr:
         output += stderr
 
-    return output.strip(), process.returncode, (stderr or "").strip()
+    return normalize_output(output), process.returncode, (stderr or "").strip()
 
 
 def collect_test_files(args: list[str]) -> list[Path]:
@@ -262,15 +281,16 @@ def collect_test_files(args: list[str]) -> list[Path]:
 def compare_output(actual: str, expected: str, sort_output: bool = False) -> bool:
     """Compare actual output with expected output.
 
-    With sort_output the comparison is over the sorted sets of *normalized* lines
-    (each line stripped), so nondeterministic solver-completion order does not
-    fail the test and the leading-whitespace artifact of whole-buffer stripping on
-    the first emitted line cancels out.
+    Line endings and trailing newlines are normalized, while leading indentation
+    is preserved because format fixtures depend on it. With sort_output the
+    comparison sorts whole lines so nondeterministic solver-completion order does
+    not fail the test.
     """
+    actual = normalize_output(actual)
+    expected = normalize_output(expected)
     if not sort_output:
         return actual == expected
-    norm = lambda s: sorted(line.strip() for line in s.split('\n'))
-    return norm(actual) == norm(expected)
+    return sorted(actual.split('\n')) == sorted(expected.split('\n'))
 
 
 def run_single_test(filepath: Path) -> tuple[bool, str]:
@@ -279,7 +299,7 @@ def run_single_test(filepath: Path) -> tuple[bool, str]:
         return False, "File not found"
     
     try:
-        command_lines, expected, ignore_stderr, sort_output, timeout_seconds = parse_test_file(str(filepath))
+        command_lines, expected, ignore_stderr, sort_output, timeout_seconds, expected_exit_code = parse_test_file(str(filepath))
     except ValueError as e:
         return False, str(e)
 
@@ -294,6 +314,17 @@ def run_single_test(filepath: Path) -> tuple[bool, str]:
     except Exception as e:
         return False, f"Command execution failed: {e}"
     
+    if returncode != expected_exit_code:
+        actual_path = filepath.with_suffix(filepath.suffix + ".actual")
+        actual_path.write_text(actual, encoding='utf-8')
+        message = (
+            f"FAILED (exit code {returncode}, expected {expected_exit_code})"
+            f"\n   Actual output written to: {actual_path}"
+        )
+        if stderr:
+            message += "\n" + '\n'.join(f"   stderr: {line}" for line in stderr.split('\n'))
+        return False, message
+
     if compare_output(actual, expected, sort_output):
         return True, "PASSED"
     else:
@@ -338,6 +369,7 @@ def main():
         print("---")
         print("run: <shell command>")
         print("ignoreStderr: true|false (optional, default: false)")
+        print("exitCode: <int> (optional, default: 0)")
         print("sortOutput: true|false (optional, default: false; compare sorted lines)")
         print(f"timeout: <seconds> (optional, default: {DEFAULT_TIMEOUT_SECONDS})")
         print("---")

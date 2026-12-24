@@ -28,14 +28,27 @@ class SpecComplexityTest {
         assertThat(c.maxDepth).isEqualTo(2)
         assertThat(c.alternations).isEqualTo(1)
         assertThat(c.rebindings).isEqualTo(1)
+        assertThat(c.polarityFlips).isEqualTo(1)
+        assertThat(c.size).isEqualTo(22)
     }
 
     @Test
     fun `counts polarity flips and size`() {
         val c = SpecComplexityAnalyzer.analyze(expr("!(a > 0) ==> (b > 0 && c > 0)"))
-        assertThat(c.polarityFlips).isAtLeast(2)
-        assertThat(c.size).isGreaterThan(5)
-        assertThat(c.score).isGreaterThan(0)
+        assertThat(c.quantifiers).isEqualTo(0)
+        assertThat(c.polarityFlips).isEqualTo(2)
+        assertThat(c.size).isEqualTo(17)
+        assertThat(c.score).isEqualTo(6)
+    }
+
+    @Test
+    fun `simple expression size is exact`() {
+        val c = SpecComplexityAnalyzer.analyze(expr("a > 0"))
+        assertThat(c.quantifiers).isEqualTo(0)
+        assertThat(c.maxDepth).isEqualTo(0)
+        assertThat(c.polarityFlips).isEqualTo(0)
+        assertThat(c.size).isEqualTo(4)
+        assertThat(c.score).isEqualTo(1)
     }
 
     @Test
@@ -50,6 +63,16 @@ class SpecComplexityTest {
                 size = 25,
             )
         assertThat(c.score).isEqualTo(3 + 4 + 5 + 0 + 4 + 3)
+    }
+
+    @Test
+    fun `includes nested quantifiers in element domains at proper depth`() {
+        val c =
+            SpecComplexityAnalyzer.analyze(
+                expr("(\\forall int e : (\\forall int j; true; j > 0); e > 0)")
+            )
+        assertThat(c.quantifiers).isEqualTo(2)
+        assertThat(c.maxDepth).isEqualTo(2)
     }
 
     private fun parse(code: String) =

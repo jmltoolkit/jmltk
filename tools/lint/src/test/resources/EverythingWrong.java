@@ -1,6 +1,7 @@
 public class EverythingWrong {
     public void foo(int x) {
         //@ghost int x = 0;
+        //@ghost int fresh = 1;
     }
 
     /*@ ensures \result>0; */

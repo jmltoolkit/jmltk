@@ -76,7 +76,6 @@
 (declare-const this.counter$1 (_ BitVec 32))
 (assert (= this.counter$1 ((_ int2bv 32) 3)))
 (declare-const $t1 (_ BitVec 32))
-(declare-fun stringLength (U) (_ BitVec 32))
 (declare-const $t2 (_ BitVec 32))
 (declare-const fld$bv32.counter$2 (Array U (_ BitVec 32)))
 (assert (= fld$bv32.counter$2 (store fld$bv32.counter$1 this $t2)))

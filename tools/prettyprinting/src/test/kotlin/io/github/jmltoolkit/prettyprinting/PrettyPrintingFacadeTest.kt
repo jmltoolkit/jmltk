@@ -7,6 +7,7 @@ package io.github.jmltoolkit.prettyprinting
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito
 
 class PrettyPrintingFacadeTest {
     private val facade = PrettyPrintingFacade()
@@ -124,5 +125,149 @@ class PrettyPrintingFacadeTest {
             RenderOptions(format = OutputFormat.LATEX, style = "monokai"),
         )
         assertThat(out).startsWith("\\usemintedstyle{monokai}\n")
+    }
+
+    @Test
+    fun `pretty prints an explicit statement snippet`() {
+        val out = facade.render("int x = 1;", RenderOptions(prettyPrint = true, snippet = SnippetKind.STMT))
+        assertThat(out).isEqualTo("int x = 1;\n")
+    }
+
+    @Test
+    fun `pretty printing keeps snippet comments`() {
+        val statement = facade.render("return 1; /* done */", RenderOptions(prettyPrint = true))
+        assertThat(statement).contains("return 1; /* done */")
+
+        val tagged = facade.render("//+KEY@ ghost int g;\nreturn 1;", RenderOptions(prettyPrint = true))
+        assertThat(tagged).contains("//+KEY@ ghost int g;")
+        assertThat(tagged).contains("return 1;")
+
+        val member = facade.render("int x = 1; // trailing", RenderOptions(prettyPrint = true))
+        assertThat(member).contains("// trailing")
+        assertThat(member).contains("int x = 1;")
+
+        val expression = facade.render("1 /* c */ + 2", RenderOptions(prettyPrint = true))
+        assertThat(expression).contains("/* c */")
+        assertThat(expression).contains("1")
+        assertThat(expression).contains("2")
+    }
+
+    @Test
+    fun `pretty printing reparses with the requested snippet kind`() {
+        val input = "int x = 1;"
+        val first = SnippetParser().parse(input, Language.JAVA, SnippetKind.STMT)
+        val parser = Mockito.mock(SnippetParser::class.java)
+        Mockito.doReturn(first)
+            .doReturn(ParsedSource(input, ParsedKind.PLAIN, emptyList(), emptyList()))
+            .`when`(parser)
+            .parse(input, Language.JAVA, SnippetKind.STMT)
+        val warnings = mutableListOf<String>()
+        val warningFacade = PrettyPrintingFacade(parser = parser, warning = { warnings.add(it) })
+        val out =
+            warningFacade.render(
+                input,
+                RenderOptions(prettyPrint = true, snippet = SnippetKind.STMT, format = OutputFormat.HTML),
+            )
+        assertThat(out).contains("int")
+        assertThat(warnings).hasSize(1)
+        Mockito.verify(parser, Mockito.times(2)).parse(input, Language.JAVA, SnippetKind.STMT)
+    }
+
+    @Test
+    fun `renderAll emits usemintedstyle once for several inputs`() {
+        val out =
+            facade.renderAll(
+                listOf("class A {}", "class B {}"),
+                RenderOptions(format = OutputFormat.LATEX, style = "monokai"),
+            )
+        assertThat(out).startsWith("\\usemintedstyle{monokai}\n")
+        assertThat(out).containsOnlyOnce("\\usemintedstyle{monokai}")
+        assertThat(out).contains("A")
+        assertThat(out).contains("B")
+    }
+
+    @Test
+    fun `rejects invalid minted style names`() {
+        assertThatThrownBy {
+            facade.render("class A {}", RenderOptions(format = OutputFormat.LATEX, style = "bad}name"))
+        }.isInstanceOf(PrettyPrintingException::class.java)
+    }
+
+    @Test
+    fun `renderAll preserves trailing blank lines`() {
+        assertThat(facade.renderAll(listOf("a\n\n"), RenderOptions()))
+            .isEqualTo("a\n\n")
+        assertThat(facade.renderAll(listOf("a  \n\n"), RenderOptions()))
+            .isEqualTo("a  \n\n")
+    }
+
+    @Test
+    fun `renderAll preserves trailing blank lines in ansi and latex`() {
+        assertThat(
+            facade.renderAll(
+                listOf("a\n\n"),
+                RenderOptions(format = OutputFormat.ANSI, color = false),
+            )
+        ).isEqualTo("a\n\n")
+        assertThat(
+            facade.renderAll(
+                listOf("a\n\n"),
+                RenderOptions(format = OutputFormat.LATEX, latexRaw = true),
+            )
+        ).isEqualTo("\\jmln{a}\n\n")
+        assertThat(
+            facade.renderAll(
+                listOf("a\n\n"),
+                RenderOptions(format = OutputFormat.LATEX),
+            )
+        ).isEqualTo("\\PYG{n}{a}\n\n")
+    }
+
+    @Test
+    fun `renderAll preserves crlf line endings without mixing`() {
+        assertThat(facade.renderAll(listOf("a\r\n\r\n"), RenderOptions()))
+            .isEqualTo("a\r\n\r\n")
+        assertThat(facade.renderAll(listOf("a\r\n", "b\r\n"), RenderOptions()))
+            .isEqualTo("a\r\n\r\nb\r\n")
+    }
+
+    @Test
+    fun `renderAll preserves crlf in ansi latex style and html full`() {
+        val inputs = listOf("class A {}\r\n", "class B {}\r\n")
+
+        val ansi = facade.renderAll(inputs, RenderOptions(format = OutputFormat.ANSI, color = false))
+        assertThat(ansi).isEqualTo("class A {}\r\n\r\nclass B {}\r\n")
+        assertNoBareLf(ansi)
+
+        val latexRaw = facade.renderAll(inputs, RenderOptions(format = OutputFormat.LATEX, latexRaw = true))
+        assertThat(latexRaw).contains("\r\n")
+        assertNoBareLf(latexRaw)
+
+        val latexMinted =
+            facade.renderAll(inputs, RenderOptions(format = OutputFormat.LATEX, style = "monokai"))
+        assertThat(latexMinted).startsWith("\\usemintedstyle{monokai}\r\n")
+        assertThat(latexMinted).containsOnlyOnce("\\usemintedstyle{monokai}")
+        assertNoBareLf(latexMinted)
+
+        val htmlFull = facade.renderAll(inputs, RenderOptions(format = OutputFormat.HTML, htmlFull = true))
+        assertThat(htmlFull).startsWith("<!DOCTYPE html>\r\n")
+        assertThat(htmlFull).endsWith("</html>\r\n")
+        assertNoBareLf(htmlFull)
+    }
+
+    @Test
+    fun `single render uses the input line ending for minted style prefix and html`() {
+        val input = "class A {}\r\n"
+        val latex = facade.render(input, RenderOptions(format = OutputFormat.LATEX, style = "monokai"))
+        assertThat(latex).startsWith("\\usemintedstyle{monokai}\r\n")
+        assertNoBareLf(latex)
+
+        val html = facade.render(input, RenderOptions(format = OutputFormat.HTML, htmlFull = true))
+        assertThat(html).startsWith("<!DOCTYPE html>\r\n")
+        assertNoBareLf(html)
+    }
+
+    private fun assertNoBareLf(text: String) {
+        assertThat(Regex("(?<!\\r)\\n").containsMatchIn(text)).isFalse()
     }
 }

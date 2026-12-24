@@ -19,8 +19,9 @@ import io.github.jmltoolkit.lint.LintRuleVisitor
  * Exceptions in Java and JML") declares an exceptional postcondition for the
  * exception object thrown by the method, e.g.
  * `signals (MyException e) e.getMessage() != null`. Its parameter type must be
- * a subtype of `java.lang.Exception`; a clause whose parameter type is not an
- * exception class is a specification error.
+ * a subtype of `java.lang.Throwable` (this includes `java.lang.Exception` and
+ * `java.lang.Error`); a clause whose parameter type is not an exception class
+ * is a specification error.
  *
  * ### Checked cases
  *
@@ -85,13 +86,20 @@ class SignalsExceptionTypeCheck : LintRuleVisitor() {
             }
         }
 
-    private fun ResolvedType.isExceptionType(): Boolean =
-        isReferenceType &&
-            (
-                asReferenceType().qualifiedName == "java.lang.Exception" ||
-                asReferenceType().allAncestors.any { it.qualifiedName == "java.lang.Exception" }
-            )
+    private fun ResolvedType.isExceptionType(): Boolean {
+        if (!isReferenceType) return false
+        val referenceType = asReferenceType()
+        if (referenceType.qualifiedName in EXCEPTION_TYPES) return true
+        return try {
+            referenceType.allAncestors.any { it.qualifiedName in EXCEPTION_TYPES }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     companion object {
+        private val EXCEPTION_TYPES = setOf("java.lang.Throwable", "java.lang.Exception")
+
         const val CATEGORY = "signals"
 
         /** The parameter of a signals clause is not a subtype of java.lang.Exception. */

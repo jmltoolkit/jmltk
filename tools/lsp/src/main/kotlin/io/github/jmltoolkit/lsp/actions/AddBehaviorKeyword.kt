@@ -29,13 +29,37 @@ class AddBehaviorKeyword : LspAction {
 
     override fun isCallableForNode(node: Node): Boolean = (node is JmlContract)
 
-    override fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? {
+    override fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? =
+        createCodeAction(uri, node, snippetSupport = true)
+
+    override fun createCodeAction(
+        uri: String,
+        node: Node,
+        snippetSupport: Boolean
+    ): Either<Command, CodeAction>? {
         val contract = node as? JmlContract ?: return null
         val keyword = contract.behavior()?.value()
         // The action adds a behavior keyword, so it only makes sense while the
         // contract does not yet carry a concrete behavior keyword (an absent
         // behavior or JmlBehaviorKeyword.NONE means no keyword is present).
         if (keyword == null || keyword == JmlBehaviorKeyword.NONE) {
+            val afterNode = contract.modifiers().lastOrNull()?.end?.getOrNull()?.asAfterPosition
+                ?: contract.begin.getOrNull()?.asPosition
+                ?: return null
+            val range = Range(afterNode, afterNode)
+            val choices = JmlBehaviorKeyword.entries.filter { it != JmlBehaviorKeyword.NONE }
+            val edit: Either<TextEdit, SnippetTextEdit> =
+                if (snippetSupport) {
+                    SnippetTextEdit(
+                        range,
+                        StringValue(
+                            StringValueKind.SNIPPET,
+                            " \${1|" + choices.joinToString(",") { it.jmlSymbol() } + "|}"
+                        )
+                    ).asRight()
+                } else {
+                    TextEdit(range, " " + choices.first().jmlSymbol()).asLeft()
+                }
             return CodeAction(title)
                 .also {
                     it.kind = kind
@@ -43,7 +67,7 @@ class AddBehaviorKeyword : LspAction {
                         listOf(
                             TextDocumentEdit(
                                 VersionedTextDocumentIdentifier(uri, null),
-                                listOf(createEdit(contract).asRight())
+                                listOf(edit)
                             ).asLeft()
                         )
                     )
@@ -51,21 +75,5 @@ class AddBehaviorKeyword : LspAction {
                 .asRight()
         }
         return null
-    }
-
-    private fun createEdit(node: JmlContract): SnippetTextEdit {
-        // after the last modifier (an inclusive end), else at the contract start
-        val afterNode = node.modifiers().lastOrNull()?.end?.getOrNull()?.asAfterPosition
-            ?: node.begin.get().asPosition
-
-        return SnippetTextEdit(
-            Range(afterNode, afterNode),
-            StringValue(
-                StringValueKind.SNIPPET,
-                " \${1|" + JmlBehaviorKeyword.entries
-                    .filter { it != JmlBehaviorKeyword.NONE }
-                    .joinToString(",") { it.jmlSymbol() } + "|}"
-            )
-        )
     }
 }

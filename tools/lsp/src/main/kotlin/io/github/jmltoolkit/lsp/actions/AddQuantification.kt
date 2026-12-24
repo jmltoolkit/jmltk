@@ -29,33 +29,47 @@ class AddQuantification : LspAction {
 
     override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> = CompletableFuture.completedFuture("")
 
-    override fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? {
-        if (node is NameExpr && node.isInJML()) {
-            return CodeAction(title)
-                .also {
-                    it.kind = kind
-                    it.edit = createEdit(uri, node)
-                }
-                .asRight()
+    override fun createCodeAction(uri: String, node: Node): Either<Command, CodeAction>? =
+        createCodeAction(uri, node, snippetSupport = true)
+
+    override fun createCodeAction(
+        uri: String,
+        node: Node,
+        snippetSupport: Boolean
+    ): Either<Command, CodeAction>? {
+        if (node !is NameExpr || !node.isInJML()) {
+            return null
         }
-        return null
-    }
-
-    private fun createEdit(uri: String, node: NameExpr): WorkspaceEdit {
-        val range = node.findTopMostAncestorConsecutive<Expression>()
-        val startRange = range?.begin?.getOrNull()?.asPosition?.let { Range(it, it) } ?: error("Could not find range")
-        val endRange = range?.end?.getOrNull()?.asAfterPosition?.let { Range(it, it) } ?: error("Could not find range")
-
+        // An unresolved name cannot be quantified; skip it instead of aborting the request.
+        val type = runCatching { node.calculateResolvedType().describe() }.getOrNull() ?: return null
+        val range = node.findTopMostAncestorConsecutive<Expression>() ?: return null
+        val start = range.begin.getOrNull()?.asPosition ?: return null
+        val end = range.end.getOrNull()?.asAfterPosition ?: return null
         val v = node.toString()
-        val type = node.calculateResolvedType().describe()
-
+        val startRange = Range(start, start)
+        val endRange = Range(end, end)
+        val opening = "(\\forall $type $v;"
+        val edits: List<Either<TextEdit, SnippetTextEdit>> =
+            if (snippetSupport) {
+                listOf(
+                    SnippetTextEdit(startRange, StringValue(StringValueKind.SNIPPET, opening)).asRight(),
+                    SnippetTextEdit(endRange, StringValue(StringValueKind.SNIPPET, ")")).asRight()
+                )
+            } else {
+                listOf(
+                    TextEdit(startRange, opening).asLeft(),
+                    TextEdit(endRange, ")").asLeft()
+                )
+            }
         val x = TextDocumentEdit(
             VersionedTextDocumentIdentifier(uri, null),
-            listOf(
-                SnippetTextEdit(startRange, StringValue(StringValueKind.SNIPPET, "(\\forall $type $v;")).asRight(),
-                SnippetTextEdit(endRange, StringValue(StringValueKind.SNIPPET, ")")).asRight()
-            )
+            edits
         )
-        return WorkspaceEdit(listOf(x.asLeft()))
+        return CodeAction(title)
+            .also {
+                it.kind = kind
+                it.edit = WorkspaceEdit(listOf(x.asLeft()))
+            }
+            .asRight()
     }
 }

@@ -26,6 +26,8 @@ import org.eclipse.lsp4j.WorkDoneProgressEnd
 import org.eclipse.lsp4j.WorkDoneProgressNotification
 import org.eclipse.lsp4j.WorkDoneProgressReport
 import org.eclipse.lsp4j.jsonrpc.messages.Either
+import org.tinylog.kotlin.Logger
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -35,8 +37,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The run is surfaced as a server-initiated `window/workDoneProgress` session: the
  * client receives begin/report/end notifications while the SMT solver is running and
- * can cancel the verification (via `window/workDoneProgress/cancel`), which tears down
- * the solver process via the server's [io.github.jmltoolkit.lsp.VerificationHandle] registry.
+ * can cancel the verification (via `window/workDoneProgress/cancel`), which interrupts
+ * the running work and tears down the solver process via the server's
+ * [io.github.jmltoolkit.lsp.VerificationHandle] registry. Progress is only created when
+ * the client advertises `window.workDoneProgress`, and verification waits for the
+ * client to confirm the token before beginning so Begin/End can never be reordered or
+ * left dangling.
  *
  * The action is stateless: the lens carries the document uri and the method range, and
  * [execute] re-resolves the method from the document so a command dispatched by
@@ -52,6 +58,9 @@ class VerifyMethod : LspAction {
     /** Hard deadline for one solver run; a stuck solver can never pin the LSP forever. */
     private val solverTimeoutMillis = 60_000L
 
+    /** Test seam replacing the real VCG run; production leaves this `null`. */
+    internal var verifyAction: ((MethodDeclaration, JmlLanguageServer) -> VcgResult)? = null
+
     override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
         val uri = GsonHelper.stringArg(value?.getOrNull(0))
         val range = value?.getOrNull(1)?.let { runCatching { GsonHelper.unwrap<Range>(it) }.getOrNull() }
@@ -62,101 +71,165 @@ class VerifyMethod : LspAction {
             return CompletableFuture.completedFuture(null)
         }
         return CompletableFuture.supplyAsync {
-            val callable = runCatching {
+            runCatching {
                 server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.orElse(null)
                     ?.findAll(MethodDeclaration::class.java)
                     ?.firstOrNull { it.asRange == range }
             }.getOrNull()
+        }.thenCompose { callable ->
             if (callable == null) {
                 server.client.showMessage(
                     MessageParams(MessageType.Error, "Method not available for verification (document changed).")
                 )
-                return@supplyAsync null
+                CompletableFuture.completedFuture(null)
+            } else {
+                runVerification(server, callable)
             }
-            val handle = server.beginVerification()
-            // Progress notifications are only sent once the client confirmed the token.
-            val progress = AtomicBoolean(false)
-            val report: (WorkDoneProgressNotification) -> Unit = { value ->
-                // A client may accept the progress token and still not implement the
-                // window/workDoneProgress notifications (LSP4J's default throws). A
-                // failed report must degrade to "run without progress", never abort
-                // the verification.
-                val supported = runCatching {
-                    server.client.notifyProgress(
-                        ProgressParams(
-                            Either.forLeft(handle.token),
-                            Either.forLeft<WorkDoneProgressNotification, Any>(value)
+        }.exceptionally { error ->
+            Logger.debug(error) { "verification command failed for $uri" }
+            null
+        }
+    }
+
+    private fun runVerification(
+        server: JmlLanguageServer,
+        callable: MethodDeclaration,
+    ): CompletableFuture<Any> {
+        val handle = server.beginVerification()
+        val beginSent = AtomicBoolean(false)
+
+        fun report(notification: WorkDoneProgressNotification): Boolean =
+            runCatching {
+                server.client.notifyProgress(
+                    ProgressParams(
+                        Either.forLeft(handle.token),
+                        Either.forLeft<WorkDoneProgressNotification, Any>(notification)
+                    )
+                )
+            }.isSuccess
+
+        val progressSupported = runCatching { server.capabilities.window?.workDoneProgress == true }
+            .getOrDefault(false)
+        val setup: CompletableFuture<Boolean> =
+            if (!progressSupported) {
+                CompletableFuture.completedFuture(false)
+            } else {
+                // A client may never complete createProgress; cancellation/shutdown must still
+                // complete the setup chain so the command finishes and its handle is removed.
+                val setup = CompletableFuture<Boolean>()
+                var created: CompletableFuture<Void>? = null
+                handle.onCancel {
+                    runCatching { created?.cancel(true) }
+                    setup.complete(false)
+                }
+                val createdFuture: CompletableFuture<Void> = try {
+                    server.client.createProgress(WorkDoneProgressCreateParams(Either.forLeft(handle.token)))
+                        ?: CompletableFuture.failedFuture(NullPointerException("createProgress returned null"))
+                } catch (t: Throwable) {
+                    Logger.debug(t) { "cannot create progress for ${handle.token}" }
+                    CompletableFuture.failedFuture(t)
+                }
+                created = createdFuture
+                createdFuture.whenComplete { _, error ->
+                    if (setup.isDone) return@whenComplete
+                    if (error != null || handle.isCancelled()) {
+                        setup.complete(false)
+                    } else if (
+                        report(
+                            WorkDoneProgressBegin().apply {
+                                title = "Verifying ${callable.nameAsString}"
+                                message = "Generating verification conditions"
+                                cancellable = true
+                                percentage = 0
+                            }
                         )
-                    )
-                }.isSuccess
-                if (!supported) {
-                    progress.set(false)
+                    ) {
+                        beginSent.set(true)
+                        setup.complete(true)
+                    } else {
+                        setup.complete(false)
+                    }
                 }
+                setup
             }
-            server.client.createProgress(WorkDoneProgressCreateParams(Either.forLeft(handle.token)))
-                .thenAccept {
-                    progress.set(true)
-                    report(
-                        WorkDoneProgressBegin().apply {
-                            title = "Verifying ${callable.nameAsString}"
-                            message = "Generating verification conditions"
-                            cancellable = true
-                            percentage = 0
-                        }
-                    )
-                }
-                .exceptionally { null } // client has no progress support: run without it
-            try {
-                val result = verify(callable, server)
-                val status = result.checkProgressive(
-                    onCondition = { index, total, _ ->
-                        if (progress.get()) {
-                            report(
-                                WorkDoneProgressReport().apply {
-                                    percentage = if (total == 0) 100 else (index * 100) / total
-                                    message = "Checking condition $index of $total"
+
+        return setup.thenCompose { progressActive ->
+            if (handle.isCancelled()) {
+                CompletableFuture.completedFuture(false)
+            } else {
+                handle.startAsync("verification") {
+                    try {
+                        val result = (verifyAction ?: ::verify).invoke(callable, server)
+                        val status = result.checkProgressive(
+                            onCondition = { index, total, _ ->
+                                if (progressActive && beginSent.get()) {
+                                    report(
+                                        WorkDoneProgressReport().apply {
+                                            percentage = if (total == 0) 100 else (index * 100) / total
+                                            message = "Checking condition $index of $total"
+                                        }
+                                    )
                                 }
+                            },
+                            isCancelled = { handle.isCancelled() },
+                            timeoutMillis = solverTimeoutMillis,
+                        )
+                        val proven = status.values.count { it == VcgResult.Status.PROVEN }
+                        val failed = status.values.count { it == VcgResult.Status.FAILED }
+                        val unknown = status.values.count { it == VcgResult.Status.UNKNOWN }
+                        val msg = if (handle.isCancelled()) {
+                            "Verification cancelled: ${callable.nameAsString}."
+                        } else {
+                            String.format(
+                                "Verification: %d proven, %d failed, %d unknown (%s).",
+                                proven, failed, unknown, callable.nameAsString
                             )
                         }
-                    },
-                    isCancelled = { handle.isCancelled() },
-                    timeoutMillis = solverTimeoutMillis,
-                )
-                val proven = status.values.count { it == VcgResult.Status.PROVEN }
-                val failed = status.values.count { it == VcgResult.Status.FAILED }
-                val unknown = status.values.count { it == VcgResult.Status.UNKNOWN }
-                val msg = if (handle.isCancelled()) {
-                    "Verification cancelled: ${callable.nameAsString}."
-                } else {
-                    String.format(
-                        "Verification: %d proven, %d failed, %d unknown (%s).",
-                        proven, failed, unknown, callable.nameAsString
-                    )
+                        val failedDesc = result.conditions.filter { status[it.id] == VcgResult.Status.FAILED }
+                            .joinToString("; ") { "${it.id} ${it.description}" }
+                        server.client.showMessage(
+                            MessageParams(
+                                if (failed == 0) MessageType.Info else MessageType.Warning,
+                                msg + if (failedDesc.isNotEmpty()) " -> $failedDesc" else ""
+                            )
+                        )
+                    } catch (e: Exception) {
+                        if (handle.isCancelled() || e is CancellationException || e is InterruptedException) {
+                            server.client.showMessage(
+                                MessageParams(MessageType.Info, "Verification cancelled: ${callable.nameAsString}.")
+                            )
+                        } else {
+                            server.client.showMessage(
+                                MessageParams(
+                                    MessageType.Error,
+                                    "Verification failed: ${e.javaClass.simpleName}: ${e.message}"
+                                )
+                            )
+                        }
+                    }
+                    true
+                }.handle { _, error ->
+                    if (error != null && !handle.isCancelled()) {
+                        Logger.debug(error) { "verification task failed for ${callable.nameAsString}" }
+                    }
+                    false
                 }
-                val failedDesc = result.conditions.filter { status[it.id] == VcgResult.Status.FAILED }
-                    .joinToString("; ") { "${it.id} ${it.description}" }
-                server.client.showMessage(
-                    MessageParams(
-                        if (failed == 0) MessageType.Info else MessageType.Warning,
-                        msg + if (failedDesc.isNotEmpty()) " -> $failedDesc" else ""
-                    )
-                )
-            } catch (e: Exception) {
-                server.client.showMessage(
-                    MessageParams(MessageType.Error, "Verification failed: ${e.javaClass.simpleName}: ${e.message}")
-                )
-            } finally {
-                if (progress.get()) {
+            }
+        }.whenComplete { _, _ ->
+            try {
+                // End must only follow a successfully sent Begin, and must be sent on
+                // every path after that (success, failure, cancellation, setup error).
+                if (beginSent.get()) {
                     report(
                         WorkDoneProgressEnd().apply {
                             message = if (handle.isCancelled()) "Verification cancelled." else "Verification finished."
                         }
                     )
                 }
+            } finally {
                 server.endVerification(handle)
             }
-            null
-        }
+        }.thenApply { null }
     }
 
     private fun verify(callable: MethodDeclaration, server: JmlLanguageServer): VcgResult {

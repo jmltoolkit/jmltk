@@ -8,10 +8,17 @@ import com.github.javaparser.metamodel.PropertyMetaModel
 import org.w3c.dom.*
 
 /**
- * Wraps a class attribute into the XML world.
+ * Read-only DOM attribute backed by a JavaParser [PropertyMetaModel] of an AST node.
  *
- * @author Alexander Weigl
- * @version 1 (30.11.22)
+ * The attribute's name is the metamodel property name and its value is the property's value on the
+ * owning element's AST node, converted with `toString()`; a `null` property value maps to the
+ * empty string. Per the DOM specification it is an [Node.ATTRIBUTE_NODE] with a null parent, the
+ * owning element as `ownerElement`, and the owning element's document as `ownerDocument`.
+ *
+ * Example:
+ * ```kotlin
+ * val attr = element.getAttributeNode("isInterface") // value "false" or "true"
+ * ```
  */
 internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     private val attr: PropertyMetaModel = metaModel
@@ -21,10 +28,10 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
 
     override fun getSpecified(): Boolean = true
 
-    override fun getValue(): String = attr.getValue(parent.astNode).toString()
+    override fun getValue(): String = attr.getValue(parent.astNode)?.toString() ?: ""
 
     @Throws(DOMException::class)
-    override fun setValue(value: String): Unit = throw DOMException(0.toShort(), "read-only")
+    override fun setValue(value: String): Unit = readOnlyDom()
 
     override fun getOwnerElement(): Element = parent
 
@@ -35,12 +42,12 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getNodeName(): String = name
 
     @Throws(DOMException::class)
-    override fun getNodeValue(): String = attr.getValue(parent.astNode).toString()
+    override fun getNodeValue(): String = value
 
     @Throws(DOMException::class)
-    override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()
 
-    override fun getNodeType(): Short = 0
+    override fun getNodeType(): Short = Node.ATTRIBUTE_NODE
 
     override fun getParentNode(): Node? = null
 
@@ -56,19 +63,19 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
 
     override fun getAttributes(): NamedNodeMap? = null
 
-    override fun getOwnerDocument(): Document? = null
+    override fun getOwnerDocument(): Document? = parent.ownerDocument
 
     @Throws(DOMException::class)
-    override fun insertBefore(newChild: Node, refChild: Node): Node? = null
+    override fun insertBefore(newChild: Node, refChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun replaceChild(newChild: Node, oldChild: Node): Node? = null
+    override fun replaceChild(newChild: Node, oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeChild(oldChild: Node): Node? = null
+    override fun removeChild(oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun appendChild(newChild: Node): Node? = null
+    override fun appendChild(newChild: Node): Node? = readOnlyDom()
 
     override fun hasChildNodes(): Boolean = false
 
@@ -84,8 +91,7 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getPrefix(): String? = null
 
     @Throws(DOMException::class)
-    override fun setPrefix(prefix: String) {
-    }
+    override fun setPrefix(prefix: String): Unit = readOnlyDom()
 
     override fun getLocalName(): String? = null
 
@@ -100,9 +106,9 @@ internal class JPAttr(element: JPElement, metaModel: PropertyMetaModel) : Attr {
     override fun getTextContent(): String = value
 
     @Throws(DOMException::class)
-    override fun setTextContent(textContent: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "")
+    override fun setTextContent(textContent: String): Unit = readOnlyDom()
 
-    override fun isSameNode(other: Node): Boolean = false
+    override fun isSameNode(other: Node): Boolean = this === other
 
     override fun lookupPrefix(namespaceURI: String): String? = null
 

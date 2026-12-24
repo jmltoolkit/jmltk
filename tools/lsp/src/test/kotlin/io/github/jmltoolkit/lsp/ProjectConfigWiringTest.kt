@@ -52,15 +52,19 @@ class ProjectConfigWiringTest : TestUtilities() {
         Files.copy(File(workspace, "Errors.java").toPath(), dir.resolve("Errors.java"))
         disableAllRules(dir)
         val server = serverOn(dir, withWorkspaceFolders)
-        val uri = dir.resolve("Errors.java").toUri().toString()
+        try {
+            val uri = dir.resolve("Errors.java").toUri().toString()
 
-        val cu = server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.get()
-        // Control: the fixture does produce findings when no rule is disabled.
-        assertThat(JmlLintingFacade(JmlLintingConfig()).lint(listOf(cu))).isNotEmpty()
+            val cu = server.jmlTextDocumentService.repo.getParseResult(Uri(uri)).get().result.get()
+            // Control: the fixture does produce findings when no rule is disabled.
+            assertThat(JmlLintingFacade(JmlLintingConfig()).lint(listOf(cu))).isNotEmpty()
 
-        val report = server.jmlTextDocumentService
-            .diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).get()
-        assertThat(report.left.items).isEmpty()
+            val report = server.jmlTextDocumentService
+                .diagnostic(DocumentDiagnosticParams(TextDocumentIdentifier(uri))).get()
+            assertThat(report.left.items).isEmpty()
+        } finally {
+            server.shutdown().get()
+        }
     }
 
     @Test
@@ -83,6 +87,29 @@ class ProjectConfigWiringTest : TestUtilities() {
     fun `a declared workspace folder gets a default config`(@TempDir dir: Path) {
         serverOn(dir, withWorkspaceFolders = true)
         assertThat(Files.exists(dir.resolve("jmlproject.json"))).isTrue()
+    }
+
+    @Test
+    fun `unknown commands and malformed arguments fail asynchronously`() {
+        val unknown = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("does.not.exist", emptyList())
+        )
+        assertThat(unknown.isCompletedExceptionally).isTrue()
+
+        val noArgs = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("jml.welldefinedness-check", emptyList())
+        )
+        assertThat(noArgs.isCompletedExceptionally).isTrue()
+
+        val wrongType = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("jml.welldefinedness-check", listOf(42, "not-a-range"))
+        )
+        assertThat(wrongType.isCompletedExceptionally).isTrue()
+
+        val stubNoArgs = languageServer.jmlWorkspaceService.executeCommand(
+            ExecuteCommandParams("io.github.jmltoolkit.lsp.actions.AddStubs", emptyList())
+        )
+        assertThat(stubNoArgs.isCompletedExceptionally).isTrue()
     }
 
     @Test

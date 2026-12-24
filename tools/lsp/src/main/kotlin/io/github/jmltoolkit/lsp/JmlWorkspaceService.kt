@@ -6,11 +6,15 @@ package io.github.jmltoolkit.lsp
 
 import io.github.jmltoolkit.lsp.actions.GsonHelper
 import org.eclipse.lsp4j.*
-import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.WorkspaceService
 import org.tinylog.kotlin.Logger
 import java.util.concurrent.CompletableFuture
 
+/**
+ * Handles workspace-level notifications and `workspace/executeCommand` dispatch. Command
+ * validation failures are returned as failed futures instead of escaping into the LSP
+ * message-reader thread.
+ */
 class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceService {
     override fun didChangeConfiguration(params: DidChangeConfigurationParams) {
         Logger.info("didChangeConfiguration {}", params)
@@ -21,9 +25,11 @@ class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceS
     }
 
     override fun executeCommand(params: ExecuteCommandParams): CompletableFuture<Any> {
-        Logger.info("executeCommand {}", params)
+        Logger.info("executeCommand {}", params.command)
         val action = jmlLanguageServer.actions.find { it.id == params.command }
-            ?: throw IllegalStateException("Command ${params.command} not found")
+            ?: return CompletableFuture.failedFuture(
+                IllegalArgumentException("Command ${params.command} not found")
+            )
         val documentUri = GsonHelper.stringArg(params.arguments?.firstOrNull())
         if (documentUri != null) {
             val project = runCatching { jmlLanguageServer.config.get(Uri(documentUri).path) }.getOrNull()
@@ -33,42 +39,28 @@ class JmlWorkspaceService(val jmlLanguageServer: JmlLanguageServer) : WorkspaceS
                 )
             }
         }
-        return action.execute(jmlLanguageServer, params.arguments)
+        return try {
+            action.execute(jmlLanguageServer, params.arguments)
+                ?: CompletableFuture.failedFuture(IllegalArgumentException("Command ${params.command} returned no result"))
+        } catch (e: Exception) {
+            CompletableFuture.failedFuture(
+                IllegalArgumentException("Invalid arguments for command ${params.command}: ${e.message}", e)
+            )
+        }
     }
-
-    override fun textDocumentContent(params: TextDocumentContentParams?): CompletableFuture<TextDocumentContentResult?>? = super.textDocumentContent(params)
-
-    override fun symbol(params: WorkspaceSymbolParams?): CompletableFuture<Either<MutableList<out SymbolInformation>, MutableList<out WorkspaceSymbol>>> =
-        super.symbol(params)
-
-    override fun resolveWorkspaceSymbol(workspaceSymbol: WorkspaceSymbol?): CompletableFuture<WorkspaceSymbol> =
-        super.resolveWorkspaceSymbol(workspaceSymbol)
 
     override fun didChangeWorkspaceFolders(params: DidChangeWorkspaceFoldersParams?) {
-        super.didChangeWorkspaceFolders(params)
+        val event = params?.event ?: return
+        val removed = event.removed?.map { it.uri }?.toSet().orEmpty()
+        val added = event.added.orEmpty().filterNot { it.uri in removed }
+        val current = jmlLanguageServer.initializedWorkspaceFolders
+        val updated = (current.filterNot { it.uri in removed } + added)
+            .distinctBy { it.uri }
+        jmlLanguageServer.workspaceFolders = updated
+        updated.firstOrNull()?.let { jmlLanguageServer.rootFolder = Uri(it.uri).path }
+        val options = jmlLanguageServer.config
+        options.update(updated.map { Uri(it.uri) }, jmlLanguageServer.createProjectFileOptIn)
     }
-
-    override fun willCreateFiles(params: CreateFilesParams): CompletableFuture<WorkspaceEdit> =
-        super.willCreateFiles(params)
-
-    override fun didCreateFiles(params: CreateFilesParams) {
-        super.didCreateFiles(params)
-    }
-
-    override fun willRenameFiles(params: RenameFilesParams): CompletableFuture<WorkspaceEdit> =
-        super.willRenameFiles(params)
-
-    override fun didRenameFiles(params: RenameFilesParams) {
-        super.didRenameFiles(params)
-    }
-
-    override fun willDeleteFiles(params: DeleteFilesParams): CompletableFuture<WorkspaceEdit> =
-        super.willDeleteFiles(params)
-
-    override fun didDeleteFiles(params: DeleteFilesParams) {
-        super.didDeleteFiles(params)
-    }
-
-    override fun diagnostic(params: WorkspaceDiagnosticParams): CompletableFuture<WorkspaceDiagnosticReport> =
-        super.diagnostic(params)
 }
+
+private fun List<WorkspaceFolder>.ifInitialized(): List<WorkspaceFolder> = this

@@ -5,10 +5,10 @@ plugins {
 
 dependencies {
     api(project(":jmlparser-symbol-solver-core"))
-    api(libs.gson)
+    api(libs.violations)
     implementation(libs.logback)
-    implementation(libs.violations)
     testImplementation(project(":tools:utils"))
+    testImplementation(libs.gson)
 
     ksp(project(":tools:build-helpers"))
 }

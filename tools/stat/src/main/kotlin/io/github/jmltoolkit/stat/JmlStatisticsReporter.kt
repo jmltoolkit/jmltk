@@ -12,7 +12,11 @@ import com.github.javaparser.ast.Modifier.DefaultKeyword.JML_GHOST
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.body.AnnotationDeclaration
+import com.github.javaparser.ast.body.EnumDeclaration
 import com.github.javaparser.ast.body.MethodDeclaration
+import com.github.javaparser.ast.body.RecordDeclaration
+import com.github.javaparser.ast.body.TypeDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassAccessibleDeclaration
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration
@@ -22,15 +26,26 @@ import com.github.javaparser.ast.jml.clauses.*
 import com.github.javaparser.ast.jml.expr.JmlLetExpr
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
 import com.github.javaparser.ast.jml.stmt.JmlExpressionStmt
+import com.github.javaparser.ast.jml.proof.JmlProofArg
 import com.github.javaparser.ast.jml.proof.JmlProofCmdStmt
+import com.github.javaparser.ast.jml.proof.JmlProofObtainStmt
 import com.github.javaparser.jml.JmlQuantifierDesugarer
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
 
-/** Statistics are stored inside the AST */
+/** AST data key under which a node's own [Statistics] are stored, e.g. `node.getData(DATA_KEY_STATISTICS)`. */
 val DATA_KEY_STATISTICS = object : DataKey<Statistics>() {}
 
 /**
- * Computes the statistics resursively for each node of interest.
+ * Computes specification statistics recursively for each node of interest and attaches a
+ * [Statistics] object to the visited declarations via [DATA_KEY_STATISTICS]. For example:
+ * ```
+ * val stats = Statistics()
+ * JmlStatisticsReporter().visit(compilationUnit, stats)
+ * val totalMethods: Int = stats.summary()[StatisticKey.TOTAL_METHODS]
+ * ```
+ * Model-method wrappers (`JmlMethodDeclaration`) delegate their statistics to the inner
+ * `MethodDeclaration`; [SpecLinesAnalyzer] reads JML comment tokens directly, so results do not
+ * require `ParserConfiguration.keepJmlDocs=true`.
  *
  * @author Alexander Weigl
  * @version 1 (7/19/26)
@@ -39,18 +54,36 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     private var specLines: Map<Node, Int> = emptyMap()
 
     override fun visit(n: CompilationUnit, arg: Statistics) {
+        val s = arg.subStat(n)
         specLines = SpecLinesAnalyzer.analyze(n)
-        super.visit(n, arg.subStat(n))
+        specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
+        super.visit(n, s)
     }
 
     override fun visit(n: ClassOrInterfaceDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    override fun visit(n: EnumDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    override fun visit(n: AnnotationDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    override fun visit(n: RecordDeclaration, arg: Statistics) {
+        super.visit(n, prepareType(n, arg))
+    }
+
+    private fun prepareType(n: TypeDeclaration<*>, arg: Statistics): Statistics {
         val s = arg.subStat(n)
         s.inc(StatisticKey.TOTALCLASSES)
         specLines[n]?.let { s[StatisticKey.SPEC_LINES] = it }
         val usage = ModelMethodUsageAnalyzer.analyze(n)
         s[StatisticKey.MODEL_METHOD_USAGES] = usage.usages
         s[StatisticKey.UNUSED_MODEL_METHODS] = usage.unused
-        super.visit(n, s)
+        return s
     }
 
     override fun visit(n: MethodDeclaration, arg: Statistics) {
@@ -80,13 +113,15 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     }
 
     override fun visit(n: FieldDeclaration, arg: Statistics) {
+        val s = arg.subStat(n)
         val ghost = n.hasModifier(JML_GHOST)
         n.variables().forEach {
-            arg.inc(StatisticKey.TOTAL_FIELDS)
+            s.inc(StatisticKey.TOTAL_FIELDS)
             if (ghost) {
-                arg.inc(StatisticKey.GHOST_FIELDS)
+                s.inc(StatisticKey.GHOST_FIELDS)
             }
         }
+        super.visit(n, s)
     }
 
     override fun visit(n: Modifier, arg: Statistics) {
@@ -174,7 +209,14 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     }
 
     override fun visit(n: JmlMethodDeclaration, arg: Statistics) {
-        super.visit(n, arg.subStat(n))
+        // The wrapper must not own a separate empty statistic row: the inner method owns the
+        // totals, and the wrapper's contract/tags/annotations are attributed to that method.
+        n.methodDeclaration.accept(this, arg)
+        val methodStats = n.methodDeclaration.getData(DATA_KEY_STATISTICS)
+        n.setData(DATA_KEY_STATISTICS, methodStats)
+        n.contract.ifPresent { it.accept(this, methodStats) }
+        n.jmlTags.forEach { it.accept(this, methodStats) }
+        n.annotations.forEach { it.accept(this, methodStats) }
     }
 
     override fun visit(n: JmlClassExprDeclaration, arg: Statistics) {
@@ -184,12 +226,23 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
     }
 
     override fun visit(n: JmlRepresentsDeclaration, arg: Statistics) {
+        arg.inc(StatisticKey.JML_BODY_DECLARATION)
         arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
         super.visit(n, arg)
     }
 
     override fun visit(n: JmlExpressionStmt, arg: Statistics) {
         arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expression))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlProofArg, arg: Statistics) {
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.expr))
+        super.visit(n, arg)
+    }
+
+    override fun visit(n: JmlProofObtainStmt, arg: Statistics) {
+        n.value.ifPresent { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
         super.visit(n, arg)
     }
 
@@ -208,6 +261,9 @@ class JmlStatisticsReporter : VoidVisitorAdapter<Statistics>() {
 
     override fun visit(n: JmlClassAccessibleDeclaration, arg: Statistics) {
         arg.inc(n)
+        arg.addComplexity(SpecComplexityAnalyzer.analyze(n.variable))
+        n.expressions.forEach { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
+        n.measuredBy.ifPresent { arg.addComplexity(SpecComplexityAnalyzer.analyze(it)) }
         super.visit(n, arg)
     }
 

@@ -7,11 +7,29 @@ package io.github.jmltoolkit.lint
 import io.github.jmltoolkit.lint.rules.DefaultNullity
 
 /**
+ * Configuration of the JML linter facade and its rules.
+ *
+ * Example:
+ * ```kotlin
+ * val config = JmlLintingConfig(checkSpecVisibility = false, disabledRules = setOf("..."))
+ * val facade = JmlLintingFacade(config)
+ * ```
+ *
+ * `disabledRules` accepts current fully-qualified rule class names and the
+ * former `com.github.jmlparser.lint.rules` names of [io.github.jmltoolkit.lint.rules.AllowedJmlClauses]
+ * and [io.github.jmltoolkit.lint.rules.PurityValidator]. The legacy
+ * `checkNameClashes` and `checkMissingNames` properties are retained as
+ * deprecated no-ops for source compatibility with existing callers.
+ *
  * @author Alexander Weigl
  * @version 1 (12/29/21)
  */
 data class JmlLintingConfig(
+    /** Legacy unused flag retained as a no-op for source compatibility. */
+    @Deprecated("Unused legacy flag; this option has no effect.")
     val checkNameClashes: Boolean = true,
+    /** Legacy unused flag retained as a no-op for source compatibility. */
+    @Deprecated("Unused legacy flag; this option has no effect.")
     val checkMissingNames: Boolean = true,
     /**
      * The default nullity for a top-level class (JML Reference Manual, §3.4).
@@ -36,9 +54,26 @@ data class JmlLintingConfig(
     val checkSpecVisibility: Boolean = true,
     /**
      * Fully qualified [LintRule] class names that are skipped by [JmlLintingFacade], i.e. the
-     * `disabledLinter` entries of a `jmlproject.json`.
+     * `disabledLinter` entries of a `jmlproject.json`. Former
+     * `com.github.jmlparser.lint.rules.*` names of moved rules are accepted as aliases.
      */
     val disabledRules: Set<String> = emptySet(),
 ) {
-    fun isDisabled(lintRule: LintRule): Boolean = lintRule.javaClass.name in disabledRules
+    fun isDisabled(lintRule: LintRule): Boolean {
+        val name = lintRule.javaClass.name
+        if (name in disabledRules) return true
+        return legacyRuleAliases.any { (legacy, canonical) ->
+            canonical == name && legacy in disabledRules
+        }
+    }
+
+    companion object {
+        /** Former rule package names kept working for existing `jmlproject.json` files. */
+        private val legacyRuleAliases = mapOf(
+            "com.github.jmlparser.lint.rules.AllowedJmlClauses" to
+                "io.github.jmltoolkit.lint.rules.AllowedJmlClauses",
+            "com.github.jmlparser.lint.rules.PurityValidator" to
+                "io.github.jmltoolkit.lint.rules.PurityValidator",
+        )
+    }
 }

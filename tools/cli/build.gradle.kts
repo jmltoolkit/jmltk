@@ -1,6 +1,5 @@
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 plugins {
     id("standard-kotlin")
@@ -8,24 +7,17 @@ plugins {
     alias(libs.plugins.shadow)
 }
 
-val googleJavaFormatExports =
-    listOf(
-        "--add-exports",
-        "jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
-        "--add-exports",
-        "jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-        "--add-exports",
-        "jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED",
-        "--add-exports",
-        "jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED",
-        "--add-exports",
-        "jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED",
-    )
+val googleJavaFormatExports = extra["googleJavaFormatExports"] as List<String>
 
 application {
     mainClass = "io.github.jmltoolkit.cli.MainKt"
     applicationName = "jmltk"
     applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED") + googleJavaFormatExports
+}
+
+tasks.test {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    jvmArgs(googleJavaFormatExports)
 }
 
 tasks.named<CreateStartScripts>("startScripts") {
@@ -69,7 +61,6 @@ fun CreateStartScripts.shortenWindowsClasspathLine() {
 fun createLauncher(name: String, mainClassName: String) =
     tasks.register<CreateStartScripts>("${name}StartScripts") {
         description = "Create a start script for $name"
-        classpath = tasks.named<CreateStartScripts>("startScripts").get().classpath
         defaultJvmOpts = listOf("--enable-native-access=ALL-UNNAMED") + googleJavaFormatExports
         applicationName = name
         mainClass.set(mainClassName)
@@ -79,6 +70,17 @@ fun createLauncher(name: String, mainClassName: String) =
     }
 
 val lspStart = createLauncher("jmltk-lsp", "io.github.jmltoolkit.lsp.Main")
+
+val releaseDateFile = layout.buildDirectory.file("generated/distribution/.jmltk-release-date")
+val generateReleaseDate = tasks.register("generateReleaseDate") {
+    val output = releaseDateFile
+    outputs.file(output)
+    doLast {
+        val file = output.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(Instant.now().truncatedTo(ChronoUnit.SECONDS).toString() + "\n")
+    }
+}
 
 distributions {
     main {
@@ -98,13 +100,16 @@ distributions {
 
             from("distribution") {
                 into(".")
-                expand(
-                    "name" to rootProject.name,
-                    "version" to rootProject.version,
-                    "groupId" to rootProject.group,
-                    "artifactId" to "jmlparser-core",
-                    "date" to LocalDateTime.now(ZoneId.of("UTC")).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME),
-                )
+                exclude(".jmltk-release-date", "bin/updater.py", "tests/**", "**/__pycache__/**", "**/*.pyc")
+            }
+            from("distribution/bin/updater.py") {
+                into("bin")
+                filePermissions {
+                    unix("rwxr-xr-x")
+                }
+            }
+            from(generateReleaseDate) {
+                into(".")
             }
         }
     }

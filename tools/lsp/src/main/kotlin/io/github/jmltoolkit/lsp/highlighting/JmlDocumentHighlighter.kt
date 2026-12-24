@@ -5,7 +5,12 @@
 package io.github.jmltoolkit.lsp.highlighting
 
 import com.github.javaparser.*
+import com.github.javaparser.GeneratedJavaParserConstants.CHARACTER_LITERAL
 import com.github.javaparser.GeneratedJavaParserConstants.EOF
+import com.github.javaparser.GeneratedJavaParserConstants.FALSE
+import com.github.javaparser.GeneratedJavaParserConstants.STRING_LITERAL
+import com.github.javaparser.GeneratedJavaParserConstants.TEXT_BLOCK_LITERAL
+import com.github.javaparser.GeneratedJavaParserConstants.TRUE
 import com.github.javaparser.jml.JmlDocSanitizer
 import org.eclipse.lsp4j.SemanticTokens
 
@@ -36,9 +41,17 @@ class JmlDocumentHighlighter : DocumentHighlighter {
         val cat = TokenTypes.getCategory(token.kind)
         return when (cat) {
             JavaToken.Category.COMMENT -> SupportedTokenTypes.COMMENT.ordinal
+
             JavaToken.Category.IDENTIFIER -> SupportedTokenTypes.VARIABLE.ordinal
+
             JavaToken.Category.KEYWORD -> SupportedTokenTypes.KEYWORD.ordinal
-            JavaToken.Category.LITERAL -> SupportedTokenTypes.NUMBER.ordinal
+
+            JavaToken.Category.LITERAL -> when (token.kind) {
+                STRING_LITERAL, TEXT_BLOCK_LITERAL, CHARACTER_LITERAL -> SupportedTokenTypes.STRING.ordinal
+                TRUE, FALSE -> SupportedTokenTypes.KEYWORD.ordinal
+                else -> SupportedTokenTypes.NUMBER.ordinal
+            }
+
             else -> null
         }
     }

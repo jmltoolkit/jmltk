@@ -20,9 +20,11 @@ import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
-import com.google.common.hash.Hashing.crc32
+import com.google.common.hash.Hashing.sha256
 import io.github.jmltoolkit.lint.JmlLintingConfig
 import io.github.jmltoolkit.lint.JmlLintingFacade
+import io.github.jmltoolkit.lint.LintProblem
+import io.github.jmltoolkit.lint.LintProblemReporter
 import io.github.jmltoolkit.lsp.actions.CreateKeyProjectFile
 import io.github.jmltoolkit.lsp.highlighting.JmlDocumentHighlighter
 import io.github.jmltoolkit.lsp.highlighting.KeyDocumentHighlighter
@@ -34,11 +36,13 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.services.TextDocumentService
 import org.tinylog.kotlin.Logger
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.*
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.readText
 import kotlin.jvm.optionals.getOrNull
 import com.github.javaparser.Position as JPosition
@@ -51,19 +55,27 @@ private val Node?.parentalSelectionRange: SelectionRange?
     }
 
 class AstRepository(val server: JmlLanguageServer) {
-    private val sourceFolders = Collections.synchronizedList(arrayListOf<Path>())
+    /** A cached parse together with the hash of the exact text it was produced from. */
+    data class CacheEntry(val hash: String, val result: ParseResult<CompilationUnit>)
 
     val inParsing: MutableMap<Uri, CompletableFuture<ParseResult<CompilationUnit>>> =
         Collections.synchronizedMap(mutableMapOf<Uri, CompletableFuture<ParseResult<CompilationUnit>>>())
-    val cached: MutableMap<Uri, ParseResult<CompilationUnit>> =
-        Collections.synchronizedMap(mutableMapOf<Uri, ParseResult<CompilationUnit>>())
-    val version: MutableMap<Uri, Long> = Collections.synchronizedMap(mutableMapOf<Uri, Long>())
+
+    /** Parse cache; entries are published only while the document revision/content still match. */
+    val cached: MutableMap<Uri, CacheEntry> = mutableMapOf()
+
+    /** Monotonic per-URI content revision; any open/change/close/invalidate bumps it. */
+    private val revisions: MutableMap<Uri, Long> = mutableMapOf()
+    private var revisionCounter: Long = 0
+
+    /** Client-reported document versions used for versioned `publishDiagnostics`. */
+    private val documentVersions: MutableMap<Uri, Int> = mutableMapOf()
 
     /**
      * The text of the documents the client currently has open. The open buffer is the source of
      * truth: the file on disk may not exist yet (a new unsaved document) or be stale.
      */
-    private val contents: MutableMap<Uri, String> = Collections.synchronizedMap(mutableMapOf<Uri, String>())
+    private val contents = ConcurrentHashMap<Uri, String>()
 
     /**
      * The solver attached to every parser this repository creates. It is rebuilt whenever a new
@@ -78,8 +90,16 @@ class AstRepository(val server: JmlLanguageServer) {
     @Volatile
     private var solverGeneration: Int = 0
 
-    /** Guards [solver], [solverGeneration], the cache clears and the generation check on insert. */
-    private val solverLock = Any()
+    /**
+     * One coherent lock guarding [solver], [solverGeneration], [sourceFolders], [cached],
+     * [revisions] and the generation/revision checks on cache publication.
+     */
+    private val lock = Any()
+    private val sourceFolders = mutableListOf<Path>()
+
+    /** Test seam invoked before a cache-miss parse starts; production leaves it `null`. */
+    @Volatile
+    internal var onBeforeParse: ((Uri) -> Unit)? = null
 
     fun createJavaParser(): JavaParser = createJavaParser(solver)
 
@@ -90,12 +110,28 @@ class AstRepository(val server: JmlLanguageServer) {
         return JavaParser(configuration)
     }
 
-    /** Records the current text of an open document, replacing any earlier buffer. */
-    fun setContent(uri: Uri, text: String) {
-        contents[uri] = text
-        // A parse of the previous text must not be reused for the new text. Drop the entry so the
-        // next request starts a fresh parse; the content hash already prevents a stale cache hit.
-        // Do not cancel it: requests that joined the future would fail with a CancellationException.
+    private fun nextRevision(uri: Uri): Long {
+        revisionCounter++
+        revisions[uri] = revisionCounter
+        return revisionCounter
+    }
+
+    /**
+     * Records the current text (and optionally the client document version) of an open
+     * document. Content, revision and version change atomically under [lock] so a parse
+     * completing for the old text cannot publish using the new version.
+     */
+    fun setContent(uri: Uri, text: String, version: Int? = null) {
+        synchronized(lock) {
+            contents[uri] = text
+            // A parse of the previous text must not be cached or publish diagnostics for the new
+            // text. Do not cancel it: requests that joined the future would fail with a
+            // CancellationException.
+            nextRevision(uri)
+            if (version != null) {
+                documentVersions[uri] = version
+            }
+        }
         synchronized(inParsing) {
             inParsing.remove(uri)
         }
@@ -104,6 +140,9 @@ class AstRepository(val server: JmlLanguageServer) {
     /** Forgets the buffer of a document that was saved or closed. */
     fun removeContent(uri: Uri) {
         contents.remove(uri)
+        synchronized(lock) {
+            nextRevision(uri)
+        }
     }
 
     /** The buffered text of an open document, or `null` when the document is not open. */
@@ -112,25 +151,69 @@ class AstRepository(val server: JmlLanguageServer) {
     /** The text to analyse: the open buffer if present, else the file on disk. */
     fun content(uri: Uri): String = contents[uri] ?: uri.path.readText()
 
-    fun crc32(content: String) = crc32().hashBytes(content.toByteArray()).padToLong()
+    /** Collision-resistant content hash used as the parse-cache key. */
+    fun contentHash(content: String): String =
+        sha256().hashString(content, StandardCharsets.UTF_8).toString()
+
+    /** Records the LSP document version of an open document for versioned diagnostics. */
+    fun setDocumentVersion(uri: Uri, version: Int) {
+        synchronized(lock) {
+            documentVersions[uri] = version
+        }
+    }
+
+    /** The last LSP document version reported for [uri], or `null` for unopened files. */
+    fun documentVersion(uri: Uri): Int? = synchronized(lock) { documentVersions[uri] }
+
+    /** Forgets the document version after a document was closed. */
+    fun clearDocumentVersion(uri: Uri) {
+        synchronized(lock) {
+            documentVersions.remove(uri)
+        }
+    }
+
+    private data class ParseSnapshot(
+        val content: String,
+        val hash: String,
+        val revision: Long,
+        val cached: ParseResult<CompilationUnit>?,
+        val solver: JavaSymbolSolver,
+        val generation: Int,
+    )
 
     private fun parseSync(path: Uri): ParseResult<CompilationUnit> {
-        val content = content(path)
-        val (parserSolver, generation) = synchronized(solverLock) { solver to solverGeneration }
-        // the result and its hash are written together under `cached` (announceResult):
-        // read them together too, or a parse finishing in between pairs the old AST
-        // with the new hash
-        val hash = crc32(content)
-        synchronized(cached) { cached[path]?.takeIf { version[path] == hash } }?.let { return it }
-        val jp = createJavaParser(parserSolver)
-        val result = jp.parse(content)
+        // Snapshot content, revision and the cache entry atomically so a cache hit cannot pair
+        // the old text with a newer revision/version.
+        val snapshot = synchronized(lock) {
+            val content = content(path)
+            val hash = contentHash(content)
+            val entry = cached[path]
+            ParseSnapshot(
+                content = content,
+                hash = hash,
+                revision = revisions[path] ?: 0L,
+                cached = entry?.takeIf { it.hash == hash }?.result,
+                solver = solver,
+                generation = solverGeneration,
+            )
+        }
+        snapshot.cached?.let { cachedResult ->
+            // A no-op/reverting edit can hit the current cached parse; still (re)publish its
+            // diagnostics for the current revision/document version.
+            announceResult(path, snapshot.content, snapshot.hash, snapshot.generation, snapshot.revision, cachedResult)
+            return cachedResult
+        }
+
+        onBeforeParse?.invoke(path)
+        val jp = createJavaParser(snapshot.solver)
+        val result = jp.parse(snapshot.content)
         result.result.ifPresent {
             it.setStorage(path.path, jp.parserConfiguration.characterEncoding)
             runCatching { it.storage.get().sourceRoot }
                 .onSuccess { root -> addSourceFolder(root) }
                 .onFailure { e -> Logger.warn(e) { "cannot derive source root for $path" } }
         }
-        announceResult(path, content, generation, result)
+        announceResult(path, snapshot.content, snapshot.hash, snapshot.generation, snapshot.revision, result)
         return result
     }
 
@@ -140,21 +223,48 @@ class AstRepository(val server: JmlLanguageServer) {
     private fun announceResult(
         path: Uri,
         content: String,
+        hash: String,
         generation: Int,
+        revision: Long,
         result: ParseResult<CompilationUnit>
     ) {
-        if (!result.isSuccessful || !result.result.isPresent) {
-            reportOnParseError(path, result)
-        } else {
+        if (result.isSuccessful && result.result.isPresent) {
             Logger.debug { "$path parsed" }
         }
-        // A parse that started before a solver rebuild may hold unresolved nodes; never cache it.
-        synchronized(solverLock) {
-            if (generation != solverGeneration) return
-            synchronized(cached) {
-                cached[path] = result
-                version[path] = crc32(content)
+        val diagnostics = parseDiagnostics(result)
+        synchronized(lock) {
+            // A parse of older text must neither replace the cache entry nor publish diagnostics.
+            if ((revisions[path] ?: 0L) != revision) return
+            val current = runCatching { content(path) }.getOrNull() ?: return
+            if (contentHash(current) != hash) return
+            // A parse that started before a solver rebuild may hold unresolved nodes; never cache
+            // it, but its parse diagnostics still describe the current text and can be published.
+            if (generation == solverGeneration) {
+                cached[path] = CacheEntry(hash, result)
             }
+            // Publish after the cache write, still under the lock that guards revision/version so
+            // a concurrent didChange cannot slip a new version onto these old diagnostics.
+            publishDiagnostics(path, diagnostics, documentVersions[path])
+        }
+    }
+
+    private fun parseDiagnostics(result: ParseResult<CompilationUnit>): MutableList<Diagnostic> =
+        if (result.isSuccessful && result.result.isPresent) {
+            mutableListOf()
+        } else {
+            result.problems.map(::parseProblemDiagnostic).toMutableList()
+        }
+
+    private fun publishDiagnostics(path: Uri, diagnostics: List<Diagnostic>, version: Int?) {
+        runCatching {
+            server.client.publishDiagnostics(PublishDiagnosticsParams(path.value, diagnostics, version))
+        }.onFailure { Logger.debug(it) { "cannot publish diagnostics for $path" } }
+    }
+
+    /** Publishes an empty diagnostics list for a closed document, clearing its squiggles. */
+    fun publishEmptyDiagnostics(uri: Uri) {
+        synchronized(lock) {
+            publishDiagnostics(uri, emptyList(), documentVersions[uri])
         }
     }
 
@@ -166,9 +276,7 @@ class AstRepository(val server: JmlLanguageServer) {
         // `JavaParserTypeSolver` rejects a missing directory, so it is registered once
         // a later parse finds it on disk
         if (!Files.isDirectory(folder)) return
-        val added = synchronized(sourceFolders) {
-            folder !in sourceFolders && sourceFolders.add(folder)
-        }
+        val added = synchronized(lock) { folder !in sourceFolders && sourceFolders.add(folder) }
         if (added) {
             rebuildSolver()
         }
@@ -184,8 +292,8 @@ class AstRepository(val server: JmlLanguageServer) {
      * so a stale AST never becomes the cached one.
      */
     private fun rebuildSolver() {
-        synchronized(solverLock) {
-            val folders = synchronized(sourceFolders) { sourceFolders.toList() }
+        synchronized(lock) {
+            val folders = sourceFolders.toList()
             val elements = mutableListOf<TypeSolver>(ClassLoaderTypeSolver(ClassLoader.getSystemClassLoader()))
             // a registered folder may have been deleted since: skip it instead of
             // failing every later rebuild
@@ -199,10 +307,9 @@ class AstRepository(val server: JmlLanguageServer) {
             solver = JavaSymbolSolver(CombinedTypeSolver(elements))
             solverGeneration++
             cached.clear()
-            version.clear()
-            synchronized(inParsing) {
-                inParsing.clear()
-            }
+        }
+        synchronized(inParsing) {
+            inParsing.clear()
         }
     }
 
@@ -210,21 +317,35 @@ class AstRepository(val server: JmlLanguageServer) {
         getParseResult(path).thenApply { result ->
             if (result.isSuccessful) {
                 val project = server.config.get(path.path)
-                JmlLintingFacade(
+                val problems = mutableListOf<LintProblem>()
+                val facade = JmlLintingFacade(
                     JmlLintingConfig(disabledRules = project?.disabledLinter ?: emptySet())
-                ).lint(listOf(result.result.get())).map {
-                    Diagnostic(it.location.asRange, it.message, DiagnosticSeverity.Error, "jmltk-lint")
+                )
+                // Use the reporter overload: it does not sort by (possibly null) locations.
+                facade.lint(LintProblemReporter { problems.add(it) }, listOf(result.result.get()))
+                problems.mapNotNull { problem ->
+                    val range = problem.location?.toRange()?.getOrNull()?.asRange ?: return@mapNotNull null
+                    Diagnostic(
+                        range,
+                        problem.message,
+                        lintSeverity(problem.level),
+                        problem.ruleId.ifEmpty { "jmltk-lint" }
+                    )
                 }.toMutableList()
             } else {
-                result.problems.map {
-                    Diagnostic(it.location.asRange, it.verboseMessage, DiagnosticSeverity.Error, "jmltk-parse")
-                }.toMutableList()
+                result.problems.map(::parseProblemDiagnostic).toMutableList()
             }
         }
 
     fun getParseResult(path: Uri): CompletableFuture<ParseResult<CompilationUnit>> {
         synchronized(inParsing) {
-            inParsing[path]?.let { return it }
+            inParsing[path]?.let { existing ->
+                // A failed parse can complete just before whenComplete removes it from the map;
+                // never hand that completed failure to a later request (the file may now exist
+                // or the failure may have been transient).
+                if (!existing.isCompletedExceptionally) return existing
+                inParsing.remove(path, existing)
+            }
             val future = CompletableFuture.supplyAsync { parseSync(path) }
             // Publish the future before attaching the cleanup, so a parse that completes on
             // another thread can never be re-inserted into the map after its removal.
@@ -244,14 +365,9 @@ class AstRepository(val server: JmlLanguageServer) {
 
     fun <T> reportOnParseError(uri: Uri, it: ParseResult<T>) {
         if (!it.isSuccessful) {
-            server.client.publishDiagnostics(
-                PublishDiagnosticsParams(
-                    uri.value,
-                    it.problems.map {
-                        Diagnostic(it.location.asRange, it.verboseMessage, DiagnosticSeverity.Error, "jmltk-parse")
-                    }.toMutableList()
-                )
-            )
+            synchronized(lock) {
+                publishDiagnostics(uri, it.problems.map(::parseProblemDiagnostic), documentVersions[uri])
+            }
         }
     }
 
@@ -260,11 +376,31 @@ class AstRepository(val server: JmlLanguageServer) {
             // Forget, do not cancel, an in-flight parse (see [setContent]): requests that joined
             // the future would otherwise fail with a CancellationException.
             inParsing.remove(uri)
+        }
+        synchronized(lock) {
             cached.remove(uri)
-            version.remove(uri)
+            nextRevision(uri)
         }
     }
 }
+
+/** Maps a lint rule level string (`ERROR`, `WARN`, `HINT`) to an LSP diagnostic severity. */
+private fun lintSeverity(level: String): DiagnosticSeverity = when (level.uppercase(Locale.ROOT)) {
+    "ERROR" -> DiagnosticSeverity.Error
+    "WARN", "WARNING" -> DiagnosticSeverity.Warning
+    "INFO", "INFORMATION" -> DiagnosticSeverity.Information
+    "HINT" -> DiagnosticSeverity.Hint
+    else -> DiagnosticSeverity.Warning
+}
+
+/** Converts a parser problem into a diagnostic, using a valid zero range when it has no location. */
+internal fun parseProblemDiagnostic(problem: com.github.javaparser.Problem): Diagnostic =
+    Diagnostic(
+        problem.location.asRange,
+        problem.verboseMessage,
+        DiagnosticSeverity.Error,
+        "jmltk-parse"
+    )
 
 /**
  * Represents URIs send from the client. These are different than Java URI class!
@@ -321,10 +457,11 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     val highlighters = listOf(jmlDocumentHighlighter, keyDocumentHighlighter)
 
     override fun didOpen(params: DidOpenTextDocumentParams) {
-        Logger.info("didOpen: {}", params)
         val uri = Uri(params.textDocument.uri)
+        // Never log the text of the document (it may be confidential); uri/version suffice.
+        Logger.info("didOpen: {} (version {})", params.textDocument.uri, params.textDocument.version)
         // Semantic tokens for .key documents also read the buffer, so record it for every kind.
-        repo.setContent(uri, params.textDocument.text)
+        repo.setContent(uri, params.textDocument.text, params.textDocument.version)
         if (uri.isKeyFile) {
             return
         }
@@ -338,26 +475,41 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     }
 
     override fun didChange(params: DidChangeTextDocumentParams) {
-        Logger.info("didChange: {}", params)
         val uri = Uri(params.textDocument.uri)
+        Logger.info("didChange: {} (version {})", params.textDocument.uri, params.textDocument.version)
         val change = params.contentChanges.lastOrNull() ?: return
         // Full synchronization: the last change carries the complete document text.
-        repo.setContent(uri, change.text)
+        repo.setContent(uri, change.text, params.textDocument.version)
+        if (!uri.isKeyFile) {
+            // Re-analyse so versioned push diagnostics reflect (and clear) the current buffer.
+            repo.getParseResult(uri)
+        }
     }
 
     override fun didClose(params: DidCloseTextDocumentParams) {
-        Logger.info("didClose: {}", params)
         val uri = Uri(params.textDocument.uri)
+        Logger.info("didClose: {}", params.textDocument.uri)
+        repo.publishEmptyDiagnostics(uri)
+        repo.removeContent(uri)
+        repo.invalidate(uri)
+        repo.clearDocumentVersion(uri)
+    }
+
+    override fun didSave(params: DidSaveTextDocumentParams) {
+        val uri = Uri(params.textDocument.uri)
+        Logger.info("didSave: {}", params.textDocument.uri)
         repo.removeContent(uri)
         repo.invalidate(uri)
     }
 
-    override fun didSave(params: DidSaveTextDocumentParams) {
-        Logger.info("didSave: {}", params)
-        val uri = Uri(params.textDocument.uri)
-        repo.removeContent(uri)
-        repo.invalidate(uri)
+    private fun supportsMarkdownHover(): Boolean {
+        val formats = server.capabilities.textDocument?.hover?.contentFormat
+        return formats == null || formats.isEmpty() ||
+            formats.any { it.equals(MarkupKind.MARKDOWN, ignoreCase = true) }
     }
+
+    private fun markupContent(text: String): MarkupContent =
+        MarkupContent(if (supportsMarkdownHover()) MarkupKind.MARKDOWN else MarkupKind.PLAINTEXT, text)
 
     override fun hover(params: HoverParams): CompletableFuture<Hover?> =
         if (Uri(params.textDocument.uri).isKeyFile) {
@@ -373,8 +525,7 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
                             .recoverCatching { getHoverMessage(symbol.calculateResolvedType()) }
                             .getOrElse { "---\nType and name unresolved" }
                         Hover(
-                            MarkupContent(
-                                "markdown",
+                            markupContent(
                                 """Symbol ${symbol.nameAsString}
                         ---
                         $text "
@@ -424,8 +575,8 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
 
     private fun retrieveDocumentation(tokenText: String): Hover =
         jmlDocumentationIndex.get(tokenText)
-            ?.let { text -> Hover(MarkupContent("markdown", text)) }
-            ?: Hover(MarkupContent("markdown", "No documentation given for keyword `$tokenText`"))
+            ?.let { text -> Hover(markupContent(text)) }
+            ?: Hover(markupContent("No documentation given for keyword `$tokenText`"))
 
     override fun signatureHelp(params: SignatureHelpParams): CompletableFuture<SignatureHelp> {
         /*val path = Uri(params.textDocument.uri)
@@ -444,11 +595,19 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         }
         return repo[params.textDocument]
             .thenApplyAsync { findSymbol(params.position, it) }
-            .thenApplyAsync { resolveSymbolInDocument(it) }
-            .exceptionally { resolveSymbolInDocument(null) }
+            .thenApplyAsync {
+                resolveSymbolInDocument(
+                    it,
+                    linkSupport = server.capabilities.textDocument?.declaration?.linkSupport == true
+                )
+            }
+            .exceptionally { resolveSymbolInDocument(null, linkSupport = false) }
     }
 
-    private fun resolveSymbolInDocument(nameExpr: NameExpr?): Either<MutableList<out Location>, MutableList<out LocationLink>> {
+    private fun resolveSymbolInDocument(
+        nameExpr: NameExpr?,
+        linkSupport: Boolean
+    ): Either<MutableList<out Location>, MutableList<out LocationLink>> {
         if (nameExpr != null) {
             val r = runCatching { nameExpr.resolve() }.getOrElse {
                 // An unresolved name is a normal answer for "go to declaration", not an error.
@@ -457,11 +616,19 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
             }
             if (r is AssociableToAST && r.toAst().isPresent) {
                 val ast = r.toAst().get()
-                val targetUri = "file://${ast.findCompilationUnit().get().storage.get().path.toFile()}"
+                val targetUri = ast.findCompilationUnit().get().storage.get().path.toUri().toString()
                 val targetRange = ast.asRange
                 val targetSelectionRange = targetRange
                 // TODO be more specific dependening targeted type
-                return Either.forRight(arrayListOf(LocationLink(targetUri, targetRange, targetSelectionRange)))
+                return if (linkSupport) {
+                    Either.forRight(
+                        arrayListOf(LocationLink(targetUri, targetRange, targetSelectionRange)) as MutableList<out LocationLink>
+                    )
+                } else {
+                    Either.forLeft(
+                        arrayListOf(Location(targetUri, targetRange)) as MutableList<out Location>
+                    )
+                }
             }
         }
         return Either.forLeft(arrayListOf())
@@ -505,33 +672,57 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         return null
     }
 
+    private fun hierarchicalDocumentSymbols(): Boolean =
+        server.capabilities.textDocument?.documentSymbol?.hierarchicalDocumentSymbolSupport == true
+
+    private fun encodeSymbols(
+        uri: String,
+        symbols: List<DocumentSymbol>
+    ): MutableList<Either<SymbolInformation, DocumentSymbol>> =
+        if (hierarchicalDocumentSymbols()) {
+            symbols.map { Either.forRight<SymbolInformation, DocumentSymbol>(it) }.toMutableList()
+        } else {
+            val flat = mutableListOf<SymbolInformation>()
+            symbols.forEach { flattenSymbol(uri, it, null, flat) }
+            flat.map { Either.forLeft<SymbolInformation, DocumentSymbol>(it) }.toMutableList()
+        }
+
+    private fun flattenSymbol(
+        uri: String,
+        symbol: DocumentSymbol,
+        container: String?,
+        out: MutableList<SymbolInformation>
+    ) {
+        out.add(SymbolInformation(symbol.name, symbol.kind, Location(uri, symbol.range), container))
+        symbol.children.orEmpty().forEach { flattenSymbol(uri, it, symbol.name, out) }
+    }
+
     override fun documentSymbol(params: DocumentSymbolParams): CompletableFuture<MutableList<Either<SymbolInformation, DocumentSymbol>>> {
-        Logger.info("params: {}", params)
+        Logger.info("documentSymbol: {}", params.textDocument.uri)
         val uri = Uri(params.textDocument.uri)
         return if (uri.isKeyFile) {
             val text = repo.contentOf(uri)
             CompletableFuture.supplyAsync {
-                runCatching { KeyCatchSymbols(uri, text).run() }
+                runCatching { KeyCatchSymbols(uri, text).run().mapNotNull { it.right } }
                     .getOrElse {
                         Logger.warn(it) { "cannot collect document symbols for $uri" }
-                        mutableListOf()
+                        emptyList()
                     }
-            }
+            }.thenApply { symbols -> encodeSymbols(params.textDocument.uri, symbols) }
         } else {
             repo[uri].thenApply {
-                Logger.info("Parse: {}", it)
                 resolveSymbol(it)
-            }.exceptionally { mutableListOf() }
+            }.thenApply { symbols -> encodeSymbols(params.textDocument.uri, symbols) }
+                .exceptionally { mutableListOf() }
         }
     }
 
-    private fun resolveSymbol(compilationUnit: CompilationUnit): MutableList<Either<SymbolInformation, DocumentSymbol>> {
-        Logger.info("Resolve symbols for compiluation unit: {}", compilationUnit.storage.get().path)
+    private fun resolveSymbol(compilationUnit: CompilationUnit): List<DocumentSymbol> {
+        Logger.info("Resolve symbols for compilation unit")
         val visitor = JmlCatchSymbols()
         val a = compilationUnit.accept(visitor, null) ?: arrayListOf()
         Logger.info("Symbols caught: {}", a.size)
-        val b = a.map { Either.forRight<SymbolInformation, DocumentSymbol>(it) }
-        return b.toMutableList()
+        return a
     }
 
     override fun codeAction(params: CodeActionParams): CompletableFuture<MutableList<Either<Command, CodeAction>>> {
@@ -541,10 +732,15 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         }
         return repo[uri]
             .thenApplyAsync {
-                val node = it.narrowDownTo(params.range)
                 val project = server.config.get(uri.path)
-                CodeActionCollector(server.actions, project?.disabledCodeActions ?: emptySet())
-                    .collect(params.textDocument.uri, node)
+                val snippetSupport = server.capabilities.textDocument
+                    ?.completion?.completionItem?.snippetSupport == true
+                CodeActionCollector(
+                    server.actions,
+                    project?.disabledCodeActions ?: emptySet(),
+                    snippetSupport
+                )
+                    .collect(params.textDocument.uri, it, params.range)
                     .toMutableList().also { actions -> actions.addAll(universalCommands(uri)) }
             }
             .exceptionally {
@@ -577,10 +773,9 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
         )
     }
 
-    override fun resolveCodeLens(unresolved: CodeLens): CompletableFuture<CodeLens> {
-        Logger.info("codeLens: {}", unresolved)
-        return CompletableFuture.completedFuture(CodeLens())
-    }
+    /** Resolve is not advertised (`resolveProvider=false`); return the lens unchanged. */
+    override fun resolveCodeLens(unresolved: CodeLens): CompletableFuture<CodeLens> =
+        CompletableFuture.completedFuture(unresolved)
 
     private fun findTopMostJmlishNode(position: Position, cu: CompilationUnit): Node? =
         findTopMostJmlishNode(position.toJavaParser(), cu)
@@ -649,17 +844,24 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     internal fun selectionRanges(cu: CompilationUnit, positions: List<Position>): List<SelectionRange> =
         positions.map { p -> findNode(p, cu)?.parentalSelectionRange ?: SelectionRange(Range(p, p), null) }
 
+    /**
+     * Semantic tokens for Java/JML and KeY files. A missing or unreadable file (or a
+     * highlighter failure) degrades to an empty token list instead of a JSON-RPC error.
+     */
     override fun semanticTokensFull(params: SemanticTokensParams): CompletableFuture<SemanticTokens> =
         CompletableFuture.supplyAsync {
             val doc = Uri(params.textDocument.uri)
-            val text = repo.contentOf(doc) ?: doc.path.readText()
-            when {
-                doc.isKeyFile -> keyDocumentHighlighter.analyzeToken(text)
-
-                doc.value.substringBefore('?').substringBefore('#').endsWith(".java") ->
-                    jmlDocumentHighlighter.analyzeToken(text)
-
-                else -> SemanticTokens()
+            val text = runCatching { repo.contentOf(doc) ?: doc.path.readText() }.getOrNull()
+                ?: return@supplyAsync SemanticTokens()
+            runCatching {
+                when {
+                    doc.isKeyFile -> keyDocumentHighlighter.analyzeToken(text)
+                    doc.isJavaOrJmlFile -> jmlDocumentHighlighter.analyzeToken(text)
+                    else -> SemanticTokens()
+                }
+            }.getOrElse {
+                Logger.debug(it) { "semantic tokens unavailable for ${params.textDocument.uri}" }
+                SemanticTokens()
             }
         }
 
@@ -681,24 +883,12 @@ class JmlTextDocumentService(private val server: JmlLanguageServer) : TextDocume
     private fun emptyDiagnosticReport() =
         DocumentDiagnosticReport(RelatedFullDocumentDiagnosticReport(mutableListOf()))
 
+    /**
+     * Folding is not advertised in the server capabilities; answer immediately with an
+     * empty list instead of parsing the document (clients then keep their own folding).
+     */
     override fun foldingRange(params: FoldingRangeRequestParams): CompletableFuture<List<FoldingRange>> =
-        if (Uri(params.textDocument.uri).isKeyFile) {
-            CompletableFuture.completedFuture(listOf())
-        } else {
-            repo.getParseResult(Uri(params.textDocument.uri))
-                .thenApplyAsync {
-                    listOf<FoldingRange>()
-                }.exceptionally {
-                    server.client.logMessage(
-                        MessageParams(
-                            MessageType.Error,
-                            it.toString() + "\n" + it.stackTraceToString()
-
-                        )
-                    )
-                    listOf()
-                }
-        }
+        CompletableFuture.completedFuture(emptyList())
 }
 
 /* Returns the "smallest" parent node covering the range completely. */

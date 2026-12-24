@@ -33,12 +33,15 @@ class WellDefinednessCheck : LspAction {
     }
 
     override fun execute(server: JmlLanguageServer, value: List<Any>?): CompletableFuture<Any> {
-        if (value.isNullOrEmpty()) {
-            error("No parameters specified")
+        if (value == null || value.size < 2) {
+            return CompletableFuture.failedFuture(
+                IllegalArgumentException("This command expects the document URI and a range as parameters")
+            )
         }
-        val uri: String = GsonHelper.unwrap(value[0])
-        val range: Range = GsonHelper.unwrap(value[1])
-
+        val uri = GsonHelper.stringArg(value[0])
+            ?: return CompletableFuture.failedFuture(IllegalArgumentException("First argument must be a document URI"))
+        val range = runCatching { GsonHelper.unwrap<Range>(value[1]) }.getOrNull()
+            ?: return CompletableFuture.failedFuture(IllegalArgumentException("Second argument must be a range"))
         return CompletableFuture.supplyAsync {
             execute(server, uri, range)
         }

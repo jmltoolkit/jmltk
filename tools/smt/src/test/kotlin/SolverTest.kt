@@ -5,15 +5,21 @@
 package io.github.jmltoolkit.smt
 
 import io.github.jmltoolkit.smt.solver.*
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.Timeout.ThreadMode
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
@@ -307,6 +313,244 @@ class SolverTest {
         val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         assertTrue(finished, "cancelled run returned after ${elapsedMs}ms; cancellation must not wait for the deadline")
         assertTrue(answer!!.toString().isBlank(), "no answer should be read from a cancelled run")
+    }
+
+    private class TrackingOutputStream : OutputStream() {
+        @Volatile
+        var closed: Boolean = false
+        val bytes = ByteArrayOutputStream()
+
+        override fun write(b: Int) {
+            bytes.write(b)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            bytes.write(b, off, len)
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    private open class ScriptedProcess(
+        stdoutBytes: ByteArray,
+        private val error: InputStream = InputStream.nullInputStream(),
+        private val exit: Int = 0,
+    ) : Process() {
+        val output = TrackingOutputStream()
+        private val stdout = ByteArrayInputStream(stdoutBytes)
+
+        @Volatile
+        var destroyed: Boolean = false
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = stdout
+
+        override fun getErrorStream(): InputStream = error
+
+        override fun waitFor(): Int = exit
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = true
+
+        override fun exitValue(): Int = exit
+
+        override fun destroy() {
+            destroyed = true
+        }
+
+        override fun destroyForcibly(): Process {
+            destroyed = true
+            return this
+        }
+
+        override fun isAlive(): Boolean = false
+    }
+
+    private class NeverEndingTrackingProcess : Process() {
+        val output = TrackingOutputStream()
+
+        @Volatile
+        var destroyed: Boolean = false
+        private val stdinReader =
+            object : InputStream() {
+                override fun read(): Int {
+                    while (true) {
+                        try {
+                            Thread.sleep(60_000)
+                        } catch (e: InterruptedException) {
+                            // ignore: the stream never closes
+                        }
+                    }
+                }
+            }
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = stdinReader
+
+        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+
+        override fun waitFor(): Int {
+            Thread.sleep(60_000)
+            return 0
+        }
+
+        override fun exitValue(): Int = throw IllegalThreadStateException()
+
+        override fun destroy() {
+            destroyed = true
+        }
+
+        override fun destroyForcibly(): Process {
+            destroyed = true
+            return this
+        }
+
+        override fun isAlive(): Boolean = !destroyed
+    }
+
+    @Test
+    fun largeStderrIsDrainedAndCaptured() {
+        val stderrOut = PipedOutputStream()
+        val stderrIn = PipedInputStream(stderrOut, 4096)
+        val marker = "STDERR_TAIL_MARKER"
+        val stderrText = "x".repeat(200_000) + marker
+        val stderrWriter = Thread {
+            stderrOut.use { it.write(stderrText.toByteArray()) }
+        }
+        stderrWriter.isDaemon = true
+        stderrWriter.start()
+        val process = ScriptedProcess("sat\n".toByteArray(), stderrIn, 0)
+        val solver = object : Solver() {
+            override fun startSmtSolver(): Process = process
+        }
+        val answer = solver.run(
+            { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+            onForm = null,
+            isCancelled = { false },
+            timeoutMillis = 5_000L,
+        )
+        assertTrue(answer.isSymbol("sat"))
+        assertTrue(answer.status == SolverAnswer.Status.COMPLETE, "${answer.status}")
+        assertTrue(answer.stderr.contains(marker), "stderr must be drained and captured")
+        assertTrue(!stderrWriter.isAlive, "the stderr writer must not remain blocked")
+    }
+
+    @Test
+    fun writerFailureIsPropagatedAndClosesStdin() {
+        val process = ScriptedProcess(ByteArray(0), InputStream.nullInputStream(), 0)
+        val solver = object : Solver() {
+            override fun startSmtSolver(): Process = process
+        }
+        val error = assertThrows(IOException::class.java) {
+            solver.run(
+                { _: java.io.PrintWriter -> throw IOException("boom writing query") },
+                onForm = null,
+                isCancelled = { false },
+                timeoutMillis = 5_000L,
+            )
+        }
+        assertTrue(error.message!!.contains("boom writing query"), error.message)
+        assertTrue(process.output.closed, "stdin must be closed even when writing fails")
+    }
+
+    @Test
+    fun timeoutAndCancellationHaveDistinctStatusAndDestroyTheProcess() {
+        val timeoutProcess = NeverEndingTrackingProcess()
+        val timeoutSolver = object : Solver(250L) {
+            override fun startSmtSolver(): Process = timeoutProcess
+        }
+        val timedOut = timeoutSolver.run(
+            { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+            onForm = null,
+            isCancelled = { false },
+            timeoutMillis = 0L,
+        )
+        assertTrue(timedOut.status == SolverAnswer.Status.TIMEOUT, "${timedOut.status}")
+        assertTrue(timeoutProcess.destroyed, "timed-out process must be destroyed")
+
+        val cancelProcess = NeverEndingTrackingProcess()
+        val cancelSolver = object : Solver() {
+            override fun startSmtSolver(): Process = cancelProcess
+        }
+        val cancelled = cancelSolver.run(
+            { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+            onForm = null,
+            isCancelled = { true },
+            timeoutMillis = 0L,
+        )
+        assertTrue(cancelled.status == SolverAnswer.Status.CANCELLED, "${cancelled.status}")
+        assertTrue(cancelProcess.destroyed, "cancelled process must be destroyed")
+    }
+
+    @Test
+    fun nonZeroExitStatusIsReportedWithStderr() {
+        val process = ScriptedProcess(ByteArray(0), ByteArrayInputStream("fatal solver crash\n".toByteArray()), 7)
+        val solver = object : Solver() {
+            override fun startSmtSolver(): Process = process
+        }
+        val error = assertThrows(SolverExecutionException::class.java) {
+            solver.run(
+                { writer: java.io.PrintWriter -> writer.println("(check-sat)") },
+                onForm = null,
+                isCancelled = { false },
+                timeoutMillis = 5_000L,
+            )
+        }
+        assertTrue(error.exitCode == 7, "${error.exitCode}")
+        assertTrue(error.message!!.contains("7"), error.message)
+        assertTrue(error.message!!.contains("fatal solver crash"), error.message)
+    }
+
+    @Test
+    fun answerAccessorsAreSafeOnEmptyMalformedAndNonAtomAnswers() {
+        val empty = SolverAnswer(emptyList())
+        assertTrue(!empty.isSymbol("sat"))
+        assertTrue(empty.consumeErrors().isEmpty())
+        val emptyError = assertThrows(RuntimeException::class.java) { empty.expectSat() }
+        assertTrue(emptyError.message!!.contains("sat"), emptyError.message)
+        assertTrue(emptyError.message!!.contains("<no answer>"), emptyError.message)
+
+        val compound = SExprParser.parse("(and true true)")!!
+        val nonAtom = SolverAnswer(listOf(compound))
+        assertTrue(!nonAtom.isSymbol("sat"))
+        assertTrue(nonAtom.consumeErrors().isEmpty())
+        val nonAtomError = assertThrows(RuntimeException::class.java) { nonAtom.expectSat() }
+        assertTrue(nonAtomError.message!!.contains("sat"), nonAtomError.message)
+        assertTrue(nonAtomError.message!!.contains("(and true true)"), nonAtomError.message)
+
+        val errorAnswer = SolverAnswer(
+            listOf(
+                SExprParser.parse("(error \"boom\")")!!,
+                SExprParser.parse("sat")!!
+            )
+        )
+        assertTrue(errorAnswer.consumeErrors() == listOf("boom"))
+        assertTrue(errorAnswer.isSymbol("sat"))
+
+        val malformed = SolverAnswer(listOf(SExprParser.parse("(error)")!!))
+        assertTrue(malformed.consumeErrors().isNotEmpty())
+    }
+
+    @Test
+    fun z3InstalledIsConsistentUnderConcurrency() {
+        val start = CountDownLatch(1)
+        val done = CountDownLatch(8)
+        val results = Collections.synchronizedSet(HashSet<Boolean>())
+        repeat(8) {
+            val thread = Thread {
+                start.await()
+                results.add(Z3.z3Installed())
+                done.countDown()
+            }
+            thread.isDaemon = true
+            thread.start()
+        }
+        start.countDown()
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        assertTrue(results.size == 1, "concurrent probes disagreed: $results")
     }
 
     @Test

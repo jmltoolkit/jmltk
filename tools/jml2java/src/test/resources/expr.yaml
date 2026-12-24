@@ -1,247 +1,87 @@
-- expr: "true"
-  result: |
+- "expr": "true"
+  "result": |
     { } true
-- expr: |
+- "expr": |
     2 + 3
-  result: |
+  "result": |
     { } 2 + 3
-
-
-- expr: |
+- "expr": |
     !(a != null && b != null) ==> a == b
-  result: |
+  "result": |
     { } !(!(a != null && b != null)) || a == b
-
-- expr: |
+- "expr": |
     a != null && b != null ==> a == b
-  result: |
+  "result": |
     { } !(a != null && b != null) || a == b
-
-- expr: |
+- "expr": |
     ary[2] == 2
-  result: |
+  "result": |
     { } ary[2] == 2
-
-- expr: |
+- "expr": |
     (\forall int i; 0<=i<ary.length; ary[i] == i)
-  result: |
-    { boolean result_0 = true; 
-      int i; { i = 0; } 
-      int high_1; { high_1 = ary.length; } 
-      while (i < high_1 && result_0) { 
-        boolean pred_2; { pred_2 = ary[i] == i; } 
-        result_0 = result_0 && pred_2; 
-        i++; 
-      } 
-    } 
-    result_0
-
-- expr: |
+  "result": |
+    { boolean result_0 = true; int i = 0; int high_1 = ary.length; while (i < high_1 && result_0) { result_0 = result_0 && (ary[i] == i); i++; } } result_0
+- "expr": |
     this.self.self.ary[0] == 1
-  result: |
+  "result": |
     { } this.self.self.ary[0] == 1
-
-- expr: |
-    this.self.self.ary[0] == 1
-  result: |
-    { } this.self.self.ary[0] == 1
-
-- expr: |
+- "expr": |
     (new int[] {1,2,3}).length == 3
-  result: |
+  "result": |
     { } (new int[] { 1, 2, 3 }).length == 3
-
-- expr: |
+- "expr": |
     (new int[3]).length == 3
-  result: |
+  "result": |
     { } (new int[3]).length == 3
-
-- expr: |
+- "expr": |
     (new int[3][2]).length == 3
-  result: |
+  "result": |
     { } (new int[3][2]).length == 3
-
-- expr: |
+- "expr": |
     (\let int[][] x = { {1}, {2} }; x.length ) == 2
-  disabled: true
-  result: |
-    { 
-      int _gen_1; 
-      { 
-        int[][] x = { { 1 }, { 2 } }; 
-        _gen_1 = x.length; 
-      } 
-      final var _gen_2 = _gen_1 == 2; 
-    } 
-    _gen_2
-
-- expr: |
+  "result": |
+    { final int[][] _gen_0 = { { 1 }, { 2 } }; } _gen_0.length == 2
+- "expr": |
     (\let int x = 5; x)
-  result: |
-    (let ((x 5)) x)
-  disabled: true
-
-- expr: |
+  "result": |
+    { final int _gen_0 = 5; } _gen_0
+- "expr": |
     (\forall int e : a; e > 0)
-  result: |
-    {
-        boolean result_0 = true;
-        {
-        }
-        for (int e : a) {
-            boolean pred_1;
-            {
-                pred_1 = e > 0;
-            }
-            result_0 = result_0 && pred_1;
-        }
-    } result_0
-
-- expr: |
+  "result": |
+    { boolean result_0 = true; for (int e : a) { result_0 = result_0 && (e > 0); } } result_0
+- "expr": |
     (\exists String s : words; s.length() > 3)
-  result: |
-    {
-        boolean result_0 = false;
-        {
-        }
-        for (String s : words) {
-            boolean pred_1;
-            {
-                pred_1 = s.length() > 3;
-            }
-            result_0 = result_0 || pred_1;
-        }
-    } result_0
-
-- expr: |
+  "result": |
+    { boolean result_0 = false; for (String s : words) { result_0 = result_0 || (s.length() > 3); } } result_0
+- "expr": |
     (\sum int e : a; e * e)
-  result: |
-    {
-        int sum_0 = 0;
-        {
-        }
-        for (int e : a) {
-            {
-            }
-            sum_0 += e * e;
-        }
-    } sum_0
-
-- expr: |
+  "result": |
+    { int sum_0 = 0; for (int e : a) { sum_0 += e * e; } } sum_0
+- "expr": |
     (\product double e : a; e + 1)
-  result: |
-    {
-        int prod_0 = 1;
-        {
-        }
-        for (double e : a) {
-            {
-            }
-            prod_0 *= e + 1;
-        }
-    } prod_0
-
-- expr: |
+  "result": |
+    { double prod_0 = 1.0; for (double e : a) { prod_0 *= e + 1; } } prod_0
+- "expr": |
     (\num_of Object o : objs; o != null)
-  result: |
-    {
-        int num_0 = 0;
-        {
-        }
-        for (Object o : objs) {
-            {
-            }
-            if (o != null)
-                ++num_0;
-        }
-    } num_0
-
-- expr: |
+  "result": |
+    { int num_0 = 0; for (Object o : objs) { if (o != null) ++num_0; } } num_0
+- "expr": |
     (\forall int i : 0..n; a[i] > 0)
-  result: |
-    {
-        boolean result_0 = true;
-        {
-        }
-        {
-        }
-        for (int i = 0; i < n; i++) {
-            boolean pred_1;
-            {
-                pred_1 = a[i] > 0;
-            }
-            result_0 = result_0 && pred_1;
-        }
-    } result_0
-
-- expr: |
+  "result": |
+    { boolean result_0 = true; int high_1 = n; for (int i = 0; i < high_1; i++) { result_0 = result_0 && (a[i] > 0); } } result_0
+- "expr": |
     (\forall var i : 0..n; a[i] > 0)
-  result: |
-    {
-        boolean result_0 = true;
-        {
-        }
-        {
-        }
-        for (int i = 0; i < n; i++) {
-            boolean pred_1;
-            {
-                pred_1 = a[i] > 0;
-            }
-            result_0 = result_0 && pred_1;
-        }
-    } result_0
-
-- expr: |
+  "result": |
+    { boolean result_0 = true; int high_1 = n; for (int i = 0; i < high_1; i++) { result_0 = result_0 && (a[i] > 0); } } result_0
+- "expr": |
     (\forall int e : a; e != null; e.id > 0)
-  result: |
-    {
-        boolean result_0 = true;
-        {
-        }
-        for (int e : a) {
-            boolean pred_1;
-            {
-                pred_1 = e != null && e.id > 0;
-            }
-            result_0 = result_0 && pred_1;
-        }
-    } result_0
-
-- expr: |
+  "result": |
+    { boolean result_0 = true; for (int e : a) { result_0 = result_0 && (e != null && e.id > 0); } } result_0
+- "expr": |
     (\num_of int i : 0..n; a[i] % 2 == 0)
-  result: |
-    {
-        int num_0 = 0;
-        {
-        }
-        {
-        }
-        for (int i = 0; i < n; i++) {
-            {
-            }
-            if (a[i] % 2 == 0)
-                ++num_0;
-        }
-    } num_0
-
-- expr: |
+  "result": |
+    { int num_0 = 0; int high_1 = n; for (int i = 0; i < high_1; i++) { if (a[i] % 2 == 0) ++num_0; } } num_0
+- "expr": |
     (\sum int x; 0 <= x && x < n; x * x)
-  result: |
-    {
-        int sum_0 = 0;
-        int x;
-        {
-            x = 0;
-        }
-        int high_1;
-        {
-            high_1 = n;
-        }
-        while (x < high_1) {
-            {
-            }
-            sum_0 += x * x;
-            x++;
-        }
-    } sum_0
+  "result": |
+    { int sum_0 = 0; int x = 0; int high_1 = n; while (x < high_1) { sum_0 += x * x; x++; } } sum_0

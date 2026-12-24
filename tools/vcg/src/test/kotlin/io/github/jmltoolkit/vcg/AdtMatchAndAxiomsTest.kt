@@ -60,7 +60,7 @@ class AdtMatchAndAxiomsTest {
             )
         val answer = SolverTimeouts.runQuery(result)
         for (vc in result.conditions) {
-            answer.consumeErrors()
+            SolverTimeouts.assertNoSolverErrors(answer, result)
             assertTrue(answer.isSymbol("unsat"), "VC ${vc.id} not proven\n${result.query}")
             answer.consume()
         }

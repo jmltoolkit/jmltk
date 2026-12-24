@@ -8,7 +8,6 @@ Usage: jmltk stat [<options>] [<files>]...
 
 Options:
   --jml-key=<text>
-  -v, --verbose=<int>               Level of verbosity
   --disable-jml
   -t, --target=(TEXT|JSON|CSV|XML)  Output in user specified format
   -c, --column=<text>               Specifies the attribute to report on

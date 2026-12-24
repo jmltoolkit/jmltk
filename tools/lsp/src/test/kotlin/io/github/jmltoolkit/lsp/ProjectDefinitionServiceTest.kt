@@ -5,11 +5,15 @@
 package io.github.jmltoolkit.lsp
 
 import com.google.common.truth.Truth.assertThat
+import io.github.jmltoolkit.lsp.project.Project
 import io.github.jmltoolkit.lsp.project.ProjectDefinition
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.TimeUnit
 
 class ProjectDefinitionServiceTest {
@@ -19,8 +23,25 @@ class ProjectDefinitionServiceTest {
         Files.createDirectories(doc.parent)
         doc.toFile().writeText("class A {}")
         val service = ProjectDefinitionService()
-        service.update(listOf(Uri(dir.toUri().toString())))
-        assertThat(service.get(doc)).isNotNull()
+        try {
+            service.update(listOf(Uri(dir.toUri().toString())))
+            assertThat(service.get(doc)).isNotNull()
+            // initialize must not unexpectedly write a config file into the workspace
+            assertThat(Files.exists(dir.resolve("jmlproject.json"))).isFalse()
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun `opt-in creation writes a default project config`(@TempDir dir: Path) {
+        val service = ProjectDefinitionService(createMissingConfig = true)
+        try {
+            service.update(listOf(Uri(dir.toUri().toString())))
+            assertThat(Files.exists(dir.resolve("jmlproject.json"))).isTrue()
+        } finally {
+            service.close()
+        }
     }
 
     @Test
@@ -117,6 +138,32 @@ class ProjectDefinitionServiceTest {
                 .isNotEmpty()
         } finally {
             service.close()
+        }
+    }
+
+    @Test
+    fun `find terminates at the filesystem root`(@TempDir dir: Path) {
+        val root = dir.root
+        assertThat(Project.find(root)).isNull()
+        assertThat(Project.find(dir.resolve("missing/nested"))).isNull()
+        val candidate = dir.resolve("jmlproject.json").also { it.toFile().writeText("{}") }
+        assertThat(Project.find(dir.resolve("missing/nested"))).isEqualTo(candidate)
+    }
+
+    @Test
+    fun `save logs and does not throw when the directory is read-only`(@TempDir dir: Path) {
+        val readOnly = Files.createDirectory(dir.resolve("read-only"))
+        try {
+            Assumptions.assumeTrue(
+                Files.getFileStore(readOnly).supportsFileAttributeView(PosixFileAttributeView::class.java),
+                "POSIX file permissions required"
+            )
+            Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("r-xr-xr-x"))
+            Assumptions.assumeFalse(Files.isWritable(readOnly), "directory is still writable (e.g. running as root)")
+            Project.save(readOnly.resolve("jmlproject.json"), ProjectDefinition())
+            assertThat(Files.exists(readOnly.resolve("jmlproject.json"))).isFalse()
+        } finally {
+            runCatching { Files.setPosixFilePermissions(readOnly, PosixFilePermissions.fromString("rwxr-xr-x")) }
         }
     }
 }

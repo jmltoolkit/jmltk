@@ -24,12 +24,14 @@ One `.txt` file per case with YAML-like frontmatter, then the exact expected std
 ---
 run: tools/cli/build/install/jmltk/bin/jmltk stat --help
 ignoreStderr: true
+exitCode: 0
 ---
 <expected output>
 ```
 - `run:` is executed through the shell (`/bin/sh` on POSIX, `cmd.exe` on Windows) — keep commands portable.
 - `ignoreStderr: true` compares stdout only; otherwise stderr is appended to the compared output.
-- Comparison is exact (after trimming). A trailing newline or spacing change fails the test.
+- `exitCode: <int>` asserts the expected exit status (default `0`).
+- Comparison normalizes line endings and trailing newlines only; indentation is significant.
 
 ## Conventions
 - Directory = `jmltk` subcommand (`stat`, `jmlstub`, …); file = scenario (`help.txt`, …).

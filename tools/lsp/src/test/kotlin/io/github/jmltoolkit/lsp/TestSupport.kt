@@ -10,6 +10,32 @@ import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
+import java.io.File
+
+/**
+ * Resolves the LSP test workspace explicitly: from the Gradle-provided `jmltk.lsp.workspace`
+ * system property when present, otherwise relative to this module's class output, with a
+ * final fallback to `workspace` under the current directory. This keeps tests independent of
+ * the process working directory.
+ */
+internal fun lspWorkspace(): File {
+    val configured = System.getProperty("jmltk.lsp.workspace")
+    if (!configured.isNullOrBlank()) {
+        return File(configured).absoluteFile.normalize()
+    }
+    val direct = File("workspace")
+    if (direct.isDirectory) return direct.absoluteFile.normalize()
+    val codeSource = TestUtilities::class.java.protectionDomain?.codeSource?.location
+        ?.let { runCatching { File(it.toURI()) }.getOrNull() }
+    var current: File? = codeSource?.parentFile
+    while (current != null) {
+        for (candidate in listOf(File(current, "workspace"), File(current, "tools/lsp/workspace"))) {
+            if (candidate.isDirectory) return candidate.absoluteFile.normalize()
+        }
+        current = current.parentFile
+    }
+    return direct.absoluteFile.normalize()
+}
 
 /**
  * Helpers to parse Java/JML sources in the same way the language server parses

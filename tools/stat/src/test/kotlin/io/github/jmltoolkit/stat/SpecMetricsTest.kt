@@ -42,8 +42,8 @@ class SpecMetricsTest {
         assertThat(stats[StatisticKey.totalQuantifiers]).isEqualTo(3)
         assertThat(stats[StatisticKey.QUANTIFIER_MAX_DEPTH]).isEqualTo(2)
         assertThat(stats[StatisticKey.QUANTIFIER_ALTERNATIONS]).isEqualTo(1)
-        assertThat(stats[StatisticKey.SPEC_COMPLEXITY]).isGreaterThan(0)
-        assertThat(stats[StatisticKey.SPEC_NODES]).isGreaterThan(10)
+        assertThat(stats[StatisticKey.SPEC_COMPLEXITY]).isEqualTo(25)
+        assertThat(stats[StatisticKey.SPEC_NODES]).isEqualTo(26)
     }
 
     @Test
@@ -59,8 +59,8 @@ class SpecMetricsTest {
             }
             """.trimIndent()
         )
-        assertThat(stats[StatisticKey.SPEC_NODES]).isGreaterThan(0)
-        assertThat(stats[StatisticKey.SPEC_COMPLEXITY]).isGreaterThan(0)
+        assertThat(stats[StatisticKey.SPEC_NODES]).isEqualTo(8)
+        assertThat(stats[StatisticKey.SPEC_COMPLEXITY]).isEqualTo(2)
     }
 
     @Test
@@ -77,7 +77,37 @@ class SpecMetricsTest {
         )
         assertThat(stats[StatisticKey.totalQuantifiers]).isEqualTo(2)
         assertThat(stats[StatisticKey.QUANTIFIER_MAX_DEPTH]).isEqualTo(1)
-        assertThat(stats[StatisticKey.SPEC_NODES]).isGreaterThan(5)
+        assertThat(stats[StatisticKey.SPEC_NODES]).isEqualTo(16)
+        assertThat(stats[StatisticKey.SPEC_COMPLEXITY]).isEqualTo(12)
+    }
+
+    @Test
+    fun `includes proof script argument expressions`() {
+        val without =
+            stats(
+                """
+                class A {
+                    void m() {
+                        //@ assert x > 0;
+                    }
+                }
+                """.trimIndent()
+            )
+        val withProof =
+            stats(
+                """
+                class A {
+                    void m() {
+                        //@ assert x > 0 \by { auto; instantiate var: "x" with: (\exists int j; j > 0); };
+                    }
+                }
+                """.trimIndent()
+            )
+        assertThat(without[StatisticKey.SPEC_NODES]).isEqualTo(4)
+        assertThat(without[StatisticKey.SPEC_COMPLEXITY]).isEqualTo(1)
+        assertThat(withProof[StatisticKey.totalQuantifiers]).isEqualTo(1)
+        assertThat(withProof[StatisticKey.SPEC_NODES]).isEqualTo(13)
+        assertThat(withProof[StatisticKey.SPEC_COMPLEXITY]).isEqualTo(8)
     }
 
     private fun stats(code: String): Statistics {

@@ -8,8 +8,18 @@ import org.w3c.dom.*
 import java.util.function.Supplier
 
 /**
- * @author Alexander Weigl
- * @version 1 (01.12.22)
+ * Read-only DOM pseudo-attribute whose value is computed from the AST instead of a
+ * [com.github.javaparser.metamodel.PropertyMetaModel].
+ *
+ * Pseudo-attributes are supplied by [PseudoAttributeProvider]s (for example [AttribNodeWithName]
+ * and [AttribModifier]). They follow the same DOM contract as real attributes: node type
+ * [Node.ATTRIBUTE_NODE], `ownerElement` = the owning element, `ownerDocument` = the owning element's
+ * document, and `parentNode` = `null`. The value is re-evaluated on every read through [supplier].
+ *
+ * Example:
+ * ```kotlin
+ * val attr = element.getAttributeNode("PUBLIC") // pseudo-attribute, value "true" or "false"
+ * ```
  */
 class JPAttrPseudo(private val _name: String, private val supplier: Supplier<String>, private val owner: Element) : Attr {
     override fun getName(): String = _name
@@ -19,7 +29,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getValue(): String = supplier.get()
 
     @Throws(DOMException::class)
-    override fun setValue(value: String): Unit = throw IllegalStateException()
+    override fun setValue(value: String): Unit = readOnlyDom()
 
     override fun getOwnerElement(): Element = owner
 
@@ -33,11 +43,11 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getNodeValue(): String = value
 
     @Throws(DOMException::class)
-    override fun setNodeValue(nodeValue: String): Unit = throw RuntimeException()
+    override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()
 
     override fun getNodeType(): Short = Node.ATTRIBUTE_NODE
 
-    override fun getParentNode(): Node = ownerElement
+    override fun getParentNode(): Node? = null
 
     override fun getChildNodes(): NodeList = DocumentFactories.wrap()
 
@@ -51,19 +61,19 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
 
     override fun getAttributes(): NamedNodeMap? = null
 
-    override fun getOwnerDocument(): Document = parentNode.ownerDocument
+    override fun getOwnerDocument(): Document? = owner.ownerDocument
 
     @Throws(DOMException::class)
-    override fun insertBefore(newChild: Node, refChild: Node): Node? = null
+    override fun insertBefore(newChild: Node, refChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun replaceChild(newChild: Node, oldChild: Node): Node? = null
+    override fun replaceChild(newChild: Node, oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeChild(oldChild: Node): Node? = null
+    override fun removeChild(oldChild: Node): Node? = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun appendChild(newChild: Node): Node? = null
+    override fun appendChild(newChild: Node): Node? = readOnlyDom()
 
     override fun hasChildNodes(): Boolean = false
 
@@ -79,8 +89,7 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getPrefix(): String? = null
 
     @Throws(DOMException::class)
-    override fun setPrefix(prefix: String) {
-    }
+    override fun setPrefix(prefix: String): Unit = readOnlyDom()
 
     override fun getLocalName(): String? = null
 
@@ -95,10 +104,9 @@ class JPAttrPseudo(private val _name: String, private val supplier: Supplier<Str
     override fun getTextContent(): String = value
 
     @Throws(DOMException::class)
-    override fun setTextContent(textContent: String) {
-    }
+    override fun setTextContent(textContent: String): Unit = readOnlyDom()
 
-    override fun isSameNode(other: Node): Boolean = false
+    override fun isSameNode(other: Node): Boolean = this === other
 
     override fun lookupPrefix(namespaceURI: String): String? = null
 

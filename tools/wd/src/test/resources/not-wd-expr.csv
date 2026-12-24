@@ -2,3 +2,13 @@ x / 0
 x / (1 - 1)
 (\forall int e : x / 0; e > 0)
 (\forall int e : ary; e / 0)
+(\forall int e : ary; e > 0)
+(\forall int i : 0..n; a[i] > 0)
+(\forall int e : ary; e % 2 == 0)
+a[i]
+o.f
+o.foo()
+\old()
+\fresh()
+\fresh(x)
+(\let int x = 1 / 0; x > 0)

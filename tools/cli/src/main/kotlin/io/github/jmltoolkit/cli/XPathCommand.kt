@@ -9,12 +9,14 @@ import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
 
 /**
+ * Placeholder command for evaluating XPath queries over Java/JML files.
+ *
  * @author Alexander Weigl
  * @version 1 (09.04.23)
  */
-
 class XPathCommand : CliktCommand(name = "xpath") {
-    override fun help(context: Context): String = "Evaluate XPath queries on a set of Java/JML files."
+    override fun help(context: Context): String =
+        "Evaluate XPath queries on Java/JML files (not yet implemented)."
 
-    override fun run(): Unit = throw CliktError("The xpath command is not yet implemented.")
+    override fun run(): Unit = throw CliktError("The xpath command is not yet implemented.", statusCode = 1)
 }

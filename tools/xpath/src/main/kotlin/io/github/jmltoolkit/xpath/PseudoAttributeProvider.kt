@@ -8,9 +8,29 @@ import com.github.javaparser.ast.Node
 import org.w3c.dom.Element
 
 /**
- * @author Alexander Weigl
- * @version 1 (11.02.23)
+ * Extension point adding synthetic pseudo-attributes to AST-backed DOM elements.
+ *
+ * Implementations are discovered once via [java.util.ServiceLoader] from
+ * `META-INF/services/io.github.jmltoolkit.xpath.PseudoAttributeProvider` (see
+ * [DocumentFactories.attributeProviders]) and contribute [JPAttrPseudo] instances owned by the DOM
+ * [Element] wrapping [Node].
+ *
+ * Example:
+ * ```kotlin
+ * object NodeKindProvider : PseudoAttributeProvider {
+ *     override fun attributeForNode(node: Node, owner: Element) =
+ *         listOf(JPAttrPseudo("kind", { node.metaModel.typeName }, owner))
+ * }
+ * ```
  */
 interface PseudoAttributeProvider {
+    /**
+     * Returns the pseudo-attributes contributed for [node] with [owner] as their DOM element.
+     *
+     * Example:
+     * ```kotlin
+     * val attributes = provider.attributeForNode(astNode, element)
+     * ```
+     */
     fun attributeForNode(node: Node, owner: Element): Collection<JPAttrPseudo>
 }

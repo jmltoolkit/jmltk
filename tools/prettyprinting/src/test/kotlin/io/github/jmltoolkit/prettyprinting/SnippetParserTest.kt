@@ -106,6 +106,18 @@ class SnippetParserTest {
     }
 
     @Test
+    fun `class named like the compact class marker stays a compilation unit`() {
+        val result = parser.parse("class \$COMPACT_CLASS {}")
+        assertThat(result.kind).isEqualTo(ParsedKind.COMPILATION_UNIT)
+    }
+
+    @Test
+    fun `compact class snippet is classified as a member`() {
+        val result = parser.parse("void main() {}")
+        assertThat(result.kind).isEqualTo(ParsedKind.MEMBER)
+    }
+
+    @Test
     fun `falls back to plain for invalid input`() {
         val result = parser.parse("class {")
         assertThat(result.kind).isEqualTo(ParsedKind.PLAIN)

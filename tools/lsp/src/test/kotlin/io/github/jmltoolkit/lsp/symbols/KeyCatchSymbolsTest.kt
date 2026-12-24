@@ -76,4 +76,21 @@ class KeyCatchSymbolsTest {
         val symbols = KeyCatchSymbols(Uri(keyFile.toUri().toString())).run()
         assertThat(symbols.mapNotNull { it.right?.name }).contains("Preferences")
     }
+
+    @Test
+    fun `incomplete key text never crashes symbol collection`(@TempDir dir: Path) {
+        val uri = Uri(dir.resolve("broken.key").toUri().toString())
+        val symbols = KeyCatchSymbols(uri, text = "\\sorts { Nat").run()
+        assertThat(symbols).isNotNull()
+    }
+
+    @Test
+    fun `symbol columns count non-BMP characters as UTF-16 code units`(@TempDir dir: Path) {
+        val text = "/* \uD83D\uDE00 */ \\sorts {\n    Nat;\n}\n"
+        val uri = Uri(dir.resolve("emoji.key").toUri().toString())
+        val symbols = KeyCatchSymbols(uri, text = text).run().mapNotNull { it.right }
+        val sorts = symbols.first { it.name == "Sorts" }
+        assertThat(sorts.range.start.line).isEqualTo(0)
+        assertThat(sorts.range.start.character).isEqualTo(text.lineSequence().first().indexOf("\\sorts"))
+    }
 }

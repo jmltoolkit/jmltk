@@ -13,6 +13,19 @@ import io.github.jmltoolkit.smt.model.SmtType
 import java.math.BigInteger
 
 /**
+ * Encoding-specific Java arithmetic operations shared by the SMT translators and
+ * the VCG's expression translator.
+ *
+ * Example:
+ * ```
+ * val translator = BitVectorArithmeticTranslator(query)
+ * val sum = translator.binary(BinaryExpr.Operator.PLUS, translator.makeInt(1L), translator.makeInt(2L))
+ * ```
+ *
+ * Implementations translate literals, casts, promotions and unary/binary
+ * operations for either UNBOUNDED mathematical integers ([IntArithmeticTranslator])
+ * or BOUNDED bit-vectors ([BitVectorArithmeticTranslator]).
+ *
  * @author Alexander Weigl
  * @version 1 (01.07.22)
  */
@@ -74,6 +87,15 @@ interface ArithmeticTranslator {
      * the `Int` sort).
      */
     fun cast(value: SExpr, target: com.github.javaparser.resolution.types.ResolvedPrimitiveType): SExpr
+
+    /**
+     * Translates a Java conditional expression `condition ? then : otherwise`,
+     * applying Java's numeric/FP promotion to the selected branches so both fit
+     * the result sort (e.g. `cond ? 1 : 2L` in BOUNDED mode is a BV64 `ite`,
+     * `cond ? 1 : 0.5` is a floating-point `ite` in both modes).
+     */
+    fun conditional(condition: SExpr, then: SExpr, otherwise: SExpr): SExpr =
+        SmtTermFactory.ite(condition, then, otherwise)
 
     fun makeVar(rtype: ResolvedType): SExpr
 }

@@ -186,7 +186,8 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   functions unfold along the range (`hi <= lo` → `0`) and are declared once per
   query and array sort, with deterministic, SMT-safe sort suffixes (e.g.
   `jmlCount$Int_fp64`). Counts accept any element sort, including FP: the indicator
-  compares elements with SMT-LIB `=` (bitwise, so a `NaN` element counts itself).
+  uses IEEE-754 `fp.eq` for FP elements, so `NaN` is unequal to itself and
+  `+0.0 == -0.0` (as in Java/JML); other elements compare with SMT-LIB `=`.
   Both recurrence steps are guarded by `lo <= hi` (and, in BOUNDED, by the signed
   maximum, where `hi+1` would wrap); an unguarded step also constrains the empty
   range, where it forces every element to zero (sum) or to differ from `v` (count)
@@ -248,6 +249,22 @@ formulas that can be checked by an SMT solver (e.g. Z3, via `:tools:smt`).
   components get an `instanceof` test and a non-null binding fact), so a `null`
   component does not select the arm. Java `assert` is checked as an assertion obligation.
 
+* Datatypes, strings, specification calls and exceptional exits: `\datatype` sorts
+  are declared after the base type sorts `T`/`U`, so reference-typed components map to
+  `U`; datatype term lookup only applies when no Java method resolves and validates
+  constructor/selector/function arity and clause pattern overlap (contradictory or
+  overlapping function clauses are rejected). A method call in a specification
+  expression must be a pure modeled operation (model method, datatype function,
+  `\seq` function, or a modeled `String` operation under `--check-string-index`);
+  impure calls are rejected instead of havocking/emitting obligations in a contract.
+  `String.length()` modeling requires the resolved receiver (or `this`'s enclosing
+  type) to be exactly `java.lang.String`/`StringBuilder`/`StringBuffer`; other
+  classes' `length()` calls resolve normally. Inlined calls propagate their
+  `$exc`/`$excval` flags into the caller (so a surrounding `try/catch` catches a
+  throwing inlined body), constructor contract calls with `signals`/`signals_only`
+  model a fresh exceptional outcome, and non-helper instance methods also check the
+  class invariant on exceptional exit. Java identifiers starting with `$` are
+  rejected because that prefix is reserved for internal SMT constants.
 ## Unsupported constructs
 
 Constructs without a sound model are rejected up front with a structured
@@ -316,7 +333,7 @@ Residual limits: floating-point stays outside the abstract-string model (`"" + f
 and `String.valueOf(f)` are rejected), auto-boxed `Float`/`Double` references are
 rejected (no boxing model), `\sum` over an FP array is rejected (the summation
 recurrence is integer-only; the count/indicator shape `a[j] == v ? 1 : 0` *is*
-supported over FP arrays, with bitwise equality), and `\datatype` components are compared with SMT-LIB
+supported over FP arrays, with IEEE-754 `fp.eq`), and `\datatype` components are compared with SMT-LIB
 `=` — bitwise on FP — so a datatype term with a `NaN` component is equal to
 itself and `+0.0`/`-0.0` components are distinct. Bitwise/shift operators on FP do
 not exist in Java and stay unsupported.

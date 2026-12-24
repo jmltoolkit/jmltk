@@ -33,7 +33,7 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
     ): List<Span> {
         val token = tokens[index]
         val text = token.text
-        if (text.startsWith("/*@") || text.startsWith("//@")) {
+        if (isJmlComment(text)) {
             return jmlSpans(text)
         }
         return when (token.category) {
@@ -56,12 +56,13 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
     }
 
     private fun jmlSpans(text: String): List<Span> {
-        val prefix = if (text.startsWith("/*@")) "/*@" else "//@"
-        val prefixStyle = if (prefix == "/*@") StyleClass.COMMENT_MULTILINE else StyleClass.COMMENT_SINGLE
+        val prefix = jmlCommentPrefix(text) ?: return listOf(Span(text, commentClass(text)))
+        val block = prefix.startsWith("/*")
+        val prefixStyle = if (block) StyleClass.COMMENT_MULTILINE else StyleClass.COMMENT_SINGLE
         val suffix =
             when {
-                prefix == "/*@" && text.endsWith("@*/") -> "@*/"
-                prefix == "/*@" && text.endsWith("*/") -> "*/"
+                block && text.endsWith("@*/") && text.length - 3 >= prefix.length -> "@*/"
+                block && text.endsWith("*/") && text.length - 2 >= prefix.length -> "*/"
                 else -> ""
             }
         val innerEnd = text.length - suffix.length
@@ -159,7 +160,7 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
             previous == "@" -> StyleClass.NAME_DECORATOR
             previous == "." -> StyleClass.NAME_ATTRIBUTE
             next == "(" -> StyleClass.NAME_FUNCTION
-            next == ":" -> StyleClass.NAME_LABEL
+            next == ":" && (previous == null || previous in STATEMENT_START) -> StyleClass.NAME_LABEL
             else -> StyleClass.NAME
         }
     }
@@ -279,5 +280,6 @@ class Highlighter(private val jmlLexer: JmlLexer = JmlLexer()) {
         val CONSTANT_KEYWORDS = setOf("true", "false", "null")
         val NAMESPACE_KEYWORDS = setOf("package", "import")
         val CLASS_KEYWORDS = setOf("class", "interface", "enum", "record", "new")
+        val STATEMENT_START = setOf("{", "}", ";")
     }
 }

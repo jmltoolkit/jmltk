@@ -17,23 +17,32 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.file
-import com.github.ajalt.clikt.parameters.types.int
 import com.github.javaparser.JavaParser
 import com.github.javaparser.JmlTkBuild
 import com.github.javaparser.ParseResult
 import com.github.javaparser.ParserConfiguration
 import com.github.javaparser.Problem
 import com.github.javaparser.ast.CompilationUnit
-import com.github.javaparser.ast.Node
-import io.github.jmltoolkit.lint.JmlLintingConfig
-import io.github.jmltoolkit.lint.JmlLintingFacade
-import io.github.jmltoolkit.lint.LintProblem
 import io.github.jmltoolkit.prettyprinting.PpCommand
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import kotlin.jvm.optionals.getOrNull
 import kotlin.system.exitProcess
 
+/**
+ * Entry point of the `jmltk` CLI.
+ *
+ * Example:
+ * ```bash
+ * jmltk vcg Example.java --loop-invariant
+ * ```
+ */
 fun main(args: Array<String>) {
     val cmd = Main().subcommands(
         J2JCommand(), LintCommand(), PrettyPrintCommand(), PpCommand(), XPathCommand(),
@@ -47,10 +56,20 @@ fun main(args: Array<String>) {
     } catch (e: CliktError) {
         cmd.echoFormattedHelp(e)
         exitProcess(e.statusCode)
+    } catch (e: Exception) {
+        System.err.println("Error: ${e.message ?: e.javaClass.simpleName}")
+        exitProcess(1)
     }
 }
 
 /**
+ * Top-level `jmltk` command that dispatches to the tool subcommands.
+ *
+ * Example:
+ * ```bash
+ * jmltk --help
+ * ```
+ *
  * @author Alexander Weigl
  * @version 1 (12/31/21)
  */
@@ -66,61 +85,108 @@ class Main : CliktCommand("jmltk") {
     }
 }
 
+/**
+ * Expands the given files and directories into a deterministic, sorted list of `.java` files.
+ *
+ * Directory traversal uses [Files.walkFileTree] without following symlinks, so symlink cycles
+ * terminate. Symbolic links are skipped, and unreadable directories are reported through
+ * [reportError] instead of silently disappearing.
+ *
+ * Example:
+ * ```kotlin
+ * val files = expandInputFiles(listOf(File("src/main/java")))
+ * ```
+ */
+internal fun expandInputFiles(
+    files: List<File>,
+    reportError: (String) -> Unit = { System.err.println(it) }
+): List<File> {
+    val expanded = mutableListOf<File>()
+    for (input in files) {
+        val path = input.toPath()
+        if (Files.isDirectory(path)) {
+            Files.walkFileTree(
+                path,
+                object : SimpleFileVisitor<Path>() {
+                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (!Files.isReadable(dir)) {
+                        reportError("Cannot read directory: $dir")
+                        return FileVisitResult.SKIP_SUBTREE
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    if (!Files.isSymbolicLink(file) && file.fileName.toString().endsWith(".java")) {
+                        expanded.add(file.toFile())
+                    }
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
+                    reportError("Cannot read $file: ${exc.message}")
+                    return FileVisitResult.CONTINUE
+                }
+            }
+            )
+        } else {
+            expanded.add(input)
+        }
+    }
+    return expanded.sortedBy { it.path }
+}
+
+/**
+ * Base class for commands that parse Java/JML files and share `--jml-key`,
+ * `--disable-jml` and positional file arguments.
+ *
+ * Example:
+ * ```bash
+ * jmltk stat --jml-key key Example.java
+ * ```
+ */
 abstract class FileBasedCommand(name: String) : CliktCommand(name) {
     val activeJmlKeys by option("--jml-key").multiple()
-    val verbose by option("--verbose", "-v", help = "Level of verbosity").int().default(1)
     val disableJml by option("--disable-jml").flag()
     val files by argument("").file().multiple()
 
-    fun lint(nodes: Collection<Node>) {
-        val lconfig: JmlLintingConfig = createLinterConfiguration()
-        val problems = JmlLintingFacade(lconfig).lint(nodes)
-        for (problem in problems) {
-            report(problem)
+    internal var parseFailed: Boolean = false
+        private set
+
+    internal fun throwIfParseFailed() {
+        if (parseFailed) {
+            throw CliktError("Parsing failed", statusCode = 1)
         }
     }
 
-    private fun createLinterConfiguration(): JmlLintingConfig = JmlLintingConfig()
-
-    fun parse(files: List<File>, config: ParserConfiguration): Collection<CompilationUnit> {
-        val expanded: MutableList<File> = ArrayList(files.size * 10)
-        for (f in files) {
-            if (f.isDirectory) {
-                expandDirectory(expanded, f)
-            } else {
-                expanded.add(f)
-            }
+    internal fun expandFiles(files: List<File>): List<File> {
+        parseFailed = false
+        return expandInputFiles(files) { message ->
+            parseFailed = true
+            echo(message, err = true)
         }
-
-        return expanded.asSequence().map { parse(it, config) }.map { reportOnError(it) }.filterNotNull().toList()
     }
+
+    internal fun parseExpanded(expanded: List<File>, config: ParserConfiguration): Collection<CompilationUnit> =
+        expanded.asSequence().map { parse(it, config) }.map { reportOnError(it) }.filterNotNull().toList()
+
+    fun parse(files: List<File>, config: ParserConfiguration): Collection<CompilationUnit> =
+        parseExpanded(expandFiles(files), config)
 
     private fun reportOnError(it: ParseResult<CompilationUnit>?): CompilationUnit? {
-        if (it == null) return null
+        if (it == null) {
+            parseFailed = true
+            return null
+        }
 
         val result = it.result.getOrNull()
-        if (result != null) return result
-
+        if (it.problems.isNotEmpty() || result == null) {
+            parseFailed = true
+        }
         for (problem in it.problems) {
             report(problem)
         }
-
-        return null
-    }
-
-    private fun expandDirectory(target: MutableCollection<File>, dir: File) {
-        val files = dir.listFiles()
-        if (files != null) {
-            for (file in files) {
-                if (file.isDirectory) {
-                    expandDirectory(target, file)
-                } else {
-                    if (file.name.endsWith(".java")) {
-                        target.add(file)
-                    }
-                }
-            }
-        }
+        return result
     }
 
     internal fun parse(file: File, configuration: ParserConfiguration): ParseResult<CompilationUnit>? {
@@ -128,26 +194,35 @@ abstract class FileBasedCommand(name: String) : CliktCommand(name) {
         try {
             return p.parse(file)
         } catch (e: FileNotFoundException) {
+            parseFailed = true
             report(Problem("File not found", null, e))
             return null
         }
     }
 
     internal fun createParserConfiguration(
-        activeJmlKeys: List<String> = listOf(),
-        disableJml: Boolean = false
+        jmlKeys: List<String> = listOf(),
+        disableJml: Boolean = false,
+        keepJmlDocs: Boolean = false
     ): ParserConfiguration {
         val config = ParserConfiguration()
-        config.jmlKeys.add(activeJmlKeys)
+        // ParserConfiguration starts with an unconditional empty key pass; clear it so
+        // every contract is processed exactly once.
+        config.jmlKeys.clear()
         config.setProcessJml(!disableJml)
+        config.setKeepJmlDocs(keepJmlDocs)
+        if (!disableJml) {
+            val normalized = jmlKeys
+                .flatMap { it.split(",") }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty { listOf("key") }
+            config.jmlKeys.add(normalized)
+        }
         return config
     }
 
     private fun report(problem: Problem) {
-        System.out.println(problem.toString())
-    }
-
-    private fun report(problem: LintProblem) {
-        println(problem.toString())
+        echo(problem.toString(), err = true)
     }
 }

@@ -22,7 +22,10 @@ import java.util.concurrent.TimeUnit
  * The definitions are created (when missing) and loaded for every workspace folder passed to
  * [update]; a daemon watcher reloads or resets a definition when its file changes or disappears.
  */
-class ProjectDefinitionService {
+class ProjectDefinitionService(
+    /** Whether [update] creates a default `jmlproject.json` for a workspace folder that lacks one. */
+    private val createMissingConfig: Boolean = false
+) {
     private val lock = Any()
 
     private var rootFolders: List<Path> = listOf()
@@ -62,7 +65,7 @@ class ProjectDefinitionService {
      * only watched, so the server does not write into a directory the client never declared
      * a workspace (a bare `rootUri`/`rootPath`).
      */
-    fun update(workspaceFolders: List<Uri>, createMissing: Boolean = true) {
+    fun update(workspaceFolders: List<Uri>, createMissing: Boolean = this.createMissingConfig) {
         synchronized(lock) {
             removeWatchers()
             rootFolders = workspaceFolders.map { it.path.toAbsolutePath().normalize() }

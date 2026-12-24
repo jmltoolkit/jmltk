@@ -162,7 +162,6 @@ internal class JmlStatisticsReporterTest {
             """.trimIndent()
         val cu = parse(code)
         val stats = computeStatistics(cu)
-        println(stats)
         assertThat(stats[JmlClauseKeyword.ENSURES]).isEqualTo(2)
     }
 
@@ -602,6 +601,42 @@ internal class JmlStatisticsReporterTest {
         assertThat(stats[StatisticKey.useLemmaCommands]).isEqualTo(1)
     }
 
+    @Test
+    fun testFieldModifiersAndAnnotationsAreVisited() {
+        val code = """
+            class MyClass {
+                public int x;
+                /*@ spec_public @*/ int y;
+            }
+
+            """.trimIndent()
+        val cu = parse(code)
+        val stats = computeStatistics(cu)
+
+        assertThat(stats[StatisticKey.TOTAL_FIELDS]).isEqualTo(2)
+        assertThat(stats[StatisticKeys.modifier(com.github.javaparser.ast.Modifier.DefaultKeyword.PUBLIC)]).isEqualTo(1)
+        assertThat(stats[StatisticKeys.modifier(com.github.javaparser.ast.Modifier.DefaultKeyword.JML_SPEC_PUBLIC)]).isEqualTo(1)
+    }
+
+    @Test
+    fun testRepresentsAndAccessibleStats() {
+        val code = """
+            class MyClass {
+                int x;
+                //@ represents x = (\forall int i; i > 0);
+                //@ accessible x : (\exists int j; j > 0);
+            }
+
+            """.trimIndent()
+        val cu = parse(code)
+        val stats = computeStatistics(cu)
+
+        assertThat(stats[StatisticKey.JML_BODY_DECLARATION]).isEqualTo(2)
+        assertThat(stats[StatisticKey.BODY_ACCESSIBLE]).isEqualTo(1)
+        assertThat(stats[StatisticKey.totalQuantifiers]).isEqualTo(2)
+        assertThat(stats[StatisticKey.SPEC_NODES]).isGreaterThan(5)
+        assertThat(stats[StatisticKey.SPEC_COMPLEXITY]).isGreaterThan(0)
+    }
     // ==================== Helper Methods ====================
     private fun computeStatistics(cu: CompilationUnit): Statistics {
         val stats = Statistics()
@@ -613,8 +648,7 @@ internal class JmlStatisticsReporterTest {
     private fun parse(code: String): CompilationUnit {
         val parse = javaParser.parse(code)
         require(parse.isSuccessful) {
-            parse.problems.forEach(::println)
-            "Parsing failed!"
+            "Parsing failed: ${parse.problems.joinToString()}"
         }
         return parse.result.orElseThrow()
     }

@@ -7,6 +7,19 @@ package io.github.jmltoolkit.xpath
 import com.github.javaparser.ast.CompilationUnit
 import org.w3c.dom.*
 
+/**
+ * Read-only W3C DOM document wrapping a single JavaParser [CompilationUnit].
+ *
+ * The document exposes a synthetic `<project>` root element ([documentElement]) whose only child is
+ * the wrapped compilation unit. The document has no parent and no owner document, matching the DOM
+ * specification.
+ *
+ * Example:
+ * ```kotlin
+ * val document = DocumentFactories.getDocument(cu)
+ * val classes = XPathFacade.query(cu, "//ClassOrInterfaceDeclaration")
+ * ```
+ */
 class JPDocument(node: CompilationUnit) : Document {
     private val root: JPRootElement = JPRootElement(listOf(node), this)
 
@@ -40,7 +53,7 @@ class JPDocument(node: CompilationUnit) : Document {
     override fun getElementsByTagName(tagname: String): NodeList = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
 
     @Throws(DOMException::class)
-    override fun importNode(importedNode: Node, deep: Boolean): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun importNode(importedNode: Node, deep: Boolean): Node = readOnlyDom()
 
     @Throws(DOMException::class)
     override fun createElementNS(namespaceURI: String, qualifiedName: String): Element = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
@@ -59,24 +72,24 @@ class JPDocument(node: CompilationUnit) : Document {
     override fun getXmlStandalone(): Boolean = true
 
     @Throws(DOMException::class)
-    override fun setXmlStandalone(xmlStandalone: Boolean): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setXmlStandalone(xmlStandalone: Boolean): Unit = readOnlyDom()
 
     override fun getXmlVersion(): String = "1.0"
 
     @Throws(DOMException::class)
-    override fun setXmlVersion(xmlVersion: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setXmlVersion(xmlVersion: String): Unit = readOnlyDom()
 
     override fun getStrictErrorChecking(): Boolean = false
 
-    override fun setStrictErrorChecking(strictErrorChecking: Boolean): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    @Throws(DOMException::class)
+    override fun setStrictErrorChecking(strictErrorChecking: Boolean): Unit = readOnlyDom()
 
     override fun getDocumentURI(): String? = null
 
-    override fun setDocumentURI(documentURI: String) {
-    }
+    override fun setDocumentURI(documentURI: String): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun adoptNode(source: Node): Node? = null
+    override fun adoptNode(source: Node): Node? = readOnlyDom()
 
     override fun getDomConfig(): DOMConfiguration? = null
 
@@ -84,17 +97,16 @@ class JPDocument(node: CompilationUnit) : Document {
     }
 
     @Throws(DOMException::class)
-    override fun renameNode(n: Node, namespaceURI: String, qualifiedName: String): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun renameNode(n: Node, namespaceURI: String, qualifiedName: String): Node = readOnlyDom()
 
     override fun getNodeName(): String = "#document"
 
-    @Throws(DOMException::class)
-    override fun getNodeValue(): String = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun getNodeValue(): String? = null
 
     @Throws(DOMException::class)
-    override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()
 
-    override fun getNodeType(): Short = Node.DOCUMENT_TYPE_NODE
+    override fun getNodeType(): Short = Node.DOCUMENT_NODE
 
     override fun getParentNode(): Node? = null
 
@@ -110,19 +122,19 @@ class JPDocument(node: CompilationUnit) : Document {
 
     override fun getAttributes(): NamedNodeMap? = null
 
-    override fun getOwnerDocument(): Document = this
+    override fun getOwnerDocument(): Document? = null
 
     @Throws(DOMException::class)
-    override fun insertBefore(newChild: Node, refChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun insertBefore(newChild: Node, refChild: Node): Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun replaceChild(newChild: Node, oldChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun replaceChild(newChild: Node, oldChild: Node): Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeChild(oldChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun removeChild(oldChild: Node): Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun appendChild(newChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun appendChild(newChild: Node): Node = readOnlyDom()
 
     override fun hasChildNodes(): Boolean = root != null
 
@@ -138,8 +150,7 @@ class JPDocument(node: CompilationUnit) : Document {
     override fun getPrefix(): String? = null
 
     @Throws(DOMException::class)
-    override fun setPrefix(prefix: String) {
-    }
+    override fun setPrefix(prefix: String): Unit = readOnlyDom()
 
     override fun getLocalName(): String? = null
 
@@ -154,10 +165,9 @@ class JPDocument(node: CompilationUnit) : Document {
     override fun getTextContent(): String? = null
 
     @Throws(DOMException::class)
-    override fun setTextContent(textContent: String) {
-    }
+    override fun setTextContent(textContent: String): Unit = readOnlyDom()
 
-    override fun isSameNode(other: Node): Boolean = false
+    override fun isSameNode(other: Node): Boolean = this === other
 
     override fun lookupPrefix(namespaceURI: String): String? = null
 

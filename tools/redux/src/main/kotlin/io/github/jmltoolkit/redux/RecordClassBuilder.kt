@@ -4,32 +4,62 @@
  */
 package io.github.jmltoolkit.redux
 
-import com.github.javaparser.StaticJavaParser.parseStatement
 import com.github.javaparser.StaticJavaParser.parseType
 import com.github.javaparser.ast.Modifier
-import com.github.javaparser.ast.Modifier.DefaultKeyword
+import com.github.javaparser.ast.Modifier.DefaultKeyword.ABSTRACT
+import com.github.javaparser.ast.Modifier.DefaultKeyword.FINAL
+import com.github.javaparser.ast.Modifier.DefaultKeyword.JML_NON_NULL
+import com.github.javaparser.ast.Modifier.DefaultKeyword.PRIVATE
 import com.github.javaparser.ast.Modifier.DefaultKeyword.PUBLIC
 import com.github.javaparser.ast.Modifier.DefaultKeyword.STATIC
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
+import com.github.javaparser.ast.body.CompactConstructorDeclaration
 import com.github.javaparser.ast.body.ConstructorDeclaration
 import com.github.javaparser.ast.body.Parameter
 import com.github.javaparser.ast.body.RecordDeclaration
-import com.github.javaparser.ast.expr.*
+import com.github.javaparser.ast.expr.BinaryExpr
 import com.github.javaparser.ast.expr.BinaryExpr.Operator.AND
 import com.github.javaparser.ast.expr.BinaryExpr.Operator.EQUALS
+import com.github.javaparser.ast.expr.BooleanLiteralExpr
+import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.ast.expr.FieldAccessExpr
+import com.github.javaparser.ast.expr.MethodCallExpr
+import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.expr.SimpleName
+import com.github.javaparser.ast.expr.StringLiteralExpr
 import com.github.javaparser.ast.jml.body.JmlBodyClauseKind
 import com.github.javaparser.ast.jml.body.JmlBodyClauseKeyword
 import com.github.javaparser.ast.jml.body.JmlClassExprDeclaration
 import com.github.javaparser.ast.jml.doc.JmlDocModifier
 import com.github.javaparser.ast.jml.expr.JmlQuantifiedExpr
+import com.github.javaparser.ast.stmt.BlockStmt
+import com.github.javaparser.ast.stmt.LocalClassDeclarationStmt
+import com.github.javaparser.ast.stmt.LocalRecordDeclarationStmt
 import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.ast.type.PrimitiveType
+import java.util.ArrayDeque
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.Queue
 
-/** This transformation is made to transform any found [RecordDeclaration] into a corresponding
- * [ClassOrInterfaceDeclaration].
+/**
+ * Transforms every [RecordDeclaration] in a tree into an equivalent plain Java class.
  *
+ * A record `record Point(int x, int y) {}` becomes a `final class Point` with private final
+ * fields, accessors, a canonical constructor, `equals`/`hashCode`/`toString`, and (when
+ * `addSpecification` is true) JML contracts/invariants. The generated class does not
+ * `extend java.lang.Record`, because `javac` rejects explicit extension of that class; the
+ * output is intended to compile as ordinary Java. Constructor contracts are not emitted because
+ * the core pretty printer currently does not print them; a follow-up core printer change can
+ * re-enable them.
+ *
+ * @param addSpecification generate JML method contracts and class invariants
+ * @param addBodies when true (default) generated methods are concrete; when false the class is
+ *   declared `abstract` and generated `equals`, `hashCode` and `toString` are abstract (no
+ *   method bodies), which keeps the output compilable.
+ * @param useInvariantFree emit `invariant_free` clauses when true, otherwise `axiom`
  * @author weigl
  * @see [Java SE 25](https://docs.oracle.com/en/java/javase/25/language/records.html)
  * @since 2026-03-11
@@ -40,143 +70,187 @@ class RecordClassBuilder(
     val useInvariantFree: Boolean = true
 ) : Transformer {
 
-    private val invariantKind = if (useInvariantFree) "invariant_free" else "axiom"
+    private val invariantKind: JmlBodyClauseKeyword =
+        if (useInvariantFree) JmlBodyClauseKeyword.INVARIANT_FREE else JmlBodyClauseKeyword.AXIOM
 
-    override fun apply(a: Node): Node = if (a is RecordDeclaration) transform(a) else a
+    /**
+     * Converts all records reachable from [a] in place and returns the (possibly replaced) root.
+     *
+     * For example, calling this on a compilation unit containing `record Point(int x) {}` leaves a
+     * `ClassOrInterfaceDeclaration` named `Point` where the record was.
+     */
+    override fun apply(a: Node): Node {
+        val queue: Queue<Node> = ArrayDeque()
+        val visited: MutableSet<Node> = Collections.newSetFromMap(IdentityHashMap())
+        queue.add(a)
+        var result: Node = a
+        while (queue.isNotEmpty()) {
+            val node = queue.poll()
+            if (!visited.add(node)) continue
+            if (node is RecordDeclaration) {
+                val clazz = transform(node)
+                val parent = node.parentNode.orElse(null)
+                if (parent is LocalRecordDeclarationStmt) {
+                    if (parent.parentNode.isPresent) {
+                        parent.replace(LocalClassDeclarationStmt(clazz))
+                    }
+                    if (node === a) result = clazz
+                    queue.addAll(clazz.childNodes)
+                } else if (parent != null && node.replace(clazz)) {
+                    if (node === a) result = clazz
+                    queue.addAll(clazz.childNodes)
+                } else if (parent == null) {
+                    if (node === a) result = clazz
+                    queue.addAll(clazz.childNodes)
+                } else {
+                    queue.addAll(node.childNodes)
+                }
+            } else {
+                queue.addAll(node.childNodes)
+            }
+        }
+        return result
+    }
 
     private fun transform(recordDeclaration: RecordDeclaration): ClassOrInterfaceDeclaration {
         val clazz = ClassOrInterfaceDeclaration()
-        clazz.setModifiers(recordDeclaration.modifiers)
-        clazz.addModifier(DefaultKeyword.FINAL)
-        if ((recordDeclaration.isNestedType || recordDeclaration.isLocalRecordDeclaration) && !clazz.isStatic) {
-            clazz.addModifier(STATIC) // do not have a pointer to the outer this.
+        clazz.setName(recordDeclaration.nameAsString)
+        clazz.setModifiers(NodeList(recordDeclaration.modifiers.map { it.clone() }))
+        if (clazz.modifiers.none { it.keyword == FINAL }) {
+            clazz.addModifier(FINAL)
         }
-        clazz.setName(recordDeclaration.name)
-        clazz.addExtendedType(Record::class.java)
+        if (recordDeclaration.isNestedType && clazz.modifiers.none { it.keyword == STATIC }) {
+            clazz.addModifier(STATIC)
+        }
+        if (!addBodies && clazz.modifiers.none { it.keyword == ABSTRACT }) {
+            clazz.modifiers.removeAll { it.keyword == FINAL }
+            clazz.addModifier(ABSTRACT)
+        }
+        for (typeParameter in recordDeclaration.typeParameters) {
+            clazz.addTypeParameter(typeParameter.clone())
+        }
+        for (implementedType in recordDeclaration.implementedTypes) {
+            clazz.addImplementedType(implementedType.clone())
+        }
+        for (annotation in recordDeclaration.annotations) {
+            clazz.addAnnotation(annotation.clone())
+        }
+        recordDeclaration.comment.ifPresent { clazz.setComment(it.clone()) }
         addGenerated(clazz, javaClass.simpleName)
 
         for (parameter in recordDeclaration.parameters) {
-            val field =
-                clazz.addField(
-                    parameter.type(),
-                    parameter.nameAsString,
-                    DefaultKeyword.PRIVATE,
-                    DefaultKeyword.FINAL
-                )
-            field.modifiers.addAll(parameter.modifiers)
+            val field = clazz.addField(
+                parameter.type.clone(),
+                parameter.nameAsString,
+                PRIVATE,
+                FINAL
+            )
+            for (modifier in parameter.modifiers) {
+                if (field.modifiers.none { it.keyword == modifier.keyword }) {
+                    field.modifiers.add(modifier.clone())
+                }
+            }
+            field.annotations.addAll(parameter.annotations.map { it.clone() })
             addGenerated(field, javaClass.simpleName)
 
-            // only create a getter public final <type> <name>() { return <name>;}
-            // unless there is no declaration in the record.
-            if (recordDeclaration.getMethodsByName(parameter.nameAsString).isEmpty()) {
+            // Only create a getter if there is no explicit zero-argument accessor with that name.
+            // Overloaded methods with the component name do not suppress the implicit accessor.
+            if (recordDeclaration.getMethodsBySignature(parameter.nameAsString).isEmpty()) {
                 val getter = clazz.addMethod(parameter.nameAsString)
-                getter.setType(parameter.type())
-                getter.addModifier(PUBLIC, DefaultKeyword.FINAL)
+                getter.setType(parameter.type.clone())
+                getter.addModifier(PUBLIC, FINAL)
                 for (mod in parameter.modifiers) {
                     if (mod.keyword is JmlDocModifier) {
                         getter.modifiers.add(mod.clone())
                     }
                 }
-                getter.body.get()
-                    .addStatement(ReturnStmt(parameter.nameAsExpression))
+                getter.body.get().addStatement(ReturnStmt(NameExpr(parameter.nameAsString)))
                 addGenerated(getter, javaClass.simpleName)
             }
         }
 
-        createConstructor(recordDeclaration, clazz)
+        val canonicalConstructor = findCanonicalConstructor(recordDeclaration)
+        createConstructor(recordDeclaration, clazz, canonicalConstructor)
 
-        val generated =
-            createEquals(recordDeclaration, clazz) && createHashCode(recordDeclaration, clazz)
-
-        if (generated && addSpecification) { // weigl: disabled, further discussion required.
+        val generatedEquals = createEquals(recordDeclaration, clazz)
+        val generatedHashCode = createHashCode(recordDeclaration, clazz)
+        if (addSpecification && generatedEquals && generatedHashCode) {
             attachTypeSpecExpr(clazz) {
                 equalFieldsEqualRecords(recordDeclaration, this)
             }
-
-            val typeName = parseType(recordDeclaration.nameAsString)
             attachTypeSpecExpr(clazz) {
                 addModifier(PUBLIC, STATIC)
-                kind = JmlBodyClauseKind(JmlBodyClauseKeyword.INVARIANT_FREE)
+                kind = JmlBodyClauseKind(invariantKind)
                 setName(SimpleName("eq_reflexivity"))
-
                 val q = JmlQuantifiedExpr()
                 q.binder = JmlQuantifiedExpr.JmlDefaultBinder.FORALL
-                q.addVariable(typeName, "a")
-                q.expressions.add(
-                    MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("a")))
-                )
+                addQuantifiedVariables(q, recordDeclaration, "a")
+                q.expressions.add(MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("a"))))
                 invariant = q
-
                 this
             }
-
             attachTypeSpecExpr(clazz) {
                 addModifier(PUBLIC, STATIC)
-                kind = JmlBodyClauseKind(JmlBodyClauseKeyword.INVARIANT_FREE)
+                kind = JmlBodyClauseKind(invariantKind)
                 setName(SimpleName("eq_symm"))
-
                 val q = JmlQuantifiedExpr()
                 q.binder = JmlQuantifiedExpr.JmlDefaultBinder.FORALL
-                q.addVariable(typeName, "a")
-                q.addVariable(typeName, "b")
-                q.expressions.add(
-                    MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b")))
-                )
-                q.expressions.add(
-                    MethodCallExpr(NameExpr("b"), SimpleName("equals"), NodeList(NameExpr("a")))
-                )
+                addQuantifiedVariables(q, recordDeclaration, "a", "b")
+                q.expressions.add(MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b"))))
+                q.expressions.add(MethodCallExpr(NameExpr("b"), SimpleName("equals"), NodeList(NameExpr("a"))))
                 invariant = q
-
                 this
-                // "public static invariant_free (\\forall %s a,b; a.equals(b); b.equals(a));"
             }
-
             attachTypeSpecExpr(clazz) {
                 addModifier(PUBLIC, STATIC)
-                kind = JmlBodyClauseKind(JmlBodyClauseKeyword.INVARIANT_FREE)
+                kind = JmlBodyClauseKind(invariantKind)
                 setName(SimpleName("eq_trans"))
-
                 val q = JmlQuantifiedExpr()
                 q.binder = JmlQuantifiedExpr.JmlDefaultBinder.FORALL
-                q.addVariable(typeName, "a")
-                q.addVariable(typeName, "b")
-                q.addVariable(typeName, "c")
-                val aequalsb = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b")))
-                val bequalsc = MethodCallExpr(NameExpr("b"), SimpleName("equals"), NodeList(NameExpr("c")))
-                val aequalsc = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("c")))
-                q.expressions.add(BinaryExpr(aequalsb, bequalsc, AND))
-                q.expressions.add(aequalsc)
+                addQuantifiedVariables(q, recordDeclaration, "a", "b", "c")
+                val aEqualsB = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b")))
+                val bEqualsC = MethodCallExpr(NameExpr("b"), SimpleName("equals"), NodeList(NameExpr("c")))
+                val aEqualsC = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("c")))
+                q.expressions.add(BinaryExpr(aEqualsB, bEqualsC, AND))
+                q.expressions.add(aEqualsC)
                 invariant = q
-
                 this
-                // "public static invariant_free (\\forall $typeName a,b,c; a.equals(b) && b.equals(c); a.equals(c));"
             }
-
             attachTypeSpecExpr(clazz) {
                 addModifier(PUBLIC, STATIC)
-                kind = JmlBodyClauseKind(JmlBodyClauseKeyword.INVARIANT_FREE)
+                kind = JmlBodyClauseKind(invariantKind)
                 setName(SimpleName("eq_to_hash"))
-
                 val q = JmlQuantifiedExpr()
                 q.binder = JmlQuantifiedExpr.JmlDefaultBinder.FORALL
-                q.addVariable(typeName, "a")
-                q.addVariable(typeName, "b")
-                val aequalsb = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b")))
-                val ahash = MethodCallExpr(NameExpr("a"), SimpleName("hashCode"))
-                val bhash = MethodCallExpr(NameExpr("b"), SimpleName("hashCode"))
-                q.expressions.add(aequalsb)
-                q.expressions.add(BinaryExpr(ahash, bhash, EQUALS))
+                addQuantifiedVariables(q, recordDeclaration, "a", "b")
+                val aEqualsB = MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b")))
+                val aHash = MethodCallExpr(NameExpr("a"), SimpleName("hashCode"))
+                val bHash = MethodCallExpr(NameExpr("b"), SimpleName("hashCode"))
+                q.expressions.add(aEqualsB)
+                q.expressions.add(BinaryExpr(aHash, bHash, EQUALS))
                 invariant = q
-
                 this
-                // "public static invariant_free (\\forall $typeName a,b; a.equals(b); a.hashCode() == b.hashCode());"
             }
         }
 
         createToString(recordDeclaration, clazz)
 
-        clazz.members.addAll(recordDeclaration.members)
+        for (member in recordDeclaration.members) {
+            if (member is CompactConstructorDeclaration) continue
+            if (member is ConstructorDeclaration && isCanonicalConstructor(member, recordDeclaration)) continue
+            clazz.addMember(member.clone())
+        }
         return clazz
+    }
+
+    private fun addQuantifiedVariables(
+        q: JmlQuantifiedExpr,
+        recordDeclaration: RecordDeclaration,
+        vararg names: String
+    ) {
+        for (name in names) {
+            q.addVariable(parseType(recordDeclaration.nameAsString), name)
+        }
     }
 
     private fun attachTypeSpecExpr(
@@ -193,46 +267,79 @@ class RecordClassBuilder(
         return result
     }
 
+    private fun findCanonicalConstructor(recordDeclaration: RecordDeclaration): ConstructorDeclaration? =
+        recordDeclaration.members.filterIsInstance<ConstructorDeclaration>()
+            .firstOrNull { isCanonicalConstructor(it, recordDeclaration) }
+
+    private fun isCanonicalConstructor(
+        constructor: ConstructorDeclaration,
+        recordDeclaration: RecordDeclaration
+    ): Boolean {
+        if (constructor.parameters.size != recordDeclaration.parameters.size) return false
+        return constructor.parameters.indices.all { index ->
+            typesMatch(constructor.parameters[index], recordDeclaration.parameters[index])
+        }
+    }
+
+    private fun typesMatch(a: Parameter, b: Parameter): Boolean {
+        val left = a.type.asString()
+        val right = b.type.asString()
+        return left == right || left.substringAfterLast('.') == right.substringAfterLast('.')
+    }
+
     private fun createConstructor(
         recordDeclaration: RecordDeclaration,
-        clazz: ClassOrInterfaceDeclaration
+        clazz: ClassOrInterfaceDeclaration,
+        canonicalConstructor: ConstructorDeclaration?
     ) {
-        val paramTypes = recordDeclaration.parameters.map { it.type.asString() }.toTypedArray()
-        val optConstructor = recordDeclaration.getConstructorByParameterTypes(*paramTypes)
-        val fullConstructor: ConstructorDeclaration?
-        if (optConstructor.isPresent) {
-            fullConstructor = optConstructor.get()
-        } else {
-            fullConstructor = ConstructorDeclaration()
-            fullConstructor.setName(recordDeclaration.nameAsString)
-            fullConstructor.setModifiers(PUBLIC)
-            addGenerated(fullConstructor, javaClass.simpleName)
-            val body = fullConstructor.body.get()
-            for (parameter in recordDeclaration.parameters) {
-                val p = parameter.clone()
-                fullConstructor.addParameter(p)
-                body.addStatement("this.${p.nameAsString} = ${p.nameAsString};")
+        val compactConstructor = recordDeclaration.compactConstructors.firstOrNull()
+        val constructor: ConstructorDeclaration = when {
+            canonicalConstructor != null -> {
+                val copy = canonicalConstructor.clone()
+                if (compactConstructor != null) {
+                    val body = BlockStmt()
+                    compactConstructor.body.statements.forEach { body.addStatement(it.clone()) }
+                    copy.body.orElse(BlockStmt()).statements.forEach { body.addStatement(it.clone()) }
+                    copy.setBody(body)
+                }
+                copy
+            }
+
+            compactConstructor != null -> {
+                val copy = ConstructorDeclaration()
+                copy.setName(recordDeclaration.nameAsString)
+                copy.setModifiers(NodeList(compactConstructor.modifiers.map { it.clone() }))
+                copy.annotations.addAll(compactConstructor.annotations.map { it.clone() })
+                compactConstructor.comment.ifPresent { copy.setComment(it.clone()) }
+                for (parameter in recordDeclaration.parameters) {
+                    copy.addParameter(parameter.clone())
+                }
+                val body = BlockStmt()
+                compactConstructor.body.statements.forEach { body.addStatement(it.clone()) }
+                for (parameter in recordDeclaration.parameters) {
+                    body.addStatement("this.${parameter.nameAsString} = ${parameter.nameAsString};")
+                }
+                copy.setBody(body)
+                addGenerated(copy, javaClass.simpleName)
+                copy
+            }
+
+            else -> {
+                val copy = ConstructorDeclaration()
+                copy.setName(recordDeclaration.nameAsString)
+                copy.setModifiers(PUBLIC)
+                for (parameter in recordDeclaration.parameters) {
+                    val clone = parameter.clone()
+                    copy.addParameter(clone)
+                    copy.body.get().addStatement("this.${clone.nameAsString} = ${clone.nameAsString};")
+                }
+                addGenerated(copy, javaClass.simpleName)
+                copy
             }
         }
-
-        for (compactConstructor in recordDeclaration.compactConstructors) {
-            fullConstructor.body.get().statements.add(0, compactConstructor.body)
-        }
-
-        val fieldParamEqual = recordDeclaration.parameters
-            .map { it.nameAsString }.map { "$it == this.$it" }
-            .joinToString(" && ")
-
-        attachContract(
-            fullConstructor,
-            """
-                public normal_behavior
-                requires true;
-                ensures $fieldParamEqual;
-                assignable this.*;
-            """
-        )
-        clazz.addMember(fullConstructor)
+        // Constructor contracts are currently not printed by the core pretty printer, so none are
+        // attached here to avoid silently losing a specification when the output is printed.
+        clazz.addMember(constructor)
     }
 
     private fun createToString(
@@ -241,23 +348,31 @@ class RecordClassBuilder(
     ) {
         val hasNoToString = recordDeclaration.getMethodsBySignature("toString").isEmpty()
         if (hasNoToString) {
-            val toString =
-                clazz.addMethod("toString", PUBLIC, DefaultKeyword.FINAL, DefaultKeyword.JML_NON_NULL)
+            val toString = clazz.addMethod("toString", PUBLIC, JML_NON_NULL)
+            if (addBodies) {
+                toString.addModifier(FINAL)
+            } else {
+                toString.addModifier(ABSTRACT)
+            }
             toString.addAnnotation(Override::class.java)
             toString.setType(String::class.java)
-            val concatBuilder = ConcatBuilder()
-            concatBuilder.addStr(clazz.nameAsString + "[")
-            val parameters = recordDeclaration.parameters
-            for (i in parameters.indices) {
-                val parameter = parameters.get(i)
-                concatBuilder.addStr(parameter.nameAsString + "=")
-                concatBuilder.addVar(parameter.nameAsString)
-                if (i < parameters.size - 1) {
-                    concatBuilder.addStr(",")
+            if (addBodies) {
+                val concatBuilder = ConcatBuilder()
+                concatBuilder.addStr(clazz.nameAsString + "[")
+                val parameters = recordDeclaration.parameters
+                for (i in parameters.indices) {
+                    val parameter = parameters.get(i)
+                    concatBuilder.addStr(parameter.nameAsString + "=")
+                    concatBuilder.addVar(parameter.nameAsString)
+                    if (i < parameters.size - 1) {
+                        concatBuilder.addStr(", ")
+                    }
                 }
+                concatBuilder.addStr("]")
+                toString.body.get().addStatement(ReturnStmt(concatBuilder.expr))
+            } else {
+                toString.setBody(null)
             }
-            concatBuilder.addStr("]")
-            toString.body.get().addStatement(ReturnStmt(concatBuilder.expr))
             addGenerated(toString, javaClass.simpleName)
         }
     }
@@ -268,27 +383,32 @@ class RecordClassBuilder(
     ): Boolean {
         val hasNoHashcode = recordDeclaration.getMethodsBySignature("hashCode").isEmpty()
         if (hasNoHashcode) {
-            val hashCode = clazz.addMethod("hashCode", PUBLIC, DefaultKeyword.FINAL)
+            val hashCode = clazz.addMethod("hashCode", PUBLIC)
+            if (addBodies) {
+                hashCode.addModifier(FINAL)
+            } else {
+                hashCode.addModifier(ABSTRACT)
+            }
             hashCode.addAnnotation(Override::class.java)
             hashCode.setType(Integer.TYPE)
             if (addBodies) {
-                val args = recordDeclaration.parameters.map { it.nameAsExpression as Expression }
+                val args = recordDeclaration.parameters.map { NameExpr(it.nameAsString) as Expression }
                 hashCode.body.get()
                     .addStatement(ReturnStmt(callObjects("hash", NodeList(args))))
             } else {
                 hashCode.setBody(null)
             }
-
             addGenerated(hashCode, javaClass.simpleName)
-
-            attachContract(
-                hashCode,
-                """
-                public normal_behavior
-                ensures true; requires true;
-                assignable \strictly_nothing;
-                """
-            )
+            if (addSpecification) {
+                attachContract(
+                    hashCode,
+                    """
+                    public normal_behavior
+                    ensures true; requires true;
+                    assignable \strictly_nothing;
+                    """
+                )
+            }
         }
         return hasNoHashcode
     }
@@ -299,54 +419,53 @@ class RecordClassBuilder(
     ): Boolean {
         val hasNoEquals =
             recordDeclaration.getMethodsBySignature("equals", "java.lang.Object").isEmpty() &&
-                    recordDeclaration.getMethodsBySignature("equals", "Object").isEmpty()
+                recordDeclaration.getMethodsBySignature("equals", "Object").isEmpty()
         if (hasNoEquals) {
-            val equals = clazz.addMethod("equals", PUBLIC, DefaultKeyword.FINAL)
+            val equals = clazz.addMethod("equals", PUBLIC)
+            if (addBodies) {
+                equals.addModifier(FINAL)
+            } else {
+                equals.addModifier(ABSTRACT)
+            }
             equals.addAnnotation(Override::class.java)
             equals.setType(java.lang.Boolean.TYPE)
-            val tObject = parseType("java.lang.Object")
-            val mods = NodeList<Modifier?>()
-            equals.parameters.add(Parameter(mods, tObject, SimpleName("o")))
+            val objectType = parseType("java.lang.Object")
+            equals.parameters.add(Parameter(NodeList(), objectType, SimpleName("o")))
 
             val typeName = recordDeclaration.nameAsString
-            val idParams = recordDeclaration.parameters
-                .map { it.nameAsString }
-                .joinToString(" && ") { "this.$it==(($typeName)o).$it" }
-
-            val eq2 = recordDeclaration.parameters
-                .joinToString(" && ") {
-                    val pname = it!!.nameAsString
-                    if (it.type is PrimitiveType) {
-                        "($pname == (($typeName)o).$pname)"
-                    } else {
-                        "( this.$pname != null ? (this.$pname.equals((($typeName)o).$pname)) : (o.$pname == null))"
-                    }
+            val sameContent = recordDeclaration.parameters.joinToString(" && ") { parameter ->
+                val pname = parameter.nameAsString
+                val cast = "(($typeName)o).$pname"
+                if (parameter.type is PrimitiveType) {
+                    "this.$pname == $cast"
+                } else {
+                    "(this.$pname == null ? $cast == null : this.$pname.equals($cast))"
                 }
+            }.ifEmpty { "true" }
 
-            attachContract(
-                equals,
+            if (addSpecification) {
+                attachContract(
+                    equals,
                     """
                     public normal_behavior
                     requires true;
-                    ensures (
-                                   (this == o) //equality of identity
-                                || (o instanceof $typeName && o != null && $idParams)
-                                || (o instanceof $typeName && o != null && $eq2)
-                            ) <==> \result;
-                    ensures hashCode() != o.hashCode() ==> !\result;
+                    ensures (o != null && o instanceof $typeName && $sameContent) <==> \result;
+                    ensures (this == o) ==> \result;
+                    ensures o != null && hashCode() != o.hashCode() ==> !\result;
                     ensures o == null ==> !\result;
                     assignable \strictly_nothing;
                     """
-            )
+                )
+            }
 
             if (addBodies) {
                 val body = equals.body.get()
-                body.addStatement(parseStatement("if(this == o) return true;"))
-                body.addStatement(parseStatement("if(!(o instanceof ${clazz.nameAsString})) return false;"))
-                body.addStatement(parseStatement("final ${clazz.nameAsString} that = (${clazz.nameAsString}) o;"))
+                body.addStatement("if (this == o) return true;")
+                body.addStatement("if (!(o instanceof ${clazz.nameAsString})) return false;")
+                body.addStatement("final ${clazz.nameAsString} that = (${clazz.nameAsString}) o;")
 
                 val equalFields = recordDeclaration.parameters
-                    .map { callObjects("equals", it.nameAsExpression, FieldAccessExpr(NameExpr("that"), it.nameAsString)) }
+                    .map { callObjects("equals", NameExpr(it.nameAsString), FieldAccessExpr(NameExpr("that"), it.nameAsString)) }
                     .reduceOrNull { a, b -> BinaryExpr(a, b, AND) }
 
                 body.addStatement(ReturnStmt(equalFields ?: BooleanLiteralExpr(true)))
@@ -358,11 +477,11 @@ class RecordClassBuilder(
         return hasNoEquals
     }
 
-    private fun callObjects(method: String, vararg exprs: Expression): Expression = callObjects(method, exprs.toMutableList())
+    private fun callObjects(method: String, vararg exprs: Expression): Expression =
+        callObjects(method, exprs.toMutableList())
 
     private fun callObjects(method: String, exprs: MutableList<Expression>): Expression {
-        val objects =
-            FieldAccessExpr(FieldAccessExpr(NameExpr("java"), "lang"), "Objects")
+        val objects = FieldAccessExpr(FieldAccessExpr(NameExpr("java"), "util"), "Objects")
         return MethodCallExpr(objects, method, NodeList(exprs))
     }
 
@@ -392,20 +511,26 @@ class RecordClassBuilder(
         }
 
         invariant.addModifier(PUBLIC)
-        invariant.setKind(JmlBodyClauseKind(JmlBodyClauseKeyword.INVARIANT_FREE))
+        invariant.addModifier(STATIC)
+        invariant.setKind(JmlBodyClauseKind(invariantKind))
         invariant.setName(SimpleName("id_means_equals"))
-        invariant.invariant =
-            recordDeclaration.parameters()
-                .map { it.nameAsString }
-                .map {
-                    BinaryExpr(
-                        FieldAccessExpr(NameExpr("a"), it),
-                        FieldAccessExpr(NameExpr("b"), it),
-                        EQUALS
-                    )
-                }
-                .reduce { acc, expr -> BinaryExpr(acc, expr, AND) }
-
+        val q = JmlQuantifiedExpr()
+        q.binder = JmlQuantifiedExpr.JmlDefaultBinder.FORALL
+        addQuantifiedVariables(q, recordDeclaration, "a", "b")
+        val fieldsEqual = recordDeclaration.parameters
+            .map { it.nameAsString }
+            .map {
+                BinaryExpr(
+                    FieldAccessExpr(NameExpr("a"), it),
+                    FieldAccessExpr(NameExpr("b"), it),
+                    EQUALS
+                )
+            }
+            .reduceOrNull { acc, expr -> BinaryExpr(acc, expr, AND) }
+            ?: BooleanLiteralExpr(true)
+        q.expressions.add(fieldsEqual)
+        q.expressions.add(MethodCallExpr(NameExpr("a"), SimpleName("equals"), NodeList(NameExpr("b"))))
+        invariant.invariant = q
         return invariant
     }
 }

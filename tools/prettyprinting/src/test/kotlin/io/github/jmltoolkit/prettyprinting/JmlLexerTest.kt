@@ -53,6 +53,99 @@ class JmlLexerTest {
     }
 
     @Test
+    fun `logical keywords require a backslash`() {
+        val spans = JmlLexer().lex("max(a, b) + result + sum + \\max(a, b) + \\result + \\sum;")
+        assertThat(styled(spans)).contains(
+            "max" to StyleClass.NAME,
+            "result" to StyleClass.NAME,
+            "sum" to StyleClass.NAME,
+            "\\max" to StyleClass.KEYWORD,
+            "\\result" to StyleClass.KEYWORD,
+            "\\sum" to StyleClass.KEYWORD,
+        )
+        assertThat(spans.filter { it.text == "max" }.single().style).isEqualTo(StyleClass.NAME)
+    }
+
+    @Test
+    fun `lexes leading and trailing dot floats`() {
+        val spans = JmlLexer().lex(".5 + 1. + 1.5f + .5e2;")
+        assertThat(styled(spans)).containsExactly(
+            ".5" to StyleClass.NUMBER_FLOAT,
+            "+" to StyleClass.OPERATOR,
+            "1." to StyleClass.NUMBER_FLOAT,
+            "+" to StyleClass.OPERATOR,
+            "1.5f" to StyleClass.NUMBER_FLOAT,
+            "+" to StyleClass.OPERATOR,
+            ".5e2" to StyleClass.NUMBER_FLOAT,
+            ";" to StyleClass.PUNCTUATION,
+        )
+        assertThat(styled(JmlLexer().lex("0..n"))).containsExactly(
+            "0" to StyleClass.NUMBER_INTEGER,
+            ".." to StyleClass.OPERATOR,
+            "n" to StyleClass.NAME,
+        )
+    }
+
+    @Test
+    fun `lexes multi character operators longest first`() {
+        val operators =
+            listOf(
+                "<=!=>",
+                "<==>",
+                ">>>=",
+                ">>>",
+                "<<=",
+                ">>=",
+                "==>",
+                "<==",
+                "...",
+                "|->",
+                "<#=",
+                ">>",
+                "<<",
+                "::",
+                "++",
+                "--",
+                "->",
+                "=>",
+                "<-",
+                "<:",
+                "<#",
+                "&&",
+                "||",
+                "==",
+                "!=",
+                "<=",
+                ">=",
+                "+=",
+                "-=",
+                "*=",
+                "/=",
+                "%=",
+                "&=",
+                "|=",
+                "^=",
+                "..",
+                "{|",
+                "|}",
+            )
+        for (op in operators) {
+            assertThat(styled(JmlLexer().lex(op))).containsExactly(op to StyleClass.OPERATOR)
+        }
+    }
+
+    @Test
+    fun `lexes lambda arrow as one operator`() {
+        assertThat(styled(JmlLexer().lex("x -> x + 1"))).containsExactly(
+            "x" to StyleClass.NAME,
+            "->" to StyleClass.OPERATOR,
+            "x" to StyleClass.NAME,
+            "+" to StyleClass.OPERATOR,
+            "1" to StyleClass.NUMBER_INTEGER,
+        )
+    }
+
+    @Test
     fun `lexes comments`() {
         val spans = JmlLexer().lex("// note\nrequires true; /* done */")
         assertThat(spans.filter { it.style == StyleClass.COMMENT_SINGLE }.map { it.text })

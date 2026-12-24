@@ -96,9 +96,8 @@ google-java-format = { module = "com.google.googlejavaformat:google-java-format"
 
 ktor-core = { module = "io.ktor:ktor-server-core", version.ref = "ktor" }
 ktor-netty = { module = "io.ktor:ktor-server-netty", version.ref = "ktor" }
-ktor-html = { module = "io.ktor:ktor-html-builder", version = "1.6.8" }
 ktor-statuspages = { module = "io.ktor:ktor-server-status-pages", version.ref = "ktor" }
-ktor-severhtml = { module = "io.ktor:ktor-server-html-builder", version.ref = "ktor" }
+ktor-serverhtml = { module = "io.ktor:ktor-server-html-builder", version.ref = "ktor" }
 
 ksp-symbol-processing-api = { module = "com.google.devtools.ksp:symbol-processing-api", version.ref = "ksp" }
 

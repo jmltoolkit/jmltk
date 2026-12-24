@@ -4,7 +4,9 @@
  */
 package io.github.jmltoolkit.cli
 
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
@@ -12,9 +14,12 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.file
 import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
 import com.github.javaparser.ParserConfiguration
+import com.github.javaparser.resolution.TypeSolver
 import com.github.javaparser.symbolsolver.JavaSymbolSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JarTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver
 import io.github.jmltoolkit.vcg.CallStrategy
@@ -25,6 +30,9 @@ import io.github.jmltoolkit.vcg.VcgFacade
 import io.github.jmltoolkit.vcg.VcgOptions
 import io.github.jmltoolkit.vcg.VcgResult
 import io.github.jmltoolkit.vcg.VerificationMode
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.ForkJoinPool
 import java.util.regex.Pattern
 
@@ -43,6 +51,10 @@ import java.util.regex.Pattern
  * (keyed by the *content* sent to the SMT solver, not by condition names).
  * `--vcg-include`/`--vcg-exclude` filter the report by glob expressions on the
  * condition id.
+ *
+ * A run exits with status 1 when parsing fails or when any included condition is
+ * `FAILED`. `UNKNOWN` conditions (solver timeout or documented solver limitation)
+ * do not fail the run unless `--fail-on-unknown` is given.
  *
  * @author Alexander Weigl
  * @version 1 (26.09.26)
@@ -106,17 +118,46 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         "--vcg-timeout",
         help = "per-callable solver timeout in seconds (default: 60)"
     ).int().default(60)
+    private val failOnUnknown by option(
+        "--fail-on-unknown",
+        help = "exit nonzero when any included condition is UNKNOWN (by default only FAILED conditions fail the run)"
+    ).flag()
+    private val sourceRootOptions by option(
+        "--source-root",
+        help = "additional source root for symbol resolution (repeatable)"
+    ).path(mustExist = true, canBeFile = false, canBeDir = true).multiple()
+    private val classPathOptions by option(
+        "--class-path",
+        help = "jar or class-directory entry for symbol resolution (repeatable)"
+    ).path(mustExist = true).multiple()
 
     override fun help(context: Context): String =
         "Verification condition generation for Java + JML (SMT backend, experimental)."
 
     override fun run() {
-        if (files.isEmpty()) {
-            echo("no input files")
-            return
+        if (unroll <= 0) {
+            throw UsageError("--loop-unroll must be a positive integer (got $unroll)")
         }
-        val config = parserConfiguration()
-        val cus = parse(files, config)
+        if (vcgTimeout <= 0) {
+            throw UsageError("--vcg-timeout must be a positive integer (got $vcgTimeout)")
+        }
+        if (files.isEmpty()) {
+            throw CliktError("no input files", statusCode = 1)
+        }
+        val expanded = expandFiles(files)
+        val config = createParserConfiguration(activeJmlKeys, disableJml)
+            .setSymbolResolver(
+                JavaSymbolSolver(
+                    combinedTypeSolvers(
+                        expandedFiles = expanded,
+                        directoryInputs = files,
+                        explicitRoots = sourceRootOptions,
+                        classPath = classPathOptions,
+                    )
+                )
+            )
+        val cus = parseExpanded(expanded, config)
+        throwIfParseFailed()
         val cache = cacheFile?.let {
             FileVcgCache(it.toPath()).also { c -> c.load() }
         } ?: InMemoryVcgCache()
@@ -134,6 +175,7 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         val outputLock = Object()
         var total = 0
         var failed = 0
+        var unknown = 0
         // Verify and solve each callable in parallel and print its conditions as soon
         // as it is done; the per-callable block keeps the lines of one callable
         // contiguous and the guarded counters make the summary exact.
@@ -141,6 +183,7 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
             val lines = StringBuilder()
             var localTotal = 0
             var localFailed = 0
+            var localUnknown = 0
             for (vc in outcome.result.conditions) {
                 if (!included(vc.id)) continue
                 localTotal++
@@ -153,7 +196,10 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
                         localFailed++
                     }
 
-                    VcgResult.Status.UNKNOWN -> lines.append("  ???? ${vc.id}  ${vc.description}\n")
+                    VcgResult.Status.UNKNOWN -> {
+                        lines.append("  ???? ${vc.id}  ${vc.description}\n")
+                        localUnknown++
+                    }
                 }
             }
             if (lines.isNotEmpty()) {
@@ -161,45 +207,32 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
                     echo(lines.toString().removeSuffix("\n"))
                     total += localTotal
                     failed += localFailed
+                    unknown += localUnknown
                 }
             }
         }
         cache.save()
         echo("$total conditions, $failed failing")
+        verificationFailureMessage(failed, unknown, failOnUnknown)?.let {
+            throw CliktError(it, statusCode = 1)
+        }
     }
 
-    private fun vcgOptions(): VcgOptions {
-        val all = checksPolicy == "all"
-        val none = checksPolicy == "none"
-        // the VcgOptions defaults are the documented default policy: the six
-        // runtime-exception checks on, overflow off (BOUNDED wrap-around already
-        // matches Java; the overflow check only *flags* wraparounds)
-        val base = VcgOptions(
-            mode = if (unbounded) VerificationMode.UNBOUNDED else VerificationMode.BOUNDED,
-            defaultLoopStrategy = if (invariant) LoopStrategy.INVARIANT else LoopStrategy.UNROLL,
-            defaultUnrollDepth = unroll,
-            defaultCallStrategy = CallStrategy.CONTRACT,
-            allowUnrefinedCalls = allowUnrefinedCalls,
-            checkUnwinding = !noUnwindingCheck,
-        )
-        // `--checks=all|none` sets the whole set; `--checks=default` (and no
-        // --checks) keeps the library defaults; individual --check-* flags only
-        // ever enable a check on top of the chosen policy.
-        fun pick(policyBase: Boolean, flag: Boolean): Boolean = when {
-            all -> true
-            none -> flag
-            else -> policyBase || flag
-        }
-        return base.copy(
-            checkOverflow = pick(base.checkOverflow, checkOverflow),
-            checkDivision = pick(base.checkDivision, checkDivision),
-            checkIndex = pick(base.checkIndex, checkIndex),
-            checkNull = pick(base.checkNull, checkNull),
-            checkCast = pick(base.checkCast, checkCast),
-            checkNegativeArraySize = pick(base.checkNegativeArraySize, checkNegativeArraySize),
-            checkStringIndex = pick(base.checkStringIndex, checkStringIndex),
-        )
-    }
+    private fun vcgOptions(): VcgOptions = mapVcgOptions(
+        unbounded = unbounded,
+        invariant = invariant,
+        unroll = unroll,
+        checksPolicy = checksPolicy,
+        allowUnrefinedCalls = allowUnrefinedCalls,
+        noUnwindingCheck = noUnwindingCheck,
+        checkOverflow = checkOverflow,
+        checkDivision = checkDivision,
+        checkIndex = checkIndex,
+        checkNull = checkNull,
+        checkCast = checkCast,
+        checkNegativeArraySize = checkNegativeArraySize,
+        checkStringIndex = checkStringIndex,
+    )
 
     /** Converts a glob (`*` matches any run of characters, `?` any single one) to a regex. */
     private fun glob(pattern: String): Pattern {
@@ -214,24 +247,135 @@ class VcgCommand : FileBasedCommand(name = "vcg") {
         return Pattern.compile(sb.append('$').toString())
     }
 
-    private fun parserConfiguration(): ParserConfiguration {
-        val config = ParserConfiguration()
-        config.setProcessJml(true)
-        for (key in activeJmlKeys) config.jmlKeys.add(listOf(key))
-        if (activeJmlKeys.isEmpty()) config.jmlKeys.add(listOf("key"))
-        config.setSymbolResolver(JavaSymbolSolver(combinedTypeSolvers()))
-        return config
-    }
+    companion object {
+        private val PACKAGE_PATTERN =
+            Regex("""(?m)^\s*package\s+([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*;""")
 
-    private fun combinedTypeSolvers(): CombinedTypeSolver {
-        val solvers = mutableListOf<com.github.javaparser.resolution.TypeSolver>()
-        solvers.add(ReflectionTypeSolver())
-        files.mapNotNull { it.absoluteFile.parentFile?.absolutePath }.distinct().forEach { parent ->
-            val dir = java.io.File(parent)
-            if (dir.isDirectory) {
-                solvers.add(JavaParserTypeSolver(dir.toPath()))
-            }
+        /**
+         * Decides whether a run fails based on the condition counters: any FAILED
+         * condition fails the run; UNKNOWN conditions only fail it when
+         * [failOnUnknown] is set.
+         */
+        internal fun verificationFailureMessage(
+            failed: Int,
+            unknown: Int,
+            failOnUnknown: Boolean
+        ): String? = when {
+            failed > 0 -> "verification failed: $failed failing condition(s)"
+            failOnUnknown && unknown > 0 -> "verification failed: $unknown unknown condition(s)"
+            else -> null
         }
-        return CombinedTypeSolver(solvers)
+
+        /** Maps the CLI options of `vcg` onto the VCG engine options. */
+        internal fun mapVcgOptions(
+            unbounded: Boolean = false,
+            invariant: Boolean = false,
+            unroll: Int = 10,
+            checksPolicy: String = "default",
+            allowUnrefinedCalls: Boolean = false,
+            noUnwindingCheck: Boolean = false,
+            checkOverflow: Boolean = false,
+            checkDivision: Boolean = false,
+            checkIndex: Boolean = false,
+            checkNull: Boolean = false,
+            checkCast: Boolean = false,
+            checkNegativeArraySize: Boolean = false,
+            checkStringIndex: Boolean = false
+        ): VcgOptions {
+            val all = checksPolicy == "all"
+            val none = checksPolicy == "none"
+            // the VcgOptions defaults are the documented default policy: the six
+            // runtime-exception checks on, overflow off (BOUNDED wrap-around already
+            // matches Java; the overflow check only *flags* wraparounds)
+            val base = VcgOptions(
+                mode = if (unbounded) VerificationMode.UNBOUNDED else VerificationMode.BOUNDED,
+                defaultLoopStrategy = if (invariant) LoopStrategy.INVARIANT else LoopStrategy.UNROLL,
+                defaultUnrollDepth = unroll,
+                defaultCallStrategy = CallStrategy.CONTRACT,
+                allowUnrefinedCalls = allowUnrefinedCalls,
+                checkUnwinding = !noUnwindingCheck
+            )
+            // `--checks=all|none` sets the whole set; `--checks=default` (and no
+            // --checks) keeps the library defaults; individual --check-* flags only
+            // ever enable a check on top of the chosen policy.
+            fun pick(policyBase: Boolean, flag: Boolean): Boolean = when {
+                all -> true
+                none -> flag
+                else -> policyBase || flag
+            }
+            return base.copy(
+                checkOverflow = pick(base.checkOverflow, checkOverflow),
+                checkDivision = pick(base.checkDivision, checkDivision),
+                checkIndex = pick(base.checkIndex, checkIndex),
+                checkNull = pick(base.checkNull, checkNull),
+                checkCast = pick(base.checkCast, checkCast),
+                checkNegativeArraySize = pick(base.checkNegativeArraySize, checkNegativeArraySize),
+                checkStringIndex = pick(base.checkStringIndex, checkStringIndex)
+            )
+        }
+
+        /**
+         * Derives symbol-solver source roots from explicit roots, directory inputs and the
+         * package declarations of the expanded source files.
+         */
+        internal fun sourceRoots(
+            expandedFiles: List<File>,
+            directoryInputs: List<File>,
+            explicitRoots: List<Path>
+        ): List<Path> {
+            val roots = linkedSetOf<Path>()
+            explicitRoots.forEach { roots.add(it.toAbsolutePath().normalize()) }
+            directoryInputs.filter { it.isDirectory }.forEach {
+                roots.add(it.toPath().toAbsolutePath().normalize())
+            }
+            for (file in expandedFiles) {
+                val abs = file.toPath().toAbsolutePath().normalize()
+                if (!Files.isRegularFile(abs)) continue
+                val parent = abs.parent ?: continue
+                val packageName = readPackageName(abs)
+                if (packageName.isNullOrBlank()) {
+                    roots.add(parent)
+                    continue
+                }
+                var current: Path? = parent
+                var matched = true
+                for (segment in packageName.split('.').reversed()) {
+                    if (current != null && current.fileName?.toString() == segment) {
+                        current = current.parent
+                    } else {
+                        matched = false
+                        break
+                    }
+                }
+                roots.add(if (matched && current != null) current else parent)
+            }
+            return roots.filter { Files.isDirectory(it) }
+        }
+
+        private fun readPackageName(file: Path): String? = try {
+            PACKAGE_PATTERN.find(Files.readString(file))?.groupValues?.get(1)
+        } catch (_: Exception) {
+            null
+        }
+
+        /** Builds the combined type solver used by `vcg` for the given inputs and options. */
+        internal fun combinedTypeSolvers(
+            expandedFiles: List<File>,
+            directoryInputs: List<File>,
+            explicitRoots: List<Path>,
+            classPath: List<Path>
+        ): CombinedTypeSolver {
+            val solvers = mutableListOf<TypeSolver>()
+            solvers.add(ReflectionTypeSolver())
+            sourceRoots(expandedFiles, directoryInputs, explicitRoots)
+                .forEach { solvers.add(JavaParserTypeSolver(it)) }
+            for (entry in classPath) {
+                val abs = entry.toAbsolutePath().normalize()
+                if (Files.exists(abs)) {
+                    solvers.add(JarTypeSolver(abs))
+                }
+            }
+            return CombinedTypeSolver(solvers)
+        }
     }
 }

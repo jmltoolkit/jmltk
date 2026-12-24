@@ -1,6 +1,6 @@
-com.github.jmlparser.lint.rules.AllowedJmlClauses
+io.github.jmltoolkit.lint.rules.AllowedJmlClauses
 io.github.jmltoolkit.lint.rules.ContextSensitiveForbiddenFunctionsValidator
-com.github.jmlparser.lint.rules.PurityValidator
+io.github.jmltoolkit.lint.rules.PurityValidator
 io.github.jmltoolkit.lint.rules.SignalsExceptionTypeCheck
 io.github.jmltoolkit.lint.rules.AssignableValidator
 io.github.jmltoolkit.lint.rules.OverridingLocalNamesInGhost

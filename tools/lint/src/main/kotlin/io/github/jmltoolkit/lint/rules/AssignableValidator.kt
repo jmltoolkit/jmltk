@@ -5,11 +5,20 @@
 package io.github.jmltoolkit.lint.rules
 
 import com.github.javaparser.ast.body.FieldDeclaration
+import com.github.javaparser.ast.expr.ArrayAccessExpr
+import com.github.javaparser.ast.expr.Expression
+import com.github.javaparser.ast.expr.FieldAccessExpr
+import com.github.javaparser.ast.expr.NameExpr
+import com.github.javaparser.ast.expr.ThisExpr
 import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword
 import com.github.javaparser.ast.jml.clauses.JmlMultiExprClause
+import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter
+import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration
 import io.github.jmltoolkit.lint.LintProblemReporter
 import io.github.jmltoolkit.lint.LintRuleVisitor
+import org.slf4j.Logger
+import org.slf4j.LoggerFactory
 import kotlin.jvm.optionals.getOrNull
 
 /**
@@ -28,33 +37,41 @@ import kotlin.jvm.optionals.getOrNull
  * For each expression of an `assignable` (or `assignable_redundantly`)
  * clause:
  *
+ *  - **Frame literals** &mdash; `\nothing`, `\strictly_nothing` and
+ *    `\everything` are accepted as valid store-ref expressions.
+ *
  *  - **`this`** &mdash; the reference itself can not be reassigned; only its
- *    fields may be listed.
+ *    fields may be listed (e.g. `this.x` is allowed).
  *
  *  - **Enum constants** &mdash; enum members are final and can never be
  *    assigned.
  *
  *  - **Final fields** &mdash; a `final` field can be assigned exactly once, in
  *    a constructor or initializer, never in the scope of a contract for
- *    arbitrary method executions.
+ *    arbitrary method executions. Both simple names and qualified field
+ *    accesses are checked.
  *
  *  - **Array access to a non-array** &mdash; an indexed store-ref like `a[i]`
- *    is only meaningful if the named expression has an array type.
+ *    (and the wildcard/range forms `a[*]`, `a[0..n]`) is only meaningful if
+ *    the named expression has an array type.
  *
  *  - **Other expressions** &mdash; any expression of an unsupported form is
  *    reported; an `assignable` clause expects store-ref expressions (names,
  *    field accesses, array accesses, `\nothing`, `\everything`, `.*` and
  *    `[*]` patterns), not arbitrary value expressions.
  *
+ * Resolution failures are caught per expression: an unresolved name is
+ * reported as a diagnostic without aborting the remaining clauses or
+ * expressions. Unresolvable qualified field accesses are skipped to avoid
+ * false positives on valid frames using types the symbol solver does not know.
+ *
  * ### Known limitations
  *
  *  - Only `assignable` and `assignable_redundantly` clauses are inspected;
  *    the related frame clauses `modifiable`, `modifies` and `accessible` are
  *    not checked by this rule.
- *  - Only simple names are resolved against declarations; qualified field
- *    accesses (e.g. `obj.field`) currently fall into the "other expressions"
- *    branch.
- *  - A name that cannot be resolved aborts the check of the enclosing clause.
+ *  - Ghost locset variables are not tracked; a simple ghost name is treated
+ *    as a single location.
  *
  * ### Examples
  *
@@ -85,60 +102,103 @@ class AssignableValidator : LintRuleVisitor() {
     override val visitor: VoidVisitorAdapter<LintProblemReporter>
         get() = object : VoidVisitorAdapter<LintProblemReporter>() {
             override fun visit(n: JmlMultiExprClause, arg: LintProblemReporter) {
-        if (n.kind.value === JmlClauseKeyword.ASSIGNABLE ||
-            n.kind.value === JmlClauseKeyword.ASSIGNABLE_REDUNDANTLY
+                if (n.kind.value === JmlClauseKeyword.ASSIGNABLE ||
+                    n.kind.value === JmlClauseKeyword.ASSIGNABLE_REDUNDANTLY
                 ) {
                     checkFinalFieldsInAssignableClause(n, arg)
                 }
+                super.visit(n, arg)
             }
         }
 
     private fun checkFinalFieldsInAssignableClause(n: JmlMultiExprClause, arg: LintProblemReporter) {
         for (e in n.expression) {
-            if (e.isNameExpr) {
-                if (e.asNameExpr().nameAsString.equals("this")) {
-                    arg.error(e, "", "", "This reference is not re-assignable!")
-                    continue
-                }
-                val value = e.asNameExpr().resolve()
-                if (value.isEnumConstant) {
-                    arg.error(e, "", "", "Enum constants are not re-assignable!")
-                } else if (value.isField) {
-                    val ast = value.asField().toAst().getOrNull()
-                    if (ast is FieldDeclaration && ast.isFinal) {
-                        arg.error(e, "", "", "This variable is final, so cannot be assigned")
-                    }
-                }
-            } else if (e.isArrayAccessExpr) {
-                // TODO weigl check for array-ness of name expr
-                val rtype = e.asArrayAccessExpr().name.calculateResolvedType()
-                if (!rtype.isArray) {
-                    arg.error(e, "", "", "Array access to non-array. Calculated type is %s", rtype.describe())
-                }
-            } else {
-                arg.error(e, "", "", "Strange expression type found: %s", e.metaModel.typeName)
+            checkExpression(e, arg)
+        }
+    }
+
+    private fun checkExpression(e: Expression, arg: LintProblemReporter) {
+        when (e) {
+            is JmlLabelExpr -> checkExpression(e.expression, arg)
+            is ThisExpr -> arg.error(e, "", "", "This reference is not re-assignable!")
+            is NameExpr -> checkName(e, arg)
+            is FieldAccessExpr -> checkFieldAccess(e, arg)
+            is ArrayAccessExpr -> checkArrayAccess(e, arg)
+            else -> arg.error(e, "", "", "Strange expression type found: %s", e.metaModel.typeName)
+        }
+    }
+
+    private fun checkName(e: NameExpr, arg: LintProblemReporter) {
+        val name = e.nameAsString
+        if (name == "this") {
+            arg.error(e, "", "", "This reference is not re-assignable!")
+            return
+        }
+        if (name in FRAME_LITERALS) return
+
+        val value = try {
+            e.resolve()
+        } catch (ex: Exception) {
+            arg.error(
+                e, "", "",
+                "The name '%s' in this assignable clause could not be resolved.", name,
+            )
+            return
+        }
+        checkResolvedDeclaration(value, e, arg)
+    }
+
+    private fun checkFieldAccess(e: FieldAccessExpr, arg: LintProblemReporter) {
+        // `o.*` is the wildcard pattern denoting all fields of `o`.
+        if (e.nameAsString == "*") return
+
+        val value = try {
+            e.symbolResolver.resolveDeclaration(e, ResolvedValueDeclaration::class.java)
+        } catch (ex: Exception) {
+            LOGGER.debug("Could not resolve field access '{}' in assignable clause", e, ex)
+            return
+        }
+        checkResolvedDeclaration(value, e, arg)
+    }
+
+    private fun checkResolvedDeclaration(
+        value: ResolvedValueDeclaration,
+        at: Expression,
+        arg: LintProblemReporter,
+    ) {
+        if (value.isEnumConstant) {
+            arg.error(at, "", "", "Enum constants are not re-assignable!")
+        } else if (value.isField) {
+            val ast = value.asField().toAst().getOrNull()
+            if (ast is FieldDeclaration && ast.isFinal) {
+                arg.error(at, "", "", "This variable is final, so cannot be assigned")
             }
         }
     }
-}
 
-// ---------- 1. Abstract domain ----------
-
-// information order: MAYBE < DEF_EMPTY ,  DEF_NONEMPTY
-enum class Emptiness {
-    NOTHING,
-    MAYBE,
-    EVERYTHING
-}
-
-/** Control-flow join: a fact survives only if it holds on all paths. */
-infix fun Emptiness.intersect(that: Emptiness): Emptiness =
-    if (this == Emptiness.MAYBE || that == Emptiness.MAYBE) {
-        return Emptiness.MAYBE
-    } else if (this == Emptiness.NOTHING && that == Emptiness.NOTHING) {
-        return Emptiness.NOTHING
-    } else if (this == Emptiness.EVERYTHING && that == Emptiness.EVERYTHING) {
-        return Emptiness.EVERYTHING
-    } else {
-        error("unreachable: invalid Emptiness combination")
+    private fun checkArrayAccess(e: ArrayAccessExpr, arg: LintProblemReporter) {
+        val rtype = try {
+            e.name.calculateResolvedType()
+        } catch (ex: Exception) {
+            arg.error(
+                e, "", "",
+                "The array expression '%s' in this assignable clause could not be resolved.",
+                e.name.toString(),
+            )
+            return
+        }
+        if (!rtype.isArray) {
+            arg.error(
+                e, "", "",
+                "Array access to non-array. Calculated type is %s", rtype.describe(),
+            )
+        }
     }
+
+    companion object {
+        private val LOGGER: Logger = LoggerFactory.getLogger(AssignableValidator::class.java)
+
+        /** JML frame literals that are valid stand-alone store-ref expressions. */
+        private val FRAME_LITERALS = setOf("\\nothing", "\\strictly_nothing", "\\everything")
+    }
+}

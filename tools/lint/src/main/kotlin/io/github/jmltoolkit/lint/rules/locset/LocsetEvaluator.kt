@@ -12,6 +12,7 @@ import com.github.javaparser.ast.expr.Expression
 import com.github.javaparser.ast.expr.FieldAccessExpr
 import com.github.javaparser.ast.expr.NameExpr
 import com.github.javaparser.ast.expr.ThisExpr
+import com.github.javaparser.ast.jml.expr.JmlBinaryInfixExpr
 import com.github.javaparser.ast.jml.expr.JmlLabelExpr
 import com.github.javaparser.ast.jml.expr.JmlSetComprehensionExpr
 
@@ -25,6 +26,12 @@ import com.github.javaparser.ast.jml.expr.JmlSetComprehensionExpr
  * An environment maps the names of ghost/spec variables of locset type to their
  * abstract values; unknown names are abstracted as [AbsLoc.SINGLE_LOCATION], because
  * a simple store-ref name denotes exactly one location.
+ *
+ * Example:
+ * ```kotlin
+ * val value = LocsetEvaluator().eval(StaticJavaParser.parseExpression("a[*]"))
+ * // value == AbsLoc.ALL_ARRAY_ELEMENTS
+ * ```
  *
  * @param env abstract bindings for locset-valued variables in scope.
  * @author Alexander Weigl
@@ -50,7 +57,7 @@ class LocsetEvaluator(private val env: Map<String, AbsLoc> = emptyMap()) {
         // `a[i]`: one array cell; `a[*]` (wildcard index) or `a[0..n]` (range):
         // all elements of a (possibly empty) array
         is ArrayAccessExpr -> when {
-            expr.index.toString() == "*" -> AbsLoc.ALL_ARRAY_ELEMENTS
+            isWildcardIndex(expr.index) -> AbsLoc.ALL_ARRAY_ELEMENTS
             isRangeIndex(expr.index) -> AbsLoc.ALL_ARRAY_ELEMENTS
             else -> AbsLoc.SINGLE_LOCATION
         }
@@ -68,11 +75,15 @@ class LocsetEvaluator(private val env: Map<String, AbsLoc> = emptyMap()) {
 
         is EnclosedExpr -> eval(expr.inner)
 
-        // JML set comprehension `new elems [; such that ...]`: a finite subset
-        is JmlSetComprehensionExpr -> AbsLoc.ALL_ARRAY_ELEMENTS
+        // JML set comprehension `new elems [; such that ...]`: a finite (possibly empty)
+        // subset of locations, not a universal set or a concrete array wildcard
+        is JmlSetComprehensionExpr -> AbsLoc(Emptiness.MAYBE, Universality.DEF_NOT_UNIV)
 
         // labeled JML expression, e.g. `\old(e)`, `\pre(e)`: interpret the inner
         is JmlLabelExpr -> eval(expr.expression)
+
+        // JML binary operators used as set operations (e.g. `\set_union`, `\intersect`)
+        is JmlBinaryInfixExpr -> evalInfix(expr)
 
         // set operations written as binary operators, if the grammar allows them
         is BinaryExpr -> evalBinary(expr)
@@ -82,10 +93,17 @@ class LocsetEvaluator(private val env: Map<String, AbsLoc> = emptyMap()) {
     }
 
     private fun evalName(expr: NameExpr): AbsLoc = when (expr.nameAsString) {
-        "\\nothing", "\\strictly_nothing" -> AbsLoc.NOTHING
+        "\\nothing", "\\strictly_nothing", "\\empty" -> AbsLoc.NOTHING
         "\\everything" -> AbsLoc.EVERYTHING
         "this" -> AbsLoc.SINGLE_LOCATION
         else -> env[expr.nameAsString] ?: AbsLoc.SINGLE_LOCATION
+    }
+
+    private fun evalInfix(expr: JmlBinaryInfixExpr): AbsLoc = when (expr.operator.asString()) {
+        "\\set_union", "\\union" -> eval(expr.left) union eval(expr.right)
+        "\\intersect", "\\inter" -> eval(expr.left) intersect eval(expr.right)
+        "\\set_minus", "\\setminus", "\\set_difference" -> eval(expr.left) minus eval(expr.right)
+        else -> AbsLoc.TOP
     }
 
     private fun evalBinary(expr: BinaryExpr): AbsLoc = when (expr.operator) {
@@ -102,9 +120,11 @@ class LocsetEvaluator(private val env: Map<String, AbsLoc> = emptyMap()) {
         else -> AbsLoc.TOP
     }
 
-    /** Recognizes JML range indexes such as `0..`, `0..n`, `..n`. */
-    private fun isRangeIndex(index: Expression): Boolean {
-        val s = index.toString()
-        return s.startsWith("..") || s.endsWith("..") || s.contains("..")
-    }
+    /** Structural check for the JML wildcard index `[*]`. */
+    private fun isWildcardIndex(index: Expression): Boolean =
+        index is NameExpr && index.nameAsString == "*"
+
+    /** Structural check for JML range indexes such as `0..`, `0..n`, `..n`. */
+    private fun isRangeIndex(index: Expression): Boolean =
+        index is BinaryExpr && index.operator == BinaryExpr.Operator.RANGE
 }

@@ -6,13 +6,20 @@ package io.github.jmltoolkit.stat
 
 import java.io.PrintWriter
 
-/** Renders collected statistic rows as CSV with a header row. */
+/**
+ * Renders collected statistic rows as CSV with a header row, quoting header names and fields that
+ * contain separators, quotes or line breaks. Example:
+ * ```csv
+ * TYPE,NAME,SPEC_LINES
+ * "T"," Example",1
+ * ```
+ */
 class StatisticsCsvOutput(val out: PrintWriter, statSelect: Set<String>?) : CollectingStatisticOutput(statSelect) {
     override fun start() {}
 
     override fun end() {
         val keys = columns()
-        out.print(keys.joinToString(","))
+        out.print(keys.joinToString(",") { csvHeaderValue(it) })
         out.print("\n")
         rows.forEach { row ->
             val cells =

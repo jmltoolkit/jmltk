@@ -30,6 +30,12 @@ class VerificationCommandTest : TestUtilities() {
     private fun asJsonElements(arguments: List<Any>?): List<Any> =
         arguments.orEmpty().map { Gson().toJsonTree(it) as JsonElement }
 
+    private fun enableWorkDoneProgress() {
+        languageServer.capabilities = ClientCapabilities().apply {
+            window = WindowClientCapabilities().apply { workDoneProgress = true }
+        }
+    }
+
     private fun firstContractCommand(): Command {
         val stack = File(workspace, "Stack.java")
         val cu = languageServer.jmlTextDocumentService.repo
@@ -75,6 +81,7 @@ class VerificationCommandTest : TestUtilities() {
 
         val client = RecordingClient()
         languageServer.client = client
+        enableWorkDoneProgress()
         languageServer.jmlWorkspaceService
             .executeCommand(ExecuteCommandParams(lens.command.command, asJsonElements(lens.command.arguments))).get()
 
@@ -111,6 +118,7 @@ class VerificationCommandTest : TestUtilities() {
 
         val client = RecordingClient()
         languageServer.client = client
+        enableWorkDoneProgress()
         languageServer.jmlWorkspaceService
             .executeCommand(ExecuteCommandParams(lens.command.command, roundTripped(lens.command.arguments))).get()
 

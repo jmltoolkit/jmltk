@@ -139,6 +139,13 @@ class DatatypeEncoder(
         if (call.scope.isPresent) return null
         val constructor = index.constructor(call.nameAsString).orElse(null) ?: return null
         val datatype = index.datatypeOfConstructor(call.nameAsString).orElse(null) ?: return null
+        if (call.arguments.size != constructor.parameters.size) {
+            throw UnsupportedFeatureException(
+                "unsupported: datatype constructor `${call.nameAsString}` expects " +
+                    "${constructor.parameters.size} argument(s), got ${call.arguments.size}",
+                call.range.orElse(null)
+            )
+        }
         val arguments = call.arguments.map(translate)
         return constructorApplication(datatype, constructor, arguments)
     }
@@ -150,11 +157,16 @@ class DatatypeEncoder(
         val datatype = index.datatypeOfConstructor(scope.nameAsString).orElse(null) ?: return null
         val parameter =
             constructor.parameters.firstOrNull { it.nameAsString == call.nameAsString } ?: return null
-        if (call.arguments.size != 1) return null
+        if (call.arguments.size != 1) {
+            throw UnsupportedFeatureException(
+                "unsupported: datatype selector `${scope.nameAsString}.${call.nameAsString}` expects " +
+                    "1 argument, got ${call.arguments.size}",
+                call.range.orElse(null)
+            )
+        }
         val argument = translate(call.arguments[0])
-        val sort =
-            sortOf(parameter.type, datatype.typeParameters.map { it.nameAsString }.toSet())
-                ?: SmtType.INT
+        val scopeNames = datatype.typeParameters.map { it.nameAsString }.toSet()
+        val sort = sortOf(parameter.type, scopeNames) ?: SmtType.INT
         val name = selectorName(datatype, constructor, parameter.nameAsString)
         return SList(sort, null, listOf(term.symbol(name), argument))
     }
@@ -164,6 +176,13 @@ class DatatypeEncoder(
         if (call.scope.isPresent) return null
         val function = index.function(call.nameAsString).orElse(null) ?: return null
         val datatype = index.datatypeOfFunction(call.nameAsString).orElse(null) ?: return null
+        if (call.arguments.size != function.parameters.size) {
+            throw UnsupportedFeatureException(
+                "unsupported: datatype function `${call.nameAsString}` expects " +
+                    "${function.parameters.size} argument(s), got ${call.arguments.size}",
+                call.range.orElse(null)
+            )
+        }
         val sort =
             sortOf(function.type, datatype.typeParameters.map { it.nameAsString }.toSet())
                 ?: SmtType.INT
@@ -181,6 +200,7 @@ class DatatypeEncoder(
     /** Declares every function first, then emits its axioms. */
     fun declareFunctions() {
         val functions = index.all().flatMap { datatype -> datatype.functions.map { datatype to it } }
+        for ((datatype, function) in functions) validateClauses(datatype, function)
         for ((datatype, function) in functions) {
             val inScope = datatype.typeParameters.map { it.nameAsString }.toSet()
             val parameterSorts = function.parameters.map { sortOf(it.type, inScope) ?: SmtType.INT }
@@ -233,6 +253,63 @@ class DatatypeEncoder(
         }
     }
 
+    private fun validateClauses(datatype: JmlDatatypeDeclaration, function: JmlDatatypeFunction) {
+        for (i in function.clauses.indices) {
+            val a = function.clauses[i]
+            if (a.patterns.size != function.parameters.size) {
+                throw UnsupportedFeatureException(
+                    "unsupported: datatype function `${function.nameAsString}` clause has " +
+                        "${a.patterns.size} pattern(s), expected ${function.parameters.size}",
+                    a.range.orElse(a.body.range.orElse(null))
+                )
+            }
+            validatePatternArities(a.patterns)
+            for (j in i + 1 until function.clauses.size) {
+                val b = function.clauses[j]
+                if (patternsOverlap(a.patterns, b.patterns)) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: contradictory/overlapping datatype clauses for " +
+                            "`${function.nameAsString}`",
+                        b.range.orElse(b.body.range.orElse(null))
+                    )
+                }
+            }
+        }
+    }
+
+    private fun validatePatternArities(patterns: List<JmlPattern>) {
+        for (pattern in patterns) {
+            if (pattern is JmlConstructorPattern) {
+                val constructor = index.constructor(pattern.nameAsString).orElse(null) ?: continue
+                if (constructor.parameters.size != pattern.arguments.size) {
+                    throw UnsupportedFeatureException(
+                        "unsupported: constructor pattern `${pattern.nameAsString}` expects " +
+                            "${constructor.parameters.size} argument(s), got ${pattern.arguments.size}",
+                        pattern.range.orElse(null)
+                    )
+                }
+                validatePatternArities(pattern.arguments)
+            }
+        }
+    }
+
+    private fun patternsOverlap(a: List<JmlPattern>, b: List<JmlPattern>): Boolean {
+        if (a.size != b.size) return false
+        return a.indices.all { i -> patternOverlaps(a[i], b[i]) }
+    }
+
+    private fun patternOverlaps(a: JmlPattern, b: JmlPattern): Boolean {
+        if (a is JmlVariablePattern || a is JmlWildcardPattern ||
+            b is JmlVariablePattern || b is JmlWildcardPattern
+        ) {
+            return true
+        }
+        if (a is JmlConstructorPattern && b is JmlConstructorPattern) {
+            return a.nameAsString == b.nameAsString && patternsOverlap(a.arguments, b.arguments)
+        }
+        return false
+    }
+
     private fun forallOrEquality(binders: List<SExpr>, equality: SExpr): SExpr =
         if (binders.isEmpty()) equality else term.forall(binders, equality)
 
@@ -270,7 +347,13 @@ class DatatypeEncoder(
                         ?: return null
                     val owner = index.datatypeOfConstructor(pattern.nameAsString).orElse(null)
                         ?: return null
-                    if (constructor.parameters.size != pattern.arguments.size) return null
+                    if (constructor.parameters.size != pattern.arguments.size) {
+                        throw UnsupportedFeatureException(
+                            "unsupported: constructor pattern `${pattern.nameAsString}` expects " +
+                                "${constructor.parameters.size} argument(s), got ${pattern.arguments.size}",
+                            pattern.range.orElse(null)
+                        )
+                    }
                     val ownerScope = owner.typeParameters.map { it.nameAsString }.toSet()
                     val fieldVariables =
                         constructor.parameters.mapIndexed { j, parameter ->
@@ -422,7 +505,13 @@ class DatatypeEncoder(
                             ?: return null
                         val owner = index.datatypeOfConstructor(pattern.nameAsString).orElse(null)
                             ?: return null
-                        if (constructor.parameters.size != pattern.arguments.size) return null
+                        if (constructor.parameters.size != pattern.arguments.size) {
+                            throw UnsupportedFeatureException(
+                                "unsupported: constructor pattern `${pattern.nameAsString}` expects " +
+                                    "${constructor.parameters.size} argument(s), got ${pattern.arguments.size}",
+                                pattern.range.orElse(null)
+                            )
+                        }
                         val ownerScope = owner.typeParameters.map { it.nameAsString }.toSet()
                         pattern.arguments.forEachIndexed { i, subpattern ->
                             val parameter = constructor.parameters[i]

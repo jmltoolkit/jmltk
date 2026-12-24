@@ -7,6 +7,10 @@ package io.github.jmltoolkit.prettyprinting
 /**
  * Pygments-compatible style classes. [cssClass] is the short class name Pygments emits for HTML
  * (for example `kd` for declaration keywords).
+ *
+ * ```kotlin
+ * StyleClass.KEYWORD_DECLARATION.cssClass // "kd"
+ * ```
  */
 enum class StyleClass(val cssClass: String) {
     TEXT(""),
@@ -53,6 +57,7 @@ enum class StyleClass(val cssClass: String) {
             }
 }
 
+/** Color and font emphasis of a [StyleClass] in the Pygments `default` palette. */
 data class StyleAttributes(
     val rgb: Int?,
     val bold: Boolean = false,

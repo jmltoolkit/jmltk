@@ -9,14 +9,31 @@ import com.github.javaparser.ast.nodeTypes.NodeWithName
 import org.w3c.dom.Element
 
 /**
- * @author Alexander Weigl
- * @version 1 (11.02.23)
+ * Pseudo-attribute provider exposing the name of AST nodes implementing [NodeWithName].
+ *
+ * For example, an `ImportDeclaration`, `ClassOrInterfaceDeclaration`, `MethodDeclaration` or
+ * `VariableDeclarator` gets a `name` pseudo-attribute whose value is [NodeWithName.nameAsString].
+ * Nodes without a name receive no `name` attribute.
+ *
+ * Example:
+ * ```kotlin
+ * val named = XPathFacade.query(cu, "//ClassOrInterfaceDeclaration[@name='A']")
+ * ```
  */
 class AttribNodeWithName : PseudoAttributeProvider {
+    /**
+     * Returns the `name` pseudo-attribute when [node] implements [NodeWithName], and an empty
+     * collection otherwise.
+     *
+     * Example:
+     * ```kotlin
+     * val attributes = AttribNodeWithName().attributeForNode(importNode, element)
+     * ```
+     */
     override fun attributeForNode(node: Node, owner: Element): Collection<JPAttrPseudo> {
         if (node is NodeWithName<*>) {
             return setOf(JPAttrPseudo("name", { node.nameAsString }, owner))
         }
-        return listOf()
+        return emptyList()
     }
 }

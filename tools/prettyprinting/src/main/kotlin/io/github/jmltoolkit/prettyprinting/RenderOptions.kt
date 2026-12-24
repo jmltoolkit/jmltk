@@ -4,8 +4,16 @@
  */
 package io.github.jmltoolkit.prettyprinting
 
+/** Output formats supported by [PrettyPrintingFacade], selected by `--format`. */
 enum class OutputFormat { TEXT, ANSI, HTML, LATEX }
 
+/**
+ * Options for rendering one or more inputs through [PrettyPrintingFacade].
+ *
+ * ```kotlin
+ * RenderOptions(prettyPrint = true, format = OutputFormat.HTML, width = 100)
+ * ```
+ */
 data class RenderOptions(
     val prettyPrint: Boolean = false,
     val format: OutputFormat = OutputFormat.TEXT,
@@ -19,4 +27,5 @@ data class RenderOptions(
     val color: Boolean = true,
 )
 
+/** Thrown when input cannot be parsed or pretty-printed. */
 class PrettyPrintingException(message: String) : RuntimeException(message)

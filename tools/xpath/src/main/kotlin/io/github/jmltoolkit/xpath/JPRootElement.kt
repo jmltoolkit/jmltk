@@ -7,9 +7,24 @@ package io.github.jmltoolkit.xpath
 import com.github.javaparser.ast.CompilationUnit
 import org.w3c.dom.*
 
+/**
+ * Synthetic DOM root element (`<project>`) exposing one compilation unit per child element.
+ *
+ * The root has the owning [JPDocument] as its document and parent. Child elements correspond to the
+ * wrapped [CompilationUnit] instances in construction order; each child's sibling links follow that
+ * order. The root carries no attributes.
+ *
+ * Example:
+ * ```kotlin
+ * val root = DocumentFactories.getDocument(cu).documentElement
+ * val units = root.childNodes // one CompilationUnit element per wrapped unit
+ * ```
+ */
 class JPRootElement(private val nodes: List<CompilationUnit>, private val document: JPDocument) : Element {
     private val elements: List<Element> by lazy {
-        nodes.map { DocumentFactories.getElement(it, this) }
+        nodes.mapIndexed { index, node ->
+            DocumentFactories.getElement(node, this).also { it.setPositionInParent(index) }
+        }
     }
 
     override fun getTagName(): String = "project"
@@ -17,38 +32,40 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
     override fun getAttribute(name: String): String = ""
 
     @Throws(DOMException::class)
-    override fun setAttribute(name: String, value: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setAttribute(name: String, value: String): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeAttribute(name: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun removeAttribute(name: String): Unit = readOnlyDom()
 
     override fun getAttributeNode(name: String): Attr? = null
 
     @Throws(DOMException::class)
-    override fun setAttributeNode(newAttr: Attr): Attr = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setAttributeNode(newAttr: Attr): Attr = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeAttributeNode(oldAttr: Attr): Attr = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun removeAttributeNode(oldAttr: Attr): Attr = readOnlyDom()
 
-    override fun getElementsByTagName(name: String): NodeList = throw IllegalStateException()
+    override fun getElementsByTagName(name: String): NodeList =
+        throw DOMException(DOMException.NOT_SUPPORTED_ERR, "not supported")
 
     @Throws(DOMException::class)
     override fun getAttributeNS(namespaceURI: String, localName: String): String = ""
 
     @Throws(DOMException::class)
-    override fun setAttributeNS(namespaceURI: String, qualifiedName: String, value: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setAttributeNS(namespaceURI: String, qualifiedName: String, value: String): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeAttributeNS(namespaceURI: String, localName: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun removeAttributeNS(namespaceURI: String, localName: String): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
     override fun getAttributeNodeNS(namespaceURI: String, localName: String): Attr? = null
 
     @Throws(DOMException::class)
-    override fun setAttributeNodeNS(newAttr: Attr): Attr = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setAttributeNodeNS(newAttr: Attr): Attr = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun getElementsByTagNameNS(namespaceURI: String, localName: String): NodeList = throw IllegalStateException()
+    override fun getElementsByTagNameNS(namespaceURI: String, localName: String): NodeList =
+        throw DOMException(DOMException.NOT_SUPPORTED_ERR, "not supported")
 
     override fun hasAttribute(name: String): Boolean = false
 
@@ -58,21 +75,20 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
     override fun getSchemaTypeInfo(): TypeInfo? = null
 
     @Throws(DOMException::class)
-    override fun setIdAttribute(name: String, isId: Boolean): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setIdAttribute(name: String, isId: Boolean): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun setIdAttributeNS(namespaceURI: String, localName: String, isId: Boolean): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setIdAttributeNS(namespaceURI: String, localName: String, isId: Boolean): Unit = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun setIdAttributeNode(idAttr: Attr, isId: Boolean): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setIdAttributeNode(idAttr: Attr, isId: Boolean): Unit = readOnlyDom()
 
     override fun getNodeName(): String = tagName
 
-    @Throws(DOMException::class)
-    override fun getNodeValue(): String = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun getNodeValue(): String? = null
 
     @Throws(DOMException::class)
-    override fun setNodeValue(nodeValue: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setNodeValue(nodeValue: String): Unit = readOnlyDom()
 
     override fun getNodeType(): Short = Node.ELEMENT_NODE
 
@@ -80,9 +96,9 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
 
     override fun getChildNodes(): NodeList = DocumentFactories.wrap(elements)
 
-    override fun getFirstChild(): Node = elements.first()
+    override fun getFirstChild(): Node? = elements.firstOrNull()
 
-    override fun getLastChild(): Node = elements.last()
+    override fun getLastChild(): Node? = elements.lastOrNull()
 
     override fun getPreviousSibling(): Node? = null
 
@@ -93,16 +109,16 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
     override fun getOwnerDocument(): Document = document
 
     @Throws(DOMException::class)
-    override fun insertBefore(newChild: Node, refChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun insertBefore(newChild: Node, refChild: Node): Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun replaceChild(newChild: Node, oldChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun replaceChild(newChild: Node, oldChild: Node): Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun removeChild(oldChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun removeChild(oldChild: Node): Node = readOnlyDom()
 
     @Throws(DOMException::class)
-    override fun appendChild(newChild: Node): Node = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun appendChild(newChild: Node): Node = readOnlyDom()
 
     override fun hasChildNodes(): Boolean = elements.isNotEmpty()
 
@@ -118,7 +134,7 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
     override fun getPrefix(): String? = null
 
     @Throws(DOMException::class)
-    override fun setPrefix(prefix: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setPrefix(prefix: String): Unit = readOnlyDom()
 
     override fun getLocalName(): String? = null
 
@@ -133,12 +149,11 @@ class JPRootElement(private val nodes: List<CompilationUnit>, private val docume
     override fun getTextContent(): String = ""
 
     @Throws(DOMException::class)
-    override fun setTextContent(textContent: String): Unit = throw DOMException(DOMException.NOT_SUPPORTED_ERR, "Not Supported")
+    override fun setTextContent(textContent: String): Unit = readOnlyDom()
 
-    override fun isSameNode(other: Node): Boolean = other is JPRootElement &&
-                this.document === other.document
+    override fun isSameNode(other: Node): Boolean = this === other
 
-    override fun lookupPrefix(namespaceURI: String): String = ""
+    override fun lookupPrefix(namespaceURI: String): String? = null
 
     override fun isDefaultNamespace(namespaceURI: String): Boolean = false
 

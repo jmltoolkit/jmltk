@@ -4,277 +4,232 @@
  */
 package io.github.jmltoolkit.jmlstub
 
-import com.github.javaparser.StaticJavaParser
 import com.github.javaparser.ast.CompilationUnit
-import com.github.javaparser.ast.Modifier
 import com.github.javaparser.ast.NodeList
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration
-import com.github.javaparser.ast.body.MethodDeclaration
-import com.github.javaparser.ast.expr.*
-import com.github.javaparser.ast.jml.clauses.*
-import com.github.javaparser.ast.jml.clauses.JmlClauseKeyword.*
+import com.github.javaparser.ast.body.TypeDeclaration
+import com.github.javaparser.ast.expr.AnnotationExpr
 import com.github.javaparser.ast.type.ClassOrInterfaceType
 import com.github.javaparser.ast.type.ReferenceType
+import com.github.javaparser.ast.type.Type
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
+import java.lang.reflect.GenericArrayType
 import java.lang.reflect.Method
-import java.lang.reflect.Parameter
+import java.lang.reflect.Modifier as JavaModifier
+import java.lang.reflect.ParameterizedType
 
-private val Class<*>.toUsableName
-    get() = when {
-        isArray -> this.simpleName
-        else -> this.name
-    }
-
+/**
+ * Generates a Java/JML stub compilation unit for a JRE class using reflection.
+ *
+ * Supertypes, interfaces, type parameters, field types, method signatures, exceptions,
+ * annotations and varargs are reconstructed from reflection's generic type information. Primitive
+ * and array types are built as proper JavaParser type nodes, and nested classes use their canonical
+ * dotted name (`java.lang.invoke.MethodHandles.Lookup`) instead of the binary `$` name. Concrete
+ * methods and constructors receive a throwing body so generated stubs reparse and compile; abstract
+ * and native methods keep no body. Public constructors are emitted consistently (non-public
+ * constructors are omitted); all non-synthetic fields and methods are included. Deterministic
+ * sorting makes output independent of reflection order.
+ *
+ * Example:
+ * ```kotlin
+ * val stub = JREClassStubGenerator(java.util.List::class.java).generate()
+ * ```
+ *
+ * @param clazz class to generate a stub for
+ */
 class JREClassStubGenerator(private val clazz: Class<*>) {
-    // The reflection order of declared members is unspecified and varies between
-    // JDK patch releases, so sort explicitly for deterministic stub output.
-    private val fieldComparator: Comparator<Field> = compareBy { it.name }
-    private val constructorComparator: Comparator<Constructor<*>> =
-        compareBy<Constructor<*>> { it.parameterCount }
-            .thenBy { it.genericParameterTypes.joinToString(",") { t -> t.typeName } }
-    private val methodComparator: Comparator<Method> =
-        compareBy<Method> { it.name }
-            .thenBy { it.parameterCount }
-            .thenBy { it.genericParameterTypes.joinToString(",") { t -> t.typeName } }
-            .thenBy { it.genericReturnType.typeName }
+    /**
+     * Generates the stub compilation unit for [clazz].
+     */
+    fun generate(): CompilationUnit = buildSourceFromClass(clazz)
 
-    fun generate() = createCompilationUnit(clazz)
-    private fun createCompilationUnit(clazz: Class<*>) = buildSourceFromClass(clazz)
     private fun buildSourceFromClass(clazz: Class<*>): CompilationUnit {
+        val imports = sortedSetOf<String>()
         val cu = CompilationUnit()
         val packageName = clazz.packageName
         if (!packageName.isNullOrBlank()) {
             cu.setPackageDeclaration(packageName)
         }
 
-        val type = when {
+        val type: TypeDeclaration<*> = when {
             clazz.isInterface -> cu.addInterface(clazz.simpleName)
             clazz.isAnnotation -> cu.addAnnotationDeclaration(clazz.simpleName)
             clazz.isEnum -> cu.addEnum(clazz.simpleName)
             else -> cu.addClass(clazz.simpleName)
         }
         type.modifiers.clear()
-        val modifiers = getModifier(clazz.modifiers)
-        type.modifiers.addAll(modifiers.map { Modifier(it) })
+        type.modifiers.addAll(modifierList(clazz.modifiers))
+        clazz.annotations
+            .filter { it.isStubAnnotation() }
+            .sortedBy { it.annotationClass.java.name }
+            .forEach { annotation -> type.addAnnotation(annotation.toJavaParser(imports)) }
 
         if (type is ClassOrInterfaceDeclaration) {
+            clazz.typeParameters.forEach { type.addTypeParameter(it.toAstTypeParameter(imports)) }
             if (!type.isInterface) {
-                val superClass = clazz.superclass?.toUsableName
-                if (superClass != null && superClass != "java.lang.Object") {
-                    cu.addImport(superClass)
-                    type.extendedTypes().add(ClassOrInterfaceType(null, superClass))
+                val superClass = clazz.genericSuperclass
+                if (superClass != null && rawClassOf(superClass) != Any::class.java) {
+                    type.extendedTypes().add(superClass.toAstType(imports) as ClassOrInterfaceType)
                 }
-
-                clazz.interfaces.forEach {
-                    type.implementedTypes().add(ClassOrInterfaceType(null, it.name))
+                clazz.genericInterfaces.forEach { iface ->
+                    type.implementedTypes().add(iface.toAstType(imports) as ClassOrInterfaceType)
                 }
             } else {
-                clazz.interfaces.forEach {
-                    type.extendedTypes().add(ClassOrInterfaceType(null, it.name))
+                clazz.genericInterfaces.forEach { iface ->
+                    type.extendedTypes().add(iface.toAstType(imports) as ClassOrInterfaceType)
                 }
             }
         }
 
         clazz.declaredFields
-            .sortedWith(fieldComparator)
-            .forEach { field ->
-                val fieldModifiers = getModifier(field.modifiers)
-                type.addField(field.type.toUsableName, field.name, *fieldModifiers.toTypedArray())
-            }
+            .filterNot { it.isSynthetic }
+            .sortedBy { it.name }
+            .forEach { field -> addField(type, field, imports) }
 
-        clazz.constructors
+        clazz.declaredConstructors
+            .filter { JavaModifier.isPublic(it.modifiers) }
+            .filterNot { it.isSynthetic }
             .sortedWith(constructorComparator)
-            .forEach { constructor ->
-                val mods = getModifier(constructor.modifiers)
-                val ctor = type.addConstructor(*mods.toTypedArray())
-                ctor.setBody(null)
-                ctor.parameters().addAll(getParameters(constructor))
-            }
+            .forEach { constructor -> addConstructor(type, constructor, imports) }
 
         clazz.declaredMethods
-            .filterNot { isClinitOrInit(it.name) }
-            .filter { !it.isSynthetic }
+            .filterNot { it.isSynthetic || it.isBridge || isClinitOrInit(it.name) }
             .sortedWith(methodComparator)
-            .forEach { method ->
-                val methodModifiers = getModifier(method.modifiers)
-                val met = type.addMethod(method.name, *methodModifiers.toTypedArray())
-                met.parameters().addAll(getParameters(method))
+            .forEach { method -> addMethod(type, method, imports) }
 
-                method.parameterAnnotations.forEach {
-                    // met.tryAddImportToParentCompilationUnit(it.name)
-                    // met.addTypeParameter(it.simpleName)
-                }
-
-                method.exceptionTypes.forEach { exc ->
-                    met.tryAddImportToParentCompilationUnit(exc)
-                    met.addThrownException(ClassOrInterfaceType(null, exc.simpleName))
-                }
-
-                method.annotations.forEach {
-                    println("annotation: $it")
-                }
-
-                if (!method.returnType.isArray) {
-                    met.tryAddImportToParentCompilationUnit(method.returnType)
-                }
-                val rt = met.setType(method.genericReturnType.typeName)
-                method.annotatedReturnType.annotations.forEach { annotation ->
-                    rt.addAnnotation(annotation.toJavaParser())
-                }
-
-                met.setBody(null)
-
-                met.addStubContracts()
-            }
+        imports.forEach { cu.addImport(it) }
         return cu
     }
 
-    private fun getParameters(constructor: Constructor<*>) = getParameters(constructor.parameters)
-    private fun getParameters(behavior: Method) = getParameters(behavior.parameters)
-    private fun getParameters(parameters: Array<Parameter>) =
-        parameters.map {
-            com.github.javaparser.ast.body.Parameter(
-                ClassOrInterfaceType(
-                    null,
-                    it.parameterizedType.typeName
+    private fun addField(type: TypeDeclaration<*>, field: Field, imports: MutableSet<String>) {
+        val annotations = NodeList<AnnotationExpr>()
+        field.annotations
+            .filter { it.isStubAnnotation() }
+            .sortedBy { it.annotationClass.java.name }
+            .forEach { annotations.add(it.toJavaParser(imports)) }
+        StubAstFactory.addField(
+            type,
+            field.name,
+            field.genericType.toAstType(imports),
+            getModifier(field.modifiers),
+            annotations,
+        )
+    }
+
+    private fun addConstructor(
+        type: TypeDeclaration<*>,
+        constructor: Constructor<*>,
+        imports: MutableSet<String>,
+    ) {
+        val annotations = NodeList<AnnotationExpr>()
+        constructor.annotations
+            .filter { it.isStubAnnotation() }
+            .sortedBy { it.annotationClass.java.name }
+            .forEach { annotations.add(it.toJavaParser(imports)) }
+        StubAstFactory.addConstructor(
+            type,
+            getModifier(constructor.modifiers, behavior = true),
+            constructor.typeParameters.map { it.toAstTypeParameter(imports) },
+            buildParameters(
+                constructor.genericParameterTypes,
+                constructor.parameters,
+                constructor.isVarArgs,
+                imports,
+            ),
+            constructor.genericExceptionTypes.map { it.toAstType(imports) as ReferenceType },
+            annotations,
+        )
+    }
+
+    private fun addMethod(type: TypeDeclaration<*>, method: Method, imports: MutableSet<String>) {
+        val annotations = NodeList<AnnotationExpr>()
+        method.annotations
+            .filter { it.isStubAnnotation() }
+            .sortedBy { it.annotationClass.java.name }
+            .forEach { annotations.add(it.toJavaParser(imports)) }
+        val returnType = method.genericReturnType.toAstType(imports)
+        method.annotatedReturnType.annotations
+            .filter { it.isStubAnnotation() }
+            .sortedBy { it.annotationClass.java.name }
+            .forEach { returnType.annotations.add(it.toJavaParser(imports)) }
+        val isAbstractOrNative =
+            JavaModifier.isAbstract(method.modifiers) || JavaModifier.isNative(method.modifiers)
+        StubAstFactory.addMethod(
+            type,
+            method.name,
+            returnType,
+            getModifier(method.modifiers, behavior = true),
+            method.typeParameters.map { it.toAstTypeParameter(imports) },
+            buildParameters(
+                method.genericParameterTypes,
+                method.parameters,
+                method.isVarArgs,
+                imports,
+            ),
+            method.genericExceptionTypes.map { it.toAstType(imports) as ReferenceType },
+            annotations,
+            isAbstractOrNative,
+            addContracts = true,
+        )
+    }
+
+    private fun buildParameters(
+        genericTypes: Array<java.lang.reflect.Type>,
+        parameters: Array<java.lang.reflect.Parameter>,
+        varArgs: Boolean,
+        imports: MutableSet<String>,
+    ): List<com.github.javaparser.ast.body.Parameter> {
+        val result = mutableListOf<com.github.javaparser.ast.body.Parameter>()
+        parameters.forEachIndexed { index, parameter ->
+            var type = genericTypes[index]
+            val isVarArgs = varArgs && index == parameters.lastIndex
+            if (isVarArgs) {
+                type = stripOneArray(type)
+            }
+            val annotations = NodeList<AnnotationExpr>()
+            parameter.annotations
+                .filter { it.isStubAnnotation() }
+                .sortedBy { it.annotationClass.java.name }
+                .forEach { annotations.add(it.toJavaParser(imports)) }
+            result.add(
+                StubAstFactory.parameter(
+                    type.toAstType(imports),
+                    parameter.name,
+                    annotations,
+                    isVarArgs,
                 ),
-                    it.name
             )
         }
-
-    private fun isClinitOrInit(name: String): Boolean = name == "<clinit>" || name == "<init>"
-}
-
-internal fun MethodDeclaration.addStubContracts() {
-    addStubNormalBehaviorContract()
-    addStubExceptionalBehaviorContract()
-}
-
-private fun MethodDeclaration.addStubExceptionalBehaviorContract() {
-    if (this.thrownExceptions.isEmpty()) return
-
-    val c = JmlContract()
-    c.setBehavior(JmlContractBehavior(JmlBehaviorKeyword.EXCEPTIONAL))
-    c.addModifier(Modifier.DefaultKeyword.PUBLIC)
-    c.setName(SimpleName("with_exception"))
-
-    c.clauses.add(clauseRequires("true"))
-    c.clauses.add(clauseEnsures("true"))
-
-    this.thrownExceptions.forEach {
-        c.clauses.add(clauseSignals(it, "true"))
-    }
-
-    c.clauses.add(clauseAssignable("\\everything"))
-
-    addContract(c)
-}
-
-private fun MethodDeclaration.addStubNormalBehaviorContract() {
-    val c = JmlContract()
-    c.setBehavior(JmlContractBehavior(JmlBehaviorKeyword.NORMAL))
-    c.addModifier(Modifier.DefaultKeyword.PUBLIC)
-    c.setName(SimpleName("normal"))
-
-    c.clauses.add(clauseRequires("true"))
-    c.clauses.add(clauseEnsures("true"))
-    c.clauses.add(clauseAssignable("\\everything"))
-
-    addContract(c)
-}
-
-internal fun clauseSignals(
-    it: ReferenceType,
-    expr: String
-) = JmlSignalsClause(
-    com.github.javaparser.ast.body.Parameter(it.clone(), "e"),
-    StaticJavaParser.parseJmlExpression(expr)
-)
-
-internal fun clauseRequires(expr: String): JmlClause =
-    JmlSimpleExprClause(JmlClauseKind(REQUIRES), null, NodeList(), StaticJavaParser.parseJmlExpression(expr))
-
-internal fun clauseEnsures(expr: String): JmlClause =
-    JmlSimpleExprClause(JmlClauseKind(ENSURES), null, NodeList(), StaticJavaParser.parseJmlExpression(expr))
-
-internal fun clauseAssignable(expr: String): JmlClause = JmlMultiExprClause(
-    JmlClauseKind(ASSIGNABLE), null, NodeList(),
-    NodeList(StaticJavaParser.parseJmlExpression<Expression>(expr))
-)
-
-@Suppress("UNCHECKED_CAST")
-internal fun Annotation.toJavaParser(): AnnotationExpr {
-    val annotationType = this.annotationClass.java
-    val name = Name(annotationType.simpleName)
-
-    // Get all annotation member methods and their values
-    val memberMethods = annotationType.declaredMethods.filter { it.name != "annotationType" }
-
-    if (memberMethods.isEmpty()) {
-        // No members - use MarkerAnnotationExpr
-        return MarkerAnnotationExpr(name)
-    }
-
-    // Build member value pairs
-    val pairs = NodeList<MemberValuePair>()
-    var singleValue: Expression? = null
-
-    for (method in memberMethods) {
-        val value = method.invoke(this)
-        val expr = value.toExpression()
-
-        if (memberMethods.size == 1 && method.name == "value") {
-            // Single member named "value" - use SingleMemberAnnotationExpr
-            singleValue = expr
-        } else {
-            // Multiple members or non-"value" named member - use NormalAnnotationExpr
-            pairs.add(MemberValuePair(SimpleName(method.name), expr))
-        }
-    }
-
-    return when {
-        singleValue != null -> SingleMemberAnnotationExpr(name, singleValue)
-        pairs.isNotEmpty() -> NormalAnnotationExpr(name, pairs)
-        else -> MarkerAnnotationExpr(name)
+        return result
     }
 }
 
-internal fun Any?.toExpression(): Expression = when (val v = this) {
-    is String -> StringLiteralExpr(v)
+private val constructorComparator: Comparator<Constructor<*>> =
+    compareBy<Constructor<*>> { it.parameterCount }
+        .thenBy { it.genericParameterTypes.joinToString(",") { t -> t.typeName } }
 
-    is Boolean -> if (v) NameExpr("true") else NameExpr("false")
+private val methodComparator: Comparator<Method> =
+    compareBy<Method> { it.name }
+        .thenBy { it.parameterCount }
+        .thenBy { it.genericParameterTypes.joinToString(",") { t -> t.typeName } }
+        .thenBy { it.genericReturnType.typeName }
 
-    is Char -> StringLiteralExpr(v.toString())
+private fun isClinitOrInit(name: String): Boolean = name == "<clinit>" || name == "<init>"
 
-    is Number -> {
-        when (v) {
-            is Int -> IntegerLiteralExpr(v.toString())
-            is Long -> IntegerLiteralExpr("${v}L")
-            is Float -> DoubleLiteralExpr("${v}f")
-            is Double -> DoubleLiteralExpr(v.toString())
-            is Short -> IntegerLiteralExpr(v.toString())
-            is Byte -> IntegerLiteralExpr(v.toString())
-            else -> StringLiteralExpr(v.toString())
-        }
-    }
+private fun rawClassOf(type: java.lang.reflect.Type): Class<*>? = when (type) {
+    is Class<*> -> type
+    is ParameterizedType -> type.rawType as? Class<*>
+    else -> null
+}
 
+private fun stripOneArray(type: java.lang.reflect.Type): java.lang.reflect.Type = when (type) {
     is Class<*> -> {
-        NameExpr("${v.name}.class")
+        require(type.isArray) { "Varargs parameter type is not an array: ${type.name}" }
+        type.componentType
     }
 
-    is Enum<*> -> {
-        NameExpr("${v.javaClass.declaringClass.simpleName}.${v.name}")
-    }
+    is GenericArrayType -> type.genericComponentType
 
-    is Array<*> -> {
-        val elements = v.mapNotNull { elem -> elem?.toExpression() }
-        ArrayInitializerExpr(NodeList(elements))
-    }
-
-    is Annotation -> {
-        v.toJavaParser()
-    }
-
-    else -> StringLiteralExpr(v?.toString() ?: "")
+    else -> throw IllegalArgumentException("Varargs parameter type is not an array: $type")
 }

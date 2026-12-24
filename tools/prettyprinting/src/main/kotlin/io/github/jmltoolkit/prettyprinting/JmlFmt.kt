@@ -4,19 +4,19 @@
  */
 package io.github.jmltoolkit.prettyprinting
 
-import com.google.common.base.CharMatcher
-import com.google.common.base.Strings
 import com.google.googlejavaformat.CommentsHelper
 import com.google.googlejavaformat.Input
 import com.google.googlejavaformat.java.JavaCommentsHelper
 import com.google.googlejavaformat.java.JavaFormatterOptions
 import com.google.googlejavaformat.java.JmltkFormatterBridge
-import java.util.regex.Pattern
 
 /**
+ * Formats Java source with google-java-format while leaving JML comments intact. JML comments keep
+ * their content and are re-indented when their enclosing code moves.
  *
- * @author Alexander Weigl
- * @version 1 (30.06.24)
+ * ```kotlin
+ * JmlFmt().pp("class A { //@ invariant x > 0;\n int x; }", width = 100)
+ * ```
  */
 class JmlFmt {
     fun pp(x: String, width: Int = 100): String =
@@ -27,108 +27,62 @@ class JmlFmt {
         )
 }
 
+/**
+ * Matches the opening marker of classic and key-tagged line or block JML comments.
+ * Mirrors the grammar's `("//"|"\*\/") ...` marker shape: a line or block comment
+ * opener, zero or more signed identifier key groups, then `@`, including repeated/mixed
+ * signs and Java (including `$` and non-ASCII) identifier characters.
+ */
+internal val JML_COMMENT_PREFIX =
+    Regex("""^(?://|/\*)(?:[+-][\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}]*)*@""")
+
+/** Returns whether [text] starts with a JML comment marker, including key-tagged forms. */
+internal fun isJmlComment(text: String): Boolean = JML_COMMENT_PREFIX.containsMatchIn(text)
+
+/** Returns the matched JML comment opening marker of [text], or `null` for ordinary comments. */
+internal fun jmlCommentPrefix(text: String): String? = JML_COMMENT_PREFIX.find(text)?.value
+
+/**
+ * A google-java-format [CommentsHelper] that preserves JML comments verbatim while re-indenting
+ * multiline JML blocks to the column chosen by the formatter.
+ *
+ * ```kotlin
+ * JmlCommentsHelper("\n", JavaFormatterOptions.defaultOptions())
+ * ```
+ */
 class JmlCommentsHelper(
     private val lineSeparator: String,
-    private val options: JavaFormatterOptions
+    private val options: JavaFormatterOptions,
 ) : CommentsHelper {
     private val javaCommentsHelper = JavaCommentsHelper(lineSeparator, options)
 
     override fun rewrite(tok: Input.Tok, maxWidth: Int, column0: Int): String {
-        if (tok.isComment && isJmlComment(tok.originalText)) {
-            return tok.originalText
+        val text = tok.originalText
+        if (!tok.isComment || !isJmlComment(text)) {
+            return javaCommentsHelper.rewrite(tok, maxWidth, column0)
         }
-        return javaCommentsHelper.rewrite(tok, maxWidth, column0)
-    }
-
-    private fun isJmlComment(text: String): Boolean {
-        if (text.startsWith("/*")) {
-            var i = 2
-            while (i < text.length && (text[i] == '+' || text[i] == '-')) i++
-            while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
-            return i < text.length && text[i] == '@'
-        }
-        if (text.startsWith("//")) {
-            var i = 2
-            while (i < text.length && (text[i] == '+' || text[i] == '-')) i++
-            return i < text.length && text[i] == '@'
-        }
-        return false
-    }
-
-    // For non-javadoc-shaped block comments, shift the entire block to the correct
-    // column, but do not adjust relative indentation.
-    private fun preserveIndentation(lines: List<String>, column0: Int): String {
-        val builder = StringBuilder()
-
-        // find the leftmost non-whitespace character in all trailing lines
-        var startCol = -1
-        for (i in 1 until lines.size) {
-            val lineIdx = CharMatcher.whitespace().negate().indexIn(lines[i])
-            if (lineIdx >= 0 && (startCol == -1 || lineIdx < startCol)) {
-                startCol = lineIdx
+        if (!text.contains('\n') && !text.contains('\r')) return text
+        val delta = column0 - tok.column
+        if (delta == 0) return text
+        val separator = if (text.contains("\r\n")) "\r\n" else lineSeparator
+        return text.split(NEWLINE)
+            .mapIndexed { index, line ->
+                if (index == 0) line else shiftIndent(line, delta)
             }
-        }
-
-        // output the first line at the current column
-        builder.append(lines[0])
-
-        // output all trailing lines with plausible indentation
-        for (i in 1 until lines.size) {
-            builder.append(lineSeparator).append(Strings.repeat(" ", column0))
-            // check that startCol is valid index, e.g. for blank lines
-            if (lines[i].length >= startCol) {
-                builder.append(lines[i].substring(startCol))
-            } else {
-                builder.append(lines[i])
-            }
-        }
-        return builder.toString()
+            .joinToString(separator)
     }
 
-    // Wraps and re-indents line comments.
-    private fun indentLineComments(lines: List<String>, column0: Int): String {
-        var lines = lines
-        // lines = wrapLineComments(lines, column0)
-        val builder = StringBuilder()
-        builder.append(lines[0].trim { it <= ' ' })
-        val indentString = Strings.repeat(" ", column0)
-        for (i in 1 until lines.size) {
-            builder.append(lineSeparator).append(indentString).append(lines[i].trim { it <= ' ' })
+    private fun shiftIndent(line: String, delta: Int): String {
+        if (line.isEmpty()) return line
+        if (delta >= 0) return " ".repeat(delta) + line
+        var remove = 0
+        while (remove < -delta && remove < line.length && (line[remove] == ' ' || line[remove] == '\t')) {
+            remove++
         }
-        return builder.toString()
+        return line.substring(remove)
     }
 
-    // Preserve special `//noinspection` and `//$NON-NLS-x$` comments used by IDEs, which cannot
-    // contain leading spaces.
-    val LINE_COMMENT_MISSING_SPACE_PREFIX: Pattern =
-        Pattern.compile("^(//+)(?!noinspection|\\\$NON-NLS-\\d+\\$)[^\\s/]")
-
-    // Remove leading whitespace (trailing was already removed), and re-indent.
-    // Add a +1 indent before '*', and add the '*' if necessary.
-    private fun indentJavadoc(lines: List<String>, column0: Int): String {
-        val builder = StringBuilder()
-        builder.append(lines[0].trim { it <= ' ' })
-        val indent = column0 + 1
-        val indentString = Strings.repeat(" ", indent)
-        for (i in 1 until lines.size) {
-            builder.append(lineSeparator).append(indentString)
-            val line = lines[i].trim { it <= ' ' }
-            if (!line.startsWith("*")) {
-                builder.append("* ")
-            }
-            builder.append(line)
-        }
-        return builder.toString()
-    }
-
-    // Returns true if the comment looks like javadoc
-    private fun javadocShaped(lines: List<String>): Boolean {
-        val it = lines.iterator()
-        if (!it.hasNext()) {
-            return false
-        }
-        val first = it.next().trim { it <= ' ' }
-        // if it's actually javadoc, we're done
-        return first.startsWith("/*@") // TODO
+    private companion object {
+        val NEWLINE = Regex("\\r?\\n")
     }
 }

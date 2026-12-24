@@ -29,7 +29,13 @@ sealed class NfLocation {
     abstract val key: String
 }
 
-data class NfLocal(override val key: String, val declaredType: com.github.javaparser.ast.type.Type?) : NfLocation()
+data class NfLocal(
+    override val key: String,
+    val declaredType: com.github.javaparser.ast.type.Type?,
+    /** Resolved Java type for synthetic locals (pattern/foreach captures) that have
+     *  no source type node. */
+    val inferredType: com.github.javaparser.resolution.types.ResolvedType? = null,
+) : NfLocation()
 
 /**
  * A field of a receiver, e.g. `o.f` ([receiver] is the receiver's source text,
@@ -55,6 +61,11 @@ data class NfAssign(val target: NfLocation, val rhs: Expression, val ghost: Bool
 data class NfCall(val call: com.github.javaparser.ast.expr.MethodCallExpr) : NfStmt()
 
 data class NfIf(val cond: Expression, val thenStmts: List<NfStmt>, val elseStmts: List<NfStmt>) : NfStmt()
+
+/** A standalone lexical block (`{ ... }`). Its local declarations are scoped to
+ *  [body]: the engine drops them (and restores `declaredLocals`) when the block
+ *  exits, so a field of the same name becomes visible again afterwards. */
+data class NfScope(val body: List<NfStmt>) : NfStmt()
 
 /**
  * A loop. [loopNode] is the original loop node (`while`, `for`, `do`); [cond] is the
@@ -90,6 +101,10 @@ data class NfLoop(
     val indexVar: String? = null,
     val updateCount: Int = 0,
     val prologue: List<NfStmt> = emptyList(),
+    /** Statements evaluated at the start of every loop-condition evaluation, before
+     *  [cond]. Used to capture an impure pattern scope (`while (next() instanceof T v)`)
+     *  once per condition check without hoisting the call out of the loop. */
+    val condPrefix: List<NfStmt> = emptyList(),
 ) : NfStmt()
 
 data class NfReturn(val value: Expression?) : NfStmt()
@@ -101,8 +116,13 @@ data class NfBreak(val loopId: Int) : NfStmt()
 
 data class NfContinue(val loopId: Int) : NfStmt()
 
-/** Assume a JML/Java property (part of the context, not checked). */
-data class NfAssume(val expr: Expression) : NfStmt()
+/** Assume a JML/Java property (part of the context, not checked). When
+ *  [guardNoBreakLoop] is set, the assumption only holds on exits of that loop that
+ *  did not leave through `break` (used for post-loop pattern bindings). */
+data class NfAssume(
+    val expr: Expression,
+    val guardNoBreakLoop: Int? = null,
+) : NfStmt()
 
 /** Check a property: emits a verification condition. */
 data class NfAssert(val expr: Expression) : NfStmt()
@@ -152,6 +172,6 @@ data class NfSwitch(
 ) : NfStmt()
 
 fun List<NfStmt>.withOrigin(node: Node): List<NfStmt> {
-    this.forEach { it.origin = node }
+    this.forEach { if (it.origin == null) it.origin = node }
     return this
 }

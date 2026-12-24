@@ -40,4 +40,21 @@ class InputReaderTest {
         assertThatThrownBy { reader.read(listOf(File("-"), File("-"))) }
             .isInstanceOf(InputException::class.java)
     }
+
+    @Test
+    fun `does not read stdin when the terminal probe rejects empty input`() {
+        var read = false
+        val reader = InputReader(stdin = { read = true; "unused" }, terminal = { true })
+        assertThatThrownBy { reader.read(emptyList()) }.isInstanceOf(InputException::class.java)
+        assertThat(read).isFalse()
+    }
+
+    @Test
+    fun `does not probe the terminal when files are given`(@TempDir dir: Path) {
+        val file = dir.resolve("A.java").toFile().apply { writeText("class A {}") }
+        var probed = false
+        val reader = InputReader(stdin = { "unused" }, terminal = { probed = true; true })
+        assertThat(reader.read(listOf(file))).containsExactly("class A {}")
+        assertThat(probed).isFalse()
+    }
 }

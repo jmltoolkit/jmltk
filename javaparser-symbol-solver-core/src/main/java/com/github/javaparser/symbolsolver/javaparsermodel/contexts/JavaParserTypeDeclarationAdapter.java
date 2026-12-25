@@ -200,7 +200,7 @@ public class JavaParserTypeDeclarationAdapter {
      * TODO: Edit to remove return of null (favouring a return of optional)
      * @return A ResolvedTypeDeclaration matching the {@param name}, null otherwise
      */
-    private ResolvedTypeDeclaration checkAncestorsForType(String name, ResolvedReferenceTypeDeclaration declaration) {
+    static ResolvedTypeDeclaration checkAncestorsForType(String name, ResolvedReferenceTypeDeclaration declaration) {
         for (ResolvedReferenceType ancestor : declaration.getAncestors(true)) {
             try {
                 // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...

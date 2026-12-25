@@ -274,6 +274,27 @@ class ScopeOfDeclarationTest {
         }
     }
 
+    /** A local class and an anonymous class inherit the fields of their supertypes that are not private (8.2). */
+    @Test
+    void inheritedField() {
+        assertTypes("class A { long x; } class L extends A { void m() { use(x); } }", "long");
+        assertTypes("interface I { long x = 1; } class L implements I { void m() { use(x); } }", "long");
+        assertTypes("interface I { long x = 1; } record R() implements I { long m() { return x; } }", "long");
+        assertTypes("class A { long x; } new A() { void m() { use(x); } };", "long");
+        assertTypes("class A { private long x; } class L extends A { void m() { use(x); } }", "int[]");
+        assertTypes("class A { private long x; } new A() { void m() { use(x); } };", "int[]");
+        assertTypes(
+                "class A { long x; } class B extends A { private int x; } new B() { void m() { use(x); } };", "int[]");
+    }
+
+    /** An anonymous class inherits the member types of all its supertypes (8.5), here {@code Map.Entry}. */
+    @Test
+    void inheritedMemberType() {
+        assertTypes(
+                "new java.util.concurrent.ConcurrentSkipListMap<Long, Long>() { void m(Entry<Long, Long> x) { use(x); } };",
+                "java.util.Map.Entry<java.lang.Long, java.lang.Long>");
+    }
+
     /** The parameters of a compact constructor are declared implicitly (8.10.4.2). */
     @Test
     void parameterOfCompactConstructor() {

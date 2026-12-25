@@ -401,16 +401,13 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
             return ancestors;
         }
 
-        Optional<String> qualifiedName = wrappedNode.getFullyQualifiedName();
-        if (!qualifiedName.isPresent()) {
-            return ancestors;
-        }
+        String qualifiedName = getQualifiedName();
 
         try {
             // If a superclass is found, add it as an ancestor
             Optional<ResolvedReferenceType> superClass = getSuperClass();
             if (superClass.isPresent()) {
-                if (isAncestor(superClass.get(), qualifiedName.get())) {
+                if (isAncestor(superClass.get(), qualifiedName)) {
                     ancestors.add(superClass.get());
                 }
             }
@@ -428,7 +425,7 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
             try {
                 // If an implemented interface is found, add it as an ancestor
                 ResolvedReferenceType rrt = toReferenceType(implemented);
-                if (isAncestor(rrt, qualifiedName.get())) {
+                if (isAncestor(rrt, qualifiedName)) {
                     ancestors.add(rrt);
                 }
             } catch (UnsolvedSymbolException e) {

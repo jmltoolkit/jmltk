@@ -6,6 +6,9 @@ package com.github.javaparser.symbolsolver.javaparsermodel;
 
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.SimpleName;
+import com.github.javaparser.ast.nodeTypes.NodeWithBody;
 import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.visitor.GenericVisitorWithDefaults;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
@@ -13,7 +16,8 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 
 import java.util.List;
-import java.util.Optional;
+
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 /**
  * When deciding into which scope pattern variables should be introduced, it is sometimes necessary to determine whether
@@ -108,8 +112,15 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(BlockStmt block, Void unused) {
-        return block.getStatements().isEmpty()
-                || block.getStatements().getOLast().get().accept(this, unused);
+        return canCompleteNormally(block.getStatements());
+    }
+
+    /**
+     * Checks all statements, because a JML annotation can follow the last Java statement. Every Java statement in front
+     * of the last one can complete normally, since the last one would be unreachable otherwise.
+     */
+    private boolean canCompleteNormally(List<Statement> statements) {
+        return statements.stream().allMatch(statement -> statement.accept(this, null));
     }
 
     /**
@@ -119,20 +130,7 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(LabeledStmt labeledStmt, Void unused) {
-        if (labeledStmt.getStatement().accept(this, unused)) {
-            return true;
-        }
-
-        List<BreakStmt> matchingBreaks = labeledStmt.findAll(
-                BreakStmt.class,
-                breakStmt -> breakStmt.getLabel().isPresent()
-                        && breakStmt
-                                .getLabel()
-                                .get()
-                                .getIdentifier()
-                                .equals(labeledStmt.getLabel().getIdentifier()));
-
-        return !matchingBreaks.isEmpty();
+        return labeledStmt.getStatement().accept(this, unused) || containsExitingBreak(labeledStmt);
     }
 
     /**
@@ -158,41 +156,7 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(WhileStmt whileStmt, Void unused) {
-        /**
-         * FIXME: To implement this properly, constant expression evaluation would need to be implemented.
-         *  this is specifically necessary for the first statement in the docstring.
-         *
-         * Simply returning true here will only cause issues where the while statement is the only statement, or the
-         * last statement in a block for which it should be determined if it completes normally. For example, keeping
-         * in mind the rule:
-         *   A pattern variable is introduced by if (e) S iff
-         *     (i) it is introduced by e when false and
-         *     (ii) S cannot complete normally.
-         *
-         * {@code
-         * while(true) {}
-         * }
-         * cannot complete normally since
-         *   (i) the condition is a constant expression with value true and
-         *   (ii) there is no break statement that exits the loop.
-         *
-         * Therefore, in:
-         * {@code
-         * if (!(x instanceof Foo f)) {
-         *     while (true) {}
-         * }
-         * System.out.println(f);
-         * }
-         * the if statement should introduce the variable f into scope, so the f that is printed should be the pattern
-         * variable.
-         *
-         * Simply returning true in this visit method would mean that {@code while (true) {}} is erroneously considered
-         * to complete normally and this example will not be handled correctly.
-         *
-         * As long as the last statement is not the while, however, JavaParser will still handle this correctly for
-         * compiling code.
-         */
-        return true;
+        return !isConstantTrue(whileStmt.getCondition()) || containsExitingBreak(whileStmt);
     }
 
     /**
@@ -209,8 +173,9 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(DoStmt doStmt, Void unused) {
-        // FIXME: See comment in while visit method
-        return true;
+        return containsExitingBreak(doStmt)
+                || (!isConstantTrue(doStmt.getCondition())
+                        && (doStmt.getBody().accept(this, unused) || containsContinue(doStmt)));
     }
 
     /**
@@ -221,8 +186,19 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(ForStmt forStmt, Void unused) {
-        // FIXME: See comment in while visit method
-        return true;
+        return (forStmt.getCompare().isPresent()
+                        && !isConstantTrue(forStmt.getCompare().get()))
+                || containsExitingBreak(forStmt);
+    }
+
+    /**
+     * FIXME: The literal true is the only constant expression with value true that this method recognizes. Other
+     *  constant expressions (JLS 15.29), for example constant variables, need constant expression evaluation.
+     */
+    private static boolean isConstantTrue(Expression condition) {
+        Expression expression = Expression.EXCLUDE_ENCLOSED_EXPR.apply(condition);
+        return expression.isBooleanLiteralExpr()
+                && expression.asBooleanLiteralExpr().getValue();
     }
 
     /**
@@ -283,24 +259,18 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
             // In this case, the switch stmt is a classic switch, so check:
             // - The last statement in the switch block can complete normally.
             // - There is at least one switch label after the last switch block statement group.
-            SwitchEntry lastEntry = entries.getOLast().get();
-            if (lastEntry.getStatements().isEmpty()) {
-                return true;
-            }
-
-            Statement lastStmt = lastEntry.getStatements().getOLast().get();
-            if (lastStmt.accept(this, unused)) {
+            if (canCompleteNormally(entries.getOLast().get().getStatements())) {
                 return true;
             }
         } else if (entries.stream().anyMatch(entry -> switchRuleCompletesNormally(entry, unused))) {
             return true;
         }
 
-        if (containsCorrespondingBreak(switchStmt)) {
+        if (containsExitingBreak(switchStmt)) {
             return true;
         }
 
-        if (!isEnhanced(switchStmt) && !entries.stream().anyMatch(entry -> entry.isDefault())) {
+        if (!entries.stream().anyMatch(entry -> entry.isDefault()) && !isEnhanced(switchStmt)) {
             return true;
         }
 
@@ -328,39 +298,80 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
     }
 
     /**
-     * @param statement should be one of: SwitchStatement, WhileStatement, DoStatement, ForStatement
+     * @param statement should be one of: SwitchStatement, WhileStatement, DoStatement, ForStatement, LabeledStatement
      * @return true if a break corresponding to the statement is found; false otherwise
      */
     public static boolean containsCorrespondingBreak(Statement statement) {
-        List<BreakStmt> breakStatements = statement.findAll(
-                BreakStmt.class, breakStmt -> !breakStmt.getLabel().isPresent());
+        return statement
+                .findFirst(BreakStmt.class, breakStmt -> getBreakTarget(breakStmt) == statement)
+                .isPresent();
+    }
 
-        for (BreakStmt breakStmt : breakStatements) {
-            Optional<Node> maybeParentNode = breakStmt.getParentNode();
-            while (true) {
-                if (!maybeParentNode.isPresent()) {
-                    throw new IllegalStateException("Found AST node without a parent in subtree of Statement");
-                }
+    /**
+     * Checks whether a statement contains a break statement that exits it (JLS 14.22).
+     */
+    private boolean containsExitingBreak(Statement statement) {
+        return statement
+                .findFirst(
+                        BreakStmt.class,
+                        breakStmt -> getBreakTarget(breakStmt) == statement && transfersControl(breakStmt, statement))
+                .isPresent();
+    }
 
-                Node parentNode = maybeParentNode.get();
+    /**
+     * Checks whether a do statement contains a continue statement that continues it (JLS 14.22).
+     */
+    private boolean containsContinue(DoStmt doStmt) {
+        return doStmt.findFirst(
+                        ContinueStmt.class,
+                        continueStmt ->
+                                getContinueTarget(continueStmt) == doStmt && transfersControl(continueStmt, doStmt))
+                .isPresent();
+    }
 
-                if (parentNode instanceof SwitchStmt
-                        || parentNode instanceof WhileStmt
-                        || parentNode instanceof DoStmt
-                        || parentNode instanceof ForStmt
-                        || parentNode instanceof ForEachStmt) {
-                    if (parentNode == statement) {
-                        return true;
-                    } else {
-                        break;
-                    }
-                }
+    /**
+     * A break or continue statement in a try block or a catch clause transfers control to its target only if the finally
+     * clause can complete normally (JLS 14.15, 14.16).
+     */
+    private boolean transfersControl(Statement jump, Statement target) {
+        return target.findAll(TryStmt.class, jump::isDescendantOf).stream()
+                .flatMap(tryStmt -> tryStmt.getFinallyBlock().stream())
+                .allMatch(finallyBlock -> jump.isDescendantOf(finallyBlock) || finallyBlock.accept(this, null));
+    }
 
-                maybeParentNode = maybeParentNode.flatMap(node -> node.getParentNode());
-            }
-        }
+    /**
+     * The target of a break statement is the enclosing labeled statement with its label. Without a label it is the
+     * innermost enclosing switch, while, do, or for statement (JLS 14.15).
+     */
+    private static Statement getBreakTarget(BreakStmt breakStmt) {
+        return breakStmt
+                .findAncestor(
+                        ancestor -> breakStmt.getLabel().isPresent()
+                                ? hasLabel(ancestor, breakStmt.getLabel().get())
+                                : ancestor.isSwitchStmt() || ancestor instanceof NodeWithBody,
+                        Statement.class)
+                .orElse(null);
+    }
 
-        return false;
+    /**
+     * The target of a continue statement is the enclosing while, do, or for statement with its label. Without a label it
+     * is the innermost enclosing one (JLS 14.16).
+     */
+    private static Statement getContinueTarget(ContinueStmt continueStmt) {
+        return continueStmt
+                .findAncestor(
+                        ancestor -> ancestor instanceof NodeWithBody
+                                && (!continueStmt.getLabel().isPresent()
+                                        || hasLabel(
+                                                demandParentNode(ancestor),
+                                                continueStmt.getLabel().get())),
+                        Statement.class)
+                .orElse(null);
+    }
+
+    private static boolean hasLabel(Node node, SimpleName label) {
+        return node instanceof LabeledStmt labeledStmt
+                && labeledStmt.getLabel().getIdentifier().equals(label.getIdentifier());
     }
 
     /**
@@ -375,8 +386,9 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     private static boolean isEnhanced(SwitchStmt stmt) {
         for (SwitchEntry entry : stmt.getEntries()) {
-            if (entry.isDefault() || entry.getLabels().stream().anyMatch(label -> label.isNullLiteralExpr())) {
-                return false;
+            if (entry.getLabels().stream()
+                    .anyMatch(label -> label.isNullLiteralExpr() || label.isComponentPatternExpr())) {
+                return true;
             }
         }
 

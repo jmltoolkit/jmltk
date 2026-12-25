@@ -14,14 +14,12 @@ import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.AbstractJavaParserContext;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Context for a KeY {@code ccatch(SomeException t) { ... }} branch: the exception parameter is visible inside the
@@ -46,20 +44,6 @@ public class KeyCcatchParameterContext extends AbstractJavaParserContext<KeyCcat
         }
 
         return solveSymbolInParentContext(name);
-    }
-
-    @Override
-    public Optional<Value> solveSymbolAsValue(String name) {
-        if (wrappedNode.getParameter().isPresent()) {
-            SymbolDeclarator sb = JavaParserFactory.getSymbolDeclarator(
-                    wrappedNode.getParameter().get(), typeSolver);
-            Optional<Value> symbolReference = solveWithAsValue(sb, name);
-            if (symbolReference.isPresent()) {
-                return symbolReference;
-            }
-        }
-
-        return solveSymbolAsValueInParentContext(name);
     }
 
     @Override

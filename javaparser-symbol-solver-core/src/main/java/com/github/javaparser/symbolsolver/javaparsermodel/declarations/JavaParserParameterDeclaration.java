@@ -42,7 +42,8 @@ public class JavaParserParameterDeclaration implements ResolvedParameterDeclarat
 
     @Override
     public ResolvedType getType() {
-        if (wrappedNode.getType().isUnknownType()
+        // The type of a parameter of a lambda expression is inferred if it is omitted or var (JLS 15.27.1)
+        if ((wrappedNode.getType().isUnknownType() || wrappedNode.getType().isVarType())
                 && JavaParserFactory.getContext(wrappedNode, typeSolver) instanceof LambdaExprContext) {
             Optional<Value> value = JavaParserFactory.getContext(wrappedNode, typeSolver)
                     .solveSymbolAsValue(wrappedNode.getNameAsString());

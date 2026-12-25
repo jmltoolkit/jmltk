@@ -29,4 +29,10 @@ class ForEachStmtTest {
                 statement.getVariableDeclarator().getType());
         assertEquals("o", statement.getVariableDeclarator().getName().getIdentifier());
     }
+
+    @Test
+    void parentOfContracts() {
+        ForEachStmt statement = parseStatement("for (int i : ints) {}").asForEachStmt();
+        assertSame(statement, statement.getContracts().getParentNode().get());
+    }
 }

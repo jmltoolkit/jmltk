@@ -36,7 +36,7 @@ import static com.github.javaparser.utils.Utils.assertNotNull;
  */
 public class ForEachStmt extends Statement implements NodeWithBody<ForEachStmt>, NodeWithContracts<ForEachStmt> {
 
-    private NodeList<JmlContract> contracts = new NodeList<>();
+    private NodeList<JmlContract> contracts;
 
     private VariableDeclarationExpr variable;
 
@@ -260,13 +260,8 @@ public class ForEachStmt extends Statement implements NodeWithBody<ForEachStmt>,
     /**
      * This constructor is used by the parser and is considered private.
      */
-    @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ForEachStmt(TokenRange tokenRange, VariableDeclarationExpr variable, Expression iterable, Statement body) {
-        super(tokenRange);
-        setVariable(variable);
-        setIterable(iterable);
-        setBody(body);
-        customInitialization();
+        this(tokenRange, variable, iterable, body, new NodeList<>());
     }
 
     @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")

@@ -136,27 +136,17 @@ public class AnonymousClassDeclarationContext extends AbstractJavaParserContext<
             return typeArgumentsMatch.get();
         }
 
-        // Look into extended classes and implemented interfaces
-        for (ResolvedReferenceType ancestor : myDeclaration.getAncestors()) {
-            // look at names of extended classes and implemented interfaces (this may not be important because they are
-            // checked in CompilationUnitContext)
-            Optional<ResolvedReferenceTypeDeclaration> optionalTypeDeclaration = ancestor.getTypeDeclaration();
-            if (optionalTypeDeclaration.isPresent()) {
-                ResolvedReferenceTypeDeclaration typeDeclaration = optionalTypeDeclaration.get();
-                if (typeDeclaration.getName().equals(name)) {
-                    return SymbolReference.solved(typeDeclaration);
-                }
-                // look into internal types of extended classes and implemented interfaces
-                try {
-                    for (ResolvedTypeDeclaration internalTypeDeclaration : typeDeclaration.internalTypes()) {
-                        if (internalTypeDeclaration.getName().equals(name)) {
-                            return SymbolReference.solved(internalTypeDeclaration);
-                        }
-                    }
-                } catch (UnsupportedOperationException e) {
-                    // just continue using the next ancestor
-                }
-            }
+        // look at names of extended classes and implemented interfaces (this may not be important because they are
+        // checked in CompilationUnitContext)
+        if (myDeclaration.getSuperTypeDeclaration().getName().equals(name)) {
+            return SymbolReference.solved(myDeclaration.getSuperTypeDeclaration());
+        }
+
+        // look into internal types of extended classes and implemented interfaces
+        ResolvedTypeDeclaration inheritedType =
+                JavaParserTypeDeclarationAdapter.checkAncestorsForType(name, myDeclaration);
+        if (inheritedType != null) {
+            return SymbolReference.solved(inheritedType);
         }
 
         return solveTypeInParentContext(name, typeArguments);
@@ -166,8 +156,8 @@ public class AnonymousClassDeclarationContext extends AbstractJavaParserContext<
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
         Preconditions.checkArgument(typeSolver != null);
 
-        if (myDeclaration.hasField(name)) {
-            return SymbolReference.solved(myDeclaration.getField(name));
+        if (myDeclaration.hasVisibleField(name)) {
+            return SymbolReference.solved(myDeclaration.getVisibleField(name));
         }
 
         return solveSymbolInParentContext(name);

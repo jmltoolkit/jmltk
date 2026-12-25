@@ -134,20 +134,19 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
         // Only add the super type if it is present (e.g. java.lang.Object has no super class)
         getSuperClass().ifPresent(builder::add);
 
-        // All all ancestors of the super type..?
-        builder.addAll(superTypeDeclaration.asReferenceType().getAncestors(acceptIncompleteList));
-
         return builder.build();
     }
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-
-        List<JavaParserFieldDeclaration> myFields = findMembersOfKind(FieldDeclaration.class).stream()
-                .flatMap(field -> field.getVariables().stream()
-                        .map(variable -> new JavaParserFieldDeclaration(variable, typeSolver)))
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        return findMembersOfKind(FieldDeclaration.class).stream()
+                .flatMap(field -> field.getVariables().stream())
+                .map(variable -> new JavaParserFieldDeclaration(variable, typeSolver))
                 .collect(Collectors.toList());
+    }
 
+    @Override
+    public List<ResolvedFieldDeclaration> getAllFields() {
         // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
         List<ResolvedFieldDeclaration> superClassFields = getSuperClass()
                 .orElseThrow(() -> new RuntimeException("super class unexpectedly empty"))
@@ -165,7 +164,7 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
                 .collect(Collectors.toList());
 
         return ImmutableList.<ResolvedFieldDeclaration>builder()
-                .addAll(myFields)
+                .addAll(getDeclaredFields())
                 .addAll(superClassFields)
                 .addAll(interfaceFields)
                 .build();

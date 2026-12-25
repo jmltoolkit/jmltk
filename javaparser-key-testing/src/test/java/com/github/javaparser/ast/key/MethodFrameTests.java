@@ -44,6 +44,11 @@ public class MethodFrameTests {
         loadAndResolveAll(new File("src/test/resources/nameResolution/B.java"));
     }
 
+    @Test
+    void mftestC() throws IOException {
+        loadAndResolveAll(new File("src/test/resources/nameResolution/C.java"));
+    }
+
     private void loadAndResolveAll(File file) throws IOException {
         final ParserConfiguration configuration = new ParserConfiguration();
         configuration.setSymbolResolver(new JavaSymbolSolver(new CombinedTypeSolver(

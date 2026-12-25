@@ -10,7 +10,6 @@ import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
@@ -53,18 +52,6 @@ public class ClassOrInterfaceDeclarationContext extends AbstractJavaParserContex
 
         // then to parent
         return solveSymbolInParentContext(name);
-    }
-
-    @Override
-    public Optional<Value> solveSymbolAsValue(String name) {
-        if (typeSolver == null) throw new IllegalArgumentException();
-
-        if (this.getDeclaration().hasField(name)) {
-            return Optional.of(Value.from(this.getDeclaration().getField(name)));
-        }
-
-        // then to parent
-        return solveSymbolAsValueInParentContext(name);
     }
 
     @Override

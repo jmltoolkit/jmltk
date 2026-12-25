@@ -5,15 +5,17 @@
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.BodyDeclaration;
+import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.nodeTypes.NodeWithOptionalScope;
+import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.TypeVariableResolutionCapability;
@@ -21,10 +23,8 @@ import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.PatternVariableVisitor;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserSymbolDeclaration;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserTypePatternDeclaration;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 import static com.github.javaparser.ast.expr.MatchAllPatternExpr.UNNAMED_PLACEHOLDER;
 import static com.github.javaparser.resolution.Navigator.demandParentNode;
@@ -84,33 +84,19 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
 
     @Override
     public final Optional<Context> getParent() {
-        Node parentNode = wrappedNode.getParentNode().orElse(null);
-
-        // Resolution of the scope of the method call expression is delegated to parent
-        // context.
-        if (parentNode instanceof MethodCallExpr) {
-            MethodCallExpr parentCall = (MethodCallExpr) parentNode;
-            boolean found = parentCall.getArguments().contains(wrappedNode);
-            if (found) {
-                Node notMethod = parentNode;
-                while (notMethod instanceof MethodCallExpr) {
-                    notMethod = demandParentNode(notMethod);
-                }
-                return Optional.of(JavaParserFactory.getContext(notMethod, typeSolver));
-            }
-        }
-        Node notMethodNode = parentNode;
+        Node notMethodNode = wrappedNode.getParentNode().orElse(null);
         // To avoid loops JP must ensure that the scope of the parent context
         // is not the same as the current node.
         // For most part, this can be achieved that the scope of the nodes is different,
         // but in some cases, we may have loops of length > 1. This is the case for expressions
         // that have something like a "receiver" - field accesses, method calls and the
         // non-static inner class variant of constructor calls. We handle these by just
-        // skipping all method calls, field accesses, and all constructor calls that have
-        // a receiver (i.e., outer.new Inner()), as identified by hasScope.
+        // skipping all method calls, field accesses, and all constructor calls. Only a member
+        // of an anonymous class has the constructor call as its parent context, because the
+        // scope of the members is the class body (JLS 6.3).
         while (notMethodNode instanceof MethodCallExpr
                 || notMethodNode instanceof FieldAccessExpr
-                || (notMethodNode instanceof ObjectCreationExpr && notMethodNode.hasScope())
+                || (notMethodNode instanceof ObjectCreationExpr && !(wrappedNode instanceof BodyDeclaration))
                 || (notMethodNode != null
                         && notMethodNode.hasScope()
                         && getScope(notMethodNode).equals(wrappedNode))) {
@@ -134,49 +120,44 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
         if (!optionalParentContext.isPresent()) {
             return SymbolReference.unsolved();
         }
+        AbstractJavaParserContext<?> parentContext = (AbstractJavaParserContext<?>) optionalParentContext.get();
+        Node child = wrappedNode;
+        while (demandParentNode(child) != parentContext.wrappedNode) {
+            child = demandParentNode(child);
+        }
+        return parentContext.solveSymbolExposedToChild(name, child);
+    }
 
-        // First check if there are any pattern expressions available to this node.
-        Context parentContext = optionalParentContext.get();
-        if (parentContext instanceof BinaryExprContext
-                || parentContext instanceof IfStatementContext
-                || parentContext instanceof SwitchEntryContext) {
-            List<TypePatternExpr> typePatternExprs =
-                    parentContext.typePatternExprsExposedToChild(this.getWrappedNode());
-
-            List<TypePatternExpr> localResolutionResults = typePatternExprs.stream()
-                    .filter(vd -> vd.getNameAsString().equals(name))
-                    .collect(Collectors.toList());
-
-            switch (localResolutionResults.size()) {
-                case 0:
-                    // Delegate solving to the parent context.
-                    return parentContext.solveSymbol(name);
-
-                case 1:
-                    TypePatternExpr typePatternExpr =
-                            localResolutionResults.get(0).asTypePatternExpr();
-                    JavaParserTypePatternDeclaration decl =
-                            JavaParserSymbolDeclaration.patternVar(typePatternExpr, typeSolver);
-                    return SymbolReference.solved(decl);
-
-                default:
-                    throw new IllegalStateException("Unexpectedly more than one reference in scope");
+    /**
+     * Solves a name that occurs in the given child of the wrapped node. A local variable or a pattern variable declared
+     * in the wrapped node is a candidate only if its scope includes the child (JLS 6.3).
+     *
+     * @param name the name to solve
+     * @param child the child of the wrapped node in which the name occurs
+     * @return the declaration that the name denotes
+     */
+    protected SymbolReference<? extends ResolvedValueDeclaration> solveSymbolExposedToChild(String name, Node child) {
+        if (child instanceof AnnotationExpr || child instanceof Type) {
+            // the scope of a member or a parameter is the body of its class or method, not the annotations and types
+            // in front of the body
+            return solveSymbolInParentContext(name);
+        }
+        for (VariableDeclarator variable : localVariablesExposedToChild(child)) {
+            if (variable.getNameAsString().equals(name)) {
+                return SymbolReference.solved(JavaParserSymbolDeclaration.localVar(variable, typeSolver));
             }
         }
-
-        return parentContext.solveSymbol(name);
+        for (TypePatternExpr pattern : typePatternExprsExposedToChild(child)) {
+            if (pattern.getNameAsString().equals(name)) {
+                return SymbolReference.solved(JavaParserSymbolDeclaration.patternVar(pattern, typeSolver));
+            }
+        }
+        return solveSymbol(name);
     }
 
     ///
     /// Protected methods
     ///
-
-    protected Optional<Value> solveWithAsValue(SymbolDeclarator symbolDeclarator, String name) {
-        return symbolDeclarator.getSymbolDeclarations().stream()
-                .filter(d -> d.getName().equals(name))
-                .map(Value::from)
-                .findFirst();
-    }
 
     protected Collection<ResolvedReferenceTypeDeclaration> findTypeDeclarations(Optional<Expression> optScope) {
         if (optScope.isPresent()) {
@@ -386,19 +367,6 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
         }
 
         return discoveredTypePatterns;
-    }
-
-    public SymbolReference<? extends ResolvedValueDeclaration> findExposedPatternInParentContext(
-            Node parent, String name) {
-        Context context = JavaParserFactory.getContext(parent, typeSolver);
-        List<TypePatternExpr> patternVariablesExposedToWrappedNode =
-                context.typePatternExprsExposedToChild(wrappedNode);
-        for (TypePatternExpr typePatternExpr : patternVariablesExposedToWrappedNode) {
-            if (typePatternExpr.getNameAsString().equals(name)) {
-                return SymbolReference.solved(JavaParserSymbolDeclaration.patternVar(typePatternExpr, typeSolver));
-            }
-        }
-        return SymbolReference.unsolved();
     }
 
     @Override

@@ -7,24 +7,20 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.nodeTypes.NodeWithStatements;
 import com.github.javaparser.ast.stmt.ForStmt;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.NormalCompletionVisitor;
 import com.github.javaparser.symbolsolver.javaparsermodel.PatternVariableResult;
 import com.github.javaparser.symbolsolver.javaparsermodel.PatternVariableVisitor;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserSymbolDeclaration;
 
+import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
-
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 public class ForStatementContext extends StatementContext<ForStmt> {
 
@@ -84,30 +80,6 @@ public class ForStatementContext extends StatementContext<ForStmt> {
     }
 
     @Override
-    public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
-        for (Expression expression : wrappedNode.getInitialization()) {
-            if (expression instanceof VariableDeclarationExpr) {
-                VariableDeclarationExpr variableDeclarationExpr = (VariableDeclarationExpr) expression;
-                for (VariableDeclarator variableDeclarator : variableDeclarationExpr.getVariables()) {
-                    if (variableDeclarator.getName().getId().equals(name)) {
-                        return SymbolReference.solved(
-                                JavaParserSymbolDeclaration.localVar(variableDeclarator, typeSolver));
-                    }
-                }
-            } else if (!(expression instanceof AssignExpr
-                    || expression instanceof MethodCallExpr
-                    || expression instanceof UnaryExpr)) {
-                throw new UnsupportedOperationException(expression.getClass().getCanonicalName());
-            }
-        }
-
-        if (demandParentNode(wrappedNode) instanceof NodeWithStatements) {
-            return StatementContext.solveInBlock(name, typeSolver, wrappedNode);
-        }
-        return solveSymbolInParentContext(name);
-    }
-
-    @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name,
             List<ResolvedType> argumentsTypes,
@@ -117,10 +89,18 @@ public class ForStatementContext extends StatementContext<ForStmt> {
         return solveMethodInParentContext(name, argumentsTypes, false, invocationContext);
     }
 
+    /**
+     * The scope of a local variable declared in the ForInit part of a basic for statement includes the Expression and
+     * ForUpdate parts and the contained statement (JLS 6.3). For JML it also includes the loop specification (JML
+     * reference manual 11.10).
+     */
     @Override
     public List<VariableDeclarator> localVariablesExposedToChild(Node child) {
         List<VariableDeclarator> res = new LinkedList<>();
         for (Expression expression : wrappedNode.getInitialization()) {
+            if (expression == child) {
+                return Collections.emptyList();
+            }
             if (expression instanceof VariableDeclarationExpr) {
                 VariableDeclarationExpr variableDeclarationExpr = (VariableDeclarationExpr) expression;
                 res.addAll(variableDeclarationExpr.getVariables());

@@ -17,7 +17,6 @@ import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclar
 import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
@@ -65,21 +64,6 @@ public abstract class AbstractMethodLikeDeclarationContext<
 
         // If no generic types on the method declaration, continue to solve elsewhere as usual.
         return solveGenericTypeInParentContext(name);
-    }
-
-    @Override
-    public final Optional<Value> solveSymbolAsValue(String name) {
-        for (Parameter parameter : wrappedNode.getParameters()) {
-            SymbolDeclarator sb = JavaParserFactory.getSymbolDeclarator(parameter, typeSolver);
-            Optional<Value> symbolReference = solveWithAsValue(sb, name);
-            if (symbolReference.isPresent()) {
-                // Perform parameter type substitution as needed
-                return symbolReference;
-            }
-        }
-
-        // if nothing is found we should ask the parent context
-        return solveSymbolAsValueInParentContext(name);
     }
 
     @Override

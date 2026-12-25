@@ -29,7 +29,6 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserEnumDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.github.javaparser.utils.Log;
@@ -906,24 +905,8 @@ public class JavaParserFacade {
      */
     public ResolvedType getTypeOfThisIn(Node node) {
         // TODO consider static methods
-        if (node instanceof ClassOrInterfaceDeclaration) {
-            return new ReferenceTypeImpl(getTypeDeclaration((ClassOrInterfaceDeclaration) node));
-        }
-        if (node instanceof RecordDeclaration) {
-            return new ReferenceTypeImpl(getTypeDeclaration((RecordDeclaration) node));
-        }
-        if (node instanceof EnumDeclaration) {
-            JavaParserEnumDeclaration enumDeclaration =
-                    new JavaParserEnumDeclaration((EnumDeclaration) node, typeSolver);
-            return new ReferenceTypeImpl(enumDeclaration);
-        }
-        if (node instanceof ObjectCreationExpr
-                && ((ObjectCreationExpr) node).getAnonymousClassBody().isPresent()) {
-            JavaParserAnonymousClassDeclaration anonymousDeclaration =
-                    new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) node, typeSolver);
-            return new ReferenceTypeImpl(anonymousDeclaration);
-        }
-        return getTypeOfThisIn(demandParentNode(node));
+        return new ReferenceTypeImpl(getTypeDeclaration(
+                node instanceof TypeDeclaration ? node : findContainingTypeDeclOrObjectCreationExpr(node)));
     }
 
     public ResolvedReferenceTypeDeclaration getTypeDeclaration(TypeDeclaration<?> typeDeclaration) {

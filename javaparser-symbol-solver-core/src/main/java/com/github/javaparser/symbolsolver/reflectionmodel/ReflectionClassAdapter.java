@@ -5,7 +5,6 @@
 package com.github.javaparser.symbolsolver.reflectionmodel;
 
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
@@ -15,10 +14,10 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 
 import java.lang.annotation.Annotation;
-import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.TypeVariable;
 import java.util.*;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -38,11 +37,11 @@ class ReflectionClassAdapter {
     }
 
     public Optional<ReferenceTypeImpl> getSuperClass() {
-        if (clazz.getGenericSuperclass() == null) {
+        java.lang.reflect.Type superType = orElseRaw(clazz::getGenericSuperclass, clazz::getSuperclass);
+        if (superType == null) {
             // There isn't a super class (e.g. when this refers to java.lang.Object)
             return Optional.empty();
         }
-        java.lang.reflect.Type superType = clazz.getGenericSuperclass();
         if (superType instanceof ParameterizedType) {
             ParameterizedType parameterizedType = (ParameterizedType) superType;
             List<ResolvedType> typeParameters = Arrays.stream(parameterizedType.getActualTypeArguments())
@@ -56,7 +55,7 @@ class ReflectionClassAdapter {
 
     public List<ResolvedReferenceType> getInterfaces() {
         List<ResolvedReferenceType> interfaces = new ArrayList<>();
-        for (java.lang.reflect.Type superInterface : clazz.getGenericInterfaces()) {
+        for (java.lang.reflect.Type superInterface : orElseRaw(clazz::getGenericInterfaces, clazz::getInterfaces)) {
             if (superInterface instanceof ParameterizedType) {
                 ParameterizedType parameterizedType = (ParameterizedType) superInterface;
                 List<ResolvedType> typeParameters = Arrays.stream(parameterizedType.getActualTypeArguments())
@@ -72,6 +71,18 @@ class ReflectionClassAdapter {
             }
         }
         return interfaces;
+    }
+
+    /**
+     * Returns the supertypes with their type arguments. If the class of a type argument is missing, the supertypes are
+     * raw types.
+     */
+    private static <T> T orElseRaw(Supplier<T> supertypes, Supplier<? extends T> rawSupertypes) {
+        try {
+            return supertypes.get();
+        } catch (TypeNotPresentException e) {
+            return rawSupertypes.get();
+        }
     }
 
     public List<ResolvedReferenceType> getAncestors() {
@@ -92,62 +103,18 @@ class ReflectionClassAdapter {
         return ancestors;
     }
 
-    public ResolvedFieldDeclaration getField(String name) {
-        for (Field field : clazz.getDeclaredFields()) {
-            if (field.getName().equals(name)) {
-                return new ReflectionFieldDeclaration(field, typeSolver);
-            }
+    /**
+     * Returns the declared fields. Reflection does not return them if the class of the type of a field is missing. The
+     * class file contains them.
+     */
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        try {
+            return Arrays.stream(clazz.getDeclaredFields())
+                    .map(field -> new ReflectionFieldDeclaration(field, typeSolver))
+                    .collect(Collectors.toList());
+        } catch (NoClassDefFoundError e) {
+            return ReflectionFactory.declarationInClassFile(clazz, typeSolver).getDeclaredFields();
         }
-        for (ResolvedReferenceType ancestor : typeDeclaration.getAllAncestors()) {
-            if (ancestor.getTypeDeclaration().isPresent()) {
-                ResolvedReferenceTypeDeclaration typeDeclaration =
-                        ancestor.getTypeDeclaration().get();
-                if (typeDeclaration.hasField(name)) {
-                    ReflectionFieldDeclaration reflectionFieldDeclaration =
-                            (ReflectionFieldDeclaration) typeDeclaration.getField(name);
-                    return reflectionFieldDeclaration.replaceType(
-                            ancestor.getFieldType(name).get());
-                }
-            }
-        }
-        throw new UnsolvedSymbolException(name, "Field in " + this);
-    }
-
-    public boolean hasField(String name) {
-        // First consider fields declared on this class
-        for (Field field : clazz.getDeclaredFields()) {
-            if (field.getName().equals(name)) {
-                return true;
-            }
-        }
-
-        // Then consider fields inherited from ancestors
-        for (ResolvedReferenceType ancestor : typeDeclaration.getAllAncestors()) {
-            if (ancestor.getTypeDeclaration().isPresent()
-                    && ancestor.getTypeDeclaration().get().hasField(name)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        ArrayList<ResolvedFieldDeclaration> fields = new ArrayList<>();
-
-        // First consider fields declared on this class
-        for (Field field : clazz.getDeclaredFields()) {
-            fields.add(new ReflectionFieldDeclaration(field, typeSolver));
-        }
-
-        // Then consider fields inherited from ancestors
-        for (ResolvedReferenceType ancestor : typeDeclaration.getAllAncestors()) {
-            ancestor.getTypeDeclaration().ifPresent(ancestorTypeDeclaration -> {
-                fields.addAll(ancestorTypeDeclaration.getAllFields());
-            });
-        }
-
-        return fields;
     }
 
     public Set<ResolvedMethodDeclaration> getDeclaredMethods() {

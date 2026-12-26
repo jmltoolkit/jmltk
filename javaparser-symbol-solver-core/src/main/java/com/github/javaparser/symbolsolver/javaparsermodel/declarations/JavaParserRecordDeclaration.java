@@ -96,53 +96,8 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
      * fields by the Java compiler and runtime).
      */
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
         List<ResolvedFieldDeclaration> fields = javaParserTypeAdapter.getFieldsForDeclaredVariables();
-
-        getAncestors(true).stream()
-                .filter(ancestor -> ancestor.getTypeDeclaration().isPresent())
-                .forEach(ancestor -> ancestor.getTypeDeclaration()
-                        .get()
-                        .getAllFields()
-                        .forEach(f -> {
-                            fields.add(new ResolvedFieldDeclaration() {
-
-                                @Override
-                                public AccessSpecifier accessSpecifier() {
-                                    return f.accessSpecifier();
-                                }
-
-                                @Override
-                                public String getName() {
-                                    return f.getName();
-                                }
-
-                                @Override
-                                public ResolvedType getType() {
-                                    return ancestor.useThisTypeParametersOnTheGivenType(f.getType());
-                                }
-
-                                @Override
-                                public boolean isStatic() {
-                                    return f.isStatic();
-                                }
-
-                                @Override
-                                public boolean isVolatile() {
-                                    return f.isVolatile();
-                                }
-
-                                @Override
-                                public ResolvedTypeDeclaration declaringType() {
-                                    return f.declaringType();
-                                }
-
-                                @Override
-                                public Optional<Node> toAst() {
-                                    return f.toAst();
-                                }
-                            });
-                        }));
 
         wrappedNode
                 .getParameters()
@@ -159,7 +114,7 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
 
                     @Override
                     public ResolvedTypeDeclaration declaringType() {
-                        return wrappedNode.resolve();
+                        return JavaParserRecordDeclaration.this;
                     }
 
                     @Override
@@ -382,16 +337,9 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
             return ancestors;
         }
 
-        String qualifiedName = getQualifiedName();
-
         try {
             // If a superclass is found, add it as an ancestor
-            Optional<ResolvedReferenceType> superClass = getSuperClass();
-            if (superClass.isPresent()) {
-                if (isAncestor(superClass.get(), qualifiedName)) {
-                    ancestors.add(superClass.get());
-                }
-            }
+            getSuperClass().ifPresent(ancestors::add);
         } catch (UnsolvedSymbolException e) {
             // in case we could not resolve the super class, we may still be able to resolve (some of) the
             // implemented interfaces and so we continue gracefully with an (incomplete) list of ancestors
@@ -405,10 +353,7 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
         for (ClassOrInterfaceType implemented : wrappedNode.getImplementedTypes()) {
             try {
                 // If an implemented interface is found, add it as an ancestor
-                ResolvedReferenceType rrt = javaParserTypeAdapter.toReferenceType(implemented);
-                if (isAncestor(rrt, qualifiedName)) {
-                    ancestors.add(rrt);
-                }
+                ancestors.add(javaParserTypeAdapter.toReferenceType(implemented));
             } catch (UnsolvedSymbolException e) {
                 // in case we could not resolve some implemented interface, we may still be able to resolve the
                 // extended class or (some of) the other implemented interfaces and so we continue gracefully
@@ -422,17 +367,6 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
         }
 
         return ancestors;
-    }
-
-    private boolean isAncestor(ResolvedReferenceType candidateAncestor, String ownQualifiedName) {
-        Optional<ResolvedReferenceTypeDeclaration> resolvedReferenceTypeDeclaration =
-                candidateAncestor.getTypeDeclaration();
-        if (resolvedReferenceTypeDeclaration.isPresent()) {
-            ResolvedTypeDeclaration rtd = resolvedReferenceTypeDeclaration.get().asType();
-            // do not consider an inner or nested class as an ancestor
-            return !rtd.hasInternalType(ownQualifiedName);
-        }
-        return false;
     }
 
     /**

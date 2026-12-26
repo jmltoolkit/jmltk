@@ -84,23 +84,7 @@ public class JavassistEnumDeclaration extends AbstractTypeDeclaration
     }
 
     @Override
-    public ResolvedFieldDeclaration getField(String name) {
-        Optional<ResolvedFieldDeclaration> field = javassistTypeDeclarationAdapter.getDeclaredFields().stream()
-                .filter(f -> f.getName().equals(name))
-                .findFirst();
-
-        return field.orElseThrow(
-                () -> new RuntimeException("Field " + name + " does not exist in " + ctClass.getName() + "."));
-    }
-
-    @Override
-    public boolean hasField(String name) {
-        return javassistTypeDeclarationAdapter.getDeclaredFields().stream()
-                .anyMatch(f -> f.getName().equals(name));
-    }
-
-    @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
         return javassistTypeDeclarationAdapter.getDeclaredFields();
     }
 

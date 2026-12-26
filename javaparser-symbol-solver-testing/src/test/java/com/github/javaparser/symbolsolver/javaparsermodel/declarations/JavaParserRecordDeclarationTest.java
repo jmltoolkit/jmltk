@@ -20,10 +20,15 @@ import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.JavaParserTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -575,5 +580,15 @@ public class JavaParserRecordDeclarationTest {
         assertEquals("GenericBox", constructorInvocation.getType().getNameAsString());
         assertEquals("GenericBox", constructorInvocation.getType().resolve().describe());
         assertEquals("GenericBox", constructorInvocation.calculateResolvedType().describe());
+    }
+
+    /** The types of a source folder have no symbol resolver. */
+    @Test
+    void declaringTypeOfComponentInSourceFolder(@TempDir Path folder) throws IOException {
+        Files.writeString(folder.resolve("R.java"), "record R(int c) { }");
+        ResolvedReferenceTypeDeclaration type = new JavaParserTypeSolver(
+                        folder, new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_16))
+                .solveType("R");
+        assertEquals("R", type.getVisibleField("c").declaringType().getQualifiedName());
     }
 }

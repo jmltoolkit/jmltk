@@ -87,7 +87,7 @@ public class JavaParserFieldDeclaration implements ResolvedFieldDeclaration {
 
     @Override
     public AccessSpecifier accessSpecifier() {
-        return wrappedNode.getAccessSpecifier();
+        return wrappedNode.isPublic() ? AccessSpecifier.PUBLIC : wrappedNode.getAccessSpecifier();
     }
 
     @Override

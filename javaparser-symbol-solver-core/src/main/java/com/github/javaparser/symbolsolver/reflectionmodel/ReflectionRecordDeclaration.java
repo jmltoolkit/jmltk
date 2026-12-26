@@ -297,13 +297,8 @@ public class ReflectionRecordDeclaration extends AbstractTypeDeclaration
     }
 
     @Override
-    public ResolvedFieldDeclaration getField(String name) {
-        return reflectionClassAdapter.getField(name);
-    }
-
-    @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        return reflectionClassAdapter.getAllFields();
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        return reflectionClassAdapter.getDeclaredFields();
     }
 
     @Deprecated
@@ -319,11 +314,6 @@ public class ReflectionRecordDeclaration extends AbstractTypeDeclaration
     @Override
     public boolean hasDirectlyAnnotation(String canonicalName) {
         return reflectionClassAdapter.hasDirectlyAnnotation(canonicalName);
-    }
-
-    @Override
-    public boolean hasField(String name) {
-        return reflectionClassAdapter.hasField(name);
     }
 
     @Override

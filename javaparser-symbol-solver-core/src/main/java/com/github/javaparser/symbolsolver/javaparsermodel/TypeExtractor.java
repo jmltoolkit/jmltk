@@ -29,6 +29,7 @@ import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedVoidType;
+import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprResolver;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
@@ -199,13 +200,11 @@ public class TypeExtractor extends DefaultVisitorAdapter {
      * All three are lumped together into FieldAccessExpr. We need to differentiate them.
      */
     private ResolvedType solveDotExpressionType(ResolvedReferenceTypeDeclaration parentType, FieldAccessExpr node) {
-        // Fields and internal type declarations cannot have the same name.
-
         if (parentType.isEnum()
                 && parentType.asEnum().hasEnumConstant(node.getName().getId())) {
             return parentType.asEnum().getEnumConstant(node.getName().getId()).getType();
         }
-        if (parentType.hasField(node.getName().getId())) {
+        if (FieldAccessContext.denotesField(node.getName().getId(), parentType, node)) {
             return parentType.getField(node.getName().getId()).getType();
         }
         if (parentType.hasInternalType(node.getName().getId())) {

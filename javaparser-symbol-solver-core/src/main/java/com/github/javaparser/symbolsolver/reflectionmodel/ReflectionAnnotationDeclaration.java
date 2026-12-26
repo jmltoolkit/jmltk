@@ -114,8 +114,8 @@ public class ReflectionAnnotationDeclaration extends AbstractTypeDeclaration
     }
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        return reflectionClassAdapter.getAllFields();
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        return reflectionClassAdapter.getDeclaredFields();
     }
 
     @Override

@@ -385,6 +385,77 @@ public class JavaParserFacade {
     }
 
     /**
+     * Returns the type that an expression in front of a dot or {@code ::} denotes. The result is empty if the expression
+     * denotes a value.
+     *
+     * @throws UnsolvedSymbolException if the expression is a name that denotes neither a variable nor a type
+     */
+    public Optional<ResolvedReferenceTypeDeclaration> typeDenotedBy(Expression expr) {
+        if (expr instanceof TypeExpr typeExpr && typeExpr.getType() instanceof ClassOrInterfaceType type) {
+            String name = type.getNameWithScope();
+            boolean isConstructorReference = demandParentNode(expr) instanceof MethodReferenceExpr reference
+                    && reference.getIdentifier().equals("new");
+            if (isConstructorReference || !type.asString().equals(name)) {
+                // a name in front of ::new and a name with type arguments do not denote a variable (JLS 15.13)
+                return Optional.of(convertToUsage(type)
+                        .asReferenceType()
+                        .getTypeDeclaration()
+                        .get());
+            }
+            return typeDenotedBy(name, type);
+        }
+        return nameOf(expr).flatMap(name -> typeDenotedBy(name, expr));
+    }
+
+    private static Optional<String> nameOf(Expression expr) {
+        if (expr.isFieldAccessExpr()) {
+            FieldAccessExpr name = expr.asFieldAccessExpr();
+            return nameOf(name.getScope()).map(qualifier -> qualifier + "." + name.getNameAsString());
+        }
+        return expr.toNameExpr().map(NameExpr::getNameAsString);
+    }
+
+    /**
+     * Returns the type that a name denotes. The result is empty if the name denotes a variable. The meaning of the
+     * identifiers is determined from left to right. A variable has precedence over a type and a type over a package.
+     * Behind the name of a type, a field has precedence over a member type (JLS 6.4.2, 6.5.2).
+     *
+     * @param name the simple or qualified name
+     * @param node the node that contains the name
+     * @throws UnsolvedSymbolException if the name denotes neither a variable nor a type
+     */
+    public Optional<ResolvedReferenceTypeDeclaration> typeDenotedBy(String name, Node node) {
+        Context context = JavaParserFactory.getContext(node, typeSolver);
+        String[] identifiers = name.split("\\.");
+        if (context.solveSymbol(identifiers[0]).isSolved()) {
+            return Optional.empty();
+        }
+        Optional<ResolvedReferenceTypeDeclaration> type =
+                context.solveType(identifiers[0], null).getDeclaration().map(ResolvedTypeDeclaration::asReferenceType);
+        String qualifiedName = identifiers[0];
+        for (int i = 1; i < identifiers.length; i++) {
+            qualifiedName += "." + identifiers[i];
+            if (!type.isPresent()) {
+                // the identifiers in front of this one denote a package
+                type = typeSolver.tryToSolveType(qualifiedName).getDeclaration();
+            } else if (FieldAccessContext.denotesField(identifiers[i], type.get(), node)) {
+                return Optional.empty();
+            } else {
+                type = context.solveType(qualifiedName, null)
+                        .getDeclaration()
+                        .map(ResolvedTypeDeclaration::asReferenceType);
+                if (!type.isPresent()) {
+                    break;
+                }
+            }
+        }
+        if (!type.isPresent()) {
+            throw new UnsolvedSymbolException(name);
+        }
+        return type;
+    }
+
+    /**
      * Get the type associated with the node.
      * <p>
      * This method was originally intended to get the type of a value: any value has a type.
@@ -532,7 +603,7 @@ public class JavaParserFacade {
         //            → The receiver is foo (already bound at reference creation time)
         Optional<MethodUsage> result;
 
-        if (scope.isTypeExpr() && typeOfScope.isReferenceType() && !methodReferenceExpr.isScopePrimaryExpr()) {
+        if (typeDenotedBy(scope).isPresent()) {
             // JLS §15.13.1: "If the method reference expression has the form ReferenceType ::
             // [TypeArguments] Identifier, the potentially applicable methods are:"
             //

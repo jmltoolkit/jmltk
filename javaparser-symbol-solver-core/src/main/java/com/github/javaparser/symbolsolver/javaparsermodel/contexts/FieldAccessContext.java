@@ -39,7 +39,7 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
 
     @Override
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
-        if (wrappedNode.getName().toString().equals(name)) {
+        if (wrappedNode.getNameAsString().equals(name)) {
             if (wrappedNode.getScope() instanceof ThisExpr) {
                 ThisExpr scope = (ThisExpr) wrappedNode.getScope();
                 // a qualified this (MyClass.this) has the type of the enclosing class it names
@@ -73,27 +73,32 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
     @Override
     public Optional<Value> solveSymbolAsValue(String name) {
         Expression scope = wrappedNode.getScope();
-        if (wrappedNode.getName().toString().equals(name)) {
-            ResolvedType typeOfScope = JavaParserFacade.get(typeSolver).getType(scope);
-            if (typeOfScope.isArray() && ARRAY_LENGTH_FIELD_NAME.equals(name)) {
-                return Optional.of(new Value(ResolvedPrimitiveType.INT, ARRAY_LENGTH_FIELD_NAME));
-            }
-            if (typeOfScope.isReferenceType()) {
-                return solveSymbolAsValue(name, typeOfScope.asReferenceType());
-            }
-            if (typeOfScope.isConstraint()) {
-                return solveSymbolAsValue(
-                        name, typeOfScope.asConstraintType().getBound().asReferenceType());
-            }
-            return Optional.empty();
+        if (wrappedNode.getNameAsString().equals(name)) {
+            return solveFieldAsValue(name, JavaParserFacade.get(typeSolver).getType(scope));
         }
         return super.solveSymbolAsValue(name);
+    }
+
+    /**
+     * Returns the field with the given name of an expression with the given type.
+     */
+    public static Optional<Value> solveFieldAsValue(String name, ResolvedType typeOfScope) {
+        if (typeOfScope.isArray() && ARRAY_LENGTH_FIELD_NAME.equals(name)) {
+            return Optional.of(new Value(ResolvedPrimitiveType.INT, ARRAY_LENGTH_FIELD_NAME));
+        }
+        if (typeOfScope.isReferenceType()) {
+            return solveSymbolAsValue(name, typeOfScope.asReferenceType());
+        }
+        if (typeOfScope.isConstraint()) {
+            return solveFieldAsValue(name, typeOfScope.asConstraintType().getBound());
+        }
+        return Optional.empty();
     }
 
     /*
      * Try to resolve the name parameter as a field of the reference type
      */
-    private Optional<Value> solveSymbolAsValue(String name, ResolvedReferenceType type) {
+    private static Optional<Value> solveSymbolAsValue(String name, ResolvedReferenceType type) {
         Optional<ResolvedReferenceTypeDeclaration> optionalTypeDeclaration = type.getTypeDeclaration();
         if (optionalTypeDeclaration.isPresent()) {
             ResolvedReferenceTypeDeclaration typeDeclaration = optionalTypeDeclaration.get();

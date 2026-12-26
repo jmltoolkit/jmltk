@@ -4,6 +4,8 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
+import com.github.javaparser.ast.Jmlish;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.ThisExpr;
@@ -119,11 +121,25 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
                 }
             }
             try {
-                return SymbolReference.solved(
-                        rrtd.getField(wrappedNode.getName().getId()));
+                if (denotesField(name, rrtd, wrappedNode)) {
+                    return SymbolReference.solved(rrtd.getField(name));
+                }
             } catch (Throwable t) {
             }
         }
         return SymbolReference.unsolved();
+    }
+
+    /**
+     * Checks whether a name that is qualified by the given type denotes a field. The field is a member of the type (JLS
+     * 6.5.6.2, 15.11.1). In a JML annotation, it can also be a field that is not inherited, because a private field can
+     * be spec_public.
+     *
+     * @param node the node that contains the name
+     */
+    public static boolean denotesField(String name, ResolvedReferenceTypeDeclaration type, Node node) {
+        return type.isEnum() && type.asEnum().hasEnumConstant(name)
+                || type.hasVisibleField(name)
+                || node.findAncestor(Jmlish.class).isPresent() && type.hasField(name);
     }
 }

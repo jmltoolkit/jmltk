@@ -37,6 +37,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javassist.ClassPool;
 import javassist.CtClass;
+import javassist.CtField;
 import javassist.NotFoundException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -52,6 +53,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class QualifiedNameTest {
 
+    static class Superclass {
+        private static int f;
+    }
+
+    interface Constants {
+        long f = 1;
+    }
+
+    static class Subclass extends Superclass implements Constants {}
+
     static class Nested {
         static class BA {}
 
@@ -62,12 +73,127 @@ class QualifiedNameTest {
 
     enum Constant {}
 
+    /** A subclass does not inherit a private field (8.2). */
+    @Test
+    void privateFieldOfSuperclass() {
+        String types = "class A { private static int f; } interface I { long f = 1; }"
+                + " class B extends A implements I { } enum E implements I { K } record R() implements I { }";
+        for (String expression : new String[] {"B.f", "b.f", "new B().f", "bs[0].f", "E.f", "E.K.f", "R.f"}) {
+            assertDenotesLong(
+                    expression, types + " class Test { void m(B b, B[] bs) { use(%s); } void use(Object o) { } }");
+        }
+        for (String expression : new String[] {"this.f", "super.f", "C.f", "C.this.f"}) {
+            assertDenotesLong(
+                    expression, types + " class C extends B { void m() { use(%s); } void use(Object o) { } }");
+        }
+    }
+
+    /** The types of class files have the same members. */
+    @Test
+    void privateFieldOfSuperclassInClassFile() throws NotFoundException {
+        TypeSolver typeSolver = new ReflectionTypeSolver(false);
+        assertEquals(
+                "long",
+                typeSolver
+                        .solveType(Subclass.class.getCanonicalName())
+                        .getField("f")
+                        .getType()
+                        .describe());
+        assertEquals(
+                "long",
+                new JavassistClassDeclaration(ClassPool.getDefault().get(Subclass.class.getName()), typeSolver)
+                        .getField("f")
+                        .getType()
+                        .describe());
+    }
+
+    /** A declared field hides the fields of the supertypes (8.3), also if the enclosing class is a supertype. */
+    @Test
+    void fieldOfAnonymousClass() {
+        for (String expression : new String[] {"f", "this.f"}) {
+            assertDenotesLong(
+                    expression,
+                    "class A { public int f; A m() { return new A() { long f; void n() { use(%s); } }; } void use(Object o) { } }");
+        }
+    }
+
+    /** A superclass can declare a member class with the simple name of the subclass. */
+    @Test
+    void superclassWithMemberClassOfSameName() {
+        for (String expression : new String[] {"f", "this.f"}) {
+            assertDenotesLong(
+                    expression,
+                    "class B { long f; static class A { } }"
+                            + " class A extends B { void m() { use(%s); } void use(Object o) { } }");
+        }
+    }
+
+    /** A class file can contain a field whose type is not found. */
+    @Test
+    void classFileWithUnknownFieldType(@TempDir Path directory) throws Exception {
+        ClassPool classPool = new ClassPool(true);
+        classPool.makeClass("Unknown");
+        CtClass library = classPool.makeClass("Library");
+        library.addField(CtField.make("private Unknown g;", library));
+        library.addField(CtField.make("public static long f;", library));
+        library.writeFile(directory.toString());
+        try (URLClassLoader classLoader =
+                new URLClassLoader(new URL[] {directory.toUri().toURL()})) {
+            assertEquals(
+                    "long",
+                    new ClassLoaderTypeSolver(classLoader)
+                            .solveType("Library")
+                            .getField("f")
+                            .getType()
+                            .describe());
+        }
+    }
+
+    /** A class file of the unnamed package has the same package as the class files of its supertypes there (8.2). */
+    @Test
+    void inheritedFieldInUnnamedPackageOfClassFile() throws Exception {
+        ClassPool classPool = new ClassPool(true);
+        CtClass superclass = classPool.makeClass("A");
+        superclass.addField(CtField.make("static long f;", superclass));
+        CtClass subclass = classPool.makeClass("B", superclass);
+        MemoryTypeSolver typeSolver = new MemoryTypeSolver();
+        typeSolver.addDeclaration("A", new JavassistClassDeclaration(superclass, typeSolver));
+        assertEquals(
+                "long",
+                new JavassistClassDeclaration(subclass, typeSolver)
+                        .getVisibleField("f")
+                        .getType()
+                        .describe());
+    }
+
     /** The class name in front of this denotes the enclosing class, not an anonymous subclass of this class (15.8.4). */
     @Test
     void fieldOfEnclosingClass() {
         assertDenotesLong(
                 "A.this.f",
                 "class A { private long f; A m() { return new A() { public int f; void n() { use(%s); } }; } void use(Object o) { } }");
+    }
+
+    /** A supertype that is not found does not concern the names of other types. */
+    @Test
+    void typeWithUnknownSupertype() {
+        String types = "class A { static long f; } interface I extends Unknown { }";
+        for (String type : new String[] {
+            "class T extends Unknown",
+            "interface T extends Unknown",
+            "enum T implements Unknown",
+            "class T implements I",
+            "interface T extends I",
+            "enum T implements I",
+            "record T() implements I"
+        }) {
+            assertDenotesLong(
+                    "A.f",
+                    types + type + (type.startsWith("enum") ? " { K; " : " { ")
+                            + "static void m() { use(%s); } static void use(Object o) { } }");
+        }
+        assertDenotesLong(
+                "A.f", types + "class T { Object o = new I() { void m() { use(%s); } }; void use(Object o) { } }");
     }
 
     /** The scope of a local class or interface is the rest of its block, including its own declaration (6.3). */
@@ -175,6 +301,25 @@ class QualifiedNameTest {
                         "package p; import static q.C." + imported + "; import r.C.*; class Test { void m(" + type
                                 + " a) { use(%s); } void use(Object o) { } }",
                         library);
+            }
+        }
+    }
+
+    /** A name denotes the only accessible member type, if the type has several with this name (6.5.5.2). */
+    @Test
+    void inaccessibleMemberTypeOfSuperclass() {
+        for (String modifier : new String[] {"", "protected"}) {
+            String[] library = {
+                "package q; public class B { " + modifier + " static class A { public static int f; } }",
+                "package q; public interface I { class A { public static long f; } }",
+                "package q; public class C extends B implements I { }"
+            };
+            String test = " { void m() { use(%s); } void use(Object o) { } }";
+            assertDenotesLong("A.f", "package p; import static q.C.A; class Test" + test, library);
+            assertDenotesLong("A.f", "package p; import static q.C.*; class Test" + test, library);
+            assertDenotesLong("f", "package p; class Test extends q.C.A" + test, library);
+            if (modifier.isEmpty()) {
+                assertDenotesLong("A.f", "package p; class Test extends q.C" + test, library);
             }
         }
     }
@@ -364,6 +509,39 @@ class QualifiedNameTest {
                             .get(0)
                             .getQualifiedName());
         }
+    }
+
+    /** A name denotes the only accessible field, if the type has several members with this name (6.5.6.2). */
+    @Test
+    void inaccessibleFieldOfSuperclass() {
+        for (String modifier : new String[] {"", "protected"}) {
+            assertDenotesLong(
+                    "B.f",
+                    "package p; import q.B; class Test { void m() { use(%s); } void use(Object o) { } }",
+                    "package q; public class A { " + modifier + " static int f; }",
+                    "package q; public interface I { long f = 1; }",
+                    "package q; public class B extends A implements I { }");
+        }
+    }
+
+    /** A field that is not a member of a type does not have precedence over a member type with the same name (6.5.2). */
+    @Test
+    void memberTypeAndPrivateFieldOfSuperclass() {
+        String types = "class V { int f; } class A { private static V X; } interface I { class X { static long f; } }"
+                + " class B extends A { static class X { static long f; } } class C extends A implements I { }";
+        String test = " class Test { void m() { use(%s); } void use(Object o) { } }";
+        assertDenotesLong("B.X.f", types + test);
+    }
+
+    /** A private field of a superclass can be spec_public. */
+    @Test
+    void privateFieldInJmlAnnotation() {
+        FieldAccessExpr field = parse("class A { private /*@ spec_public */ long f; }"
+                        + " class B extends A { /*@ requires this.f > 0; */ void m() { } }")
+                .findFirst(FieldAccessExpr.class)
+                .get();
+        assertEquals("long", field.resolve().getType().describe());
+        assertEquals("long", field.calculateResolvedType().describe());
     }
 
     /**

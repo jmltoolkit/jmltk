@@ -20,7 +20,6 @@ import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javassist.CtClass;
-import javassist.CtField;
 import javassist.NotFoundException;
 import javassist.bytecode.AccessFlag;
 import javassist.bytecode.BadBytecode;
@@ -158,21 +157,9 @@ public class JavassistTypeDeclarationAdapter {
     }
 
     public List<ResolvedFieldDeclaration> getDeclaredFields() {
-        List<ResolvedFieldDeclaration> fields = new ArrayList<>();
-
-        // First consider fields declared on this class
-        for (CtField field : ctClass.getDeclaredFields()) {
-            fields.add(new JavassistFieldDeclaration(field, typeSolver));
-        }
-
-        // Then consider fields inherited from ancestors
-        for (ResolvedReferenceType ancestor : typeDeclaration.getAllAncestors()) {
-            ancestor.getTypeDeclaration().ifPresent(ancestorTypeDeclaration -> {
-                fields.addAll(ancestorTypeDeclaration.getAllFields());
-            });
-        }
-
-        return fields;
+        return Arrays.stream(ctClass.getDeclaredFields())
+                .map(field -> new JavassistFieldDeclaration(field, typeSolver))
+                .collect(Collectors.toList());
     }
 
     /*

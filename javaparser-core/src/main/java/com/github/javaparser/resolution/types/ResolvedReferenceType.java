@@ -5,10 +5,12 @@
 package com.github.javaparser.resolution.types;
 
 import com.github.javaparser.ast.AccessSpecifier;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration.Bound;
 import com.github.javaparser.resolution.model.typesystem.LazyType;
@@ -316,6 +318,53 @@ public abstract class ResolvedReferenceType
         ResolvedType type = typeDeclaration.getField(name).getType();
         type = useThisTypeParametersOnTheGivenType(type);
         return Optional.of(type);
+    }
+
+    /**
+     * Returns the given field of the TypeDeclaration. The type of the returned field contains the type arguments of this
+     * type in place of the type parameters.
+     */
+    public ResolvedFieldDeclaration useThisTypeParametersOnTheGivenField(ResolvedFieldDeclaration field) {
+        if (typeParametersMap().isEmpty()) {
+            return field;
+        }
+        return new ResolvedFieldDeclaration() {
+
+            @Override
+            public AccessSpecifier accessSpecifier() {
+                return field.accessSpecifier();
+            }
+
+            @Override
+            public String getName() {
+                return field.getName();
+            }
+
+            @Override
+            public ResolvedType getType() {
+                return useThisTypeParametersOnTheGivenType(field.getType());
+            }
+
+            @Override
+            public boolean isStatic() {
+                return field.isStatic();
+            }
+
+            @Override
+            public boolean isVolatile() {
+                return field.isVolatile();
+            }
+
+            @Override
+            public ResolvedTypeDeclaration declaringType() {
+                return field.declaringType();
+            }
+
+            @Override
+            public Optional<Node> toAst() {
+                return field.toAst();
+            }
+        };
     }
 
     /**

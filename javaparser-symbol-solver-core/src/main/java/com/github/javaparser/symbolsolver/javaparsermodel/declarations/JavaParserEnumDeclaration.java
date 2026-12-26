@@ -212,10 +212,19 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
     }
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        List<ResolvedFieldDeclaration> fields = javaParserTypeAdapter.getFieldsForDeclaredVariables();
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        return javaParserTypeAdapter.getFieldsForDeclaredVariables();
+    }
 
-        this.getAncestors().forEach(a -> fields.addAll(a.getAllFieldsVisibleToInheritors()));
+    @Override
+    public List<ResolvedFieldDeclaration> getAllFields() {
+        List<ResolvedFieldDeclaration> fields = getDeclaredFields();
+
+        getAncestors(true).stream()
+                .flatMap(ancestor -> ancestor.getTypeDeclaration().stream())
+                .flatMap(type -> type.getAllFields().stream())
+                .filter(field -> field.accessSpecifier() != AccessSpecifier.PRIVATE)
+                .forEach(fields::add);
 
         return fields;
     }

@@ -225,7 +225,7 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
     }
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
         return javassistTypeDeclarationAdapter.getDeclaredFields();
     }
 

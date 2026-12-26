@@ -137,31 +137,6 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
     }
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
-        List<ResolvedFieldDeclaration> superClassFields = getSuperClass()
-                .orElseThrow(() -> new RuntimeException("super class unexpectedly empty"))
-                .getTypeDeclaration()
-                .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty."))
-                .getAllFields();
-
-        // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
-        List<ResolvedFieldDeclaration> interfaceFields = getInterfaces().stream()
-                .flatMap(interfaceReferenceType -> interfaceReferenceType
-                        .getTypeDeclaration()
-                        .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty."))
-                        .getAllFields()
-                        .stream())
-                .collect(Collectors.toList());
-
-        return ImmutableList.<ResolvedFieldDeclaration>builder()
-                .addAll(getDeclaredFields())
-                .addAll(superClassFields)
-                .addAll(interfaceFields)
-                .build();
-    }
-
-    @Override
     public Set<ResolvedMethodDeclaration> getDeclaredMethods() {
         return findMembersOfKind(MethodDeclaration.class).stream()
                 .map(method -> new JavaParserMethodDeclaration(method, typeSolver))

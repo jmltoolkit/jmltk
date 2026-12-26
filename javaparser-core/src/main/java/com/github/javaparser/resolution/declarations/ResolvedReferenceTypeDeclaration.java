@@ -166,24 +166,28 @@ public interface ResolvedReferenceTypeDeclaration extends ResolvedTypeDeclaratio
      * <p>
      * When calling getField("field") on Foo I should get a FieldDeclaration with type E, while calling it on
      * Bar I should get a FieldDeclaration with type String.
+     * <p>
+     * If several fields have this name, a field that is a member of this type has precedence over a field of a supertype
+     * that is not inherited, for example a private one.
      */
     default ResolvedFieldDeclaration getField(String name) {
-        Optional<ResolvedFieldDeclaration> field = this.getAllFields().stream()
-                .filter(f -> f.getName().equals(name))
-                .findFirst();
-        if (field.isPresent()) {
-            return field.get();
+        if (hasVisibleField(name)) {
+            return getVisibleField(name);
         }
-        throw new UnsolvedSymbolException("Field not found: " + name);
+        return getAllFields().stream()
+                .filter(f -> f.getName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new UnsolvedSymbolException("Field not found: " + name));
     }
 
     /**
-     * Consider only field or inherited field which is not private.
+     * Consider only field or inherited field which is not private. If this type inherits a field of a class and a field
+     * of an interface with this name, the result is the field of the interface. It is accessible everywhere, and a name
+     * can denote a field only if no other field with this name is accessible (JLS 6.5.6.2).
      */
     default ResolvedFieldDeclaration getVisibleField(String name) {
-        Optional<ResolvedFieldDeclaration> field = getVisibleFields().stream()
-                .filter(f -> f.getName().equals(name))
-                .findFirst();
+        Optional<ResolvedFieldDeclaration> field = getVisibleFields(name).stream()
+                .max(Comparator.comparing(f -> f.accessSpecifier() == AccessSpecifier.PUBLIC));
         if (field.isPresent()) {
             return field.get();
         }
@@ -201,7 +205,7 @@ public interface ResolvedReferenceTypeDeclaration extends ResolvedTypeDeclaratio
      * Either a declared field or inherited field which is not private.
      */
     default boolean hasVisibleField(String name) {
-        return getVisibleFields().stream().anyMatch(f -> f.getName().equals(name));
+        return !getVisibleFields(name).isEmpty();
     }
 
     /**
@@ -216,28 +220,30 @@ public interface ResolvedReferenceTypeDeclaration extends ResolvedTypeDeclaratio
      * modifier is accessible only from types in the same package.
      */
     default List<ResolvedFieldDeclaration> getVisibleFields() {
-        Set<String> members = new HashSet<>();
-        Set<String> declaredNames = new HashSet<>();
-        for (ResolvedFieldDeclaration f : getDeclaredFields()) {
-            members.add(f.declaringType().getQualifiedName() + "." + f.getName());
-            declaredNames.add(f.getName());
-        }
-        if (!isJavaLangObject()) {
+        return getAllFields().stream()
+                .map(ResolvedFieldDeclaration::getName)
+                .distinct()
+                .flatMap(name -> getVisibleFields(name).stream())
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Return a list of the fields of {@link #getVisibleFields()} with the given name: the declared field or, if this type
+     * declares no field with this name, the inherited ones.
+     */
+    default List<ResolvedFieldDeclaration> getVisibleFields(String name) {
+        List<ResolvedFieldDeclaration> fields = getDeclaredFields().stream()
+                .filter(f -> f.getName().equals(name))
+                .collect(Collectors.toList());
+        if (fields.isEmpty()) {
             for (ResolvedReferenceType ancestor : getAncestors(true)) {
-                Optional<ResolvedReferenceTypeDeclaration> declaration = ancestor.getTypeDeclaration();
-                if (!declaration.isPresent() || declaration.get() == this) {
-                    continue;
-                }
-                for (ResolvedFieldDeclaration f : declaration.get().getVisibleFields()) {
-                    if (!declaredNames.contains(f.getName()) && isInheritedBy(f.accessSpecifier(), f.declaringType())) {
-                        members.add(f.declaringType().getQualifiedName() + "." + f.getName());
-                    }
-                }
+                ancestor.getTypeDeclaration().get().getVisibleFields(name).stream()
+                        .filter(f -> inheritsFromSupertype(f.accessSpecifier(), f.declaringType()))
+                        .map(ancestor::useThisTypeParametersOnTheGivenField)
+                        .forEach(fields::add);
             }
         }
-        return getAllFields().stream()
-                .filter(f -> members.contains(f.declaringType().getQualifiedName() + "." + f.getName()))
-                .collect(Collectors.toList());
+        return fields;
     }
 
     /**

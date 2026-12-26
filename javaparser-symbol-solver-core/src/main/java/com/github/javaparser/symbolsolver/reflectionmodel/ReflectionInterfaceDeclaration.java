@@ -425,13 +425,8 @@ public class ReflectionInterfaceDeclaration extends AbstractTypeDeclaration
     }
 
     @Override
-    public ResolvedFieldDeclaration getField(String name) {
-        return reflectionClassAdapter.getField(name);
-    }
-
-    @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        return reflectionClassAdapter.getAllFields();
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        return reflectionClassAdapter.getDeclaredFields();
     }
 
     @Override
@@ -454,11 +449,6 @@ public class ReflectionInterfaceDeclaration extends AbstractTypeDeclaration
     @Override
     public Set<ResolvedMethodDeclaration> getDeclaredMethods() {
         return reflectionClassAdapter.getDeclaredMethods();
-    }
-
-    @Override
-    public boolean hasField(String name) {
-        return reflectionClassAdapter.hasField(name);
     }
 
     @Override

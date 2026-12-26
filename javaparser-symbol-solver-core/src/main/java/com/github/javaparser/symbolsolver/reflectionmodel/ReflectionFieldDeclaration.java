@@ -20,26 +20,14 @@ public class ReflectionFieldDeclaration implements ResolvedFieldDeclaration {
 
     private Field field;
     private TypeSolver typeSolver;
-    private ResolvedType type;
 
     public ReflectionFieldDeclaration(Field field, TypeSolver typeSolver) {
         this.field = field;
         this.typeSolver = typeSolver;
-        this.type = calcType();
-    }
-
-    private ReflectionFieldDeclaration(Field field, TypeSolver typeSolver, ResolvedType type) {
-        this.field = field;
-        this.typeSolver = typeSolver;
-        this.type = type;
     }
 
     @Override
     public ResolvedType getType() {
-        return type;
-    }
-
-    private ResolvedType calcType() {
         // TODO consider interfaces, enums, primitive types, arrays
         return ReflectionFactory.typeUsageFor(field.getGenericType(), typeSolver);
     }
@@ -67,10 +55,6 @@ public class ReflectionFieldDeclaration implements ResolvedFieldDeclaration {
     @Override
     public ResolvedTypeDeclaration declaringType() {
         return ReflectionFactory.typeDeclarationFor(field.getDeclaringClass(), typeSolver);
-    }
-
-    public ResolvedFieldDeclaration replaceType(ResolvedType fieldType) {
-        return new ReflectionFieldDeclaration(field, typeSolver, fieldType);
     }
 
     @Override

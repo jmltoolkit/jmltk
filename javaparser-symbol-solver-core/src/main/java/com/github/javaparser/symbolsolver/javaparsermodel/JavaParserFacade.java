@@ -226,7 +226,7 @@ public class JavaParserFacade {
             String className = node.getTypeName().get().asString();
             // The class name denotes a lexically enclosing class (JLS 15.8.4)
             try {
-                return solved(getTypeDeclaration(findContainingTypeDeclOrObjectCreationExpr(node, className)));
+                return solved(getTypeDeclaration(findContainingTypeDecl(node, className)));
             } catch (IllegalStateException e) {
                 // no enclosing declaration has this name, try the other approaches
             }
@@ -786,31 +786,15 @@ public class JavaParserFacade {
     }
 
     /**
-     * Where a node has an interface/class/enum declaration -- or an object creation expression in an inner class
-     * references an outer class -- as its ancestor, return the declaration corresponding to the class name specified.
+     * Return the nearest type declaration with the given name that encloses the node. This is the type of a qualified this
+     * expression (JLS 15.8.4). An anonymous class {@code new A() { ... }} does not have the name {@code A}.
      */
-    protected Node findContainingTypeDeclOrObjectCreationExpr(Node node, String className) {
-        Node parent = node;
-        boolean detachFlag = false;
-        while (true) {
-            parent = demandParentNode(parent);
-            if (parent instanceof BodyDeclaration) {
-                if (parent instanceof TypeDeclaration && isNamed((TypeDeclaration<?>) parent, className)) {
-                    return parent;
-                }
-                detachFlag = true;
-            }
-            if (parent instanceof ObjectCreationExpr
-                    && ((ObjectCreationExpr) parent)
-                            .getType()
-                            .getName()
-                            .asString()
-                            .equals(className)) {
-                if (detachFlag) {
-                    return parent;
-                }
-            }
+    protected TypeDeclaration<?> findContainingTypeDecl(Node node, String typeName) {
+        TypeDeclaration<?> declaration = findContainingTypeDecl(node);
+        while (!isNamed(declaration, typeName)) {
+            declaration = findContainingTypeDecl(declaration);
         }
+        return declaration;
     }
 
     /**

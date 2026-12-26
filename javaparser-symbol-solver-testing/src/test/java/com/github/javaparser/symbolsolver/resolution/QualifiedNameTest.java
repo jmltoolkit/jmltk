@@ -196,6 +196,58 @@ class QualifiedNameTest {
                 "A.f", types + "class T { Object o = new I() { void m() { use(%s); } }; void use(Object o) { } }");
     }
 
+    /** A static import declaration imports the static members of a type that are accessible (7.5.3, 7.5.4). */
+    @Test
+    void staticImport() {
+        String[] library = {
+            "package q; public class A { private static int f; static int g; protected static int h; public int i;"
+                    + " public static int j; public static class B { public static long k; } }",
+            "package q; public interface I { long f = 1, g = 1, h = 1, i = 1, j = 1; }",
+            "package q; public class C extends A.B { }"
+        };
+        String test = " class Test { void m() { use(%s); } void use(Object o) { } }";
+        for (String name : new String[] {"f", "g", "h", "i"}) {
+            assertDenotesLong(name, "package p; import static q.A.*; import static q.I.*;" + test, library);
+        }
+        assertDenotesLong("j", "package p; import static q.A.B.*; import static q.I.*;" + test, library);
+        assertDenotesLong("j", "package p; import static q.A.*; import static q.I.j;" + test, library);
+        assertDenotesLong("k", "package p; import static q.C.*;" + test, library);
+        assertDenotesLong("k", "package p; import static q.C.k;" + test, library);
+        assertDenotesLong("l", "package q; import static q.D.*;" + test, "package q; class D { static long l; }");
+    }
+
+    /** A static import declaration can name a type of a class file. */
+    @Test
+    void staticImportOfTypeInClassFile() {
+        String type = Subclass.class.getCanonicalName();
+        for (String name : new String[] {type + ".*", type + ".f"}) {
+            assertDenotesLong(
+                    "f",
+                    "package " + Subclass.class.getPackageName() + "; import static " + name + ";"
+                            + " class Test { void m() { use(%s); } void use(Object o) { } }");
+        }
+    }
+
+    /** A static import declaration of a type that is not found does not concern other names. */
+    @Test
+    void staticImportOfUnknownType() {
+        String test = " class A { static long f; static long m() { return 0; } }"
+                + " class Test { void m() { use(%s); } void use(Object o) { } }";
+        assertDenotesLong("A.f", "import static p.Unknown.*;" + test);
+        assertDenotesLong("A.m()", "import static p.Unknown.A;" + test);
+    }
+
+    /** A static import declaration can name a type of the same compilation unit. */
+    @Test
+    void staticImportOfTypeInSameCompilationUnit() {
+        String test = "package p; import static p.Test.E.*; import static p.Test.B.*;"
+                + " class Test { enum E { K; long f; } static class B extends A { } static class A { static long g; }"
+                + " void m() { use(%s); } void use(Object o) { } }";
+        assertDenotesLong("K.f", test);
+        assertDenotesLong("g", test);
+        assertDenotesLong("A.g", test);
+    }
+
     /** The scope of a local class or interface is the rest of its block, including its own declaration (6.3). */
     @Test
     void localClass() {

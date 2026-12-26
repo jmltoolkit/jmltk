@@ -18,7 +18,7 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 
-import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
@@ -31,13 +31,6 @@ import java.util.stream.Stream;
 public class CompilationUnitContext extends AbstractJavaParserContext<CompilationUnit> {
 
     private static final String DEFAULT_PACKAGE = "java.lang";
-
-    // Contains the names of static import declarations with asterisks that have
-    // already been resolved. The aim is to keep a history of name searches for the
-    // same resolution attempt in order to avoid a recursive issue leading to a
-    // stackoverflow exception. See issues 4450 & 2720
-    private static ThreadLocal<List<String>> resolvedStaticImport =
-            ThreadLocal.withInitial(() -> new ArrayList<String>());
 
     ///
     /// Static methods
@@ -70,48 +63,41 @@ public class CompilationUnitContext extends AbstractJavaParserContext<Compilatio
             itName = typeName;
         }
 
-        // Look among statically imported values
-        for (ImportDeclaration importDecl : wrappedNode.getImports()) {
-            if (importDecl.isStatic()) {
-                if (importDecl.isAsterisk()) {
-                    String qName = importDecl.getNameAsString();
-                    // Try to resolve the name in from declarations imported with asterisks only if
-                    // they have not already been analysed, otherwise this can lead to an infinite
-                    // loop via circular dependencies.
-                    if (!isAlreadyResolved(qName)) {
-                        resolvedStaticImport.get().add(qName);
-                        ResolvedTypeDeclaration importedType = typeSolver.solveType(qName);
-
-                        SymbolReference<? extends ResolvedValueDeclaration> ref =
-                                new SymbolSolver(typeSolver).solveSymbolInType(importedType, name);
-                        if (ref.isSolved()) {
-                            resolvedStaticImport.remove(); // clear the search history
-                            return ref;
-                        }
-                    }
-                } else {
-                    String whole = importDecl.getNameAsString();
-
-                    // split in field/method name and type name
-                    String memberName = getMember(whole);
-                    String typeName = getType(whole);
-
-                    if (memberName.equals(name)) {
-                        ResolvedTypeDeclaration importedType = typeSolver.solveType(typeName);
-                        return new SymbolSolver(typeSolver).solveSymbolInType(importedType, memberName);
-                    }
-                }
-            }
-        }
-
-        // Clear of the search history because we don't want this context to be reused
-        // in another search.
-        resolvedStaticImport.remove();
-        return SymbolReference.unsolved();
+        // Look among statically imported fields. A field imported by its name shadows a field with this name that is
+        // imported on demand (JLS 6.4.1).
+        return wrappedNode.getImports().stream()
+                .filter(ImportDeclaration::isStatic)
+                .sorted(Comparator.comparing(ImportDeclaration::isAsterisk))
+                .map(importDecl -> solveImportedField(name, importDecl))
+                .filter(SymbolReference::isSolved)
+                .findFirst()
+                .orElseGet(SymbolReference::unsolved);
     }
 
-    private boolean isAlreadyResolved(String qName) {
-        return resolvedStaticImport.get().contains(qName);
+    /**
+     * Returns the field with the given name if a static import declaration imports it. The declaration imports the static
+     * members of a type that are accessible (JLS 7.5.3, 7.5.4).
+     */
+    private SymbolReference<ResolvedValueDeclaration> solveImportedField(String name, ImportDeclaration importDecl) {
+        Name importedName = importDecl.getName();
+        if (!importDecl.isAsterisk() && !importedName.getIdentifier().equals(name)) {
+            return SymbolReference.unsolved();
+        }
+        String typeName = importDecl.isAsterisk() ? importedName.asString() : getType(importedName.asString());
+        SymbolReference<ResolvedReferenceTypeDeclaration> reference = typeSolver.tryToSolveType(typeName);
+        if (!reference.isSolved()) {
+            return SymbolReference.unsolved();
+        }
+        ResolvedReferenceTypeDeclaration type = reference.getCorrespondingDeclaration();
+        if (type.isEnum() && type.asEnum().hasEnumConstant(name)) {
+            return SymbolReference.solved(type.asEnum().getEnumConstant(name));
+        }
+        for (ResolvedFieldDeclaration field : type.getVisibleFields(name)) {
+            if (field.isStatic() && isAccessible(field.accessSpecifier(), field.declaringType(), importDecl)) {
+                return SymbolReference.solved(field);
+            }
+        }
+        return SymbolReference.unsolved();
     }
 
     /**

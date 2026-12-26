@@ -36,37 +36,49 @@ public class StatementContext<N extends Statement> extends AbstractJavaParserCon
     }
 
     /**
-     * Returns the statements of a block that precede the given child of the block, the nearest one first. The child can
-     * also be a JML contract of the block, which no statement precedes.
+     * Returns the statements of a block that precede the given child of the block. The child can also be a JML contract
+     * of the block, which no statement precedes.
      */
     private static List<Statement> statementsBefore(Node child, List<Statement> statements) {
         for (int i = 0; i < statements.size(); i++) {
             if (statements.get(i) == child) {
-                return statements.subList(0, i).reversed();
+                return statements.subList(0, i);
             }
         }
         return Collections.emptyList();
     }
 
     /**
-     * Returns the local variables declared in the statements of a block that precede the given child of the block.
+     * Returns the local variables declared in the statements of a block that precede the given child of the block, the
+     * nearest one first.
      */
     protected static List<VariableDeclarator> localVariablesDeclaredBefore(Node child, List<Statement> statements) {
         List<VariableDeclarator> variables = new ArrayList<>();
-        for (Statement statement : statementsBefore(child, statements)) {
+        for (Statement statement : statementsBefore(child, statements).reversed()) {
             variables.addAll(localVariablesDeclaredIn(statement));
         }
         return variables;
     }
 
     /**
-     * Returns the pattern variables introduced by the statements of a block that precede the given child of the block.
+     * Returns the pattern variables introduced by the statements of a block that precede the given child of the block,
+     * the nearest one first.
      */
     protected static List<TypePatternExpr> typePatternExprsIntroducedBefore(
             Node child, List<Statement> statements, TypeSolver typeSolver) {
+        return typePatternExprsIntroducedBy(statementsBefore(child, statements), typeSolver);
+    }
+
+    /**
+     * Returns the pattern variables introduced by a list of statements, those of the last statement first. A loop
+     * condition can contain the names of pattern variables of the statements in front of it. The source order limits the
+     * depth of the recursion.
+     */
+    protected static List<TypePatternExpr> typePatternExprsIntroducedBy(
+            List<Statement> statements, TypeSolver typeSolver) {
         List<TypePatternExpr> patterns = new ArrayList<>();
-        for (Statement statement : statementsBefore(child, statements)) {
-            patterns.addAll(typePatternExprsIntroducedBy(statement, typeSolver));
+        for (Statement statement : statements) {
+            patterns.addAll(0, typePatternExprsIntroducedBy(statement, typeSolver));
         }
         return patterns;
     }

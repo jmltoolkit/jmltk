@@ -6,9 +6,11 @@ package com.github.javaparser.symbolsolver.reflectionmodel;
 
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.javassistmodel.JavassistFieldDeclaration;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -45,6 +47,19 @@ public class ReflectionFieldDeclaration implements ResolvedFieldDeclaration {
     @Override
     public boolean isVolatile() {
         return Modifier.isVolatile(field.getModifiers());
+    }
+
+    /**
+     * Returns the value of this field in the class file.
+     *
+     * @throws UnsolvedSymbolException if the class file is not found
+     * @see JavassistFieldDeclaration#getConstantValue()
+     */
+    public Object getConstantValue() {
+        ResolvedFieldDeclaration declaration = ReflectionFactory.declarationInClassFile(
+                        field.getDeclaringClass(), typeSolver)
+                .getField(field.getName());
+        return ((JavassistFieldDeclaration) declaration).getConstantValue();
     }
 
     @Override

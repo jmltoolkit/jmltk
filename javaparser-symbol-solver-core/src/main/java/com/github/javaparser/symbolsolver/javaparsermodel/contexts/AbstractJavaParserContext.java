@@ -14,6 +14,7 @@ import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.nodeTypes.NodeWithOptionalScope;
+import com.github.javaparser.ast.stmt.IfStmt;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.HasAccessSpecifier;
@@ -332,12 +333,34 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
                 return SymbolReference.solved(JavaParserSymbolDeclaration.localVar(variable, typeSolver));
             }
         }
-        for (TypePatternExpr pattern : typePatternExprsExposedToChild(child)) {
-            if (pattern.getNameAsString().equals(name)) {
-                return SymbolReference.solved(JavaParserSymbolDeclaration.patternVar(pattern, typeSolver));
-            }
+        Optional<TypePatternExpr> pattern = typePatternExprExposedToChild(name, child);
+        if (pattern.isPresent()) {
+            return SymbolReference.solved(JavaParserSymbolDeclaration.patternVar(pattern.get(), typeSolver));
         }
         return solveSymbol(name);
+    }
+
+    /**
+     * {@inheritDoc}
+     *
+     * @throws UnsolvedSymbolException if an if statement in front of the child declares the pattern variable and it
+     *     cannot be determined whether the if statement introduces it (JLS 6.3.2.2)
+     */
+    @Override
+    public Optional<TypePatternExpr> typePatternExprExposedToChild(String name, Node child) {
+        Optional<TypePatternExpr> pattern = Context.super.typePatternExprExposedToChild(name, child);
+        Optional<IfStmt> ifStmt = pattern.flatMap(typePattern -> typePattern.findAncestor(IfStmt.class))
+                .filter(statement -> !statement.isAncestorOf(child));
+        if (ifStmt.isPresent()
+                && new IfStatementContext(ifStmt.get(), typeSolver)
+                        .getIntroducedTypePatterns(false)
+                        .isEmpty()) {
+            throw new UnsolvedSymbolException(
+                    name,
+                    "a statement behind if (" + ifStmt.get().getCondition()
+                            + ") with an unknown loop condition or switch selector");
+        }
+        return pattern;
     }
 
     ///

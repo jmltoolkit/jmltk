@@ -10,16 +10,21 @@ import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.NameExpr;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -148,6 +153,9 @@ class ScopeOfDeclarationTest {
             "while ((true)) { }",
             "for (;;) { }",
             "for (; true; ) { }",
+            "while (1 < 2) { }",
+            "final boolean t = !false; for (; t; ) { }",
+            "do { } while (Integer.MAX_VALUE > 0);",
             "do { } while (true);",
             "do { return; } while (b);",
             "while (true) { Runnable r = () -> { while (b) { break; } }; }",
@@ -166,6 +174,9 @@ class ScopeOfDeclarationTest {
         for (String statement : new String[] {
             "while (true) { if (b) { break; } }",
             "l: while (true) { while (true) { break l; } }",
+            "while (k < 2) { }",
+            "final boolean t = b; for (; t; ) { }",
+            "do { } while (1 > 2);",
             "do { continue; } while (b);",
             "do { if (b) { continue; } return; } while (b);",
             "switch (k) { case 0 -> { return; } }",
@@ -175,6 +186,81 @@ class ScopeOfDeclarationTest {
         }) {
             assertTypes("if (!(o instanceof Integer x)) { " + statement + " } use(x);", "int[]");
         }
+    }
+
+    /**
+     * A name is not resolved if it denotes a pattern variable or a field, depending on a value or a selector type that
+     * is not known.
+     */
+    @Test
+    void patternVariableAndUnknownCondition() {
+        String body = "class L { static final int T; } if (!(o instanceof Integer x)) { %s } use(x);";
+        for (String statement : new String[] {
+            "while (L.T > 0) { }",
+            "for (; unknown; ) { }",
+            "do { } while (Unknown.T);",
+            "while ((Unknown) 3 == (Unknown) 4) { }",
+            "do { continue; } while (L.T > 0);",
+            "if (b) { while (L.T > 0) { } } else { return; }",
+            "try { while (L.T > 0) { } } catch (RuntimeException e) { return; }",
+            "l: while (L.T > 0) { }",
+            "switch (Unknown.T) { case 0 -> { return; } }"
+        }) {
+            NameExpr name = names(body.formatted(statement)).get(0);
+            assertThrows(UnsolvedSymbolException.class, name::resolve);
+            assertThrows(UnsolvedSymbolException.class, name::calculateResolvedType);
+            assertTypes(body.replace("Integer x", "Integer y").formatted(statement), "int[]");
+        }
+        for (String statement : new String[] {
+            "while (L.T > 0) { break; }",
+            "for (; unknown; ) { break; }",
+            "while (L.T > k) { }",
+            "do { } while (Unknown.T && b);",
+            "while ((Unknown) 3 == o) { }",
+            "if (b) { while (L.T > 0) { } }",
+            "while (L.T > 0) { } use(o);"
+        }) {
+            assertTypes(body.formatted(statement), "int[]");
+        }
+        for (String statement : new String[] {
+            "do { return; } while (L.T > 0);",
+            "while (L.T > 0) { } return;",
+            "if (b) { while (L.T > 0) { } return; } else { return; }",
+            "switch (Unknown.T) { default: return; }"
+        }) {
+            assertTypes(body.formatted(statement), "java.lang.Integer");
+        }
+    }
+
+    /** A value that is not known concerns only the pattern variables of the if statement that contains it. */
+    @Test
+    void unknownConditionOfOtherIfStatement() {
+        String other = "if (!(o instanceof String y)) { while (Unknown.T) { } }";
+        assertTypes(other + " if (!(o instanceof Integer x)) { return; } use(x);", "java.lang.Integer");
+        assertTypes("if (!(o instanceof Integer x)) { return; } " + other + " use(x);", "java.lang.Integer");
+        assertTypes(other + " use(x);", "int[]");
+    }
+
+    /** The value of a condition is computed once, also if it depends on names that other statements could introduce. */
+    @Test
+    void manyLoopsWithNamesInCondition() {
+        String[] expected = new String[31];
+        Arrays.fill(expected, "int[]");
+        String body = IntStream.range(1, expected.length)
+                .mapToObj(i -> "if (!(o instanceof Integer x" + i + ")) { while (x.length > 0) { } } ")
+                .collect(Collectors.joining("", "", "use(x);"));
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> assertTypes(body, expected));
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(20), () -> assertTypes(body.replace("x.length > 0", "Unknown.T"), "int[]"));
+    }
+
+    /** The number of statements in front of a name does not limit the lookup. */
+    @Test
+    void manyStatementsInFrontOfName() {
+        String statements = IntStream.range(0, 1000)
+                .mapToObj(i -> "if (!(o instanceof Integer y" + i + ")) { while (T) { } } ")
+                .collect(Collectors.joining());
+        assertTypes("final boolean T = 1 < 2; " + statements + "use(x);", "int[]");
     }
 
     /**
@@ -242,7 +328,7 @@ class ScopeOfDeclarationTest {
         assertTypes("self(x).new Inner(x) { long x; void m() { use(x); } };", "int[]", "int[]", "long");
         assertEquals(
                 Arrays.asList("java.io.Reader", "java.lang.String"),
-                parse("new Thread(\"\" + open(o)) { String open(Object o) { return open(o); } };")
+                parse("new Thread(\"\" + open(o)) { String open(Object o) { return open(o); } };", true)
                         .findAll(MethodCallExpr.class)
                         .stream()
                         .map(call -> call.resolve().getReturnType().describe())
@@ -336,7 +422,10 @@ class ScopeOfDeclarationTest {
     /** A JML annotation behind a statement does not change the names of the Java program. */
     @Test
     void annotationBehindReturn() {
-        assertTypes("if (!(o instanceof Integer x)) { return;\n//@ unreachable;\n } use(x);", "java.lang.Integer");
+        String body = "if (!(o instanceof Integer x)) { return;\n//@ unreachable;\n } use(x);";
+        assertTypes(body, "java.lang.Integer");
+        NameExpr name = names(parse(body, false)).get(0);
+        assertEquals("java.lang.Integer", name.resolve().getType().describe());
     }
 
     /** The scope of a variable declared in a let expression ends with the let expression. */
@@ -377,17 +466,21 @@ class ScopeOfDeclarationTest {
 
     /** Returns the names {@code x} of a method body in the order of the source. */
     private static List<NameExpr> names(String body) {
-        return parse(body).findAll(NameExpr.class).stream()
+        return names(parse(body, true));
+    }
+
+    private static List<NameExpr> names(CompilationUnit unit) {
+        return unit.findAll(NameExpr.class).stream()
                 .filter(name -> name.getNameAsString().equals("x"))
                 .sorted(Comparator.comparing(name -> name.getBegin().get()))
                 .collect(Collectors.toList());
     }
 
-    private static CompilationUnit parse(String body) {
+    private static CompilationUnit parse(String body, boolean processJml) {
         ParserConfiguration configuration = new ParserConfiguration()
                 .setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)
                 .setSymbolResolver(new JavaSymbolSolver(new ReflectionTypeSolver()));
-        configuration.setProcessJml(true);
+        configuration.setProcessJml(processJml);
         ParseResult<CompilationUnit> result = new JavaParser(configuration)
                 .parse("import java.io.*;\n"
                         + "class Test {\n"

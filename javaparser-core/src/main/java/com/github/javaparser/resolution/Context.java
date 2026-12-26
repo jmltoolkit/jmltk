@@ -213,6 +213,18 @@ public interface Context {
     }
 
     /**
+     * Returns the pattern variable with the given name whose scope includes the given child of the wrapped node.
+     */
+    default Optional<TypePatternExpr> typePatternExprExposedToChild(String name, Node child) {
+        for (TypePatternExpr pattern : typePatternExprsExposedToChild(child)) {
+            if (pattern.getNameAsString().equals(name)) {
+                return Optional.of(pattern);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
      */
     default List<TypePatternExpr> typePatternExprsExposedFromChildren() {
         return Collections.emptyList();
@@ -315,9 +327,7 @@ public interface Context {
         // First check if the pattern is directly declared within this context.
         Node wrappedNode = getWrappedNode();
         Optional<TypePatternExpr> localResolutionResults =
-                parentContext.typePatternExprsExposedToChild(wrappedNode).stream()
-                        .filter(vd -> vd.getNameAsString().equals(name))
-                        .findFirst();
+                parentContext.typePatternExprExposedToChild(name, wrappedNode);
         if (localResolutionResults.isPresent()) {
             return localResolutionResults;
         }

@@ -63,4 +63,12 @@ class CharLiteralExprTest {
         assertEquals("\\s", c.getValue());
         assertEquals(' ', c.asChar());
     }
+
+    @Test
+    void unicodeEscapeIsTranslatedBeforeEscapeSequence() {
+        // JLS 3.3: the Unicode escape of the backslash begins the escape sequence \n
+        CharLiteralExpr c = parseExpression("'\\u005cn'");
+        assertEquals("\\u005cn", c.getValue());
+        assertEquals('\n', c.asChar());
+    }
 }

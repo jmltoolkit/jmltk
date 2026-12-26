@@ -28,4 +28,17 @@ class StringLiteralExprTest {
         StringLiteralExpr s = parseExpression("\"a\\\\sb\"");
         assertEquals("a\\sb", s.asString());
     }
+
+    @Test
+    void unicodeEscapesAreTranslatedBeforeEscapeSequences() {
+        // JLS 3.3: the second of two backslashes does not begin a Unicode escape
+        assertEquals("A\n", parseStringLiteral("\\u0041\\u005cn"));
+        assertEquals("\\u0041", parseStringLiteral("\\\\u0041"));
+        assertEquals("\\A", parseStringLiteral("\\\\\\u0041"));
+    }
+
+    private static String parseStringLiteral(String value) {
+        StringLiteralExpr s = parseExpression('"' + value + '"');
+        return s.asString();
+    }
 }

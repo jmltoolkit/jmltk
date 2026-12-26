@@ -534,7 +534,10 @@ abstract class GeneratedJavaParserBase {
 
     String unTripleQuote(String s) {
         int start = 3;
-        // Skip over the first end of line too:
+        // The opening delimiter ends with white space and a line terminator (JLS 3.10.6)
+        while (" \t\f".indexOf(s.charAt(start)) >= 0) {
+            start++;
+        }
         if (s.charAt(start) == '\r') {
             start++;
         }

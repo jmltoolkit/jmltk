@@ -14,7 +14,6 @@ import com.github.javaparser.symbolsolver.javaparsermodel.contexts.StatementCont
 
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 /**
  * The Java statements between the JML markers begin and end belong to the surrounding block. The markers do not
@@ -43,8 +42,6 @@ public class JmlRefiningStmtContext extends StatementContext<JmlRefiningStmt> {
 
     @Override
     public List<TypePatternExpr> getIntroducedTypePatterns() {
-        return wrappedNode.getStatements().stream()
-                .flatMap(statement -> typePatternExprsIntroducedBy(statement, typeSolver).stream())
-                .collect(Collectors.toList());
+        return typePatternExprsIntroducedBy(wrappedNode.getStatements(), typeSolver);
     }
 }

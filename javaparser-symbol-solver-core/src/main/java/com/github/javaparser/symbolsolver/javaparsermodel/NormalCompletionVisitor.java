@@ -4,19 +4,24 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel;
 
+import com.github.javaparser.ast.DataKey;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.SimpleName;
+import com.github.javaparser.ast.jml.doc.JmlDocStmt;
 import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
+import com.github.javaparser.ast.jml.stmt.JmlStatement;
 import com.github.javaparser.ast.nodeTypes.NodeWithBody;
 import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.visitor.GenericVisitorWithDefaults;
+import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 
 import java.util.List;
+import java.util.Optional;
 
 import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
@@ -54,6 +59,23 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
     private static String[] nonEnhancedSwitchTypes = new String[] {
         "java.lang.Byte", "java.lang.Character", "java.lang.Integer", "java.lang.Short", "java.lang.String"
     };
+
+    private static final DataKey<Optional<Object>> CONSTANT_VALUE = new DataKey<Optional<Object>>() {};
+
+    private final TypeSolver typeSolver;
+
+    private final boolean undetermined;
+
+    /**
+     * @param undetermined the answer to the question whether the condition of a loop is a constant expression with value
+     *     true, and to the question whether a switch statement is enhanced, if the answer cannot be determined. A
+     *     statement that can complete normally with the answer true can complete normally with any answer. A statement
+     *     that cannot complete normally with the answer false cannot complete normally with any answer.
+     */
+    public NormalCompletionVisitor(TypeSolver typeSolver, boolean undetermined) {
+        this.typeSolver = typeSolver;
+        this.undetermined = undetermined;
+    }
 
     @Override
     public Boolean defaultAction(Node n, Void unused) {
@@ -126,11 +148,25 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
     }
 
     /**
-     * Checks all statements, because a JML annotation can follow the last Java statement. Every Java statement in front
-     * of the last one can complete normally, since the last one would be unreachable otherwise.
+     * Checks the last Java statement, because a JML annotation can follow it. Every Java statement in front of it can
+     * complete normally, since it would be unreachable otherwise.
      */
     private boolean canCompleteNormally(List<Statement> statements) {
-        return statements.stream().allMatch(statement -> statement.accept(this, null));
+        return statements.reversed().stream()
+                .filter(NormalCompletionVisitor::isJavaStatement)
+                .findFirst()
+                .map(statement -> statement.accept(this, null))
+                .orElse(true);
+    }
+
+    /**
+     * Checks whether a statement is a Java statement or contains one between the JML markers begin and end. An
+     * annotation is a {@link JmlStatement}, or a {@link JmlDocStmt} if the parser does not process JML.
+     */
+    private static boolean isJavaStatement(Statement statement) {
+        return statement instanceof JmlRefiningStmt refiningStmt
+                ? refiningStmt.getStatements().stream().anyMatch(NormalCompletionVisitor::isJavaStatement)
+                : !(statement instanceof JmlStatement || statement instanceof JmlDocStmt);
     }
 
     /**
@@ -202,13 +238,18 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
     }
 
     /**
-     * FIXME: The literal true is the only constant expression with value true that this method recognizes. Other
-     *  constant expressions (JLS 15.29), for example constant variables, need constant expression evaluation.
+     * Checks whether a condition is a constant expression with value true. The value is stored at the condition. A name
+     * in the condition can be the name of a pattern variable of the statements in front of it. Without the stored value,
+     * the number of evaluations doubles with every such statement.
      */
-    private static boolean isConstantTrue(Expression condition) {
-        Expression expression = Expression.EXCLUDE_ENCLOSED_EXPR.apply(condition);
-        return expression.isBooleanLiteralExpr()
-                && expression.asBooleanLiteralExpr().getValue();
+    private boolean isConstantTrue(Expression condition) {
+        if (!condition.containsData(CONSTANT_VALUE)) {
+            condition.setData(
+                    CONSTANT_VALUE,
+                    Optional.ofNullable(condition.accept(new ConstantExpressionVisitor(typeSolver), null)));
+        }
+        Object value = condition.getData(CONSTANT_VALUE).orElse(false);
+        return value == ConstantExpressionVisitor.UNKNOWN ? undetermined : value.equals(true);
     }
 
     /**
@@ -392,9 +433,9 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      *   (ii) there is a case pattern or null literal associated with the switch block.
      *
      * Since this relies on resolving the type of the selector expression, it might not be possible to determine whether
-     * a given switch statement is enhanced or not. If this cannot be determined, assume that it is enhanced.
+     * a given switch statement is enhanced or not.
      */
-    private static boolean isEnhanced(SwitchStmt stmt) {
+    private boolean isEnhanced(SwitchStmt stmt) {
         for (SwitchEntry entry : stmt.getEntries()) {
             if (entry.getLabels().stream()
                     .anyMatch(label -> label.isNullLiteralExpr() || label.isComponentPatternExpr())) {
@@ -424,8 +465,7 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
                 }
             }
         } catch (UnsolvedSymbolException e) {
-            // Assume the switch is enhanced if the selector type cannot be resolved.
-            return true;
+            return undetermined;
         }
 
         return true;

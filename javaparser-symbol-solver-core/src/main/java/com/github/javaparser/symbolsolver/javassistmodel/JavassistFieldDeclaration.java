@@ -14,6 +14,8 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import java.lang.reflect.Modifier;
 import javassist.CtField;
 import javassist.bytecode.BadBytecode;
+import javassist.bytecode.ConstantAttribute;
+import javassist.bytecode.FieldInfo;
 import javassist.bytecode.SignatureAttribute;
 
 /**
@@ -51,6 +53,19 @@ public class JavassistFieldDeclaration implements ResolvedFieldDeclaration {
     @Override
     public boolean isVolatile() {
         return Modifier.isVolatile(ctField.getModifiers());
+    }
+
+    /**
+     * Returns the value of this field if it is a constant variable (JLS 4.12.4), and {@code null} otherwise. The class
+     * file contains the value. It represents a value of type boolean, byte, char or short as an int (JVMS 4.7.2).
+     * {@link CtField#getConstantValue()} returns only the values of static fields.
+     */
+    public Object getConstantValue() {
+        FieldInfo fieldInfo = ctField.getFieldInfo2();
+        ConstantAttribute constant = (ConstantAttribute) fieldInfo.getAttribute(ConstantAttribute.tag);
+        return constant != null && Modifier.isFinal(ctField.getModifiers())
+                ? fieldInfo.getConstPool().getLdcValue(constant.getConstantValue())
+                : null;
     }
 
     @Override

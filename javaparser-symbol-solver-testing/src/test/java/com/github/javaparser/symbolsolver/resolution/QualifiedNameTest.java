@@ -12,7 +12,9 @@ import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
+import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
+import com.github.javaparser.ast.expr.MethodReferenceExpr;
 import com.github.javaparser.resolution.Resolvable;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
@@ -367,6 +369,7 @@ class QualifiedNameTest {
                 "package q; public class C extends B implements I { }"
             };
             String test = " { void m() { use(%s); } void use(Object o) { } }";
+            assertDenotesLong("q.C.A.f", "package p; class Test" + test, library);
             assertDenotesLong("A.f", "package p; import static q.C.A; class Test" + test, library);
             assertDenotesLong("A.f", "package p; import static q.C.*; class Test" + test, library);
             assertDenotesLong("f", "package p; class Test extends q.C.A" + test, library);
@@ -563,6 +566,17 @@ class QualifiedNameTest {
         }
     }
 
+    /** A variable that is imported by a static import declaration has precedence over a type (6.5.2). */
+    @Test
+    void staticImportAndTypeWithSameName() {
+        assertDenotesLong(
+                "A.f",
+                "package p; import static q.I.*; class A { static int f; }"
+                        + " class Test { void m() { use(%s); } void use(Object o) { } }",
+                "package q; public interface I { V A = new V(); }",
+                "package q; public class V { public long f; }");
+    }
+
     /** A name denotes the only accessible field, if the type has several members with this name (6.5.6.2). */
     @Test
     void inaccessibleFieldOfSuperclass() {
@@ -583,6 +597,113 @@ class QualifiedNameTest {
                 + " class B extends A { static class X { static long f; } } class C extends A implements I { }";
         String test = " class Test { void m() { use(%s); } void use(Object o) { } }";
         assertDenotesLong("B.X.f", types + test);
+        assertDenotesLong("C.X.f", types + test);
+    }
+
+    /** A variable has precedence over a type with the same name (6.4.2). */
+    @Test
+    void variableAndTypeWithSameName() {
+        String types = "class A { static int f; static int m() { return 0; } static class B { static int f; } }"
+                + " class V { long f; V B; long m() { return 0; } } class C { static V A; }";
+        for (String expression : new String[] {
+            "A.f", "A.m()", "A.B.f", "A.B.m()", "Test.X.f", "Test.X.m()", "X.f", "X.m()", "C.A.f", "C.A.m()"
+        }) {
+            assertDenotesLong(
+                    expression,
+                    types + " class Test { static V X; static class X { static int f; static int m() { return 0; } }"
+                            + " void m(V A) { use(%s); } void use(Object o) { } }");
+        }
+        FieldAccessExpr length = parse(
+                        "class A { static long length; } class Test { int m(int[] A) { return A.length; } }")
+                .findFirst(FieldAccessExpr.class)
+                .get();
+        assertEquals("int", length.calculateResolvedType().describe());
+    }
+
+    /** A type that is in scope has precedence over a package with the same name (6.5.2). */
+    @Test
+    void typeAndPackageWithSameName() {
+        String library = "package p.q; public class A { public static long f; public static long m() { return 0; }"
+                + " public static class B { public static long f; } }";
+        String test = "package r; class Test { void m() { use(%s); } void use(Object o) { } }";
+        for (String expression : new String[] {"p.q.A.f", "p.q.A.m()", "p.q.A.B.f"}) {
+            assertDenotesLong(expression, test, library, "package r.p; public class q { public static String A; }");
+            assertDenotesLong(expression, test, library, "package r.p.q; public class A { public static int f; }");
+        }
+        assertDenotesLong(
+                "p.A.f",
+                "class Test { static class p { static class A { static long f; } } void m() { use(%s); } void use(Object o) { } }",
+                "package p; public class A { public static int f; }");
+    }
+
+    /** A comment between the identifiers of a name does not change its meaning (3.7). */
+    @Test
+    void commentInName() {
+        for (String expression : new String[] {"A./* B */B.f", "A.B /* f */ .f", "A.B./* f */f"}) {
+            assertDenotesLong(
+                    expression,
+                    "class A { static class B { static long f; } }"
+                            + " class Test { void m() { use(%s); } void use(Object o) { } }");
+        }
+    }
+
+    /** The name in front of a method reference denotes a variable, if there is a variable with this name (15.13). */
+    @Test
+    void variableAndTypeWithSameNameInMethodReference() {
+        String types = "class A { static int m() { return 0; } static class B { static int m() { return 0; } } }"
+                + " class V { V B; long m() { return 0; } } enum E { K; long m() { return 0; } }";
+        String test = " class Test { static V X; static class X { static int m() { return 0; } }"
+                + " void m(V A) { java.util.function.Supplier<Object> s = %s; } }";
+        for (String name : new String[] {"A", "A.B", "X", "Test.X", "E.K"}) {
+            MethodReferenceExpr reference = parse(types + test.formatted(name + "::m"))
+                    .findFirst(MethodReferenceExpr.class)
+                    .get();
+            assertEquals("long", reference.resolve().getReturnType().describe(), name);
+        }
+        for (String name : new String[] {"A", "A.B"}) {
+            MethodReferenceExpr reference = parse(types + test.formatted(name + "::new"))
+                    .findFirst(MethodReferenceExpr.class)
+                    .get();
+            assertEquals(name, reference.getScope().calculateResolvedType().describe());
+        }
+    }
+
+    /** The scope of a method reference is a value if it is a variable, also with the name of its own class (15.13). */
+    @Test
+    void functionalInterfaceTypeOfMethodReference() {
+        String test =
+                "import java.util.function.*; class A { long m() { return 0; } static class B { static long n() { return 0; } } }"
+                        + " class C extends A { } class Test { void m(A A) { use(%s); }"
+                        + " void use(Supplier<Object> s) { } void use2(Function<java.util.List<String>, Object> f) { } }";
+        for (String expression : new String[] {"A::m", "C.B::n"}) {
+            assertEquals(
+                    "java.util.function.Supplier<java.lang.Object>",
+                    parse(test.formatted(expression))
+                            .findFirst(MethodReferenceExpr.class)
+                            .get()
+                            .calculateResolvedType()
+                            .describe(),
+                    expression);
+        }
+        assertEquals(
+                "java.util.function.Function<java.util.List<java.lang.String>, java.lang.Object>",
+                parse(test.replace("use(%s)", "use2(java.util.List<String>::size)"))
+                        .findFirst(MethodReferenceExpr.class)
+                        .get()
+                        .calculateResolvedType()
+                        .describe());
+    }
+
+    /** The type of the variable in front of a method name determines the type of a lambda expression (15.27.3). */
+    @Test
+    void variableAndTypeWithSameNameInFrontOfLambdaExpression() {
+        LambdaExpr lambda = parse("class A { } class V<T> { void m(java.util.function.Consumer<T> c) { } }"
+                        + " class Test { void m(V<Long> A) { A.m(x -> { }); } }")
+                .findFirst(LambdaExpr.class)
+                .get();
+        assertEquals(
+                "java.util.function.Consumer<java.lang.Long>",
+                lambda.calculateResolvedType().describe());
     }
 
     /** A private field of a superclass can be spec_public. */

@@ -73,11 +73,11 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
             Expression scope = wrappedNode.getScope().get();
             // Consider static method calls
             if (scope instanceof NameExpr) {
-                String className = ((NameExpr) scope).getName().getId();
-                SymbolReference<ResolvedTypeDeclaration> ref = solveType(className);
-                if (ref.isSolved()) {
+                Optional<ResolvedReferenceTypeDeclaration> type =
+                        JavaParserFacade.get(typeSolver).typeDenotedBy(scope);
+                if (type.isPresent()) {
                     SymbolReference<ResolvedMethodDeclaration> m = MethodResolutionLogic.solveMethodInType(
-                            ref.getCorrespondingDeclaration(), name, argumentsTypes, invocationContext);
+                            type.get(), name, argumentsTypes, invocationContext);
                     if (m.isSolved()) {
                         MethodUsage methodUsage = new MethodUsage(m.getCorrespondingDeclaration());
                         methodUsage = resolveMethodTypeParametersFromExplicitList(typeSolver, methodUsage);
@@ -88,8 +88,7 @@ public class MethodCallExprContext extends ExpressionContext<MethodCallExpr> {
                         return Optional.of(methodUsage);
                     }
                     throw new UnsolvedSymbolException(
-                            ref.getCorrespondingDeclaration().toString(),
-                            "Method '" + name + "' with parameterTypes " + argumentsTypes);
+                            type.get().toString(), "Method '" + name + "' with parameterTypes " + argumentsTypes);
                 }
             }
 

@@ -15,7 +15,6 @@ import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedArrayType;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
@@ -24,7 +23,6 @@ import com.github.javaparser.resolution.types.parametrization.ResolvedTypeParame
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.TypeVariableResolutionCapability;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
 import com.github.javaparser.symbolsolver.reflectionmodel.ReflectionFactory;
@@ -243,7 +241,7 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
         if (wrappedNode.getImplementedTypes() != null) {
             for (ClassOrInterfaceType implementedType : wrappedNode.getImplementedTypes()) {
                 try {
-                    ancestors.add(toReferenceType(implementedType));
+                    ancestors.add(javaParserTypeAdapter.toReferenceType(implementedType));
                 } catch (UnsolvedSymbolException e) {
                     if (!acceptIncompleteList) {
                         throw e;
@@ -253,25 +251,6 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
         }
 
         return ancestors;
-    }
-
-    private ResolvedReferenceType toReferenceType(ClassOrInterfaceType classOrInterfaceType) {
-        String className = classOrInterfaceType.getName().getId();
-        if (classOrInterfaceType.getScope().isPresent()) {
-            // look for the qualified name (for example class of type Rectangle2D.Double)
-            className = classOrInterfaceType.getScope().get().toString() + "." + className;
-        }
-        SymbolReference<ResolvedTypeDeclaration> ref = solveType(className);
-        if (!ref.isSolved()) {
-            throw new UnsolvedSymbolException(classOrInterfaceType.getName().getId());
-        }
-        if (!classOrInterfaceType.getTypeArguments().isPresent()) {
-            return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType());
-        }
-        List<ResolvedType> superClassTypeParameters = classOrInterfaceType.getTypeArguments().get().stream()
-                .map(ta -> new LazyType(v -> JavaParserFacade.get(typeSolver).convert(ta, ta)))
-                .collect(Collectors.toList());
-        return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType(), superClassTypeParameters);
     }
 
     /**
@@ -284,18 +263,7 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
      */
     @Deprecated
     public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        if (this.wrappedNode.getName().getId().equals(name)) {
-            return SymbolReference.solved(this);
-        }
-        SymbolReference<ResolvedTypeDeclaration> ref = javaParserTypeAdapter.solveType(name);
-        if (ref.isSolved()) {
-            return ref;
-        }
-
-        return getContext()
-                .getParent()
-                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                .solveType(name);
+        return getContext().solveType(name);
     }
 
     @Override
@@ -545,7 +513,7 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
 
     @Override
     public AccessSpecifier accessSpecifier() {
-        return wrappedNode.getAccessSpecifier();
+        return javaParserTypeAdapter.accessSpecifier();
     }
 
     @Override

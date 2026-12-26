@@ -267,11 +267,22 @@ class ScopeOfDeclarationTest {
         for (String declaration : new String[] {
             "@Deprecated(since = x) class M { long x; }",
             "@Deprecated(since = x) void m(long x) { }",
+            "void m(@Deprecated(since = x) long x) { }",
+            "void m(long x, @Deprecated(since = x) long y) { }",
             "class M<@A(x) T> { long x; }",
             "Object o = new @A(x) Object() { long x; };"
         }) {
             assertTypes("class L { static final String x = \"\"; " + declaration + " }", "java.lang.String");
         }
+    }
+
+    /** The scope of a member of a record class includes the header of the record declaration. */
+    @Test
+    void memberOfRecordClass() {
+        assertTypes(
+                "class L { static final int x = 1; @interface M { long value(); }"
+                        + " record R(@M(x) int y) { static final long x = 1; } }",
+                "long");
     }
 
     /** A local class and an anonymous class inherit the fields of their supertypes that are not private (8.2). */

@@ -8,32 +8,362 @@ import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.resolution.Resolvable;
+import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
+import com.github.javaparser.symbolsolver.javassistmodel.JavassistClassDeclaration;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ClassLoaderTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.MemoryTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import javassist.ClassPool;
+import javassist.CtClass;
+import javassist.NotFoundException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests which declaration a qualified name denotes (JLS 6.5.2, 6.5.6.2). The declaration that an expression denotes has
- * type {@code long}, and every other declaration with the same name has another type.
+ * Tests which declaration a qualified name (JLS 6.5.2, 6.5.6.2) and a name imported by a static import declaration (7.5.3,
+ * 7.5.4) denote. The declaration that an expression denotes has type {@code long}, and every other declaration with the
+ * same name has another type.
  */
 class QualifiedNameTest {
+
+    static class Nested {
+        static class BA {}
+
+        static class A {}
+
+        class Inner {}
+    }
+
+    enum Constant {}
+
     /** The class name in front of this denotes the enclosing class, not an anonymous subclass of this class (15.8.4). */
     @Test
     void fieldOfEnclosingClass() {
         assertDenotesLong(
                 "A.this.f",
                 "class A { private long f; A m() { return new A() { public int f; void n() { use(%s); } }; } void use(Object o) { } }");
+    }
+
+    /** The scope of a local class or interface is the rest of its block, including its own declaration (6.3). */
+    @Test
+    void localClass() {
+        for (String statements : new String[] {
+            "{ class A { static int f; } } use(%s);",
+            "use(%s); class A { static int f; }",
+            "switch (k) { case 0: class A { static int f; } break; default: use(%s); }",
+            "Runnable r = () -> { class A { static int f; } }; use(%s);"
+        }) {
+            assertDenotesLong(
+                    "A.f",
+                    "class A { static long f; }" + " class Test { void m(int k) { " + statements
+                            + " } void use(Object o) { } }");
+        }
+        for (String statements : new String[] {
+            "class A { static long f; } use(%s);",
+            "class A { static long f; void n() { use(%s); } }",
+            "interface A { long f = 1; } use(%s);",
+            "record A() { static long f; } use(%s);",
+            "switch (1) { case 0: class A { static long f; } use(%s); }",
+            "Runnable r = () -> { class A { static long f; } use(%s); };"
+        }) {
+            assertDenotesLong(
+                    "A.f", "class A { static int f; } class Test { { " + statements + " } void use(Object o) { } }");
+        }
+        assertDenotesLong(
+                "b.f",
+                "class A { static class B { int f; } } class C { static class B { long f; } }"
+                        + " class Test { { class A extends C { void m(A.B b) { use(%s); } } } void use(Object o) { } }");
+    }
+
+    /** The scope of a member class is the body of its class (6.3). The superclass is not a member of a class. */
+    @Test
+    void memberClass() {
+        for (String test : new String[] {
+            "class Test extends B.A { void m() { use(%s); } void use(Object o) { } }",
+            "class Test { void m() { new B.A() { void n() { use(%s); } }; } void use(Object o) { } }",
+            "class Test { void m() { new Object() { static class A { static int f; } }; use(%s); } void use(Object o) { } }",
+            "enum Test { K { static class A { static int f; } }, L { void m() { use(%s); } }; void use(Object o) { } }"
+        }) {
+            assertDenotesLong("A.f", "class A { static long f; } class B { static class A { static int f; } } " + test);
+        }
+        for (String test : new String[] {
+            "class Test { void m() { new Object() { static class A { static long f; } void n() { use(%s); } }; } void use(Object o) { } }",
+            "enum Test { K { static class A { static long f; } void m() { use(%s); } }; void use(Object o) { } }",
+            "enum Test { K { static class A { static long f; } class B { void m() { use(%s); } } }; void use(Object o) { } }"
+        }) {
+            assertDenotesLong("A.f", "class A { static int f; } " + test);
+        }
+        FieldAccessExpr nameInAnnotation = parse("class A { static final long f = 1; } @interface N { long value(); }"
+                        + " @N(A.f) class Test { static class A { static final int f = 1; } }")
+                .findFirst(FieldAccessExpr.class)
+                .get();
+        assertEquals("long", nameInAnnotation.resolve().getType().describe());
+    }
+
+    /**
+     * The scope of an inherited member type is the body of the class (6.3, 8.5). It shadows the class itself and the types
+     * with the same name that are declared outside of the class (6.4.1).
+     */
+    @Test
+    void inheritedMemberType() {
+        for (String test : new String[] {
+            "class A { static int f; } class Test extends C { void m() { use(%s); } void use(Object o) { } }",
+            "class A { static int f; } class Test extends C { class D { void m() { use(%s); } } void use(Object o) { } }",
+            "class A { static int f; } enum Test implements I { K; void m() { use(%s); } void use(Object o) { } }",
+            "class A { static int f; } class Test { void m() { new C() { void n() { use(%s); } }; } void use(Object o) { } }",
+            "class Test { static class A { static int f; } static class D extends C { void m() { use(%s); } } static void use(Object o) { } }",
+            "class A extends C { static int f; void m() { use(%s); } void use(Object o) { } }"
+        }) {
+            assertDenotesLong(
+                    "A.f",
+                    "interface I { class A { static long f; } } class B { static class A { static long f; } } class C extends B { } "
+                            + test);
+        }
+    }
+
+    /** An import declaration on demand imports accessible types only (7.5.2), and also inherited member types (7.5.4). */
+    @Test
+    void importOnDemandAndTypeWithSameName() {
+        assertDenotesLong(
+                "A.f",
+                "package p; import q.*; import static r.C.*; class Test { void m() { use(%s); } void use(Object o) { } }",
+                "package q; class A { public static int f; }",
+                "package r; public class B { public static class A { public static long f; } }",
+                "package r; public class C extends B { }");
+    }
+
+    /** A static import declaration imports the static member types that are accessible (7.5.3, 7.5.4). */
+    @Test
+    void staticImportOfMemberType() {
+        String[] library = {
+            "package q; class S { static class A { int f; } }",
+            "package q; public class C extends S { public static int A, B, D, E; protected static class B { int f; }"
+                    + " public class D { int f; } private static class E { int f; } }",
+            "package r; public class C { public static class A { public long f; } public static class B extends A { }"
+                    + " public static class D extends A { } public static class E extends A { } }"
+        };
+        for (String type : new String[] {"A", "B", "D", "E"}) {
+            for (String imported : new String[] {type, "*"}) {
+                assertDenotesLong(
+                        "a.f",
+                        "package p; import static q.C." + imported + "; import r.C.*; class Test { void m(" + type
+                                + " a) { use(%s); } void use(Object o) { } }",
+                        library);
+            }
+        }
+    }
+
+    /** A name is ambiguous if it can denote several accessible member types of a class (6.5.5.2, 8.5). */
+    @Test
+    void ambiguousMemberType() {
+        String[] library = {
+            "package q; public class B { static class A { public static int f; } protected static class D { public static int f; } }",
+            "package q; public interface I { class A { public static long f; } class D { public static long f; } }",
+            "package q; public class C extends B implements I { }"
+        };
+        String test = " { void m(q.C c) { use(%s); } void use(Object o) { } }";
+        assertAmbiguous("A.f", "package q; class Test extends C" + test, library);
+        assertAmbiguous("C.A.f", "package q; class Test" + test, library);
+        assertAmbiguous("q.C.A.f", "package q; class Test" + test, library);
+        assertAmbiguous("c.new A().f", "package q; class Test" + test, library);
+        assertAmbiguous("A.f", "package q; import static q.C.A; class Test" + test, library);
+        assertAmbiguous("D.f", "package p; class Test extends q.C" + test, library);
+        assertAmbiguous("q.C.D.f", "package p; class Test extends q.B { class E" + test + " }", library);
+        assertAmbiguous(
+                "D.f",
+                "package p; class Test { void m() { new q.C() { void n() { use(%s); } }; } void use(Object o) { } }",
+                library);
+    }
+
+    /** A member type that is inherited from several supertypes is one type (8.5). */
+    @Test
+    void memberTypeInheritedOnSeveralPaths() {
+        assertDenotesLong(
+                "A.f",
+                "interface I { class A { static long f; } } interface J extends I { } class B implements I { }"
+                        + " class Test extends B implements I, J { void m() { use(%s); } void use(Object o) { } }");
+    }
+
+    /** A name is ambiguous if several types with this name are imported in the same way (6.5.5.1, 7.5). */
+    @Test
+    void ambiguousImport() {
+        String[] library = {
+            "package q; public class A { public static long f; }",
+            "package r; public class B { public static class A { public static long f; } }",
+            "package r; public class C extends B { }",
+            "package r; public interface I { class A { public static long f; } }"
+        };
+        String test = " class Test { void m() { use(%s); } void use(Object o) { } }";
+        assertAmbiguous("A.f", "package p; import q.*; import static r.C.*;" + test, library);
+        assertAmbiguous("A.f", "package p; import static r.C.A; import static r.I.A;" + test, library);
+        assertDenotesLong("A.f", "package p; import static r.C.*; import static r.B.*;" + test, library);
+        assertDenotesLong("A.f", "package p; import q.A; import static r.C.*; import static r.I.*;" + test, library);
+    }
+
+    /** The supertypes of the enclosing classes are solved once for each name. */
+    @Test
+    void deeplyNestedClass() {
+        String classes = IntStream.range(0, 40)
+                .mapToObj(i -> "class C" + i + " extends B implements I { ")
+                .collect(Collectors.joining());
+        assertTimeoutPreemptively(
+                Duration.ofSeconds(20),
+                () -> assertDenotesLong(
+                        "A.f",
+                        "class A { static long f; } class B { } interface I { } class Test { " + classes
+                                + "void m() { use(%s); } void use(Object o) { }" + " }".repeat(40) + " }"));
+    }
+
+    /** The scope of a member type is the body of its class or interface, not the header (6.3). */
+    @Test
+    void typeInHeader() {
+        for (String type : new String[] {
+            "interface I extends A { interface A { int f = 1; } }",
+            "class I implements A { interface A { int f = 1; } }",
+            "enum I implements A { K; interface A { int f = 1; } }",
+            "record I() implements A { interface A { int f = 1; } }"
+        }) {
+            assertDenotesLong(
+                    "I.f",
+                    "interface A { long f = 1; } class Test { " + type
+                            + " void m() { use(%s); } void use(Object o) { } }");
+        }
+        ClassOrInterfaceDeclaration sealedInterface = parse(
+                        "sealed interface I permits A { interface A { } }" + " non-sealed interface A extends I { }")
+                .findFirst(ClassOrInterfaceDeclaration.class)
+                .get();
+        assertEquals("A", sealedInterface.getPermittedTypes().get(0).resolve().describe());
+    }
+
+    /**
+     * A type parameter shadows the types with the same name that are declared outside of its class (6.4.1). It is not a
+     * member type of the class (6.5.5.2).
+     */
+    @Test
+    void typeParameterAndTypeWithSameName() {
+        assertDenotesLong(
+                "a.f()",
+                "class B { long f() { return 0; } }"
+                        + " class Test { { class A { int f() { return 0; } } class C<A extends B> { void m(A a) { use(%s); } } }"
+                        + " void use(Object o) { } }");
+        for (String declarations :
+                new String[] {"class B<A> extends C { } class Test {", "class Test { static class B<A> extends C { }"
+                }) {
+            assertDenotesLong(
+                    "a.f",
+                    "class C { static class A { long f; } } " + declarations
+                            + " void m(B.A a) { use(%s); } void use(Object o) { } }");
+        }
+    }
+
+    /**
+     * In a qualified class instance creation expression the name of the class denotes a member class, the names in the
+     * type arguments do not (15.9.1).
+     */
+    @Test
+    void qualifiedClassInstanceCreation() {
+        for (String creation : new String[] {
+            "c.new A<A>()",
+            "c.new B<A>()",
+            "d.new A<A>()",
+            "e.new A<A>()",
+            "g.new A<A>()",
+            "l.get(0).new A<A>()",
+            "c.new A<A>() { }"
+        }) {
+            assertDenotesLong(
+                    creation + ".get().f",
+                    "class A { long f; } class C { class A<T> { int f; T get() { return null; } } class B<T> extends A<T> { } }"
+                            + " class D extends C { } class Test { <E extends C, G extends E> void m(C c, D d, E e, G g,"
+                            + " java.util.List<? extends G> l) { use(%s); } void use(Object o) { } }");
+        }
+    }
+
+    /** The type of a class instance creation expression with a class body is the anonymous class (15.9.5). */
+    @Test
+    void memberClassOfAnonymousClass() {
+        String creation = "new C() { class A { long f; } }";
+        for (String scope : new String[] {creation, "(" + creation + ")", "c", "d"}) {
+            assertDenotesLong(
+                    scope + ".new A().f",
+                    "class C { class A { int f; } } class Test { void m() { var c = " + creation
+                            + "; var d = c; use(%s); } void use(Object o) { } }");
+        }
+    }
+
+    /** The binary name of a member class in a class file ends with its simple name (13.1). */
+    @Test
+    void memberClassInClassFile() throws NotFoundException {
+        TypeSolver typeSolver = new ReflectionTypeSolver(false);
+        for (ResolvedReferenceTypeDeclaration type : List.of(
+                typeSolver.solveType(Nested.class.getCanonicalName()),
+                new JavassistClassDeclaration(ClassPool.getDefault().get(Nested.class.getName()), typeSolver))) {
+            assertEquals(
+                    Nested.A.class.getCanonicalName(),
+                    type.getMemberTypes("A").get(0).getQualifiedName());
+            assertEquals(
+                    Nested.BA.class.getCanonicalName(),
+                    type.getMemberTypes("BA").get(0).getQualifiedName());
+            assertTrue(type.getMemberTypes("A").get(0).isStatic());
+            assertFalse(type.getMemberTypes("Inner").get(0).isStatic());
+        }
+        // the superclass of an enum class is java.lang.Enum (8.9)
+        assertEquals(
+                Enum.EnumDesc.class.getCanonicalName(),
+                typeSolver
+                        .solveType(Constant.class.getCanonicalName())
+                        .getMemberTypes("EnumDesc")
+                        .get(0)
+                        .getQualifiedName());
+    }
+
+    /** A class file can contain a member class whose superinterface is not found. */
+    @Test
+    void classFileWithUnknownSuperinterfaceOfMemberClass(@TempDir Path directory) throws Exception {
+        ClassPool classPool = new ClassPool(true);
+        CtClass library = classPool.makeClass("Library");
+        CtClass memberClass = library.makeNestedClass("A", true);
+        CtClass otherMemberClass = library.makeNestedClass("B", true);
+        otherMemberClass.addInterface(classPool.makeInterface("Unknown"));
+        for (CtClass type : List.of(library, memberClass, otherMemberClass)) {
+            type.writeFile(directory.toString());
+        }
+        try (URLClassLoader classLoader =
+                new URLClassLoader(new URL[] {directory.toUri().toURL()})) {
+            assertEquals(
+                    "Library.A",
+                    new ClassLoaderTypeSolver(classLoader)
+                            .solveType("Library")
+                            .getMemberTypes("A")
+                            .get(0)
+                            .getQualifiedName());
+        }
     }
 
     /**
@@ -44,10 +374,7 @@ class QualifiedNameTest {
      * @param library further compilation units
      */
     private static void assertDenotesLong(String expression, String program, String... library) {
-        Expression argument = parse(program.formatted(expression), library)
-                .findFirst(MethodCallExpr.class, call -> call.getNameAsString().equals("use"))
-                .get()
-                .getArgument(0);
+        Expression argument = parseArgument(expression, program, library);
         Resolvable<?> name = (Resolvable<?>) argument;
         assertEquals(
                 "long",
@@ -57,6 +384,18 @@ class QualifiedNameTest {
                         .describe(),
                 expression);
         assertEquals("long", argument.calculateResolvedType().describe(), expression);
+    }
+
+    private static void assertAmbiguous(String expression, String program, String... library) {
+        Expression argument = parseArgument(expression, program, library);
+        assertThrows(UnsolvedSymbolException.class, ((Resolvable<?>) argument)::resolve, expression);
+    }
+
+    private static Expression parseArgument(String expression, String program, String... library) {
+        return parse(program.formatted(expression), library)
+                .findFirst(MethodCallExpr.class, call -> call.getNameAsString().equals("use"))
+                .get()
+                .getArgument(0);
     }
 
     private static CompilationUnit parse(String program, String... library) {

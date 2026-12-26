@@ -76,13 +76,9 @@ public class KeyMethodCallStmtContext extends StatementContext<KeyMethodCallStmt
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
+    protected SymbolReference<ResolvedTypeDeclaration> solveTypeExposedToChild(
+            String name, List<ResolvedType> typeArguments, Node child, Node node) {
         return context.solveType(name, typeArguments);
-    }
-
-    @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        return context.solveType(name);
     }
 
     @Override

@@ -59,11 +59,6 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        return solveTypeInParentContext(name, typeArguments);
-    }
-
-    @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name,
             List<ResolvedType> parameterTypes,

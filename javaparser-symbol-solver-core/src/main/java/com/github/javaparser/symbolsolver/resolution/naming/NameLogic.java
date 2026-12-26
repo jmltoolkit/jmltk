@@ -462,7 +462,7 @@ public class NameLogic {
                             .anyMatch(f -> f.isStatic() && f.getName().equals(rightName))) {
                         return NameCategory.EXPRESSION_NAME;
                     }
-                    if (scopeRefType.hasInternalType(rightName)) {
+                    if (!scopeRefType.getMemberTypes(rightName).isEmpty()) {
                         return NameCategory.TYPE_NAME;
                     }
                     return NameCategory.COMPILATION_ERROR;

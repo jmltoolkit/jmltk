@@ -4,6 +4,7 @@
  */
 package com.github.javaparser.symbolsolver.reflectionmodel;
 
+import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
@@ -131,15 +132,18 @@ public class ReflectionAnnotationDeclaration extends AbstractTypeDeclaration
     }
 
     @Override
+    public AccessSpecifier accessSpecifier() {
+        return ReflectionFactory.modifiersToAccessLevel(clazz.getModifiers());
+    }
+
+    @Override
     public String getName() {
         return clazz.getSimpleName();
     }
 
     @Override
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
-        // TODO #1841
-        throw new UnsupportedOperationException(
-                "containerType() is not supported for " + this.getClass().getCanonicalName());
+        return reflectionClassAdapter.containerType();
     }
 
     /**
@@ -155,9 +159,7 @@ public class ReflectionAnnotationDeclaration extends AbstractTypeDeclaration
 
     @Override
     public Set<ResolvedReferenceTypeDeclaration> internalTypes() {
-        return Arrays.stream(this.clazz.getDeclaredClasses())
-                .map(ic -> ReflectionFactory.typeDeclarationFor(ic, typeSolver))
-                .collect(Collectors.toSet());
+        return reflectionClassAdapter.internalTypes();
     }
 
     @Override

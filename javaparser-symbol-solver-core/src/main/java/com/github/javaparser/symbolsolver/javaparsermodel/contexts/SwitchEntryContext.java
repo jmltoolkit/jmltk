@@ -13,6 +13,7 @@ import com.github.javaparser.ast.stmt.SwitchEntry;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -22,6 +23,7 @@ import com.github.javaparser.symbolsolver.javaparsermodel.PatternVariableVisitor
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import static com.github.javaparser.resolution.Navigator.demandParentNode;
@@ -54,6 +56,14 @@ public class SwitchEntryContext extends AbstractJavaParserContext<SwitchEntry> {
             }
         }
         return super.solveSymbolExposedToChild(name, child);
+    }
+
+    /**
+     * The scope of a local class or interface declared in a switch block is the rest of its statement group (JLS 6.3).
+     */
+    @Override
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return StatementContext.localTypeDeclaredBefore(name, child, wrappedNode.getStatements(), typeSolver);
     }
 
     @Override

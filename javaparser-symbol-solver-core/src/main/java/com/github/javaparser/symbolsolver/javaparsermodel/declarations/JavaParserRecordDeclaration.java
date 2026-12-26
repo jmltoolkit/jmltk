@@ -18,14 +18,12 @@ import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.TypeVariableResolutionCapability;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
@@ -231,7 +229,7 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
         // TODO FIXME: Remove null check -- should be an empty list...
         if (wrappedNode.getImplementedTypes() != null) {
             for (ClassOrInterfaceType t : wrappedNode.getImplementedTypes()) {
-                interfaces.add(toReferenceType(t));
+                interfaces.add(javaParserTypeAdapter.toReferenceType(t));
             }
         }
         return interfaces;
@@ -357,24 +355,7 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
      */
     @Deprecated
     public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        if (this.wrappedNode.getName().getId().equals(name)) {
-            return SymbolReference.solved(this);
-        }
-        SymbolReference<ResolvedTypeDeclaration> ref = javaParserTypeAdapter.solveType(name);
-        if (ref.isSolved()) {
-            return ref;
-        }
-
-        String prefix = wrappedNode.getName().asString() + ".";
-        if (name.startsWith(prefix) && name.length() > prefix.length()) {
-            return new JavaParserRecordDeclaration(this.wrappedNode, typeSolver)
-                    .solveType(name.substring(prefix.length()));
-        }
-
-        return getContext()
-                .getParent()
-                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                .solveType(name);
+        return getContext().solveType(name);
     }
 
     @Override
@@ -424,7 +405,7 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
         for (ClassOrInterfaceType implemented : wrappedNode.getImplementedTypes()) {
             try {
                 // If an implemented interface is found, add it as an ancestor
-                ResolvedReferenceType rrt = toReferenceType(implemented);
+                ResolvedReferenceType rrt = javaParserTypeAdapter.toReferenceType(implemented);
                 if (isAncestor(rrt, qualifiedName)) {
                     ancestors.add(rrt);
                 }
@@ -490,7 +471,7 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
 
     @Override
     public AccessSpecifier accessSpecifier() {
-        return wrappedNode.getAccessSpecifier();
+        return javaParserTypeAdapter.accessSpecifier();
     }
 
     @Override
@@ -510,57 +491,6 @@ public class JavaParserRecordDeclaration extends AbstractTypeDeclaration
     @Override
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
         return javaParserTypeAdapter.containerType();
-    }
-
-    ///
-    /// Private methods
-    ///
-
-    private ResolvedReferenceType toReferenceType(ClassOrInterfaceType classOrInterfaceType) {
-        String className = classOrInterfaceType.getName().getId();
-        if (classOrInterfaceType.getScope().isPresent()) {
-            // look for the qualified name (for example class of type Rectangle2D.Double)
-            className = classOrInterfaceType.getScope().get().toString() + "." + className;
-        }
-
-        // Since this is used to resolve reference to "extended" and "implemented" types, and since these type
-        // references
-        // should not be resolved against member types of the current type, we resolve based on the context containing
-        // the class declaration.
-        // TODO: solveType with type arguments
-        SymbolReference<ResolvedTypeDeclaration> ref = getContext()
-                .getParent()
-                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                .solveType(className);
-
-        // If unable to solve by the class name alone, attempt to qualify it.
-        // TODO: solveType with type arguments
-        if (!ref.isSolved()) {
-            Optional<ClassOrInterfaceType> localScope = classOrInterfaceType.getScope();
-            if (localScope.isPresent()) {
-                String localName = localScope.get().getName().getId() + "."
-                        + classOrInterfaceType.getName().getId();
-                ref = getContext()
-                        .getParent()
-                        .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                        .solveType(localName);
-            }
-        }
-
-        // If still unable to resolve, throw an exception.
-        if (!ref.isSolved()) {
-            throw new UnsolvedSymbolException(classOrInterfaceType.getName().getId());
-        }
-
-        if (!classOrInterfaceType.getTypeArguments().isPresent()) {
-            return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType());
-        }
-
-        List<ResolvedType> superClassTypeParameters = classOrInterfaceType.getTypeArguments().get().stream()
-                .map(ta -> new LazyType(v -> JavaParserFacade.get(typeSolver).convert(ta, ta)))
-                .collect(Collectors.toList());
-
-        return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType(), superClassTypeParameters);
     }
 
     public static class ImplicitGetterMethod implements ResolvedMethodDeclaration, TypeVariableResolutionCapability {

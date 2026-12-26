@@ -76,7 +76,7 @@ class ReflectionClassAdapter {
 
     public List<ResolvedReferenceType> getAncestors() {
         List<ResolvedReferenceType> ancestors = new LinkedList<>();
-        if ((typeDeclaration.isClass() || typeDeclaration.isRecord())
+        if ((typeDeclaration.isClass() || typeDeclaration.isEnum() || typeDeclaration.isRecord())
                 && !Object.class.getCanonicalName().equals(clazz.getCanonicalName())) {
             if (getSuperClass().isPresent()) {
                 ReferenceTypeImpl superClass = getSuperClass().get();
@@ -216,5 +216,19 @@ class ReflectionClassAdapter {
         return declaringClass == null
                 ? Optional.empty()
                 : Optional.of(ReflectionFactory.typeDeclarationFor(declaringClass, typeSolver));
+    }
+
+    /**
+     * Returns the declared member types. Reflection does not return them if a supertype of one of them is missing. The
+     * class file contains them.
+     */
+    public Set<ResolvedReferenceTypeDeclaration> internalTypes() {
+        try {
+            return Arrays.stream(clazz.getDeclaredClasses())
+                    .map(type -> ReflectionFactory.typeDeclarationFor(type, typeSolver))
+                    .collect(Collectors.toSet());
+        } catch (NoClassDefFoundError e) {
+            return ReflectionFactory.declarationInClassFile(clazz, typeSolver).internalTypes();
+        }
     }
 }

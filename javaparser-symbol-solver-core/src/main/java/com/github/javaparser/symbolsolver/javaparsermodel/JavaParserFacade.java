@@ -262,8 +262,7 @@ public class JavaParserFacade {
         if (objectCreationExpr.getAnonymousClassBody().isPresent()) {
             typeDecl = new JavaParserAnonymousClassDeclaration(objectCreationExpr, typeSolver);
         } else {
-            ResolvedType classDecl =
-                    JavaParserFacade.get(typeSolver).convert(objectCreationExpr.getType(), objectCreationExpr);
+            ResolvedType classDecl = convertToUsage(objectCreationExpr.getType());
             if (classDecl.isReferenceType()
                     && classDecl.asReferenceType().getTypeDeclaration().isPresent()) {
                 typeDecl = classDecl.asReferenceType().getTypeDeclaration().get();

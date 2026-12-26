@@ -4,16 +4,15 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
-import com.github.javaparser.ast.AccessSpecifier;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.BodyDeclaration;
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.TypeDeclaration;
+import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.nodeTypes.NodeWithExtends;
 import com.github.javaparser.ast.nodeTypes.NodeWithImplements;
-import com.github.javaparser.ast.nodeTypes.NodeWithTypeArguments;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
-import com.github.javaparser.ast.type.ClassOrInterfaceType;
-import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
@@ -24,14 +23,11 @@ import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserTypeParameter;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
-
-import static com.github.javaparser.symbolsolver.javaparsermodel.contexts.ClassOrInterfaceDeclarationContext.JAVA_BASE_MODULE_NAME;
 
 /**
  * @author Federico Tomassetti
@@ -55,188 +51,53 @@ public class JavaParserTypeDeclarationAdapter {
     }
 
     /**
-     * @deprecated Consider using {@link #solveType(String, List)} to consider type arguments.
+     * Returns the type with the given simple name that the type declaration declares or inherits, if its scope includes
+     * the given child. The scope of a member type is the body of the type declaration. The scope of a type parameter
+     * also includes the type parameter section and the supertypes (JLS 6.3, 8.5, 9.5).
      */
-    @Deprecated
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        return solveType(name, null);
-    }
-
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        if (this.wrappedNode.getName().getId().equals(name)) {
-            return SymbolReference.solved(JavaParserFacade.get(typeSolver).getTypeDeclaration(wrappedNode));
+    Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        if (!isInBody(child, wrappedNode)) {
+            return isPermittedType(child, wrappedNode) ? Optional.empty() : getTypeParameter(name);
         }
-
-        if (this.wrappedNode.isClassOrInterfaceDeclaration()
-                && this.wrappedNode.asClassOrInterfaceDeclaration().isCompact()) {
-            // Compact classes implicitly import the java.base module. To avoid having to add this import explicitly,
-            // first check if the class is compact and then try to solve the given type in the java.base module.
-            SymbolReference<ResolvedReferenceTypeDeclaration> maybeSolved =
-                    typeSolver.tryToSolveTypeInModule(JAVA_BASE_MODULE_NAME, name);
-            if (maybeSolved.isSolved()) {
-                return SymbolReference.solved((ResolvedTypeDeclaration) maybeSolved.getCorrespondingDeclaration());
+        for (BodyDeclaration<?> member : wrappedNode.getMembers()) {
+            if (member instanceof TypeDeclaration<?> type
+                    && type.getNameAsString().equals(name)) {
+                return Optional.of(JavaParserFacade.get(typeSolver).getTypeDeclaration(type));
             }
         }
-
-        // Internal classes
-        for (BodyDeclaration<?> member : this.wrappedNode.getMembers()) {
-            if (member.isTypeDeclaration()) {
-                TypeDeclaration<?> internalType = member.asTypeDeclaration();
-                if (internalType.getName().getId().equals(name) && compareTypeParameters(internalType, typeArguments)) {
-                    return SymbolReference.solved(
-                            JavaParserFacade.get(typeSolver).getTypeDeclaration(internalType));
-                }
-                if (name.startsWith(wrappedNode.getName().getId() + "."
-                        + internalType.getName().getId())) {
-                    return JavaParserFactory.getContext(internalType, typeSolver)
-                            .solveType(
-                                    name.substring(wrappedNode.getName().getId().length() + 1), typeArguments);
-                }
-                if (name.startsWith(internalType.getName().getId() + ".")) {
-                    return JavaParserFactory.getContext(internalType, typeSolver)
-                            .solveType(
-                                    name.substring(
-                                            internalType.getName().getId().length() + 1),
-                                    typeArguments);
-                }
-            }
-        }
-
-        // Before checking the ancestors of the node,
-        // it is necessary to check that the name to be resolved is not declared in the compilation unit.
-        // An example is provided in the issue https://github.com/javaparser/javaparser/issues/3214
-        SymbolReference<ResolvedTypeDeclaration> symbolRef = context.getParent()
-                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                .solveType(name, typeArguments);
-        if (symbolRef.isSolved()) return symbolRef;
-
-        // Check if is a type parameter
-        if (wrappedNode instanceof NodeWithTypeParameters) {
-            NodeWithTypeParameters<?> nodeWithTypeParameters = (NodeWithTypeParameters<?>) wrappedNode;
-            for (TypeParameter astTpRaw : nodeWithTypeParameters.getTypeParameters()) {
-                if (astTpRaw.getName().getId().equals(name)) {
-                    return SymbolReference.solved(new JavaParserTypeParameter(astTpRaw, typeSolver));
-                }
-            }
-        }
-
-        // Check if the node implements other types
-        if (wrappedNode instanceof NodeWithImplements) {
-            NodeWithImplements<?> nodeWithImplements = (NodeWithImplements<?>) wrappedNode;
-            for (ClassOrInterfaceType implementedType : nodeWithImplements.getImplementedTypes()) {
-                if (implementedType.getName().getId().equals(name)) {
-                    return context.getParent()
-                            .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                            .solveType(implementedType.getNameWithScope(), typeArguments);
-                }
-            }
-        }
-
-        // Check if the node extends other types
-        if (wrappedNode instanceof NodeWithExtends) {
-            NodeWithExtends<?> nodeWithExtends = (NodeWithExtends<?>) wrappedNode;
-            for (ClassOrInterfaceType extendedType : nodeWithExtends.getExtendedTypes()) {
-                if (extendedType.getName().getId().equals(name) && compareTypeArguments(extendedType, typeArguments)) {
-                    return context.getParent()
-                            .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                            .solveType(extendedType.getNameWithScope(), typeArguments);
-                }
-            }
-        }
-
-        // Looking at extended classes and implemented interfaces
-        String typeName = isCompositeName(name) ? innerMostPartOfName(name) : name;
-        ResolvedTypeDeclaration type = checkAncestorsForType(typeName, this.typeDeclaration);
-        if (type != null) {
-            return SymbolReference.solved(type);
-        }
-
-        return SymbolReference.unsolved();
-    }
-
-    private boolean isCompositeName(String name) {
-        return name.indexOf('.') > -1;
-    }
-
-    private String innerMostPartOfName(String name) {
-        return isCompositeName(name) ? name.substring(name.lastIndexOf(".") + 1) : name;
-    }
-
-    private String outerMostPartOfName(String name) {
-        return isCompositeName(name) ? name.substring(0, name.lastIndexOf(".")) : name;
-    }
-
-    private <T extends NodeWithTypeArguments<?>> boolean compareTypes(
-            List<? extends Type> types, List<ResolvedType> resolvedTypeArguments) {
-        // If the user want's to solve the type without having prior knowledge of the type arguments.
-        if (resolvedTypeArguments == null) {
-            return true;
-        }
-
-        return types.size() == resolvedTypeArguments.size();
-    }
-
-    private <T extends NodeWithTypeArguments<?>> boolean compareTypeArguments(
-            T type, List<ResolvedType> resolvedTypeArguments) {
-        return compareTypes(type.getTypeArguments().orElse(new NodeList<>()), resolvedTypeArguments);
-    }
-
-    private <T extends NodeWithTypeParameters<?>> boolean compareTypeParameters(
-            T type, List<ResolvedType> resolvedTypeArguments) {
-        return compareTypes(type.getTypeParameters(), resolvedTypeArguments);
-    }
-
-    private boolean compareTypeParameters(
-            TypeDeclaration<?> typeDeclaration, List<ResolvedType> resolvedTypeArguments) {
-        if (typeDeclaration instanceof NodeWithTypeParameters) {
-            return compareTypeParameters((NodeWithTypeParameters<?>) typeDeclaration, resolvedTypeArguments);
-        }
-        return true;
+        Optional<JavaParserTypeParameter> typeParameter = getTypeParameter(name);
+        return typeParameter.isPresent()
+                ? typeParameter
+                : AbstractJavaParserContext.uniqueType(name, typeDeclaration.getInheritedMemberTypes(name));
     }
 
     /**
-     * Recursively checks the ancestors of the {@param declaration} if an internal type is declared with a name equal
-     * to {@param name}.
-     * TODO: Edit to remove return of null (favouring a return of optional)
-     * @return A ResolvedTypeDeclaration matching the {@param name}, null otherwise
+     * Returns whether a name in the given child of a type declaration is in the body of the type declaration.
      */
-    static ResolvedTypeDeclaration checkAncestorsForType(String name, ResolvedReferenceTypeDeclaration declaration) {
-        for (ResolvedReferenceType ancestor : declaration.getAncestors(true)) {
-            try {
-                // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
-                ResolvedReferenceTypeDeclaration ancestorReferenceTypeDeclaration = ancestor.getTypeDeclaration()
-                        .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty."));
+    static boolean isInBody(Node child, TypeDeclaration<?> declaration) {
+        return !(child instanceof AnnotationExpr
+                || child instanceof TypeParameter
+                || declaration instanceof NodeWithExtends<?> subtype && contains(subtype.getExtendedTypes(), child)
+                || declaration instanceof NodeWithImplements<?> subclass
+                        && contains(subclass.getImplementedTypes(), child)
+                || isPermittedType(child, declaration));
+    }
 
-                for (ResolvedTypeDeclaration internalTypeDeclaration :
-                        ancestorReferenceTypeDeclaration.internalTypes()) {
-                    boolean visible = true;
-                    if (internalTypeDeclaration instanceof ResolvedReferenceTypeDeclaration) {
-                        ResolvedReferenceTypeDeclaration resolvedReferenceTypeDeclaration =
-                                internalTypeDeclaration.asReferenceType();
-                        if (resolvedReferenceTypeDeclaration instanceof HasAccessSpecifier) {
-                            visible = ((HasAccessSpecifier) resolvedReferenceTypeDeclaration).accessSpecifier()
-                                    != AccessSpecifier.PRIVATE;
-                        }
-                    }
-                    if (internalTypeDeclaration.getName().equals(name)) {
-                        if (visible) {
-                            return internalTypeDeclaration;
-                        }
-                        return null;
-                    }
-                }
+    private static boolean isPermittedType(Node child, TypeDeclaration<?> declaration) {
+        return declaration instanceof ClassOrInterfaceDeclaration type && contains(type.getPermittedTypes(), child);
+    }
 
-                // check recursively the ancestors of this ancestor
-                ResolvedTypeDeclaration ancestorTypeDeclaration =
-                        checkAncestorsForType(name, ancestorReferenceTypeDeclaration);
-                if (ancestorTypeDeclaration != null) {
-                    return ancestorTypeDeclaration;
-                }
-            } catch (UnsupportedOperationException e) {
-                // just continue using the next ancestor
-            }
-        }
-        return null; // FIXME -- Avoid returning null.
+    private static boolean contains(NodeList<? extends Node> nodes, Node child) {
+        return nodes.stream().anyMatch(node -> node == child);
+    }
+
+    private Optional<JavaParserTypeParameter> getTypeParameter(String name) {
+        return wrappedNode instanceof NodeWithTypeParameters<?> generic
+                ? generic.getTypeParameters().stream()
+                        .filter(parameter -> parameter.getNameAsString().equals(name))
+                        .findFirst()
+                        .map(parameter -> new JavaParserTypeParameter(parameter, typeSolver))
+                : Optional.empty();
     }
 
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(

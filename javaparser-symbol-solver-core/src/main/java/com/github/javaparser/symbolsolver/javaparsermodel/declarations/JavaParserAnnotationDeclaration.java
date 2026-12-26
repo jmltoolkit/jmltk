@@ -4,6 +4,7 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
 
+import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.AnnotationDeclaration;
 import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
@@ -100,7 +101,12 @@ public class JavaParserAnnotationDeclaration extends AbstractTypeDeclaration imp
         if (containerName.isEmpty()) {
             return wrappedNode.getName().getId();
         }
-        return containerName + "." + wrappedNode.getName();
+        return containerName + "." + wrappedNode.getName().getId();
+    }
+
+    @Override
+    public AccessSpecifier accessSpecifier() {
+        return javaParserTypeAdapter.accessSpecifier();
     }
 
     @Override
@@ -121,9 +127,7 @@ public class JavaParserAnnotationDeclaration extends AbstractTypeDeclaration imp
 
     @Override
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
-        // TODO #1841
-        throw new UnsupportedOperationException(
-                "containerType is not supported for " + this.getClass().getCanonicalName());
+        return javaParserTypeAdapter.containerType();
     }
 
     @Override

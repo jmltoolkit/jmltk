@@ -26,6 +26,18 @@ class JavaParserAnnotationDeclarationTest extends AbstractResolutionTest {
     private final JavaParser javaParser = createParserWithResolver(typeSolver);
 
     @Test
+    void qualifiedNameContainsNoComment() {
+        CompilationUnit cu = javaParser
+                .parse("package p; @interface /* comment */ Foo { }")
+                .getResult()
+                .get();
+
+        assertEquals(
+                "p.Foo",
+                cu.findFirst(AnnotationDeclaration.class).get().resolve().getQualifiedName());
+    }
+
+    @Test
     void getAllFields_shouldReturnASingleField() {
         String sourceCode = "@interface Foo { int a = 0; }";
 

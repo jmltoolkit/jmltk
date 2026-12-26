@@ -339,10 +339,9 @@ public class ClassOrInterfaceType extends ReferenceType
      */
     @Override
     public ResolvedType convertToUsage(Context context) {
-        String name = getNameWithScope();
-        SymbolReference<ResolvedTypeDeclaration> ref = context.solveType(name);
+        SymbolReference<ResolvedTypeDeclaration> ref = context.solveType(this);
         if (!ref.isSolved()) {
-            throw new UnsolvedSymbolException(name);
+            throw new UnsolvedSymbolException(getNameWithScope());
         }
         ResolvedTypeDeclaration typeDeclaration = ref.getCorrespondingDeclaration();
         List<ResolvedType> typeParameters = Collections.emptyList();

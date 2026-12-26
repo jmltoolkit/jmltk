@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
@@ -310,8 +311,7 @@ class NameLogicDisambiguationTest extends AbstractNameLogicTest {
 
         ResolvedReferenceTypeDeclaration mockedC = mock(ResolvedReferenceTypeDeclaration.class);
         when(mockedC.asReferenceType()).thenReturn(mockedC);
-        when(mockedC.getInternalType("d")).thenReturn(mockedD);
-        when(mockedC.hasInternalType("d")).thenReturn(true);
+        when(mockedC.getMemberTypes("d")).thenReturn(List.of(mockedD));
         typeSolver.addDeclaration("a.b.C", mockedC);
 
         assertNameInCodeIsDisambiguited(

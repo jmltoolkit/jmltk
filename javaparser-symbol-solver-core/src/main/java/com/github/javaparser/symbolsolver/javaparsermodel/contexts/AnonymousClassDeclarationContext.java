@@ -4,11 +4,8 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
-import com.github.javaparser.ast.NodeList;
-import com.github.javaparser.ast.body.TypeDeclaration;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
-import com.github.javaparser.ast.nodeTypes.NodeWithTypeArguments;
-import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
@@ -18,10 +15,7 @@ import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserTypeParameter;
 import com.github.javaparser.symbolsolver.reflectionmodel.ReflectionClassDeclaration;
 import com.google.common.base.Preconditions;
 
@@ -98,58 +92,8 @@ public class AnonymousClassDeclarationContext extends AbstractJavaParserContext<
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        List<TypeDeclaration> typeDeclarations = myDeclaration.findMembersOfKind(TypeDeclaration.class);
-
-        Optional<SymbolReference<ResolvedTypeDeclaration>> exactMatch = typeDeclarations.stream()
-                .filter(internalType -> internalType.getName().getId().equals(name))
-                .findFirst()
-                .map(internalType ->
-                        SymbolReference.solved(JavaParserFacade.get(typeSolver).getTypeDeclaration(internalType)));
-
-        if (exactMatch.isPresent()) {
-            return exactMatch.get();
-        }
-
-        Optional<SymbolReference<ResolvedTypeDeclaration>> recursiveMatch = typeDeclarations.stream()
-                .filter(internalType -> name.startsWith(String.format("%s.", internalType.getName())))
-                .findFirst()
-                .map(internalType -> JavaParserFactory.getContext(internalType, typeSolver)
-                        .solveType(name.substring(internalType.getName().getId().length() + 1)));
-
-        if (recursiveMatch.isPresent()) {
-            return recursiveMatch.get();
-        }
-
-        Optional<SymbolReference<ResolvedTypeDeclaration>> typeArgumentsMatch = wrappedNode
-                .getTypeArguments()
-                .map(nodes ->
-                        ((NodeWithTypeArguments<?>) nodes).getTypeArguments().orElse(new NodeList<>()))
-                .orElse(new NodeList<>())
-                .stream()
-                .filter(type -> type.toString().equals(name))
-                .findFirst()
-                .map(matchingType -> SymbolReference.solved(
-                        new JavaParserTypeParameter(new TypeParameter(matchingType.toString()), typeSolver)));
-
-        if (typeArgumentsMatch.isPresent()) {
-            return typeArgumentsMatch.get();
-        }
-
-        // look at names of extended classes and implemented interfaces (this may not be important because they are
-        // checked in CompilationUnitContext)
-        if (myDeclaration.getSuperTypeDeclaration().getName().equals(name)) {
-            return SymbolReference.solved(myDeclaration.getSuperTypeDeclaration());
-        }
-
-        // look into internal types of extended classes and implemented interfaces
-        ResolvedTypeDeclaration inheritedType =
-                JavaParserTypeDeclarationAdapter.checkAncestorsForType(name, myDeclaration);
-        if (inheritedType != null) {
-            return SymbolReference.solved(inheritedType);
-        }
-
-        return solveTypeInParentContext(name, typeArguments);
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return uniqueType(name, myDeclaration.getMemberTypes(name));
     }
 
     @Override

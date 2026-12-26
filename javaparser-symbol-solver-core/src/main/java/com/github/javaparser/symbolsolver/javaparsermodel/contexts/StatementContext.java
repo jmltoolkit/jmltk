@@ -5,21 +5,27 @@
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.TypePatternExpr;
 import com.github.javaparser.ast.jml.stmt.JmlGhostStmt;
 import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
+import com.github.javaparser.ast.stmt.LocalClassDeclarationStmt;
+import com.github.javaparser.ast.stmt.LocalRecordDeclarationStmt;
 import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -101,6 +107,50 @@ public class StatementContext<N extends Statement> extends AbstractJavaParserCon
             return Collections.emptyList();
         }
         return ((StatementContext<?>) JavaParserFactory.getContext(statement, typeSolver)).getIntroducedTypePatterns();
+    }
+
+    /**
+     * Returns the local class or interface with the given name that a statement of a block before the given child of the
+     * block declares.
+     */
+    protected static Optional<ResolvedTypeDeclaration> localTypeDeclaredBefore(
+            String name, Node child, List<Statement> statements, TypeSolver typeSolver) {
+        return localTypeDeclaredIn(name, statementsBefore(child, statements), typeSolver);
+    }
+
+    private static Optional<ResolvedTypeDeclaration> localTypeDeclaredIn(
+            String name, List<Statement> statements, TypeSolver typeSolver) {
+        for (Statement statement : statements) {
+            for (TypeDeclaration<?> type : localTypesDeclaredIn(statement)) {
+                if (type.getNameAsString().equals(name)) {
+                    return Optional.of(JavaParserFacade.get(typeSolver).getTypeDeclaration(type));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static List<TypeDeclaration<?>> localTypesDeclaredIn(Statement statement) {
+        if (statement instanceof LocalClassDeclarationStmt classDeclarationStmt) {
+            return List.of(classDeclarationStmt.getClassDeclaration());
+        }
+        if (statement instanceof LocalRecordDeclarationStmt recordDeclarationStmt) {
+            return List.of(recordDeclarationStmt.getRecordDeclaration());
+        }
+        if (statement instanceof JmlRefiningStmt refiningStmt) {
+            return refiningStmt.getStatements().stream()
+                    .flatMap(contained -> localTypesDeclaredIn(contained).stream())
+                    .collect(Collectors.toList());
+        }
+        return Collections.emptyList();
+    }
+
+    /**
+     * The scope of a local class or interface is the rest of the block, which includes its own declaration (JLS 6.3).
+     */
+    @Override
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return localTypeDeclaredIn(name, List.of(wrappedNode), typeSolver);
     }
 
     @Override

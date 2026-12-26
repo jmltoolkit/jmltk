@@ -20,7 +20,7 @@ import com.github.javaparser.ast.key.KeyCcatchParameter;
 import com.github.javaparser.ast.key.KeyCcatchReturn;
 import com.github.javaparser.ast.key.KeyMethodCallStmt;
 import com.github.javaparser.ast.stmt.*;
-import com.github.javaparser.ast.type.ClassOrInterfaceType;
+import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.SymbolDeclarator;
 import com.github.javaparser.resolution.TypeSolver;
@@ -189,17 +189,10 @@ public class JavaParserFactory {
         if (node instanceof Expression) {
             return new ExpressionContext<>((Expression) node, typeSolver);
         }
-        final Node parentNode = demandParentNode(node);
-        if (node instanceof ClassOrInterfaceType && parentNode instanceof ClassOrInterfaceDeclaration) {
-            ClassOrInterfaceDeclaration parentDeclaration = (ClassOrInterfaceDeclaration) parentNode;
-            if (parentDeclaration.getImplementedTypes().contains(node)
-                    || parentDeclaration.getExtendedTypes().contains(node)) {
-                // When resolving names in implements and extends the body of the declaration
-                // should not be searched so use limited context.
-                return new ClassOrInterfaceDeclarationExtendsContext(parentDeclaration, typeSolver);
-            }
+        if (node instanceof Type) {
+            return new TypeContext((Type) node, typeSolver);
         }
-        return getContext(parentNode, typeSolver);
+        return getContext(demandParentNode(node), typeSolver);
     }
 
     public static SymbolDeclarator getSymbolDeclarator(Node node, TypeSolver typeSolver) {

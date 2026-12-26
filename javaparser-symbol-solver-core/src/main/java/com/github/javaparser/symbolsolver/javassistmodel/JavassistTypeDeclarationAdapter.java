@@ -24,6 +24,7 @@ import javassist.CtField;
 import javassist.NotFoundException;
 import javassist.bytecode.AccessFlag;
 import javassist.bytecode.BadBytecode;
+import javassist.bytecode.InnerClassesAttribute;
 import javassist.bytecode.SignatureAttribute;
 
 /**
@@ -54,6 +55,13 @@ public class JavassistTypeDeclarationAdapter {
         this.ctClass = ctClass;
         this.typeSolver = typeSolver;
         this.typeDeclaration = typeDeclaration;
+    }
+
+    /**
+     * Returns the name of the package. The name of the unnamed package is empty.
+     */
+    public String getPackageName() {
+        return Optional.ofNullable(ctClass.getPackageName()).orElse("");
     }
 
     public Optional<ResolvedReferenceType> getSuperClass() {
@@ -275,5 +283,33 @@ public class JavassistTypeDeclarationAdapter {
             throw new UnsupportedOperationException(
                     "Please report this issue at https://github.com/javaparser/javaparser/issues/new/choose", e);
         }
+    }
+
+    public ResolvedReferenceTypeDeclaration getInternalType(String name) {
+        return findInternalType(name)
+                .orElseThrow(() -> new UnsolvedSymbolException("Internal type not found: " + name));
+    }
+
+    public boolean hasInternalType(String name) {
+        return findInternalType(name).isPresent();
+    }
+
+    /**
+     * Returns the declared member type with the given simple name. The class files of the other member types are not read.
+     */
+    private Optional<ResolvedReferenceTypeDeclaration> findInternalType(String name) {
+        InnerClassesAttribute classes =
+                (InnerClassesAttribute) ctClass.getClassFile2().getAttribute(InnerClassesAttribute.tag);
+        for (int i = 0; classes != null && i < classes.tableLength(); i++) {
+            if (name.equals(classes.innerName(i)) && ctClass.getName().equals(classes.outerClass(i))) {
+                try {
+                    return Optional.of(JavassistFactory.toTypeDeclaration(
+                            ctClass.getClassPool().get(classes.innerClass(i)), typeSolver));
+                } catch (NotFoundException e) {
+                    throw new UnsolvedSymbolException(name, e.getMessage());
+                }
+            }
+        }
+        return Optional.empty();
     }
 }

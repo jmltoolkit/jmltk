@@ -8,9 +8,13 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.EnumConstantDeclaration;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
+import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
+
+import java.util.Optional;
 
 public class EnumConstantDeclarationContext extends AbstractJavaParserContext<EnumConstantDeclaration> {
 
@@ -34,5 +38,20 @@ public class EnumConstantDeclarationContext extends AbstractJavaParserContext<En
             }
         }
         return solveSymbolInParentContext(name);
+    }
+
+    /**
+     * The scope of a member type of the class body of an enum constant is this class body (JLS 6.3).
+     */
+    @Override
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return child instanceof BodyDeclaration
+                ? wrappedNode.getClassBody().stream()
+                        .filter(BodyDeclaration::isTypeDeclaration)
+                        .map(BodyDeclaration::asTypeDeclaration)
+                        .filter(type -> type.getNameAsString().equals(name))
+                        .findFirst()
+                        .map(JavaParserFacade.get(typeSolver)::getTypeDeclaration)
+                : Optional.empty();
     }
 }

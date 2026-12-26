@@ -9,9 +9,11 @@ import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.TypePatternExpr;
 import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.StatementContext;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -27,6 +29,11 @@ public class JmlRefiningStmtContext extends StatementContext<JmlRefiningStmt> {
     @Override
     public List<VariableDeclarator> localVariablesExposedToChild(Node child) {
         return localVariablesDeclaredBefore(child, wrappedNode.getStatements());
+    }
+
+    @Override
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return localTypeDeclaredBefore(name, child, wrappedNode.getStatements(), typeSolver);
     }
 
     @Override

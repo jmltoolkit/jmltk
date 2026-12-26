@@ -69,8 +69,8 @@ public class ClassOrInterfaceDeclarationContext extends AbstractJavaParserContex
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        return javaParserTypeDeclarationAdapter.solveType(name, typeArguments);
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return javaParserTypeDeclarationAdapter.typeExposedToChild(name, child);
     }
 
     @Override

@@ -4,6 +4,7 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.AnnotationDeclaration;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
@@ -15,6 +16,7 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnnotationDeclaration;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
  * @author Takeshi D. Itoh
@@ -42,8 +44,8 @@ public class AnnotationDeclarationContext extends AbstractJavaParserContext<Anno
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> resolvedTypes) {
-        return javaParserTypeDeclarationAdapter.solveType(name, resolvedTypes);
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return javaParserTypeDeclarationAdapter.typeExposedToChild(name, child);
     }
 
     @Override

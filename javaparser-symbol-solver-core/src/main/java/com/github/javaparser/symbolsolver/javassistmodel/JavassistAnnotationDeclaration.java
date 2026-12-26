@@ -4,6 +4,7 @@
  */
 package com.github.javaparser.symbolsolver.javassistmodel;
 
+import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
@@ -44,7 +45,7 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
 
     @Override
     public String getPackageName() {
-        return ctClass.getPackageName();
+        return javassistTypeDeclarationAdapter.getPackageName();
     }
 
     @Override
@@ -88,6 +89,16 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
     }
 
     @Override
+    public ResolvedReferenceTypeDeclaration getInternalType(String name) {
+        return javassistTypeDeclarationAdapter.getInternalType(name);
+    }
+
+    @Override
+    public boolean hasInternalType(String name) {
+        return javassistTypeDeclarationAdapter.hasInternalType(name);
+    }
+
+    @Override
     public Set<ResolvedMethodDeclaration> getDeclaredMethods() {
         // TODO #1838
         throw new UnsupportedOperationException();
@@ -96,6 +107,11 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
     @Override
     public boolean hasDirectlyAnnotation(String canonicalName) {
         return ctClass.hasAnnotation(canonicalName);
+    }
+
+    @Override
+    public AccessSpecifier accessSpecifier() {
+        return JavassistFactory.modifiersToAccessLevel(ctClass.getModifiers());
     }
 
     @Override
@@ -116,9 +132,7 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
 
     @Override
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
-        // TODO #1841
-        throw new UnsupportedOperationException(
-                "containerType() is not supported for " + this.getClass().getCanonicalName());
+        return javassistTypeDeclarationAdapter.containerType();
     }
 
     @Override

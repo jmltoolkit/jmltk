@@ -42,6 +42,14 @@ public class RecordDeclarationContext extends AbstractJavaParserContext<RecordDe
     /// Public methods
     ///
 
+    /**
+     * The scope of a member of a record class includes the header of the record declaration (JLS 6.3).
+     */
+    @Override
+    protected SymbolReference<? extends ResolvedValueDeclaration> solveSymbolExposedToChild(String name, Node child) {
+        return child instanceof Parameter ? solveSymbol(name) : super.solveSymbolExposedToChild(name, child);
+    }
+
     @Override
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
         if (typeSolver == null) throw new IllegalArgumentException();
@@ -69,8 +77,8 @@ public class RecordDeclarationContext extends AbstractJavaParserContext<RecordDe
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        return javaParserTypeDeclarationAdapter.solveType(name, typeArguments);
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return javaParserTypeDeclarationAdapter.typeExposedToChild(name, child);
     }
 
     @Override

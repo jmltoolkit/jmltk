@@ -4,16 +4,22 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
+import com.github.javaparser.ast.AccessSpecifier;
+import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.PackageDeclaration;
 import com.github.javaparser.ast.body.BodyDeclaration;
+import com.github.javaparser.ast.body.Parameter;
+import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.nodeTypes.NodeWithOptionalScope;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.resolution.*;
+import com.github.javaparser.resolution.declarations.HasAccessSpecifier;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
@@ -25,6 +31,7 @@ import com.github.javaparser.symbolsolver.javaparsermodel.PatternVariableVisitor
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserSymbolDeclaration;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 import static com.github.javaparser.ast.expr.MatchAllPatternExpr.UNNAMED_PLACEHOLDER;
 import static com.github.javaparser.resolution.Navigator.demandParentNode;
@@ -121,11 +128,189 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
             return SymbolReference.unsolved();
         }
         AbstractJavaParserContext<?> parentContext = (AbstractJavaParserContext<?>) optionalParentContext.get();
-        Node child = wrappedNode;
-        while (demandParentNode(child) != parentContext.wrappedNode) {
+        return parentContext.solveSymbolExposedToChild(name, parentContext.childWith(wrappedNode));
+    }
+
+    /**
+     * Solves a type name that occurs in the wrapped node. In a type declaration the name occurs in the body.
+     */
+    @Override
+    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
+        return solveTypeExposedToChild(name, typeArguments, wrappedNode, wrappedNode);
+    }
+
+    @Override
+    public SymbolReference<ResolvedTypeDeclaration> solveTypeInParentContext(
+            String name, List<ResolvedType> typeArguments) {
+        return solveTypeInParentContext(name, typeArguments, wrappedNode);
+    }
+
+    /**
+     * Solves a type name that occurs in the given node in the parent context.
+     */
+    protected SymbolReference<ResolvedTypeDeclaration> solveTypeInParentContext(
+            String name, List<ResolvedType> typeArguments, Node node) {
+        Optional<Context> optionalParentContext = getParent();
+        if (!optionalParentContext.isPresent()) {
+            return SymbolReference.unsolved();
+        }
+        AbstractJavaParserContext<?> parentContext = (AbstractJavaParserContext<?>) optionalParentContext.get();
+        return parentContext.solveTypeExposedToChild(name, typeArguments, parentContext.childWith(wrappedNode), node);
+    }
+
+    /**
+     * Returns the child of the wrapped node that is the given node or contains it.
+     */
+    private Node childWith(Node node) {
+        Node child = node;
+        while (demandParentNode(child) != wrappedNode) {
             child = demandParentNode(child);
         }
-        return parentContext.solveSymbolExposedToChild(name, child);
+        return child;
+    }
+
+    /**
+     * Solves a type name that occurs in the given child of the wrapped node. The first identifier of the name denotes
+     * the type that the wrapped node declares, or the type that an enclosing node declares (JLS 6.4.1).
+     *
+     * @param name the type name to solve
+     * @param typeArguments the expected type arguments, or null
+     * @param child the child of the wrapped node in which the name occurs, or the wrapped node itself
+     * @param node the node in which the name occurs
+     * @return the type that the name denotes
+     * @throws UnsolvedSymbolException if the name is ambiguous
+     */
+    protected SymbolReference<ResolvedTypeDeclaration> solveTypeExposedToChild(
+            String name, List<ResolvedType> typeArguments, Node child, Node node) {
+        // the scope of a member type is the body of its class, the scope of a type parameter excludes the modifiers
+        Optional<? extends ResolvedTypeDeclaration> type =
+                child instanceof AnnotationExpr ? Optional.empty() : typeExposedToChild(firstIdentifier(name), child);
+        return type.isPresent()
+                ? solveMemberTypes(type.get(), name, typeArguments, node)
+                : solveTypeInParentContext(name, typeArguments, node);
+    }
+
+    /**
+     * Returns the type with the given simple name that the wrapped node declares, if its scope includes the given child
+     * of the wrapped node (JLS 6.3).
+     *
+     * @param name the simple name of the type
+     * @param child the child of the wrapped node in which the name occurs, or the wrapped node itself
+     * @throws UnsolvedSymbolException if the wrapped node declares several types with this name
+     */
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return Optional.empty();
+    }
+
+    private static String firstIdentifier(String name) {
+        int dot = name.indexOf('.');
+        return dot < 0 ? name : name.substring(0, dot);
+    }
+
+    /**
+     * Solves a type name that occurs in the given node and whose first identifier denotes the given type. Every other
+     * identifier denotes a member type of the type before it (JLS 6.5.5.2).
+     */
+    private SymbolReference<ResolvedTypeDeclaration> solveMemberTypes(
+            ResolvedTypeDeclaration type, String name, List<ResolvedType> typeArguments, Node node) {
+        ResolvedTypeDeclaration solved = type;
+        for (int dot = name.indexOf('.'); dot >= 0; dot = name.indexOf('.', dot + 1)) {
+            // a type variable has no member types
+            Optional<ResolvedReferenceTypeDeclaration> member = solved.isTypeParameter()
+                    ? Optional.empty()
+                    : memberTypeDenotedBy(firstIdentifier(name.substring(dot + 1)), solved.asReferenceType(), node);
+            if (!member.isPresent()) {
+                return SymbolReference.unsolved();
+            }
+            solved = member.get();
+        }
+        return typeArguments == null || typeArguments.size() == numberOfTypeParameters(solved)
+                ? SymbolReference.solved(solved)
+                : SymbolReference.unsolved();
+    }
+
+    /**
+     * Returns the member type that a name in the given node denotes behind the name of a type. If the type has several
+     * member types with this name, the name denotes the only accessible one (JLS 6.5.5.2).
+     *
+     * @throws UnsolvedSymbolException if several member types with this name are accessible
+     */
+    protected Optional<ResolvedReferenceTypeDeclaration> memberTypeDenotedBy(
+            String name, ResolvedReferenceTypeDeclaration type, Node node) {
+        List<ResolvedReferenceTypeDeclaration> types = type.getMemberTypes(name);
+        return types.size() == 1
+                ? Optional.of(types.get(0))
+                : uniqueType(
+                        name,
+                        types.stream()
+                                .filter(member -> isAccessible(
+                                        ((HasAccessSpecifier) member).accessSpecifier(),
+                                        member.containerType().get(),
+                                        node))
+                                .collect(Collectors.toList()));
+    }
+
+    /**
+     * Returns the type that a name denotes if the given types have this name and none of them shadows another.
+     *
+     * @throws UnsolvedSymbolException if these are several types, because the name is ambiguous (JLS 6.5.5)
+     */
+    protected static Optional<ResolvedReferenceTypeDeclaration> uniqueType(
+            String name, List<ResolvedReferenceTypeDeclaration> types) {
+        if (types.size() > 1) {
+            List<String> qualifiedNames = types.stream()
+                    .map(ResolvedTypeDeclaration::getQualifiedName)
+                    .distinct()
+                    .collect(Collectors.toList());
+            if (qualifiedNames.size() > 1) {
+                throw new UnsolvedSymbolException(name, "the scope of " + String.join(" and ", qualifiedNames));
+            }
+        }
+        return types.stream().findFirst();
+    }
+
+    /**
+     * Returns whether a declaration with the given access is accessible in a node outside the top-level type that contains
+     * the declaration (JLS 6.6.1, 6.6.2.1).
+     *
+     * @param access the access of the declaration
+     * @param type the type that declares the member, or the declared top-level type
+     * @param node the node in which the name of the declaration occurs
+     */
+    protected boolean isAccessible(AccessSpecifier access, ResolvedTypeDeclaration type, Node node) {
+        return access == AccessSpecifier.PUBLIC
+                || access != AccessSpecifier.PRIVATE && type.getPackageName().equals(packageNameOf(node))
+                || access == AccessSpecifier.PROTECTED && isInBodyOfSubclass(node, type.asReferenceType());
+    }
+
+    /**
+     * Returns the name of the package of the compilation unit that contains the given node.
+     */
+    protected static String packageNameOf(Node node) {
+        return node.findCompilationUnit()
+                .flatMap(CompilationUnit::getPackageDeclaration)
+                .map(PackageDeclaration::getNameAsString)
+                .orElse("");
+    }
+
+    private boolean isInBodyOfSubclass(Node node, ResolvedReferenceTypeDeclaration type) {
+        Node child = node;
+        for (Node parent = node; parent != null; parent = parent.getParentNode().orElse(null)) {
+            boolean isInBody = parent instanceof TypeDeclaration<?> declaration
+                    ? JavaParserTypeDeclarationAdapter.isInBody(child, declaration)
+                    : parent instanceof ObjectCreationExpr && child instanceof BodyDeclaration;
+            if (isInBody && type.isAssignableBy(JavaParserFacade.get(typeSolver).getTypeDeclaration(parent))) {
+                return true;
+            }
+            child = parent;
+        }
+        return false;
+    }
+
+    private static int numberOfTypeParameters(ResolvedTypeDeclaration type) {
+        return type.isTypeParameter()
+                ? 0
+                : type.asReferenceType().getTypeParameters().size();
     }
 
     /**
@@ -137,9 +322,9 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
      * @return the declaration that the name denotes
      */
     protected SymbolReference<? extends ResolvedValueDeclaration> solveSymbolExposedToChild(String name, Node child) {
-        if (child instanceof AnnotationExpr || child instanceof Type) {
-            // the scope of a member or a parameter is the body of its class or method, not the annotations and types
-            // in front of the body
+        if (child instanceof AnnotationExpr || child instanceof Type || child instanceof Parameter) {
+            // the scope of a member or a parameter is the body of its class or method, not the annotations, types and
+            // parameters in front of the body
             return solveSymbolInParentContext(name);
         }
         for (VariableDeclarator variable : localVariablesExposedToChild(child)) {
@@ -179,13 +364,7 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
             if (typeOfScope.isWildcard()) {
                 if (typeOfScope.asWildcard().isExtends()
                         || typeOfScope.asWildcard().isSuper()) {
-                    // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
-                    return singletonList(typeOfScope
-                            .asWildcard()
-                            .getBoundedType()
-                            .asReferenceType()
-                            .getTypeDeclaration()
-                            .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty.")));
+                    return findTypeDeclarations(typeOfScope.asWildcard().getBoundedType());
                 }
                 return singletonList(typeSolver.getSolvedJavaLangObject());
             }
@@ -194,16 +373,7 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
                 return singletonList(typeSolver.getSolvedJavaLangObject());
             }
             if (typeOfScope.isTypeVariable()) {
-                Collection<ResolvedReferenceTypeDeclaration> result = new ArrayList<>();
-                for (ResolvedTypeParameterDeclaration.Bound bound :
-                        typeOfScope.asTypeParameter().getBounds()) {
-                    // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
-                    result.add(bound.getType()
-                            .asReferenceType()
-                            .getTypeDeclaration()
-                            .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty.")));
-                }
-                return result;
+                return findTypeDeclarations(typeOfScope);
             }
             if (typeOfScope.isConstraint()) {
                 // A ResolvedLambdaConstraintType wraps the inferred bound of an implicit lambda
@@ -224,18 +394,8 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
                     // The best we can do is use the type variable's explicit upper bounds;
                     // if the variable is unconstrained (declared as plain `T`), we fall back
                     // to Object, which is Java's implicit upper bound for all type parameters.
-                    Collection<ResolvedReferenceTypeDeclaration> result = new ArrayList<>();
-                    for (ResolvedTypeParameterDeclaration.Bound bound :
-                            type.asTypeParameter().getBounds()) {
-                        result.add(bound.getType()
-                                .asReferenceType()
-                                .getTypeDeclaration()
-                                .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty.")));
-                    }
-                    if (result.isEmpty()) {
-                        result.add(typeSolver.getSolvedJavaLangObject());
-                    }
-                    return result;
+                    Collection<ResolvedReferenceTypeDeclaration> result = findTypeDeclarations(type);
+                    return result.isEmpty() ? singletonList(typeSolver.getSolvedJavaLangObject()) : result;
                 }
                 if (type.isWildcard() && type.asWildcard().isSuper()) {
                     // The bound is a `? super X` wildcard. This shape arises when
@@ -259,18 +419,8 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
                         // variable (outer context inference did not fully concretize T).
                         // Apply the same upper-bound / Object fallback as the plain
                         // type-variable case above.
-                        Collection<ResolvedReferenceTypeDeclaration> result = new ArrayList<>();
-                        for (ResolvedTypeParameterDeclaration.Bound bound :
-                                bounded.asTypeParameter().getBounds()) {
-                            result.add(bound.getType()
-                                    .asReferenceType()
-                                    .getTypeDeclaration()
-                                    .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty.")));
-                        }
-                        if (result.isEmpty()) {
-                            result.add(typeSolver.getSolvedJavaLangObject());
-                        }
-                        return result;
+                        Collection<ResolvedReferenceTypeDeclaration> result = findTypeDeclarations(bounded);
+                        return result.isEmpty() ? singletonList(typeSolver.getSolvedJavaLangObject()) : result;
                     }
                 }
                 throw new UnsupportedOperationException(
@@ -298,6 +448,22 @@ public abstract class AbstractJavaParserContext<N extends Node> implements Conte
         // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
         return singletonList(typeOfScope
                 .asReferenceType()
+                .getTypeDeclaration()
+                .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty.")));
+    }
+
+    /**
+     * Returns the declaration of a reference type, and for a type variable the declarations of its bounds. A type
+     * variable has the members of its bounds (JLS 4.4). A bound can be a type variable.
+     */
+    private static Collection<ResolvedReferenceTypeDeclaration> findTypeDeclarations(ResolvedType type) {
+        if (type.isTypeVariable()) {
+            return type.asTypeParameter().getBounds().stream()
+                    .flatMap(bound -> findTypeDeclarations(bound.getType()).stream())
+                    .collect(Collectors.toList());
+        }
+        // TODO: Figure out if it is appropriate to remove the orElseThrow() -- if so, how...
+        return singletonList(type.asReferenceType()
                 .getTypeDeclaration()
                 .orElseThrow(() -> new RuntimeException("TypeDeclaration unexpectedly empty.")));
     }

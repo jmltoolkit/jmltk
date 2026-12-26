@@ -15,13 +15,10 @@ import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.typesystem.LazyType;
-import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
@@ -111,7 +108,7 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
     public List<ResolvedReferenceType> getInterfacesExtended() {
         List<ResolvedReferenceType> interfaces = new ArrayList<>();
         for (ClassOrInterfaceType t : wrappedNode.getExtendedTypes()) {
-            interfaces.add(toReferenceType(t));
+            interfaces.add(javaParserTypeAdapter.toReferenceType(t));
         }
         return interfaces;
     }
@@ -243,24 +240,7 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
      */
     @Deprecated
     public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        if (this.wrappedNode.getName().getId().equals(name)) {
-            return SymbolReference.solved(this);
-        }
-        SymbolReference<ResolvedTypeDeclaration> ref = javaParserTypeAdapter.solveType(name);
-        if (ref.isSolved()) {
-            return ref;
-        }
-
-        String prefix = wrappedNode.getName().asString() + ".";
-        if (name.startsWith(prefix) && name.length() > prefix.length()) {
-            return new JavaParserInterfaceDeclaration(this.wrappedNode, typeSolver)
-                    .solveType(name.substring(prefix.length()));
-        }
-
-        return getContext()
-                .getParent()
-                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                .solveType(name);
+        return getContext().solveType(name);
     }
 
     @Override
@@ -293,7 +273,7 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
         if (wrappedNode.getExtendedTypes() != null) {
             for (ClassOrInterfaceType extended : wrappedNode.getExtendedTypes()) {
                 try {
-                    ancestors.add(toReferenceType(extended));
+                    ancestors.add(javaParserTypeAdapter.toReferenceType(extended));
                 } catch (UnsolvedSymbolException e) {
                     if (!acceptIncompleteList) {
                         // we only throw an exception if we require a complete list; otherwise, we attempt to continue
@@ -308,7 +288,7 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
         if (wrappedNode.getImplementedTypes() != null) {
             for (ClassOrInterfaceType implemented : wrappedNode.getImplementedTypes()) {
                 try {
-                    ancestors.add(toReferenceType(implemented));
+                    ancestors.add(javaParserTypeAdapter.toReferenceType(implemented));
                 } catch (UnsolvedSymbolException e) {
                     if (!acceptIncompleteList) {
                         // we only throw an exception if we require a complete list; otherwise, we attempt to continue
@@ -342,7 +322,7 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
 
     @Override
     public AccessSpecifier accessSpecifier() {
-        return wrappedNode.getAccessSpecifier();
+        return javaParserTypeAdapter.accessSpecifier();
     }
 
     @Override
@@ -363,34 +343,5 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
     @Override
     public Optional<Node> toAst() {
         return Optional.of(wrappedNode);
-    }
-
-    ///
-    /// Private methods
-    ///
-
-    private ResolvedReferenceType toReferenceType(ClassOrInterfaceType classOrInterfaceType) {
-        SymbolReference<? extends ResolvedTypeDeclaration> ref = null;
-        String typeName = classOrInterfaceType.getName().getId();
-        if (classOrInterfaceType.getScope().isPresent()) {
-            typeName = classOrInterfaceType.getScope().get().asString() + "." + typeName;
-        }
-
-        if (typeName.indexOf('.') > -1) {
-            ref = typeSolver.tryToSolveType(typeName);
-        }
-        if (ref == null || !ref.isSolved()) {
-            ref = solveType(typeName);
-        }
-        if (!ref.isSolved()) {
-            throw new UnsolvedSymbolException(classOrInterfaceType.getName().getId());
-        }
-        if (!classOrInterfaceType.getTypeArguments().isPresent()) {
-            return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType());
-        }
-        List<ResolvedType> superClassTypeParameters = classOrInterfaceType.getTypeArguments().get().stream()
-                .map(ta -> new LazyType(v -> JavaParserFacade.get(typeSolver).convert(ta, ta)))
-                .collect(Collectors.toList());
-        return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType(), superClassTypeParameters);
     }
 }

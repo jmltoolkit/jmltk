@@ -6,7 +6,6 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.Parameter;
-import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.nodeTypes.NodeWithParameters;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
 import com.github.javaparser.ast.type.TypeParameter;
@@ -19,7 +18,6 @@ import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserTypeParameter;
 
@@ -67,29 +65,11 @@ public abstract class AbstractMethodLikeDeclarationContext<
     }
 
     @Override
-    public final SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        // TODO: Is null check required?
-        if (wrappedNode.getTypeParameters() != null) {
-            for (TypeParameter tp : wrappedNode.getTypeParameters()) {
-                if (tp.getName().getId().equals(name)) {
-                    return SymbolReference.solved(new JavaParserTypeParameter(tp, typeSolver));
-                }
-            }
-        }
-
-        // Local types
-        List<TypeDeclaration> localTypes = wrappedNode.findAll(TypeDeclaration.class);
-        for (TypeDeclaration<?> localType : localTypes) {
-            if (localType.getName().getId().equals(name)) {
-                return SymbolReference.solved(JavaParserFacade.get(typeSolver).getTypeDeclaration(localType));
-            }
-            if (name.startsWith(String.format("%s.", localType.getName()))) {
-                return JavaParserFactory.getContext(localType, typeSolver)
-                        .solveType(name.substring(localType.getName().getId().length() + 1));
-            }
-        }
-
-        return solveTypeInParentContext(name, typeArguments);
+    protected final Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return wrappedNode.getTypeParameters().stream()
+                .filter(parameter -> parameter.getNameAsString().equals(name))
+                .findFirst()
+                .map(parameter -> new JavaParserTypeParameter(parameter, typeSolver));
     }
 
     @Override

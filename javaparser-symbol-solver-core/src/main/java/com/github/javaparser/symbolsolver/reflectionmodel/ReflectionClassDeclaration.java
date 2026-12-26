@@ -381,6 +381,11 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
     }
 
     @Override
+    public boolean isStatic() {
+        return Modifier.isStatic(clazz.getModifiers());
+    }
+
+    @Override
     public List<ResolvedConstructorDeclaration> getConstructors() {
         return reflectionClassAdapter.getConstructors();
     }
@@ -392,9 +397,7 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
 
     @Override
     public Set<ResolvedReferenceTypeDeclaration> internalTypes() {
-        return Arrays.stream(this.clazz.getDeclaredClasses())
-                .map(ic -> ReflectionFactory.typeDeclarationFor(ic, typeSolver))
-                .collect(Collectors.toSet());
+        return reflectionClassAdapter.internalTypes();
     }
 
     ///

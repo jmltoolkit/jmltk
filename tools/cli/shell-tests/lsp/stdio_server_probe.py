@@ -8,6 +8,7 @@ and requires a response before the process may end.
 import json
 import os
 import queue
+import signal
 import subprocess
 import sys
 import threading
@@ -19,13 +20,42 @@ WORKSPACE = ROOT / "tools/lsp/workspace"
 TIMEOUT = 90
 
 
+def kill_process_tree(proc):
+    """Kill the server and the wrapper/interpreter processes it spawned."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=10,
+            )
+        except Exception:
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        pass
+
+
 def start_server():
     if os.name == "nt":
         cmd = ["cmd", "/c", str(BIN / "jmltk-lsp.bat"), "--stdio"]
     else:
         cmd = [str(BIN / "jmltk-lsp"), "--stdio"]
-    return subprocess.Popen(
-        cmd,
+    popen_kwargs = dict(
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         # Ignore and discard diagnostics so a verbose server can never block on
@@ -33,6 +63,11 @@ def start_server():
         stderr=subprocess.DEVNULL,
         cwd=ROOT,
     )
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        popen_kwargs["start_new_session"] = True
+    return subprocess.Popen(cmd, **popen_kwargs)
 
 
 def send(proc, message):
@@ -119,7 +154,7 @@ def main():
         return 1
     finally:
         if proc.poll() is None:
-            proc.kill()
+            kill_process_tree(proc)
     return 0
 
 

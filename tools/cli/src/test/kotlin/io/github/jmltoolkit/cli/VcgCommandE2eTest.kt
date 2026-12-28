@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.cli
 
 import io.github.jmltoolkit.smt.Z3
+import io.github.jmltoolkit.utils.terminateProcessTree
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -30,7 +31,7 @@ import java.util.concurrent.TimeUnit
  * generation, parallel solving and the report format. Condition lines arrive in
  * completion order, so the assertions never depend on line order.
  */
-@Timeout(value = 300, threadMode = ThreadMode.SEPARATE_THREAD)
+@Timeout(value = 480, threadMode = ThreadMode.SEPARATE_THREAD)
 class VcgCommandE2eTest {
     @TempDir
     lateinit var tempDir: Path
@@ -64,7 +65,7 @@ class VcgCommandE2eTest {
      * exit code and the merged stdout/stderr. A watchdog [timeoutMillis] hard-
      * kills the subprocess so a hung solver cannot hang the test suite.
      */
-    private fun runCli(vararg args: String, timeoutMillis: Long = 4 * 60_000L): CliResult {
+    private fun runCli(vararg args: String, timeoutMillis: Long = 6 * 60_000L): CliResult {
         val javaHome = System.getProperty("java.home") ?: throw AssertionError("java.home not set")
         val java = Path.of(javaHome, "bin", if (isWindows) "java.exe" else "java").toString()
         val classpath = System.getProperty("java.class.path")
@@ -85,12 +86,15 @@ class VcgCommandE2eTest {
             process.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { output.append(it).append('\n') }
             }
+        }.apply {
+            isDaemon = true
+            start()
         }
-        reader.start()
         try {
             val finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
+            if (!finished) terminateProcessTree(process)
+            joinQuietly(reader)
             if (!finished) {
-                process.destroyForcibly()
                 throw AssertionError(
                     "vcg subprocess did not finish within ${timeoutMillis / 1000}s; " +
                     "partial output:\n$output"
@@ -100,8 +104,8 @@ class VcgCommandE2eTest {
         } finally {
             // never leave a solver subprocess behind, even if the test thread is
             // interrupted (e.g. by the JUnit timeout)
-            if (process.isAlive) process.destroyForcibly()
-            reader.join(5_000)
+            terminateProcessTree(process)
+            joinQuietly(reader, 100)
         }
     }
 

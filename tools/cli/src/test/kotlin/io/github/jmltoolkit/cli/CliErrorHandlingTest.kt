@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 import kotlin.io.path.writeText
 
 @Timeout(value = 120, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -19,26 +18,7 @@ class CliErrorHandlingTest {
     @TempDir
     lateinit var temp: Path
 
-    private class Result(val exitCode: Int, val stdout: String, val stderr: String)
-
-    private fun runCli(vararg args: String): Result {
-        val javaHome = System.getProperty("java.home") ?: error("java.home not set")
-        val java = Path.of(javaHome, "bin", "java").toString()
-        val classpath = System.getProperty("java.class.path") ?: error("java.class.path not set")
-        val process = ProcessBuilder(
-            listOf(java, "-cp", classpath, "--enable-native-access=ALL-UNNAMED", "io.github.jmltoolkit.cli.MainKt") + args
-        ).start()
-        val stdout = StringBuilder()
-        val stderr = StringBuilder()
-        val outReader = Thread { process.inputStream.bufferedReader().forEachLine { stdout.append(it).append('\n') } }
-        val errReader = Thread { process.errorStream.bufferedReader().forEachLine { stderr.append(it).append('\n') } }
-        outReader.start()
-        errReader.start()
-        assertTrue(process.waitFor(60, TimeUnit.SECONDS), "CLI timed out")
-        outReader.join(5_000)
-        errReader.join(5_000)
-        return Result(process.exitValue(), stdout.toString(), stderr.toString())
-    }
+    private fun runCli(vararg args: String): CliRun = runCliProcess(*args, timeoutSeconds = 60)
 
     @Test
     fun `malformed JML reports problems on stderr and exits nonzero`() {

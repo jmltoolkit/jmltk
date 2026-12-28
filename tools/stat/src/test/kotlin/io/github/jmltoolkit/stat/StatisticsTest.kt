@@ -5,6 +5,7 @@
 package io.github.jmltoolkit.stat
 
 import com.google.common.truth.Truth.assertThat
+import io.github.jmltoolkit.utils.terminateProcessTree
 import org.junit.jupiter.api.Test
 import java.nio.file.Paths
 import java.util.concurrent.Callable
@@ -34,17 +35,38 @@ class StatisticsTest {
             )
                 .redirectErrorStream(true)
                 .start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        val finished = process.waitFor(30, TimeUnit.SECONDS)
-        if (!finished) process.destroyForcibly()
-        assertThat(finished).isTrue()
-        assertThat(process.exitValue()).isEqualTo(0)
-        assertThat(output).contains("lookup=0")
-        assertThat(output).contains("caseInsensitive=0")
-        assertThat(output).contains("backslash=0")
-        assertThat(output).contains("notFound=null")
-        assertThat(output).contains("eager=true")
-        assertThat(output).contains("noEmptyKey=true")
+        val output = StringBuilder()
+        val reader = Thread {
+            process.inputStream.bufferedReader().forEachLine { output.append(it).append('\n') }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            val finished = process.waitFor(30, TimeUnit.SECONDS)
+            if (!finished) terminateProcessTree(process)
+            joinQuietly(reader)
+            assertThat(finished).isTrue()
+            assertThat(process.exitValue()).isEqualTo(0)
+            val text = output.toString()
+            assertThat(text).contains("lookup=0")
+            assertThat(text).contains("caseInsensitive=0")
+            assertThat(text).contains("backslash=0")
+            assertThat(text).contains("notFound=null")
+            assertThat(text).contains("eager=true")
+            assertThat(text).contains("noEmptyKey=true")
+        } finally {
+            terminateProcessTree(process)
+            joinQuietly(reader, 100)
+        }
+    }
+
+    private fun joinQuietly(thread: Thread, millis: Long = 5_000L) {
+        try {
+            thread.join(millis)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     @Test

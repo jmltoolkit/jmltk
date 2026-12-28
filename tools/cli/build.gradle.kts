@@ -138,4 +138,5 @@ dependencies {
     implementation(project(":tools:lsp")) {
         exclude(group = "org.key-project.proofjava")
     }
+    testImplementation(project(":tools:utils"))
 }

@@ -4,6 +4,7 @@
  */
 package io.github.jmltoolkit.cli
 
+import io.github.jmltoolkit.utils.terminateProcessTree
 import org.junit.jupiter.api.Assertions.assertTrue
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -33,14 +34,36 @@ internal fun runCliProcess(vararg args: String, timeoutSeconds: Long = 120): Cli
     ).start()
     val stdout = StringBuilder()
     val stderr = StringBuilder()
-    val outReader = Thread { process.inputStream.bufferedReader().forEachLine { stdout.append(it).append('\n') } }
-    val errReader = Thread { process.errorStream.bufferedReader().forEachLine { stderr.append(it).append('\n') } }
-    outReader.start()
-    errReader.start()
-    val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-    if (!finished) process.destroyForcibly()
-    outReader.join(5_000)
-    errReader.join(5_000)
-    assertTrue(finished, "CLI timed out after ${timeoutSeconds}s: ${args.joinToString(" ")}")
-    return CliRun(process.exitValue(), stdout.toString(), stderr.toString())
+    val outReader = Thread {
+        process.inputStream.bufferedReader().forEachLine { stdout.append(it).append('\n') }
+    }.apply {
+        isDaemon = true
+        start()
+    }
+    val errReader = Thread {
+        process.errorStream.bufferedReader().forEachLine { stderr.append(it).append('\n') }
+    }.apply {
+        isDaemon = true
+        start()
+    }
+    try {
+        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        if (!finished) terminateProcessTree(process)
+        joinQuietly(outReader)
+        joinQuietly(errReader)
+        assertTrue(finished, "CLI timed out after ${timeoutSeconds}s: ${args.joinToString(" ")}")
+        return CliRun(process.exitValue(), stdout.toString(), stderr.toString())
+    } finally {
+        terminateProcessTree(process)
+        joinQuietly(outReader, 100)
+        joinQuietly(errReader, 100)
+    }
+}
+
+internal fun joinQuietly(thread: Thread, millis: Long = 5_000L) {
+    try {
+        thread.join(millis)
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+    }
 }

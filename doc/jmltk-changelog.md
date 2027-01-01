@@ -56,6 +56,7 @@ Single-binding element quantification over arrays, ranges and `Iterable`/`Sequen
 **Language Server Protocol & keyword-node AST (PR #61, `weigl/lsp`)** — Makes JML keywords first-class AST nodes and reworks the jmltk LSP server (code actions, document symbols, server plumbing). Rebased onto `main` after PR #69 (`7db10d373`); commit hashes below refer to the rebased `weigl/lsp` branch.
 
 * Area `core`
+  * [Fixed] core: `loop_contract` accepts visibility modifiers (`public`, `protected`, `private`, `package`) before the behavior keyword and keeps them on the loop contract, so a loop contract with both a visibility modifier and a `decreases` clause parses as one contract instead of failing (`20e37633c`, #210).
   * [Fixed] core: a field of an annotation interface is public, static and final, a field of an anonymous class inside an interface is not (JLS 9.3) (`fe16647db`, PR #211).
   * [Fixed] core: the Unicode escapes of a literal are translated before its incidental white space and its escape sequences (JLS 3.3, 3.10.6), before `'\u005cn'` had the value 92 instead of 10 (`2e989c756`, PR #211).
   * [Changed] core: `StringEscapeUtils#unescapeJavaTextBlock` no longer translates Unicode escapes, the new method `StringEscapeUtils#unescapeUnicode` does (`2e989c756`, PR #211).

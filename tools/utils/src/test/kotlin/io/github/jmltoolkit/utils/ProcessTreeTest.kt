@@ -19,7 +19,15 @@ class ProcessTreeTest {
             .redirectErrorStream(true)
             .start()
         val childPid = try {
-            parent.inputStream.bufferedReader().readLine()!!.trim().toLong()
+            // The child JVM may print banners to stdout before our line (for
+            // example "Picked up JAVA_TOOL_OPTIONS: ..." on CircleCI), so scan
+            // for the marker instead of trusting the first line.
+            val reader = parent.inputStream.bufferedReader()
+            generateSequence { reader.readLine() }
+                .map { it.substringAfter(PID_PREFIX, "").trim() }
+                .firstOrNull { it.isNotEmpty() }
+                ?.toLong()
+                ?: throw AssertionError("child process never reported its pid")
         } catch (e: Throwable) {
             parent.destroyForcibly()
             throw e
@@ -34,6 +42,8 @@ class ProcessTreeTest {
     }
 }
 
+const val PID_PREFIX = "SPAWNED_PID "
+
 object SpawnChildMain {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -47,7 +57,7 @@ object SpawnChildMain {
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
-        println(child.pid())
+        println(PID_PREFIX + child.pid())
         System.out.flush()
         child.waitFor()
     }

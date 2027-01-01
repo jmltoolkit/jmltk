@@ -1,32 +1,17 @@
-/*
- * Copyright (C) 2011, 2013-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.printer.lexicalpreservation;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-
-import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /*
  * Removing an element of a list must remove the element together with its own separator and preserve the
@@ -63,8 +48,9 @@ class Issue4074Test extends AbstractLexicalPreservingTest {
     }
 
     static Stream<Arguments> separatorsBeforeType() {
-        return Stream.of("\n", "\r\n").flatMap(eol -> Stream.of(eol, eol + eol, eol + eol + eol, eol + "  \t" + eol)
-                .map(separator -> Arguments.of(eol, separator)));
+        return Stream.of("\n", "\r\n")
+                .flatMap(eol -> Stream.of(eol, eol + eol, eol + eol + eol, eol + "  \t" + eol)
+                        .map(separator -> Arguments.of(eol, separator)));
     }
 
     @ParameterizedTest

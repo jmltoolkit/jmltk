@@ -1,32 +1,12 @@
-/*
- * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
- * Copyright (C) 2011, 2013-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
 package com.github.javaparser.ast.body;
 
-import static com.github.javaparser.ast.Modifier.Keyword.STATIC;
-import static com.github.javaparser.ast.NodeList.nodeList;
-import static com.github.javaparser.utils.Utils.assertNotNull;
-
 import com.github.javaparser.TokenRange;
 import com.github.javaparser.ast.*;
-import com.github.javaparser.ast.Modifier.Keyword;
+import com.github.javaparser.ast.Modifier.DefaultKeyword;
 import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.AssignExpr;
 import com.github.javaparser.ast.expr.AssignExpr.Operator;
@@ -49,9 +29,17 @@ import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.NonEmptyProperty;
 import com.github.javaparser.resolution.Resolvable;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
+
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
+
+import static com.github.javaparser.ast.Modifier.DefaultKeyword.*;
+import static com.github.javaparser.ast.NodeList.nodeList;
+import static com.github.javaparser.utils.Utils.assertNotNull;
 
 /**
  * The declaration of a field in a class. "private static int a=15*15;" in this example: {@code class X { private static
@@ -151,7 +139,7 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
     }
 
     @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
-    public FieldDeclaration setModifiers(final NodeList<Modifier> modifiers) {
+    public FieldDeclaration setModifiers(final @NonNull() NodeList<Modifier> modifiers) {
         assertNotNull(modifiers);
         if (modifiers == this.modifiers) {
             return this;
@@ -164,7 +152,7 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
     }
 
     @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
-    public FieldDeclaration setVariables(final NodeList<VariableDeclarator> variables) {
+    public FieldDeclaration setVariables(final @NonNull() NodeList<VariableDeclarator> variables) {
         assertNotNull(variables);
         if (variables == this.variables) {
             return this;
@@ -198,8 +186,8 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
                 fieldName.toUpperCase(Locale.ROOT).substring(0, 1) + fieldName.substring(1, fieldName.length());
         final MethodDeclaration getter;
         getter = parentClass
-                .map(clazz -> clazz.addMethod("get" + fieldNameUpper, Modifier.Keyword.PUBLIC))
-                .orElseGet(() -> parentEnum.get().addMethod("get" + fieldNameUpper, Modifier.Keyword.PUBLIC));
+                .map(clazz -> clazz.addMethod("get" + fieldNameUpper, DefaultKeyword.PUBLIC))
+                .orElseGet(() -> parentEnum.get().addMethod("get" + fieldNameUpper, DefaultKeyword.PUBLIC));
         getter.setType(variable.getType());
         BlockStmt blockStmt = new BlockStmt();
         getter.setBody(blockStmt);
@@ -229,8 +217,8 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
                 fieldName.toUpperCase(Locale.ROOT).substring(0, 1) + fieldName.substring(1, fieldName.length());
         final MethodDeclaration setter;
         setter = parentClass
-                .map(clazz -> clazz.addMethod("set" + fieldNameUpper, Modifier.Keyword.PUBLIC))
-                .orElseGet(() -> parentEnum.get().addMethod("set" + fieldNameUpper, Modifier.Keyword.PUBLIC));
+                .map(clazz -> clazz.addMethod("set" + fieldNameUpper, DefaultKeyword.PUBLIC))
+                .orElseGet(() -> parentEnum.get().addMethod("set" + fieldNameUpper, DefaultKeyword.PUBLIC));
         setter.setType(new VoidType());
         setter.getParameters().add(new Parameter(variable.getType(), fieldName));
         BlockStmt blockStmt2 = new BlockStmt();
@@ -241,19 +229,19 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
     }
 
     public boolean isTransient() {
-        return hasModifier(Modifier.Keyword.TRANSIENT);
+        return hasModifier(DefaultKeyword.TRANSIENT);
     }
 
     public boolean isVolatile() {
-        return hasModifier(Modifier.Keyword.VOLATILE);
+        return hasModifier(DefaultKeyword.VOLATILE);
     }
 
     public FieldDeclaration setTransient(boolean set) {
-        return setModifier(Modifier.Keyword.TRANSIENT, set);
+        return setModifier(DefaultKeyword.TRANSIENT, set);
     }
 
     public FieldDeclaration setVolatile(boolean set) {
-        return setModifier(Modifier.Keyword.VOLATILE, set);
+        return setModifier(DefaultKeyword.VOLATILE, set);
     }
 
     /*
@@ -269,7 +257,7 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
      */
     @Override
     public boolean isFinal() {
-        return hasModifier(Keyword.FINAL) || isDeclaredInInterface();
+        return hasModifier(Modifier.DefaultKeyword.FINAL) || isDeclaredInInterface();
     }
 
     /*
@@ -277,19 +265,16 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
      */
     @Override
     public boolean isPublic() {
-        return hasModifier(Keyword.PUBLIC) || isDeclaredInInterface();
+        return hasModifier(DefaultKeyword.PUBLIC) || isDeclaredInInterface();
     }
 
     /*
-     * Returns true if the field is declared in an interface
+     * Returns true if the field is declared in an interface or in an annotation interface (JLS 9.3)
      */
     private boolean isDeclaredInInterface() {
-        Optional<TypeDeclaration> parentType = findAncestor(TypeDeclaration.class);
-        return parentType
-                .filter(BodyDeclaration::isClassOrInterfaceDeclaration)
-                .map(BodyDeclaration::asClassOrInterfaceDeclaration)
-                .map(ClassOrInterfaceDeclaration::isInterface)
-                .orElse(false);
+        Node parent = getParentNode().orElse(null);
+        return parent instanceof AnnotationDeclaration
+                || parent instanceof ClassOrInterfaceDeclaration declaration && declaration.isInterface();
     }
 
     @Override
@@ -373,5 +358,17 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
     @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
     public Optional<FieldDeclaration> toFieldDeclaration() {
         return Optional.of(this);
+    }
+
+    @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public @NonNull() NodeList<Modifier> modifiers() {
+        return Objects.requireNonNull(modifiers);
+    }
+
+    @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public @NonNull() NodeList<VariableDeclarator> variables() {
+        return Objects.requireNonNull(variables);
     }
 }

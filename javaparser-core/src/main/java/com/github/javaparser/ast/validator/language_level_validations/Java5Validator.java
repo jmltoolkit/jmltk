@@ -65,7 +65,8 @@ public class Java5Validator extends Java1_4Validator {
     final Validator enumNotAllowed = new ReservedKeywordValidator("enum");
 
     final Validator noLocalEnums = new SingleNodeTypeValidator<>(
-            EnumDeclaration.class, (n, reporter) -> n.getParentNode().ifPresent(p -> {
+            EnumDeclaration.class,
+            (n, reporter) -> n.getParentNode().ifPresent(p -> {
                 if (p instanceof LocalEnumDeclarationStmt)
                     reporter.report(
                             n,

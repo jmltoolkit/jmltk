@@ -5,6 +5,7 @@
 package com.github.javaparser.resolution.declarations;
 
 import com.github.javaparser.resolution.types.ResolvedType;
+
 import java.lang.annotation.Annotation;
 import java.util.List;
 

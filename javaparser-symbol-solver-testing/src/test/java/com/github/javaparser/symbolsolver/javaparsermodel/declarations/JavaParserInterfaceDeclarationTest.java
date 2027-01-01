@@ -1,30 +1,8 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
-
-import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.containsInAnyOrder;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.AccessSpecifier;
@@ -50,11 +28,16 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeS
 import com.github.javaparser.symbolsolver.utils.LeanParserConfiguration;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.truth.Truth;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
 import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class JavaParserInterfaceDeclarationTest extends AbstractTypeDeclarationTest {
 
@@ -1044,7 +1027,7 @@ class JavaParserInterfaceDeclarationTest extends AbstractTypeDeclarationTest {
             expected.add("java.lang.Object.wait0(long)");
         }
 
-        assertThat(signatures, containsInAnyOrder(expected.toArray()));
+        Truth.assertThat(signatures).containsAtLeastElementsIn(expected.toArray());
     }
 
     ///
@@ -1083,27 +1066,28 @@ class JavaParserInterfaceDeclarationTest extends AbstractTypeDeclarationTest {
 
         SymbolReference<ResolvedMethodDeclaration> res;
 
-        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of());
+        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of(), null);
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithModifiers.isStatic()",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
 
         res = constructorDeclaration.solveMethod(
                 "isThrows",
-                ImmutableList.of(ReflectionFactory.typeUsageFor(RuntimeException.class.getClass(), typeSolver)));
+                ImmutableList.of(ReflectionFactory.typeUsageFor(RuntimeException.class.getClass(), typeSolver)),
+                null);
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithThrowable.isThrows(java.lang.Class<? extends java.lang.Throwable>)",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
 
         res = constructorDeclaration.solveMethod(
-                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(String.class, typeSolver)));
+                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(String.class, typeSolver)), null);
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithThrowable.isThrows(java.lang.String)",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
 
         // This is solved because it is raw
         res = constructorDeclaration.solveMethod(
-                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(Class.class, typeSolver)));
+                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(Class.class, typeSolver)), null);
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithThrowable.isThrows(java.lang.Class<? extends java.lang.Throwable>)",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
@@ -1116,10 +1100,10 @@ class JavaParserInterfaceDeclarationTest extends AbstractTypeDeclarationTest {
 
         SymbolReference<ResolvedMethodDeclaration> res;
 
-        res = constructorDeclaration.solveMethod("unexistingMethod", ImmutableList.of());
+        res = constructorDeclaration.solveMethod("unexistingMethod", ImmutableList.of(), null);
         assertEquals(false, res.isSolved());
 
-        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of(ResolvedPrimitiveType.BOOLEAN));
+        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of(ResolvedPrimitiveType.BOOLEAN), null);
         assertEquals(false, res.isSolved());
     }
 

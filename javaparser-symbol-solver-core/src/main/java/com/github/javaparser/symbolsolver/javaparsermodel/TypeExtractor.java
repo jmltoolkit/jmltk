@@ -1,30 +1,8 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.javaparsermodel;
-
-import static com.github.javaparser.ast.expr.Expression.EXCLUDE_ENCLOSED_EXPR;
-import static com.github.javaparser.ast.expr.Expression.IS_NOT_ENCLOSED_EXPR;
-import static com.github.javaparser.ast.stmt.SwitchEntry.Type.THROWS_STATEMENT;
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
@@ -34,11 +12,7 @@ import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
-import com.github.javaparser.ast.stmt.BlockStmt;
-import com.github.javaparser.ast.stmt.ExpressionStmt;
-import com.github.javaparser.ast.stmt.ReturnStmt;
-import com.github.javaparser.ast.stmt.SwitchEntry;
-import com.github.javaparser.ast.stmt.YieldStmt;
+import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.*;
 import com.github.javaparser.resolution.declarations.*;
@@ -56,6 +30,7 @@ import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.resolution.types.ResolvedVoidType;
+import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.promotion.ConditionalExprResolver;
 import com.github.javaparser.symbolsolver.resolution.typeinference.LeastUpperBoundLogic;
@@ -63,12 +38,17 @@ import com.github.javaparser.symbolsolver.resolution.typeinference.TypeHelper;
 import com.github.javaparser.utils.Log;
 import com.github.javaparser.utils.Pair;
 import com.google.common.collect.ImmutableList;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import static com.github.javaparser.ast.expr.Expression.EXCLUDE_ENCLOSED_EXPR;
+import static com.github.javaparser.ast.expr.Expression.IS_NOT_ENCLOSED_EXPR;
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 public class TypeExtractor extends DefaultVisitorAdapter {
 
@@ -217,74 +197,16 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         return node.getInner().accept(this, solveLambdas);
     }
 
-    /**
-     * Java Parser can't differentiate between packages, internal types, and fields.
-     * All three are lumped together into FieldAccessExpr. We need to differentiate them.
-     */
-    private ResolvedType solveDotExpressionType(ResolvedReferenceTypeDeclaration parentType, FieldAccessExpr node) {
-        // Fields and internal type declarations cannot have the same name.
-
-        if (parentType.isEnum()
-                && parentType.asEnum().hasEnumConstant(node.getName().getId())) {
-            return parentType.asEnum().getEnumConstant(node.getName().getId()).getType();
-        }
-        if (parentType.hasField(node.getName().getId())) {
-            return parentType.getField(node.getName().getId()).getType();
-        }
-        if (parentType.hasInternalType(node.getName().getId())) {
-            return new ReferenceTypeImpl(
-                    parentType.getInternalType(node.getName().getId()));
-        }
-        throw new UnsolvedSymbolException(node.getName().getId());
-    }
-
     @Override
     public ResolvedType visit(FieldAccessExpr node, Boolean solveLambdas) {
-        // We should understand if this is a static access
-        if (node.getScope() instanceof NameExpr || node.getScope() instanceof FieldAccessExpr) {
-            Expression staticValue = node.getScope();
-            SymbolReference<ResolvedTypeDeclaration> typeAccessedStatically =
-                    JavaParserFactory.getContext(node, typeSolver).solveType(staticValue.toString());
-            if (typeAccessedStatically.isSolved()) {
-                // TODO here maybe we have to substitute type typeParametersValues
-                return solveDotExpressionType(
-                        typeAccessedStatically.getCorrespondingDeclaration().asReferenceType(), node);
-            }
-        } else if (node.getScope() instanceof ThisExpr) {
-            // If we are accessing through a 'this' expression, first resolve the type
-            // corresponding to 'this'
-            SymbolReference<ResolvedTypeDeclaration> solve = facade.solve((ThisExpr) node.getScope());
-            // If found get it's declaration and get the field in there
-            if (solve.isSolved()) {
-                ResolvedTypeDeclaration correspondingDeclaration = solve.getCorrespondingDeclaration();
-                if (correspondingDeclaration instanceof ResolvedReferenceTypeDeclaration) {
-                    return solveDotExpressionType(correspondingDeclaration.asReferenceType(), node);
-                }
-            }
-
-        } else if (node.getScope().toString().indexOf('.') > 0) {
-            // try to find fully qualified name
-            SymbolReference<ResolvedReferenceTypeDeclaration> sr =
-                    typeSolver.tryToSolveType(node.getScope().toString());
-            if (sr.isSolved()) {
-                return solveDotExpressionType(sr.getCorrespondingDeclaration(), node);
-            }
+        Optional<ResolvedReferenceTypeDeclaration> type = facade.typeDenotedBy(node);
+        if (type.isPresent()) {
+            return new ReferenceTypeImpl(type.get());
         }
-        Optional<Value> value = Optional.empty();
-        try {
-            value = createSolver().solveSymbolAsValue(node.getName().getId(), node);
-        } catch (UnsolvedSymbolException use) {
-            // This node may have a package name as part of its fully qualified name.
-            // We should solve for the type declaration inside this package.
-            SymbolReference<ResolvedReferenceTypeDeclaration> sref = typeSolver.tryToSolveType(node.toString());
-            if (sref.isSolved()) {
-                return new ReferenceTypeImpl(sref.getCorrespondingDeclaration());
-            }
-        }
-        if (value.isPresent()) {
-            return value.get().getType();
-        }
-        throw new UnsolvedSymbolException(node.getName().getId());
+        return createSolver()
+                .solveSymbolAsValue(node.getNameAsString(), node)
+                .orElseThrow(() -> new UnsolvedSymbolException(node.getNameAsString()))
+                .getType();
     }
 
     @Override
@@ -362,35 +284,47 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         if (node.getType() instanceof ClassOrInterfaceType) {
             ClassOrInterfaceType classOrInterfaceType = (ClassOrInterfaceType) node.getType();
             String nameWithScope = classOrInterfaceType.getNameWithScope();
-
-            // JLS 15.13 - ReferenceType :: [TypeArguments] Identifier
             SymbolReference<ResolvedTypeDeclaration> typeDeclarationSymbolReference = JavaParserFactory.getContext(
                             classOrInterfaceType, typeSolver)
                     .solveType(nameWithScope);
             if (typeDeclarationSymbolReference.isSolved()) {
                 ResolvedTypeDeclaration solvedDeclaration =
                         typeDeclarationSymbolReference.getCorrespondingDeclaration();
-                if (solvedDeclaration.isTypeParameter()) {
+                if (solvedDeclaration.isTypeParameter()
+                        && !createSolver()
+                                .solveSymbolAsValue(nameWithScope, node)
+                                .isPresent()) {
                     // JLS 15.13 - ReferenceType may be a TypeVariable, e.g. T::compareTo
                     return new ResolvedTypeVariable(solvedDeclaration.asTypeParameter());
                 }
-                return new ReferenceTypeImpl(solvedDeclaration.asReferenceType());
             }
-
-            // JLS 15.13 - ExpressionName :: [TypeArguments] Identifier
-            Optional<Value> value = createSolver().solveSymbolAsValue(nameWithScope, node);
-            if (value.isPresent()) {
-                return value.get().getType();
-            }
-
-            throw new UnsolvedSymbolException(
-                    "Solving " + node, classOrInterfaceType.getName().getId());
+            Optional<ResolvedReferenceTypeDeclaration> type = facade.typeDenotedBy(node);
+            return type.isPresent() ? new ReferenceTypeImpl(type.get()) : typeOfVariable(classOrInterfaceType);
         } else if (node.getType().isArrayType()) {
             // JLS 15.13 - ArrayType :: new, and ReferenceType :: Identifier with an array type (e.g. int[]::clone)
             return facade.convertToUsage(node.getType(), JavaParserFactory.getContext(node, typeSolver));
         } else {
             throw new UnsupportedOperationException(node.getType().getClass().getCanonicalName());
         }
+    }
+
+    /**
+     * Returns the type of the variable that a name in front of {@code ::} denotes.
+     */
+    private ResolvedType typeOfVariable(ClassOrInterfaceType name) {
+        String identifier = name.getNameAsString();
+        Optional<Value> variable;
+        if (name.getScope().isPresent()) {
+            ClassOrInterfaceType qualifier = name.getScope().get();
+            Optional<ResolvedReferenceTypeDeclaration> type =
+                    facade.typeDenotedBy(qualifier.getNameWithScope(), qualifier);
+            variable = FieldAccessContext.solveFieldAsValue(
+                    identifier, type.isPresent() ? new ReferenceTypeImpl(type.get()) : typeOfVariable(qualifier));
+        } else {
+            variable = createSolver().solveSymbolAsValue(identifier, name);
+        }
+        return variable.orElseThrow(() -> new UnsolvedSymbolException(identifier))
+                .getType();
     }
 
     @Override
@@ -404,7 +338,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
                             // "case L -> e;" - the result is the expression value.
                             // The expression is wrapped in a single ExpressionStmt
                             return entry.getStatements()
-                                    .getFirst()
+                                    .getOFirst()
                                     .map(statement -> statement.accept(this, solveLambdas))
                                     .orElseThrow(() -> new IllegalStateException("Empty switch entry"));
                         case BLOCK:
@@ -412,7 +346,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
                             // The block is wrapped in a single BlockStmt, search within it for yield
                             // Blocks may not have a yield if they throw, so return null in that case
                             return entry.getStatements()
-                                    .getFirst()
+                                    .getOFirst()
                                     .flatMap(block -> findYieldForSwitch(block, node))
                                     .map(YieldStmt::getExpression)
                                     .map(expr -> expr.accept(this, solveLambdas))
@@ -485,10 +419,12 @@ public class TypeExtractor extends DefaultVisitorAdapter {
      * Finds the first YieldStmt that belongs to the given SwitchExpr (not to a nested switch).
      */
     private Optional<YieldStmt> findYieldForSwitch(Node searchRoot, SwitchExpr targetSwitch) {
-        return searchRoot.findFirst(YieldStmt.class, yieldStmt -> yieldStmt
-                .findAncestor(SwitchExpr.class)
-                .map(ancestor -> ancestor == targetSwitch)
-                .orElse(false));
+        return searchRoot.findFirst(
+                YieldStmt.class,
+                yieldStmt -> yieldStmt
+                        .findAncestor(SwitchExpr.class)
+                        .map(ancestor -> ancestor == targetSwitch)
+                        .orElse(false));
     }
 
     @Override
@@ -510,8 +446,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
             // Attempt to resolve locally in Compilation unit
             // first try a buttom/up approach
             try {
-                return new ReferenceTypeImpl(
-                        facade.getTypeDeclaration(facade.findContainingTypeDeclOrObjectCreationExpr(node, className)));
+                return new ReferenceTypeImpl(facade.getTypeDeclaration(facade.findContainingTypeDecl(node, className)));
             } catch (IllegalStateException e) {
                 // trying another approach from type solver
                 Optional<CompilationUnit> cu = node.findAncestor(CompilationUnit.class);
@@ -621,22 +556,7 @@ public class TypeExtractor extends DefaultVisitorAdapter {
                     Expression scope = callExpr.getScope().get();
 
                     // If it is a static call we should not try to get the type of the scope
-                    boolean staticCall = false;
-                    if (scope instanceof NameExpr) {
-                        NameExpr nameExpr = (NameExpr) scope;
-                        try {
-                            SymbolReference<ResolvedTypeDeclaration> type = JavaParserFactory.getContext(
-                                            nameExpr, typeSolver)
-                                    .solveType(nameExpr.getName().getId());
-                            if (type.isSolved()) {
-                                staticCall = true;
-                            }
-                        } catch (Exception e) {
-
-                        }
-                    }
-
-                    if (!staticCall) {
+                    if (!facade.typeDenotedBy(scope).isPresent()) {
                         ResolvedType scopeType = facade.getType(scope);
                         if (scopeType.isReferenceType()) {
                             result = scopeType.asReferenceType().useThisTypeParametersOnTheGivenType(result);
@@ -825,7 +745,8 @@ public class TypeExtractor extends DefaultVisitorAdapter {
         if (parentNode instanceof MethodCallExpr) {
             MethodCallExpr callExpr = (MethodCallExpr) parentNode;
             int pos = getParamPos(node);
-            SymbolReference<ResolvedMethodDeclaration> refMethod = facade.solve(callExpr, false);
+            SymbolReference<ResolvedMethodDeclaration> refMethod =
+                    facade.solve(callExpr, false, JavaParserFacade.find(callExpr));
             if (!refMethod.isSolved()) {
                 throw new UnsolvedSymbolException(
                         parentNode.toString(), callExpr.getName().getId());

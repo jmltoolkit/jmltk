@@ -1,30 +1,15 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.javassistmodel;
 
+import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
+
 import java.lang.annotation.Inherited;
 import java.util.Collections;
 import java.util.List;
@@ -59,7 +44,7 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
 
     @Override
     public String getPackageName() {
-        return ctClass.getPackageName();
+        return javassistTypeDeclarationAdapter.getPackageName();
     }
 
     @Override
@@ -77,7 +62,7 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
     }
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
         return javassistTypeDeclarationAdapter.getDeclaredFields();
     }
 
@@ -92,6 +77,16 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
     }
 
     @Override
+    public ResolvedReferenceTypeDeclaration getInternalType(String name) {
+        return javassistTypeDeclarationAdapter.getInternalType(name);
+    }
+
+    @Override
+    public boolean hasInternalType(String name) {
+        return javassistTypeDeclarationAdapter.hasInternalType(name);
+    }
+
+    @Override
     public Set<ResolvedMethodDeclaration> getDeclaredMethods() {
         // TODO #1838
         throw new UnsupportedOperationException();
@@ -100,6 +95,11 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
     @Override
     public boolean hasDirectlyAnnotation(String canonicalName) {
         return ctClass.hasAnnotation(canonicalName);
+    }
+
+    @Override
+    public AccessSpecifier accessSpecifier() {
+        return JavassistFactory.modifiersToAccessLevel(ctClass.getModifiers());
     }
 
     @Override
@@ -120,9 +120,7 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
 
     @Override
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
-        // TODO #1841
-        throw new UnsupportedOperationException(
-                "containerType() is not supported for " + this.getClass().getCanonicalName());
+        return javassistTypeDeclarationAdapter.containerType();
     }
 
     @Override

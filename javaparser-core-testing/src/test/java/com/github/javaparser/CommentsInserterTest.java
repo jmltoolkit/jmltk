@@ -1,33 +1,8 @@
-/*
- * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
- * Copyright (C) 2011, 2013-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser;
-
-import static com.github.javaparser.utils.TestUtils.assertEqualToTextResourceNoEol;
-import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
@@ -41,13 +16,22 @@ import com.github.javaparser.ast.stmt.BlockStmt;
 import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.utils.LineSeparator;
 import com.github.javaparser.utils.TestParser;
+import org.junit.jupiter.api.Test;
+
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import org.junit.jupiter.api.Test;
+
+import static com.github.javaparser.utils.TestUtils.assertEqualToTextResourceNoEol;
+import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CommentsInserterTest {
     private String makeFilename(String sampleName) {
@@ -78,6 +62,27 @@ class CommentsInserterTest {
     void issue624() throws IOException {
         this.parseSample("Issue624");
         // Should not fail
+    }
+
+    @Test
+    void attributesCommentsToSiblingDeclarationsAndTrailingLineComments() {
+        CompilationUnit cu = TestParser.parseCompilationUnit("class A {\n"
+                + "    // first field\n"
+                + "    int a;\n"
+                + "    // second field\n"
+                + "    int b;\n"
+                + "    // method\n"
+                + "    void m() {}\n"
+                + "    int c; // trailing\n"
+                + "}\n");
+
+        var fields = cu.findAll(com.github.javaparser.ast.body.FieldDeclaration.class);
+        assertEquals(" first field", fields.get(0).getComment().orElseThrow().getContent());
+        assertEquals(" second field", fields.get(1).getComment().orElseThrow().getContent());
+        assertEquals(" trailing", fields.get(2).getComment().orElseThrow().getContent());
+        var method = cu.findFirst(com.github.javaparser.ast.body.MethodDeclaration.class)
+                .orElseThrow();
+        assertEquals(" method", method.getComment().orElseThrow().getContent());
     }
 
     @Test

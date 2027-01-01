@@ -1,25 +1,11 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
 package com.github.javaparser.resolution.logic;
 
+import com.github.javaparser.ast.AccessSpecifier;
+import com.github.javaparser.ast.body.CallableDeclaration;
 import com.github.javaparser.resolution.MethodAmbiguityException;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
@@ -28,6 +14,7 @@ import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
+
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -161,8 +148,10 @@ public class MethodResolutionLogic {
         // The index of the final argument passed (on the method usage).
         int countOfNeedleArgumentsPassed = needleArgumentTypes.size();
         boolean methodIsDeclaredWithVariadicParameter = methodDeclaration.hasVariadicParameter();
+        boolean trailingArgumentsAreElements = false;
         if (!isArityCompatible(
                 countOfMethodParametersDeclared, countOfNeedleArgumentsPassed, methodIsDeclaredWithVariadicParameter)) {
+            // If it is not variadic, and the number of parameters/arguments are unequal -- this is not a match.
             return false;
         }
         if (methodIsDeclaredWithVariadicParameter) {
@@ -175,12 +164,15 @@ public class MethodResolutionLogic {
             for (ResolvedTypeParameterDeclaration tp : methodDeclaration.getTypeParameters()) {
                 expectedVariadicParameterType = replaceTypeParam(expectedVariadicParameterType, tp, typeSolver);
             }
-            if (countOfNeedleArgumentsPassed > countOfMethodParametersDeclared) {
-                // If it is variadic, and we have an "excess" of arguments, group the "trailing" arguments into an
-                // array.
-                // Confirm all of these grouped "trailing" arguments have the required type -- if not, this is not a
-                // valid type. (Maybe this is also done later..?)
-                for (int variadicArgumentIndex = countOfMethodParametersDeclared;
+            int firstVariadicArgumentIndex = countOfMethodParametersDeclared - 1;
+            // The trailing arguments are elements of the variadic array unless a single argument is the array.
+            trailingArgumentsAreElements = countOfNeedleArgumentsPassed > countOfMethodParametersDeclared
+                    || (countOfNeedleArgumentsPassed == countOfMethodParametersDeclared
+                            && !expectedVariadicParameterType.isAssignableBy(
+                                    needleArgumentTypes.get(firstVariadicArgumentIndex)));
+            if (trailingArgumentsAreElements) {
+                // Each element is checked against the component type, which admits widening and boxing.
+                for (int variadicArgumentIndex = firstVariadicArgumentIndex;
                         variadicArgumentIndex < countOfNeedleArgumentsPassed;
                         variadicArgumentIndex++) {
                     ResolvedType currentArgumentType = needleArgumentTypes.get(variadicArgumentIndex);
@@ -211,6 +203,10 @@ public class MethodResolutionLogic {
         Map<String, ResolvedType> matchedParameters = new HashMap<>();
         boolean needForWildCardTolerance = false;
         for (int i = 0; i < countOfMethodParametersDeclared; i++) {
+            if (trailingArgumentsAreElements && i == countOfMethodParametersDeclared - 1) {
+                // The elements of the variadic array are checked above.
+                continue;
+            }
             // The parameter type as seen from the type the method is looked up in (see parameterTypes): it is
             // what distinguishes set(T) from set(U) once T and U are bound to different types.
             ResolvedType expectedDeclaredType = parameterTypes.get(i);
@@ -717,11 +713,10 @@ public class MethodResolutionLogic {
                 return false;
             }
         }
-        // Unboxing (primitive expected, reference type provided)
+        // Two primitive types are compatible only if equal. Array element types require equality
+        // (JLS 5.2), and widening of a single argument is covered by isAssignableBy.
         if (expectedType.isPrimitive() && actualType.isPrimitive()) {
-            ResolvedPrimitiveType expectedPrimitive = expectedType.asPrimitive();
-            ResolvedPrimitiveType actualPrimitive = actualType.asPrimitive();
-            return expectedPrimitive.isAssignableBy(actualPrimitive);
+            return expectedType.asPrimitive().equals(actualType.asPrimitive());
         }
         // Both are reference types but one might be a constrained/wildcard type
         // This can happen after type variable substitution
@@ -754,6 +749,96 @@ public class MethodResolutionLogic {
     }
 
     /**
+     * Returns whether a method is accessible in a class (JLS 6.6.1, 6.6.2.1). A private method is accessible in the
+     * whole top-level type that contains its declaration. A method with package access is accessible in its package.
+     * A protected method is accessible in its package and in the body of a subclass of its class, which includes the
+     * classes nested in the subclass. A member of an interface without access modifier is public.
+     *
+     * @param declaration the declaration of the method
+     * @param containerType the type that declares the method
+     * @param invocationContext the class that contains the call
+     * @param typeSolver the type solver, used to find the types that enclose {@code invocationContext}
+     * @return true if the method is accessible
+     */
+    private static boolean isAccessible(
+            CallableDeclaration<?> declaration,
+            ResolvedReferenceTypeDeclaration containerType,
+            ResolvedReferenceTypeDeclaration invocationContext,
+            TypeSolver typeSolver) {
+        if (declaration.isPrivate()) {
+            return topLevelTypeName(containerType).equals(topLevelTypeName(invocationContext));
+        }
+        if (declaration.isPublic()
+                || declaration.getAccessSpecifier() == AccessSpecifier.NONE && containerType.isInterface()
+                || containerType.getPackageName().equals(invocationContext.getPackageName())) {
+            return true;
+        }
+        if (!declaration.isProtected()) {
+            return false;
+        }
+        final String topLevel = topLevelTypeName(invocationContext);
+        String name = invocationContext.getQualifiedName();
+        ResolvedReferenceTypeDeclaration type = invocationContext;
+        while (!containerType.isAssignableBy(type)) {
+            if (name.equals(topLevel)) {
+                return false;
+            }
+            name = name.substring(0, name.lastIndexOf('.'));
+            final SymbolReference<ResolvedReferenceTypeDeclaration> enclosing = typeSolver.tryToSolveType(name);
+            if (!enclosing.isSolved()) {
+                return false;
+            }
+            type = enclosing.getCorrespondingDeclaration();
+        }
+        return true;
+    }
+
+    /**
+     * Returns the qualified name of the top-level type that lexically encloses a type. The qualified name of a nested
+     * type consists of the package name, the name of the top-level type and the names of the nested types.
+     *
+     * @param type a type
+     * @return the qualified name of the outermost type that contains {@code type}
+     */
+    private static String topLevelTypeName(ResolvedReferenceTypeDeclaration type) {
+        final String qualifiedName = type.getQualifiedName();
+        final String packageName = type.getPackageName();
+        final int start = packageName.isEmpty() ? 0 : packageName.length() + 1;
+        final int end = qualifiedName.indexOf('.', start);
+        return end < 0 ? qualifiedName : qualifiedName.substring(0, end);
+    }
+
+    /**
+     * @param methods we expect the methods to be ordered such that inherited methods are later in the list
+     */
+    public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
+            List<ResolvedMethodDeclaration> methods,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            TypeSolver typeSolver,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+        SymbolReference<ResolvedMethodDeclaration> res = findMostApplicable(
+                methods,
+                name,
+                argumentsTypes,
+                typeSolver,
+                false,
+                MethodResolutionLogic::declaredParameterTypes,
+                invocationContext);
+        if (res.isSolved()) {
+            return res;
+        }
+        return findMostApplicable(
+                methods,
+                name,
+                argumentsTypes,
+                typeSolver,
+                true,
+                MethodResolutionLogic::declaredParameterTypes,
+                invocationContext);
+    }
+
+    /**
      * @param methods we expect the methods to be ordered such that inherited methods are later in the list
      */
     public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
@@ -780,11 +865,26 @@ public class MethodResolutionLogic {
             Function<ResolvedMethodDeclaration, List<ResolvedType>> parameterTypes) {
         // A first pass without wildcard tolerance, then a second one with it, as for the declared signatures
         SymbolReference<ResolvedMethodDeclaration> res =
-                findMostApplicable(methods, name, argumentsTypes, typeSolver, false, parameterTypes);
+                findMostApplicable(methods, name, argumentsTypes, typeSolver, false, parameterTypes, null);
         if (res.isSolved()) {
             return res;
         }
-        return findMostApplicable(methods, name, argumentsTypes, typeSolver, true, parameterTypes);
+        return findMostApplicable(methods, name, argumentsTypes, typeSolver, true, parameterTypes, null);
+    }
+
+    public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
+            List<ResolvedMethodDeclaration> methods,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            TypeSolver typeSolver,
+            Function<ResolvedMethodDeclaration, List<ResolvedType>> parameterTypes,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+        SymbolReference<ResolvedMethodDeclaration> res =
+                findMostApplicable(methods, name, argumentsTypes, typeSolver, false, parameterTypes, invocationContext);
+        if (res.isSolved()) {
+            return res;
+        }
+        return findMostApplicable(methods, name, argumentsTypes, typeSolver, true, parameterTypes, invocationContext);
     }
 
     public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
@@ -799,7 +899,25 @@ public class MethodResolutionLogic {
                 argumentsTypes,
                 typeSolver,
                 wildcardTolerance,
-                MethodResolutionLogic::declaredParameterTypes);
+                MethodResolutionLogic::declaredParameterTypes,
+                null);
+    }
+
+    public static SymbolReference<ResolvedMethodDeclaration> findMostApplicable(
+            List<ResolvedMethodDeclaration> methods,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            TypeSolver typeSolver,
+            boolean wildcardTolerance,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+        return findMostApplicable(
+                methods,
+                name,
+                argumentsTypes,
+                typeSolver,
+                wildcardTolerance,
+                MethodResolutionLogic::declaredParameterTypes,
+                invocationContext);
     }
 
     /**
@@ -814,7 +932,21 @@ public class MethodResolutionLogic {
             List<ResolvedType> argumentsTypes,
             TypeSolver typeSolver,
             boolean wildcardTolerance,
-            Function<ResolvedMethodDeclaration, List<ResolvedType>> parameterTypes) {
+            Function<ResolvedMethodDeclaration, List<ResolvedType>> parameterTypes,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+        if (invocationContext != null) {
+            List<ResolvedMethodDeclaration> resolvedMethods = new ArrayList<>(methods);
+            for (ResolvedMethodDeclaration method : resolvedMethods) {
+                final CallableDeclaration<?> declaration =
+                        (CallableDeclaration<?>) method.toAst().orElseThrow();
+                if (!isAccessible(declaration, method.declaringType(), invocationContext, typeSolver)) {
+                    methods.remove(method);
+                }
+            }
+        }
+        // Only consider methods with a matching name
+        // Filters out duplicate ResolvedMethodDeclaration by their signature.
+        // Checks if ResolvedMethodDeclaration is applicable to argumentsTypes.
         List<ResolvedMethodDeclaration> applicableMethods = methods.stream()
                 .filter(m -> m.getName().equals(name))
                 .filter(distinctByKey(ResolvedMethodDeclaration::getQualifiedSignature))
@@ -1193,7 +1325,16 @@ public class MethodResolutionLogic {
 
     public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
             ResolvedTypeDeclaration typeDeclaration, String name, List<ResolvedType> argumentsTypes) {
-        return solveMethodInType(typeDeclaration, name, argumentsTypes, false);
+        return solveMethodInType(typeDeclaration, name, argumentsTypes, false, null);
+    }
+
+    // TODO: Replace TypeDeclaration.solveMethod
+    public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
+            ResolvedTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+        return solveMethodInType(typeDeclaration, name, argumentsTypes, false, invocationContext);
     }
 
     // TODO: Replace TypeDeclaration.solveMethod
@@ -1202,8 +1343,19 @@ public class MethodResolutionLogic {
             String name,
             List<ResolvedType> argumentsTypes,
             boolean staticOnly) {
+        return solveMethodInType(typeDeclaration, name, argumentsTypes, staticOnly, null);
+    }
+
+    // TODO: Replace TypeDeclaration.solveMethod
+    public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
+            ResolvedTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly,
+            ResolvedReferenceTypeDeclaration invocationContext) {
         if (typeDeclaration instanceof MethodResolutionCapability) {
-            return ((MethodResolutionCapability) typeDeclaration).solveMethod(name, argumentsTypes, staticOnly);
+            return ((MethodResolutionCapability) typeDeclaration)
+                    .solveMethod(name, argumentsTypes, staticOnly, invocationContext);
         }
         throw new UnsupportedOperationException(typeDeclaration.getClass().getCanonicalName());
     }
@@ -1215,6 +1367,19 @@ public class MethodResolutionLogic {
      */
     public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
             ResolvedReferenceType receiverType, String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+        return solveMethodInType(receiverType, name, argumentsTypes, staticOnly, null);
+    }
+
+    /**
+     * Same as {@link #solveMethodInType(ResolvedReferenceType, String, List, boolean)}, with the type the call occurs
+     * in for the access filter of the resolution.
+     */
+    public static SymbolReference<ResolvedMethodDeclaration> solveMethodInType(
+            ResolvedReferenceType receiverType,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly,
+            ResolvedReferenceTypeDeclaration invocationContext) {
         ResolvedReferenceTypeDeclaration typeDeclaration = receiverType
                 .getTypeDeclaration()
                 .orElseThrow(() -> new UnsupportedOperationException(receiverType.describe()));
@@ -1222,7 +1387,8 @@ public class MethodResolutionLogic {
             // The declaration decides what to do with the type arguments: by default they are ignored and the
             // call is resolved as by solveMethodInType(typeDeclaration, ...)
             return ((MethodResolutionCapability) typeDeclaration)
-                    .solveMethod(name, argumentsTypes, staticOnly, receiverType.typeParametersValues());
+                    .solveMethod(
+                            name, argumentsTypes, staticOnly, receiverType.typeParametersValues(), invocationContext);
         }
         throw new UnsupportedOperationException(typeDeclaration.getClass().getCanonicalName());
     }

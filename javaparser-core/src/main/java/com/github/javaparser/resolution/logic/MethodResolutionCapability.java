@@ -1,34 +1,32 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
 package com.github.javaparser.resolution.logic;
 
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
+
 import java.util.List;
 
 public interface MethodResolutionCapability {
 
     SymbolReference<ResolvedMethodDeclaration> solveMethod(
-            String name, List<ResolvedType> argumentsTypes, boolean staticOnly);
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly,
+            ResolvedReferenceTypeDeclaration invocationContext);
+
+    /**
+     * Same as {@link #solveMethod(String, List, boolean, ResolvedReferenceTypeDeclaration)} without an invocation
+     * context, so no access filter is applied.
+     */
+    default SymbolReference<ResolvedMethodDeclaration> solveMethod(
+            String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+        return solveMethod(name, argumentsTypes, staticOnly, (ResolvedReferenceTypeDeclaration) null);
+    }
 
     /**
      * Same as {@link #solveMethod(String, List, boolean)}, for a call on a receiver that supplies
@@ -39,5 +37,18 @@ public interface MethodResolutionCapability {
     default SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name, List<ResolvedType> argumentsTypes, boolean staticOnly, List<ResolvedType> typeArguments) {
         return solveMethod(name, argumentsTypes, staticOnly);
+    }
+
+    /**
+     * Same as {@link #solveMethod(String, List, boolean, List)}, with the type the call occurs in for the access
+     * filter of the resolution.
+     */
+    default SymbolReference<ResolvedMethodDeclaration> solveMethod(
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly,
+            List<ResolvedType> typeArguments,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+        return solveMethod(name, argumentsTypes, staticOnly, invocationContext);
     }
 }

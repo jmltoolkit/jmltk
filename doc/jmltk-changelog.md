@@ -23,7 +23,7 @@ locally.
 Fork-local SemVer (`MAJOR.MINOR.PATCH`), independent of the upstream JavaParser version. Source of truth:
 `version=` in `gradle.properties`. Bump rules: patch = bugfix, minor = feature/upstream merge, major = breaking
 change; keep `-SNAPSHOT` between releases. Version `1.0.0` (2026-10-25) was the first SemVer release; it
-corresponds to the composite `3.28.2-J8.0-K13.6` below. `main` carries the next minor (`1.2.0-SNAPSHOT`); the
+corresponds to the composite `3.28.2-J8.0-K13.6` below. `main` carries the next minor (`1.3.0-SNAPSHOT`); the
 `1.0.x` maintenance line is released from `releases/JMLtk-v1.0.x` branches.
 
 Up to `1.0.0` the fork used the composite scheme `<JavaParser>-J<JML>-K<KeY>`:
@@ -43,7 +43,7 @@ July 2026 Gradle migration the version lives in `gradle.properties`.
 
 ---
 
-## Unreleased — 1.2.1-SNAPSHOT
+## Unreleased — 1.3.0-SNAPSHOT
 
 <!-- Editing rules: one `* Area ...` sub-list per module, ordered as in CONTRIBUTING.md; add a nested single-line `* [CATEGORY] area: ...` bullet at the top of the matching area sub-list. Never reorder or reflow existing Unreleased bullets; resolve conflicts by keeping both bullets. See CONTRIBUTING.md -> "Changelog entries". -->
 

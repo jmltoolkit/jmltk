@@ -1,27 +1,8 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
-
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
@@ -47,7 +28,10 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
+
 import java.util.*;
+
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 public class MethodReferenceExprContext extends ExpressionContext<MethodReferenceExpr> {
 
@@ -65,7 +49,10 @@ public class MethodReferenceExprContext extends ExpressionContext<MethodReferenc
 
     @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
-            String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly,
+            ResolvedReferenceTypeDeclaration invocationContext) {
         // A constructor reference does not denote a method; it is resolved by solveConstructor().
         if (MethodReferenceExpr.CONSTRUCTOR_REFERENCE_IDENTIFIER.equals(name)) {
             return SymbolReference.unsolved();
@@ -78,15 +65,15 @@ public class MethodReferenceExprContext extends ExpressionContext<MethodReferenc
 
         for (ResolvedReferenceTypeDeclaration rrtd : rrtds) {
             SymbolReference<ResolvedMethodDeclaration> firstResAttempt =
-                    MethodResolutionLogic.solveMethodInType(rrtd, name, argumentsTypes, false);
+                    MethodResolutionLogic.solveMethodInType(rrtd, name, argumentsTypes, false, invocationContext);
             // The declarations of an interface look up the methods of Object too, the protected ones included
             if (firstResAttempt.isSolved()
                     && JavaParserFacade.isMemberOfReceivers(
                             firstResAttempt.getCorrespondingDeclaration(), receiverTypes)) {
                 return toMemberOfScope(firstResAttempt);
             }
-            SymbolReference<ResolvedMethodDeclaration> secondResAttempt =
-                    MethodResolutionLogic.solveMethodInType(rrtd, name, Collections.emptyList(), false);
+            SymbolReference<ResolvedMethodDeclaration> secondResAttempt = MethodResolutionLogic.solveMethodInType(
+                    rrtd, name, Collections.emptyList(), false, invocationContext);
             if (secondResAttempt.isSolved()
                     && JavaParserFacade.isMemberOfReceivers(
                             secondResAttempt.getCorrespondingDeclaration(), receiverTypes)) {

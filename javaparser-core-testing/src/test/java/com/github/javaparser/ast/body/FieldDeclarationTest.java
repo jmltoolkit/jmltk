@@ -1,36 +1,18 @@
-/*
- * Copyright (C) 2007-2010 Júlio Vilmar Gesser.
- * Copyright (C) 2011, 2013-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.ast.body;
-
-import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Modifier;
-import com.github.javaparser.ast.Modifier.Keyword;
 import com.github.javaparser.ast.NodeList;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class FieldDeclarationTest {
 
@@ -73,7 +55,7 @@ class FieldDeclarationTest {
         modifiers = field.getModifiers();
         assertEquals(0, modifiers.size());
 
-        field.setModifiers(Keyword.PRIVATE, Keyword.SYNCHRONIZED);
+        field.setModifiers(Modifier.DefaultKeyword.PRIVATE, Modifier.DefaultKeyword.SYNCHRONIZED);
         modifiers = field.getModifiers();
         assertTrue(modifiers.contains(Modifier.privateModifier()));
         assertTrue(modifiers.contains(Modifier.synchronizedModifier()));
@@ -99,6 +81,26 @@ class FieldDeclarationTest {
             Assertions.assertTrue(fieldDeclaration.isStatic());
             Assertions.assertTrue(fieldDeclaration.isFinal());
         }
+    }
+
+    /** The fields of an annotation interface are public, static and final as well (JLS 9.3). */
+    @Test
+    void annotationInterfaceFieldTest() {
+        FieldDeclaration a = parser.parse("@interface A { int a = 1; }")
+                .findFirst(FieldDeclaration.class)
+                .get();
+        assertAll(() -> assertTrue(a.isPublic()), () -> assertTrue(a.isStatic()), () -> assertTrue(a.isFinal()));
+    }
+
+    /** The members of an anonymous class are not members of the enclosing interface. */
+    @Test
+    void anonymousClassFieldInsideInterfaceTest() {
+        FieldDeclaration a = parser.parse("interface A { Object o = new Object() { int a = 1; }; }")
+                .findFirst(
+                        FieldDeclaration.class,
+                        field -> field.getVariable(0).getNameAsString().equals("a"))
+                .get();
+        assertAll(() -> assertFalse(a.isPublic()), () -> assertFalse(a.isStatic()), () -> assertFalse(a.isFinal()));
     }
 
     /**

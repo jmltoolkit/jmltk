@@ -79,7 +79,9 @@ class ConstantExpressionVisitor extends GenericVisitorWithDefaults<Object, Void>
     @Override
     public Object visit(DoubleLiteralExpr literal, Void unused) {
         String value = literal.getValue().replace("_", "");
-        return value.toLowerCase().endsWith("f") ? (Object) Float.valueOf(value) : (Object) Double.valueOf(value);
+        return value.toLowerCase(java.util.Locale.ROOT).endsWith("f")
+                ? (Object) Float.valueOf(value)
+                : (Object) Double.valueOf(value);
     }
 
     @Override

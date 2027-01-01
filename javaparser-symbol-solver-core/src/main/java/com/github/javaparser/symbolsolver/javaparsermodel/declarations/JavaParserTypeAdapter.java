@@ -1,36 +1,16 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
 
+import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.*;
-import com.github.javaparser.ast.nodeTypes.NodeWithAnnotations;
-import com.github.javaparser.ast.nodeTypes.NodeWithMembers;
-import com.github.javaparser.ast.nodeTypes.NodeWithSimpleName;
 import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
-import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
@@ -43,14 +23,14 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
+
 import java.util.*;
 import java.util.stream.Collectors;
 
 /**
  * @author Federico Tomassetti
  */
-public class JavaParserTypeAdapter<
-        T extends Node & NodeWithSimpleName<T> & NodeWithMembers<T> & NodeWithAnnotations<T>> {
+public class JavaParserTypeAdapter<T extends TypeDeclaration<T>> {
 
     private T wrappedNode;
     private TypeSolver typeSolver;
@@ -75,6 +55,26 @@ public class JavaParserTypeAdapter<
             return wrappedNode.getName().getId();
         }
         return containerName + "." + wrappedNode.getName().getId();
+    }
+
+    /**
+     * Returns the access of the type. A member type of an interface is implicitly public (JLS 9.5).
+     */
+    public AccessSpecifier accessSpecifier() {
+        return isMemberOfInterface() ? AccessSpecifier.PUBLIC : wrappedNode.getAccessSpecifier();
+    }
+
+    /**
+     * Returns whether the type is static. A member type of an interface is implicitly static (JLS 9.5).
+     */
+    public boolean isStatic() {
+        return isMemberOfInterface() || wrappedNode.isStatic();
+    }
+
+    private boolean isMemberOfInterface() {
+        Node parent = wrappedNode.getParentNode().orElse(null);
+        return parent instanceof AnnotationDeclaration
+                || parent instanceof ClassOrInterfaceDeclaration declaration && declaration.isInterface();
     }
 
     public boolean isAssignableBy(ResolvedReferenceTypeDeclaration other) {
@@ -107,7 +107,8 @@ public class JavaParserTypeAdapter<
     @Deprecated
     public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
         if (wrappedNode instanceof NodeWithTypeParameters<?>) {
-            NodeList<TypeParameter> typeParameters = ((NodeWithTypeParameters<?>) wrappedNode).getTypeParameters();
+            NodeList<com.github.javaparser.ast.type.TypeParameter> typeParameters =
+                    ((NodeWithTypeParameters<?>) wrappedNode).getTypeParameters();
             for (com.github.javaparser.ast.type.TypeParameter typeParameter : typeParameters) {
                 if (typeParameter.getName().getId().equals(name)) {
                     return SymbolReference.solved(new JavaParserTypeVariableDeclaration(typeParameter, typeSolver));
@@ -208,23 +209,17 @@ public class JavaParserTypeAdapter<
      * @throws UnsolvedSymbolException if the type cannot be resolved
      */
     ResolvedReferenceType toReferenceType(ClassOrInterfaceType classOrInterfaceType) {
-        String typeName = classOrInterfaceType.getName().getId();
-        if (classOrInterfaceType.getScope().isPresent()) {
-            // The name of the scope, without the comments of the source, which are not part of the name (JLS 3.2,
-            // issue #5268)
-            typeName = classOrInterfaceType.getScope().get().asString() + "." + typeName;
-        }
-
-        // The supertypes are not in the scope of the member types of the declaration (JLS 6.3): resolve them from
-        // the context containing the declaration (issue #5254). A qualified name is resolved there too, not by the
-        // type solver first: a type in scope is chosen in preference to a package of the same name (JLS 6.4.2), the
-        // context falling back on the type solver otherwise (issue #5264).
-        // TODO: solveType with type arguments
-        SymbolReference<ResolvedTypeDeclaration> ref = enclosingContext().solveType(typeName);
+        // Resolve the supertype in the context of the supertype clause. The context of the declaration does not
+        // expose its member types there (JLS 6.3), it exposes the declaration's type parameters and then the
+        // enclosing scopes (issues #5254, #5264, #5268). The TypeContext caches the lookup, so the supertypes of
+        // nested classes are solved only once for each name.
+        SymbolReference<ResolvedTypeDeclaration> ref =
+                JavaParserFactory.getContext(classOrInterfaceType, typeSolver).solveType(classOrInterfaceType);
 
         // A qualified name is never retried with its leading segments dropped: "a.b.C" and "b.C" may
         // denote different types, the declared type itself included (issue #4190).
-        if (!ref.isSolved()) {
+        // A supertype is a class or interface type, not a type variable (JLS 8.1.4, 8.1.5).
+        if (!ref.isSolved() || ref.getCorrespondingDeclaration().isTypeParameter()) {
             throw new UnsolvedSymbolException(classOrInterfaceType.getName().getId());
         }
 

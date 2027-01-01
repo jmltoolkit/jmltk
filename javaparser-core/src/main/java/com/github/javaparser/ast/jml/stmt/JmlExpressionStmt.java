@@ -58,7 +58,7 @@ public class JmlExpressionStmt extends JmlStatement implements NodeWithJmlTags<J
 
         @Override
         public String jmlSymbol() {
-            return name().toLowerCase();
+            return name().toLowerCase(java.util.Locale.ROOT);
         }
     }
 

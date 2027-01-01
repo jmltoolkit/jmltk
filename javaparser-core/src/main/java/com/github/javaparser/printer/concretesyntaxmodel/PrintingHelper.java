@@ -5,6 +5,7 @@
 package com.github.javaparser.printer.concretesyntaxmodel;
 
 import com.github.javaparser.printer.Stringable;
+
 import java.util.Locale;
 
 class PrintingHelper {

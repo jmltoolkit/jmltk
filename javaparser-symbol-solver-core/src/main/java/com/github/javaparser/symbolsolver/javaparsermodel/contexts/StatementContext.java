@@ -11,6 +11,7 @@ import com.github.javaparser.ast.expr.TypePatternExpr;
 import com.github.javaparser.ast.jml.stmt.JmlGhostStmt;
 import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
 import com.github.javaparser.ast.stmt.LocalClassDeclarationStmt;
+import com.github.javaparser.ast.stmt.LocalEnumDeclarationStmt;
 import com.github.javaparser.ast.stmt.LocalRecordDeclarationStmt;
 import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.resolution.TypeSolver;
@@ -145,6 +146,9 @@ public class StatementContext<N extends Statement> extends AbstractJavaParserCon
     private static List<TypeDeclaration<?>> localTypesDeclaredIn(Statement statement) {
         if (statement instanceof LocalClassDeclarationStmt classDeclarationStmt) {
             return List.of(classDeclarationStmt.getClassDeclaration());
+        }
+        if (statement instanceof LocalEnumDeclarationStmt enumDeclarationStmt) {
+            return List.of(enumDeclarationStmt.getEnumDeclaration());
         }
         if (statement instanceof LocalRecordDeclarationStmt recordDeclarationStmt) {
             return List.of(recordDeclarationStmt.getRecordDeclaration());

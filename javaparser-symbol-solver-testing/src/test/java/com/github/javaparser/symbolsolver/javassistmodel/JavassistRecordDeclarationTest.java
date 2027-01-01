@@ -371,8 +371,8 @@ class JavassistRecordDeclarationTest extends AbstractTypeDeclarationTest {
     public void testSolveMethod() {
         JavassistRecordDeclaration compilationUnit = (JavassistRecordDeclaration) typeSolver.solveType("box.Box");
         ResolvedType functionType = new SymbolSolver(typeSolver).classToResolvedType(Function.class);
-        SymbolReference<ResolvedMethodDeclaration> method =
-                compilationUnit.solveMethod("map", Collections.singletonList(functionType), false, null);
+        SymbolReference<ResolvedMethodDeclaration> method = compilationUnit.solveMethod(
+                "map", Collections.singletonList(functionType), false, (List<ResolvedType>) null);
         assertTrue(method.isSolved());
         assertEquals(
                 "box.Box.map(java.util.function.Function<T, U>)",

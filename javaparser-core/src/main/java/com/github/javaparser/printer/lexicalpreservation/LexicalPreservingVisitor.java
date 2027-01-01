@@ -4,10 +4,10 @@
  */
 package com.github.javaparser.printer.lexicalpreservation;
 
+import java.io.StringWriter;
+
 import static com.github.javaparser.GeneratedJavaParserConstants.MINUS;
 import static com.github.javaparser.GeneratedJavaParserConstants.PLUS;
-
-import java.io.StringWriter;
 
 public class LexicalPreservingVisitor {
 

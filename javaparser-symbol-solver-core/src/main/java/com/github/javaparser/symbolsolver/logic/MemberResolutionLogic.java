@@ -1,24 +1,7 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.logic;
 
 import com.github.javaparser.ast.AccessSpecifier;
@@ -39,6 +22,7 @@ import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.core.resolution.TypeVariableResolutionCapability;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -198,6 +182,7 @@ public class MemberResolutionLogic {
                     // the others on their parameter types as seen from typeDeclaration (see parameterTypesSeenFrom).
                     candidateMethods.addAll(ancestor.getAllMethodsVisibleToInheritors().stream()
                             .filter(m -> m.getName().equals(name))
+                            .filter(m -> typeDeclaration.isInheritedBy(m.accessSpecifier(), m.declaringType()))
                             .collect(Collectors.toList()));
                 }
             }
@@ -253,6 +238,39 @@ public class MemberResolutionLogic {
                 argumentsTypes,
                 typeSolver,
                 parameterTypesSeenFrom(typeDeclaration, typeArguments));
+    }
+
+    /**
+     * Same as {@link #solveMethodInMembers(ResolvedReferenceTypeDeclaration, String, List, boolean, List, TypeSolver)},
+     * with the type the call occurs in for the access filter of the resolution.
+     */
+    public static SymbolReference<ResolvedMethodDeclaration> solveMethodInMembers(
+            ResolvedReferenceTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly,
+            List<ResolvedType> typeArguments,
+            TypeSolver typeSolver,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+
+        List<ResolvedMethodDeclaration> candidateMethods =
+                collectCandidateMembers(typeDeclaration, name, argumentsTypes, staticOnly);
+
+        if (candidateMethods.isEmpty() && typeDeclaration.isInterface()) {
+            SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
+                    typeSolver.getSolvedJavaLangObject(), name, argumentsTypes, false, invocationContext);
+            if (res.isSolved()) {
+                candidateMethods.add(res.getCorrespondingDeclaration());
+            }
+        }
+
+        return MethodResolutionLogic.findMostApplicable(
+                candidateMethods,
+                name,
+                argumentsTypes,
+                typeSolver,
+                parameterTypesSeenFrom(typeDeclaration, typeArguments),
+                invocationContext);
     }
 
     /**
@@ -407,11 +425,28 @@ public class MemberResolutionLogic {
             Context context,
             List<ResolvedType> typeArguments,
             TypeSolver typeSolver) {
+        return solveMethodAsUsageInMembers(
+                typeDeclaration, name, argumentsTypes, context, typeArguments, typeSolver, null);
+    }
+
+    /**
+     * Same as
+     * {@link #solveMethodAsUsageInMembers(ResolvedReferenceTypeDeclaration, String, List, Context, List, TypeSolver)},
+     * with the type the call occurs in for the access filter of the resolution.
+     */
+    public static Optional<MethodUsage> solveMethodAsUsageInMembers(
+            ResolvedReferenceTypeDeclaration typeDeclaration,
+            String name,
+            List<ResolvedType> argumentsTypes,
+            Context context,
+            List<ResolvedType> typeArguments,
+            TypeSolver typeSolver,
+            ResolvedReferenceTypeDeclaration invocationContext) {
 
         // The receiver's type arguments only select the method; the usage is then built from the selected
         // declaration, as before, the caller substituting the receiver's type arguments into it
-        SymbolReference<ResolvedMethodDeclaration> methodSolved =
-                solveMethodInMembers(typeDeclaration, name, argumentsTypes, false, typeArguments, typeSolver);
+        SymbolReference<ResolvedMethodDeclaration> methodSolved = solveMethodInMembers(
+                typeDeclaration, name, argumentsTypes, false, typeArguments, typeSolver, invocationContext);
         if (!methodSolved.isSolved()) {
             return Optional.empty();
         }

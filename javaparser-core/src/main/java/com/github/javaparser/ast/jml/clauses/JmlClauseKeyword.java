@@ -83,7 +83,7 @@ public enum JmlClauseKeyword implements JmlKeyword {
 
     JmlClauseKeyword(int tokenType) {
         this.tokenType = tokenType;
-        jmlSymbol = name().toLowerCase();
+        jmlSymbol = name().toLowerCase(java.util.Locale.ROOT);
     }
 
     JmlClauseKeyword(String jmlSymbol, int tokenType) {

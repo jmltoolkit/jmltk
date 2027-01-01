@@ -9,6 +9,7 @@ import com.github.javaparser.ast.expr.LiteralStringValueExpr;
 import com.github.javaparser.ast.expr.LongLiteralExpr;
 import com.github.javaparser.ast.validator.ProblemReporter;
 import com.github.javaparser.ast.validator.VisitorValidator;
+
 import java.util.Locale;
 
 public class NoBinaryIntegerLiteralsValidator extends VisitorValidator {

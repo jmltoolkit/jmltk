@@ -199,7 +199,7 @@ public record JmlDocSanitizer(Set<String> enabledKeys) {
 
     private static boolean isEnabled(Collection<String> enabledKeys, String marker) {
         // remove [+-] prefix
-        return enabledKeys.contains(marker.substring(1).toLowerCase());
+        return enabledKeys.contains(marker.substring(1).toLowerCase(java.util.Locale.ROOT));
     }
 
     private static boolean isPositive(String marker) {

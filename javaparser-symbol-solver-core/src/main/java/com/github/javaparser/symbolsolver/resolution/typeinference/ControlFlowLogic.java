@@ -1,24 +1,7 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.resolution.typeinference;
 
 import com.github.javaparser.ast.Node;
@@ -28,15 +11,18 @@ import com.github.javaparser.ast.body.InitializerDeclaration;
 import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.SwitchExpr;
 import com.github.javaparser.ast.stmt.*;
+import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.NormalCompletionVisitor;
+import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
+
 import java.util.List;
 
 /**
  * Consider Control Flow to determine which statements are reachable.
- *
+ * <p>
  * Except for the special treatment of while, do, and for statements whose condition expression has the constant value
  * true, the values of expressions are not taken into account in the flow analysis.
- *
+ * <p>
  * See JLS 14.21
  *
  * @author Federico Tomassetti
@@ -44,6 +30,8 @@ import java.util.List;
 public class ControlFlowLogic {
 
     private static ControlFlowLogic instance = new ControlFlowLogic();
+
+    private static final TypeSolver TYPE_SOLVER = new ReflectionTypeSolver();
 
     public static ControlFlowLogic getInstance() {
         return instance;
@@ -55,8 +43,8 @@ public class ControlFlowLogic {
      * A break statement with no label attempts to transfer control to the innermost enclosing switch, while, do, or
      * for statement of the immediately enclosing method or initializer; this statement, which is called the break
      * target, then immediately completes normally.
-     *
-     *
+     * <p>
+     * <p>
      * A break statement with label Identifier attempts to transfer control to the enclosing labeled statement (§14.7)
      * that has the same Identifier as its label; this statement, which is called the break target, then immediately
      * completes normally. In this case, the break target need not be a switch, while, do, or for statement.
@@ -112,7 +100,7 @@ public class ControlFlowLogic {
             return false;
         }
 
-        return statement.accept(new NormalCompletionVisitor(), null);
+        return statement.accept(new NormalCompletionVisitor(TYPE_SOLVER, false), null);
     }
 
     /**
@@ -187,7 +175,7 @@ public class ControlFlowLogic {
             if (sibling == node) {
                 return true;
             }
-            if (!sibling.accept(new NormalCompletionVisitor(), null)) {
+            if (!sibling.accept(new NormalCompletionVisitor(TYPE_SOLVER, false), null)) {
                 return false;
             }
         }

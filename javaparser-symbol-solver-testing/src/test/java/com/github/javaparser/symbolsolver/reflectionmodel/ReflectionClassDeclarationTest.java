@@ -1,28 +1,8 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
-
 package com.github.javaparser.symbolsolver.reflectionmodel;
-
-import static java.util.Comparator.comparing;
-import static org.junit.jupiter.api.Assertions.*;
 
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.MethodUsage;
@@ -35,10 +15,15 @@ import com.github.javaparser.symbolsolver.AbstractSymbolResolutionTest;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.truth.Truth;
+import org.junit.jupiter.api.Test;
+
 import java.io.Serializable;
 import java.util.*;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Test;
+
+import static java.util.Comparator.comparing;
+import static org.junit.jupiter.api.Assertions.*;
 
 class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
 
@@ -312,21 +297,18 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
         TypeSolver typeResolver = new ReflectionTypeSolver();
         ResolvedClassDeclaration arraylist = new ReflectionClassDeclaration(ArrayList.class, typeResolver);
         // Serializable, Cloneable, Iterable<E>, Collection<E>, List<E>, RandomAccess
-        Set<String> expected = new HashSet<>(Arrays.asList(
-                Serializable.class.getCanonicalName(),
-                Cloneable.class.getCanonicalName(),
-                List.class.getCanonicalName(),
-                RandomAccess.class.getCanonicalName(),
-                Collection.class.getCanonicalName(),
-                Iterable.class.getCanonicalName()));
-        if (hasSequencedCollection()) {
-            expected.add("java.util.SequencedCollection");
-        }
-        assertEquals(
-                expected,
-                arraylist.getAllInterfaces().stream()
-                        .map(i -> i.getQualifiedName())
-                        .collect(Collectors.toSet()));
+        var actual = arraylist.getAllInterfaces().stream()
+                .map(ResolvedReferenceType::getQualifiedName)
+                .collect(Collectors.toSet());
+        Truth.assertThat(actual)
+                .containsExactly(
+                        Serializable.class.getCanonicalName(),
+                        SequencedCollection.class.getCanonicalName(),
+                        Cloneable.class.getCanonicalName(),
+                        List.class.getCanonicalName(),
+                        RandomAccess.class.getCanonicalName(),
+                        Collection.class.getCanonicalName(),
+                        Iterable.class.getCanonicalName());
     }
 
     @Test
@@ -433,14 +415,17 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
         ResolvedClassDeclaration arraylist = new ReflectionClassDeclaration(ArrayList.class, typeResolver);
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         arraylist.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        // SequencedCollection sits between List and Collection when the JRE exposes it
-        assertEquals(hasSequencedCollection() ? 10 : 9, ancestors.size());
+        assertEquals(10, ancestors.size());
 
         ResolvedTypeVariable typeVariable =
                 new ResolvedTypeVariable(arraylist.getTypeParameters().get(0));
         assertEquals(
                 new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(RandomAccess.class, typeResolver)),
                 ancestors.get("java.util.RandomAccess"));
+        assertEquals(
+                new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver)),
+                ancestors.get("java.util.SequencedCollection"));
+
         assertEquals(
                 new ReferenceTypeImpl(
                         new ReflectionClassDeclaration(AbstractCollection.class, typeResolver),
@@ -524,14 +509,23 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
         ReflectionClassDeclaration constructorDeclaration = (ReflectionClassDeclaration)
                 typeResolver.solveType("com.github.javaparser.ast.body.ConstructorDeclaration");
         assertEquals(4, constructorDeclaration.getAllSuperClasses().size());
-        assertEquals(true, constructorDeclaration.getAllSuperClasses().stream().anyMatch(s -> s.getQualifiedName()
-                .equals("com.github.javaparser.ast.body.CallableDeclaration")));
-        assertEquals(true, constructorDeclaration.getAllSuperClasses().stream().anyMatch(s -> s.getQualifiedName()
-                .equals("com.github.javaparser.ast.body.BodyDeclaration")));
-        assertEquals(true, constructorDeclaration.getAllSuperClasses().stream().anyMatch(s -> s.getQualifiedName()
-                .equals("com.github.javaparser.ast.Node")));
-        assertEquals(true, constructorDeclaration.getAllSuperClasses().stream().anyMatch(s -> s.getQualifiedName()
-                .equals("java.lang.Object")));
+        assertEquals(
+                true,
+                constructorDeclaration.getAllSuperClasses().stream()
+                        .anyMatch(s ->
+                                s.getQualifiedName().equals("com.github.javaparser.ast.body.CallableDeclaration")));
+        assertEquals(
+                true,
+                constructorDeclaration.getAllSuperClasses().stream()
+                        .anyMatch(s -> s.getQualifiedName().equals("com.github.javaparser.ast.body.BodyDeclaration")));
+        assertEquals(
+                true,
+                constructorDeclaration.getAllSuperClasses().stream()
+                        .anyMatch(s -> s.getQualifiedName().equals("com.github.javaparser.ast.Node")));
+        assertEquals(
+                true,
+                constructorDeclaration.getAllSuperClasses().stream()
+                        .anyMatch(s -> s.getQualifiedName().equals("java.lang.Object")));
 
         ResolvedReferenceType ancestor;
 
@@ -597,12 +591,12 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
         ResolvedReferenceType interfaze;
 
         interfaze = constructorDeclaration.getInterfaces().get(0);
-        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt", interfaze.getQualifiedName());
+        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt", interfaze.getQualifiedName());
         assertEquals(
                 "com.github.javaparser.ast.body.ConstructorDeclaration",
                 interfaze
                         .typeParametersMap()
-                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt.N")
+                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt.N")
                         .get()
                         .asReferenceType()
                         .getQualifiedName());
@@ -733,18 +727,18 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
         ReflectionClassDeclaration constructorDeclaration = (ReflectionClassDeclaration)
                 typeResolver.solveType("com.github.javaparser.ast.body.ConstructorDeclaration");
         List<ResolvedReferenceType> interfaces = constructorDeclaration.getAllInterfaces();
-        assertEquals(34, interfaces.size());
+        assertEquals(35, interfaces.size());
 
         ResolvedReferenceType interfaze;
         int i = 0;
 
         interfaze = constructorDeclaration.getAllInterfaces().get(i++);
-        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt", interfaze.getQualifiedName());
+        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt", interfaze.getQualifiedName());
         assertEquals(
                 "com.github.javaparser.ast.body.ConstructorDeclaration",
                 interfaze
                         .typeParametersMap()
-                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt.N")
+                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt.N")
                         .get()
                         .asReferenceType()
                         .getQualifiedName());
@@ -1109,17 +1103,17 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
                         .asReferenceType()
                         .getQualifiedName());
 
-        ancestor = ancestors.get(1);
-        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt", ancestor.getQualifiedName());
+        ancestor = ancestors.get(2);
+        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt", ancestor.getQualifiedName());
         assertEquals(
                 "com.github.javaparser.ast.body.ConstructorDeclaration",
                 ancestor.typeParametersMap()
-                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt.N")
+                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt.N")
                         .get()
                         .asReferenceType()
                         .getQualifiedName());
 
-        ancestor = ancestors.get(2);
+        ancestor = ancestors.get(1);
         assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithJavadoc", ancestor.getQualifiedName());
         assertEquals(
                 "com.github.javaparser.ast.body.ConstructorDeclaration",
@@ -1244,21 +1238,21 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
                         .getQualifiedName());
 
         ancestor = ancestors.remove(0);
-        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithAnnotations", ancestor.getQualifiedName());
+        assertEquals("com.github.javaparser.ast.jml.NodeWithContracts", ancestor.getQualifiedName());
         assertEquals(
                 "com.github.javaparser.ast.body.ConstructorDeclaration",
                 ancestor.typeParametersMap()
-                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithAnnotations.N")
+                        .getValueBySignature("com.github.javaparser.ast.jml.NodeWithContracts.N")
                         .get()
                         .asReferenceType()
                         .getQualifiedName());
 
         ancestor = ancestors.remove(0);
-        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt", ancestor.getQualifiedName());
+        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithAnnotations", ancestor.getQualifiedName());
         assertEquals(
                 "com.github.javaparser.ast.body.ConstructorDeclaration",
                 ancestor.typeParametersMap()
-                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithBlockStmt.N")
+                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithAnnotations.N")
                         .get()
                         .asReferenceType()
                         .getQualifiedName());
@@ -1292,6 +1286,16 @@ class ReflectionClassDeclarationTest extends AbstractSymbolResolutionTest {
                 "com.github.javaparser.ast.body.ConstructorDeclaration",
                 ancestor.typeParametersMap()
                         .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithModifiers.N")
+                        .get()
+                        .asReferenceType()
+                        .getQualifiedName());
+
+        ancestor = ancestors.remove(0);
+        assertEquals("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt", ancestor.getQualifiedName());
+        assertEquals(
+                "com.github.javaparser.ast.body.ConstructorDeclaration",
+                ancestor.typeParametersMap()
+                        .getValueBySignature("com.github.javaparser.ast.nodeTypes.NodeWithOptionalBlockStmt.N")
                         .get()
                         .asReferenceType()
                         .getQualifiedName());

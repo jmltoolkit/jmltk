@@ -137,7 +137,7 @@ class AssignableValidator : LintRuleVisitor() {
         if (name in FRAME_LITERALS) return
 
         val value = try {
-            e.resolve()
+            e.symbolResolver.resolveDeclaration(e, ResolvedValueDeclaration::class.java)
         } catch (ex: Exception) {
             arg.error(
                 e, "", "",

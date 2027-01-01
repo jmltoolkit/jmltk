@@ -1,37 +1,31 @@
-/*
- * Copyright (C) 2015-2016 Federico Tomassetti
- * Copyright (C) 2017-2026 The JavaParser Team.
- *
- * This file is part of JavaParser.
- *
- * JavaParser can be used either under the terms of
- * a) the GNU Lesser General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- * b) the terms of the Apache License
- *
- * You should have received a copy of both licenses in LICENCE.LGPL and
- * LICENCE.APACHE. Please refer to those files for details.
- *
- * JavaParser is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Lesser General Public License for more details.
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
  */
 package com.github.javaparser.symbolsolver.javaparsermodel;
 
+import com.github.javaparser.ast.DataKey;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.LambdaExpr;
+import com.github.javaparser.ast.expr.SimpleName;
+import com.github.javaparser.ast.jml.doc.JmlDocStmt;
+import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
+import com.github.javaparser.ast.jml.stmt.JmlStatement;
+import com.github.javaparser.ast.nodeTypes.NodeWithBody;
 import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.visitor.GenericVisitorWithDefaults;
+import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
+
 import java.util.List;
 import java.util.Optional;
+
+import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 /**
  * When deciding into which scope pattern variables should be introduced, it is sometimes necessary to determine whether
@@ -67,6 +61,23 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
     private static String[] nonEnhancedSwitchTypes = new String[] {
         "java.lang.Byte", "java.lang.Character", "java.lang.Integer", "java.lang.Short", "java.lang.String"
     };
+
+    private static final DataKey<Optional<Object>> CONSTANT_VALUE = new DataKey<Optional<Object>>() {};
+
+    private final TypeSolver typeSolver;
+
+    private final boolean undetermined;
+
+    /**
+     * @param undetermined the answer to the question whether the condition of a loop is a constant expression with value
+     *     true, and to the question whether a switch statement is enhanced, if the answer cannot be determined. A
+     *     statement that can complete normally with the answer true can complete normally with any answer. A statement
+     *     that cannot complete normally with the answer false cannot complete normally with any answer.
+     */
+    public NormalCompletionVisitor(TypeSolver typeSolver, boolean undetermined) {
+        this.typeSolver = typeSolver;
+        this.undetermined = undetermined;
+    }
 
     @Override
     public Boolean defaultAction(Node n, Void unused) {
@@ -127,8 +138,38 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(BlockStmt block, Void unused) {
-        return block.getStatements().isEmpty()
-                || block.getStatements().getLast().get().accept(this, unused);
+        return canCompleteNormally(block.getStatements());
+    }
+
+    /**
+     * The Java statements between the JML markers begin and end belong to the surrounding block (JML reference manual,
+     * 11.12).
+     */
+    @Override
+    public Boolean visit(JmlRefiningStmt refiningStmt, Void unused) {
+        return canCompleteNormally(refiningStmt.getStatements());
+    }
+
+    /**
+     * Checks the last Java statement, because a JML annotation can follow it. Every Java statement in front of it can
+     * complete normally, since it would be unreachable otherwise.
+     */
+    private boolean canCompleteNormally(List<Statement> statements) {
+        return statements.reversed().stream()
+                .filter(NormalCompletionVisitor::isJavaStatement)
+                .findFirst()
+                .map(statement -> statement.accept(this, null))
+                .orElse(true);
+    }
+
+    /**
+     * Checks whether a statement is a Java statement or contains one between the JML markers begin and end. An
+     * annotation is a {@link JmlStatement}, or a {@link JmlDocStmt} if the parser does not process JML.
+     */
+    private static boolean isJavaStatement(Statement statement) {
+        return statement instanceof JmlRefiningStmt refiningStmt
+                ? refiningStmt.getStatements().stream().anyMatch(NormalCompletionVisitor::isJavaStatement)
+                : !(statement instanceof JmlStatement || statement instanceof JmlDocStmt);
     }
 
     /**
@@ -138,20 +179,7 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(LabeledStmt labeledStmt, Void unused) {
-        if (labeledStmt.getStatement().accept(this, unused)) {
-            return true;
-        }
-
-        List<BreakStmt> matchingBreaks = labeledStmt.findAll(
-                BreakStmt.class,
-                breakStmt -> breakStmt.getLabel().isPresent()
-                        && breakStmt
-                                .getLabel()
-                                .get()
-                                .getIdentifier()
-                                .equals(labeledStmt.getLabel().getIdentifier()));
-
-        return !matchingBreaks.isEmpty();
+        return labeledStmt.getStatement().accept(this, unused) || containsExitingBreak(labeledStmt);
     }
 
     /**
@@ -177,7 +205,7 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(WhileStmt whileStmt, Void unused) {
-        return !isConstantTrue(whileStmt.getCondition()) || containsCorrespondingBreak(whileStmt);
+        return !isConstantTrue(whileStmt.getCondition()) || containsExitingBreak(whileStmt);
     }
 
     /**
@@ -194,13 +222,9 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(DoStmt doStmt, Void unused) {
-        if (containsCorrespondingBreak(doStmt)) {
-            return true;
-        }
-        if (isConstantTrue(doStmt.getCondition())) {
-            return false;
-        }
-        return doStmt.getBody().accept(this, unused) || containsContinueOf(doStmt);
+        return containsExitingBreak(doStmt)
+                || (!isConstantTrue(doStmt.getCondition())
+                        && (doStmt.getBody().accept(this, unused) || containsContinue(doStmt)));
     }
 
     /**
@@ -211,59 +235,24 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      */
     @Override
     public Boolean visit(ForStmt forStmt, Void unused) {
-        boolean hasNonConstantTrueCondition = forStmt.getCompare().isPresent()
-                && !isConstantTrue(forStmt.getCompare().get());
-        return hasNonConstantTrueCondition || containsCorrespondingBreak(forStmt);
+        return (forStmt.getCompare().isPresent()
+                        && !isConstantTrue(forStmt.getCompare().get()))
+                || containsExitingBreak(forStmt);
     }
 
     /**
-     * Only boolean literals (optionally parenthesized) are recognized as constant expressions. Every other expression,
-     * including ones that are constant according to JLS 15.29 such as {@code 1 < 2} or a reference to a constant
-     * variable, is treated as not constant.
+     * Checks whether a condition is a constant expression with value true. The value is stored at the condition. A name
+     * in the condition can be the name of a pattern variable of the statements in front of it. Without the stored value,
+     * the number of evaluations doubles with every such statement.
      */
-    private static boolean isConstantTrue(Expression expression) {
-        while (expression.isEnclosedExpr()) {
-            expression = expression.asEnclosedExpr().getInner();
+    private boolean isConstantTrue(Expression condition) {
+        if (!condition.containsData(CONSTANT_VALUE)) {
+            condition.setData(
+                    CONSTANT_VALUE,
+                    Optional.ofNullable(condition.accept(new ConstantExpressionVisitor(typeSolver), null)));
         }
-        return expression.isBooleanLiteralExpr()
-                && expression.asBooleanLiteralExpr().getValue();
-    }
-
-    /**
-     * Whether the do statement contains a continue statement that continues it: an unlabeled continue for which the
-     * do statement is the innermost enclosing loop, or a continue whose label is the label of the do statement.
-     */
-    private static boolean containsContinueOf(DoStmt doStmt) {
-        Optional<String> label = doStmt.getParentNode()
-                .filter(parent -> parent instanceof LabeledStmt)
-                .map(parent -> ((LabeledStmt) parent).getLabel().getIdentifier());
-
-        for (ContinueStmt continueStmt : doStmt.findAll(ContinueStmt.class)) {
-            if (continueStmt.getLabel().isPresent()) {
-                if (label.isPresent()
-                        && label.get().equals(continueStmt.getLabel().get().getIdentifier())) {
-                    return true;
-                }
-            } else if (innermostLoop(continueStmt) == doStmt) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Node innermostLoop(Node node) {
-        Optional<Node> parent = node.getParentNode();
-        while (parent.isPresent()) {
-            Node current = parent.get();
-            if (current instanceof WhileStmt
-                    || current instanceof DoStmt
-                    || current instanceof ForStmt
-                    || current instanceof ForEachStmt) {
-                return current;
-            }
-            parent = current.getParentNode();
-        }
-        return null;
+        Object value = condition.getData(CONSTANT_VALUE).orElse(false);
+        return value == ConstantExpressionVisitor.UNKNOWN ? undetermined : value.equals(true);
     }
 
     /**
@@ -324,24 +313,18 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
             // In this case, the switch stmt is a classic switch, so check:
             // - The last statement in the switch block can complete normally.
             // - There is at least one switch label after the last switch block statement group.
-            SwitchEntry lastEntry = entries.getLast().get();
-            if (lastEntry.getStatements().isEmpty()) {
-                return true;
-            }
-
-            Statement lastStmt = lastEntry.getStatements().getLast().get();
-            if (lastStmt.accept(this, unused)) {
+            if (canCompleteNormally(entries.getOLast().get().getStatements())) {
                 return true;
             }
         } else if (entries.stream().anyMatch(entry -> switchRuleCompletesNormally(entry, unused))) {
             return true;
         }
 
-        if (containsCorrespondingBreak(switchStmt)) {
+        if (containsExitingBreak(switchStmt)) {
             return true;
         }
 
-        if (!isEnhanced(switchStmt) && !entries.stream().anyMatch(entry -> entry.isDefault())) {
+        if (!entries.stream().anyMatch(entry -> entry.isDefault()) && !isEnhanced(switchStmt)) {
             return true;
         }
 
@@ -360,8 +343,8 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
             return true;
         }
 
-        if (switchEntry.getStatements().getLast().isPresent()
-                && switchEntry.getStatements().getLast().get().accept(this, unused)) {
+        if (switchEntry.getStatements().getOLast().isPresent()
+                && switchEntry.getStatements().getOLast().get().accept(this, unused)) {
             return true;
         }
 
@@ -369,45 +352,98 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
     }
 
     /**
-     * @param statement should be one of: SwitchStatement, WhileStatement, DoStatement, ForStatement
+     * @param statement should be one of: SwitchStatement, WhileStatement, DoStatement, ForStatement, LabeledStatement
      * @return true if a break corresponding to the statement is found; false otherwise
      */
     public static boolean containsCorrespondingBreak(Statement statement) {
-        List<BreakStmt> breakStatements = statement.findAll(
-                BreakStmt.class, breakStmt -> !breakStmt.getLabel().isPresent());
+        return statement
+                .findFirst(BreakStmt.class, breakStmt -> getBreakTarget(breakStmt) == statement)
+                .isPresent();
+    }
 
-        for (BreakStmt breakStmt : breakStatements) {
-            Optional<Node> maybeParentNode = breakStmt.getParentNode();
-            while (true) {
-                if (!maybeParentNode.isPresent()) {
-                    throw new IllegalStateException("Found AST node without a parent in subtree of Statement");
-                }
+    /**
+     * Checks whether a statement contains a break statement that exits it (JLS 14.22).
+     */
+    private boolean containsExitingBreak(Statement statement) {
+        return statement
+                .findFirst(
+                        BreakStmt.class,
+                        breakStmt -> getBreakTarget(breakStmt) == statement && transfersControl(breakStmt, statement))
+                .isPresent();
+    }
 
-                Node parentNode = maybeParentNode.get();
+    /**
+     * Checks whether a do statement contains a continue statement that continues it (JLS 14.22).
+     */
+    private boolean containsContinue(DoStmt doStmt) {
+        return doStmt.findFirst(
+                        ContinueStmt.class,
+                        continueStmt ->
+                                getContinueTarget(continueStmt) == doStmt && transfersControl(continueStmt, doStmt))
+                .isPresent();
+    }
 
-                // A break cannot leave a lambda body or a method, constructor or initializer of a local or anonymous
-                // class, so it cannot correspond to a statement outside of it.
-                if (parentNode instanceof LambdaExpr || parentNode instanceof BodyDeclaration) {
-                    break;
-                }
+    /**
+     * A break or continue statement in a try block or a catch clause transfers control to its target only if the finally
+     * clause can complete normally (JLS 14.15, 14.16).
+     */
+    private boolean transfersControl(Statement jump, Statement target) {
+        return target.findAll(TryStmt.class, jump::isDescendantOf).stream()
+                .flatMap(tryStmt -> tryStmt.getFinallyBlock().stream())
+                .allMatch(finallyBlock -> jump.isDescendantOf(finallyBlock) || finallyBlock.accept(this, null));
+    }
 
-                if (parentNode instanceof SwitchStmt
-                        || parentNode instanceof WhileStmt
-                        || parentNode instanceof DoStmt
-                        || parentNode instanceof ForStmt
-                        || parentNode instanceof ForEachStmt) {
-                    if (parentNode == statement) {
-                        return true;
-                    } else {
-                        break;
-                    }
-                }
+    /**
+     * The target of a break statement is the enclosing labeled statement with its label. Without a label it is the
+     * innermost enclosing switch, while, do, or for statement (JLS 14.15).
+     */
+    private static Statement getBreakTarget(BreakStmt breakStmt) {
+        Statement target = breakStmt
+                .findAncestor(
+                        ancestor -> breakStmt.getLabel().isPresent()
+                                ? hasLabel(ancestor, breakStmt.getLabel().get())
+                                : ancestor.isSwitchStmt() || ancestor instanceof NodeWithBody,
+                        Statement.class)
+                .orElse(null);
+        return target != null && crossesBoundary(breakStmt, target) ? null : target;
+    }
 
-                maybeParentNode = maybeParentNode.flatMap(node -> node.getParentNode());
+    /**
+     * The target of a continue statement is the enclosing while, do, or for statement with its label. Without a label it
+     * is the innermost enclosing one (JLS 14.16).
+     */
+    private static Statement getContinueTarget(ContinueStmt continueStmt) {
+        Statement target = continueStmt
+                .findAncestor(
+                        ancestor -> ancestor instanceof NodeWithBody
+                                && (!continueStmt.getLabel().isPresent()
+                                        || hasLabel(
+                                                demandParentNode(ancestor),
+                                                continueStmt.getLabel().get())),
+                        Statement.class)
+                .orElse(null);
+        return target != null && crossesBoundary(continueStmt, target) ? null : target;
+    }
+
+    /**
+     * A break or continue cannot leave a lambda body or a method, constructor or initializer of a local or anonymous
+     * class (JLS 14.15, 14.16), so it cannot target a statement outside of it.
+     */
+    private static boolean crossesBoundary(Node node, Node target) {
+        Optional<Node> parent = node.getParentNode();
+        while (parent.isPresent() && parent.get() != target) {
+            Node current = parent.get();
+            if (current instanceof LambdaExpr || current instanceof BodyDeclaration) {
+                return true;
             }
+            parent = current.getParentNode();
         }
-
         return false;
+    }
+
+    private static boolean hasLabel(Node node, SimpleName label) {
+        return node instanceof LabeledStmt labeledStmt
+                && labeledStmt.getLabel().getIdentifier().equals(label.getIdentifier());
     }
 
     /**
@@ -418,12 +454,13 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      *   (ii) there is a case pattern or null literal associated with the switch block.
      *
      * Since this relies on resolving the type of the selector expression, it might not be possible to determine whether
-     * a given switch statement is enhanced or not. If this cannot be determined, assume that it is enhanced.
+     * a given switch statement is enhanced or not.
      */
-    private static boolean isEnhanced(SwitchStmt stmt) {
+    private boolean isEnhanced(SwitchStmt stmt) {
         for (SwitchEntry entry : stmt.getEntries()) {
-            if (entry.isDefault() || entry.getLabels().stream().anyMatch(label -> label.isNullLiteralExpr())) {
-                return false;
+            if (entry.getLabels().stream()
+                    .anyMatch(label -> label.isNullLiteralExpr() || label.isComponentPatternExpr())) {
+                return true;
             }
         }
 
@@ -449,8 +486,7 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
                 }
             }
         } catch (UnsolvedSymbolException e) {
-            // Assume the switch is enhanced if the selector type cannot be resolved.
-            return true;
+            return undetermined;
         }
 
         return true;

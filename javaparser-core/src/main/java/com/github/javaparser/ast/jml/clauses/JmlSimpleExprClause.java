@@ -19,6 +19,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlSimpleExprClauseMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -162,7 +163,7 @@ public class JmlSimpleExprClause extends JmlClause {
     public JmlSimpleExprClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            SimpleName name,
+            @Nullable() SimpleName name,
             NodeList<SimpleName> heaps,
             Expression expression) {
         super(tokenRange, kind, name);

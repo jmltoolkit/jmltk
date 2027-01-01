@@ -173,7 +173,8 @@ public class JmlMethodSignature extends Node {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlMethodSignature(TokenRange tokenRange, Type receiver, SimpleName name, NodeList<Type> argumentTypes) {
+    public JmlMethodSignature(
+            TokenRange tokenRange, @Nullable() Type receiver, SimpleName name, NodeList<Type> argumentTypes) {
         super(tokenRange);
         setReceiver(receiver);
         setName(name);

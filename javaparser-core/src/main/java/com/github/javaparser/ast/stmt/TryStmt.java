@@ -96,7 +96,10 @@ public class TryStmt extends Statement {
         this(null, new NodeList<>(), new BlockStmt(), new NodeList<>(), null);
     }
 
-    public TryStmt(final BlockStmt tryBlock, final NodeList<CatchClause> catchClauses, final BlockStmt finallyBlock) {
+    public TryStmt(
+            final BlockStmt tryBlock,
+            final NodeList<CatchClause> catchClauses,
+            @Nullable final BlockStmt finallyBlock) {
         this(null, new NodeList<>(), tryBlock, catchClauses, finallyBlock);
     }
 
@@ -105,7 +108,7 @@ public class TryStmt extends Statement {
             NodeList<Expression> resources,
             final BlockStmt tryBlock,
             final NodeList<CatchClause> catchClauses,
-            final BlockStmt finallyBlock) {
+            @Nullable final BlockStmt finallyBlock) {
         this(null, resources, tryBlock, catchClauses, finallyBlock);
     }
 
@@ -118,7 +121,7 @@ public class TryStmt extends Statement {
             NodeList<Expression> resources,
             BlockStmt tryBlock,
             NodeList<CatchClause> catchClauses,
-            BlockStmt finallyBlock) {
+            @Nullable() BlockStmt finallyBlock) {
         super(tokenRange);
         setResources(resources);
         setTryBlock(tryBlock);

@@ -103,10 +103,10 @@ public class CompilationUnit extends Node {
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public CompilationUnit(
             TokenRange tokenRange,
-            PackageDeclaration packageDeclaration,
+            @Nullable() PackageDeclaration packageDeclaration,
             NodeList<ImportDeclaration> imports,
             NodeList<TypeDeclaration<?>> types,
-            ModuleDeclaration module) {
+            @Nullable() ModuleDeclaration module) {
         super(tokenRange);
         setPackageDeclaration(packageDeclaration);
         setImports(imports);

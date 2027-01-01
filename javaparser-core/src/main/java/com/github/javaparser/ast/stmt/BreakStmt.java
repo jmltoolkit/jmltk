@@ -63,7 +63,7 @@ public class BreakStmt extends Statement {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public BreakStmt(TokenRange tokenRange, SimpleName label) {
+    public BreakStmt(TokenRange tokenRange, @Nullable() SimpleName label) {
         super(tokenRange);
         setLabel(label);
         customInitialization();

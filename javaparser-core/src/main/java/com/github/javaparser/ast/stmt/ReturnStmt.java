@@ -45,7 +45,7 @@ public class ReturnStmt extends Statement {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public ReturnStmt(TokenRange tokenRange, Expression expression) {
+    public ReturnStmt(TokenRange tokenRange, @Nullable() Expression expression) {
         super(tokenRange);
         setExpression(expression);
         customInitialization();

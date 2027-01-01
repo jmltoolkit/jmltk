@@ -54,7 +54,7 @@ public class Name extends Node implements NodeWithIdentifier<Name> {
     }
 
     @AllFieldsConstructor
-    public Name(Name qualifier, final String identifier) {
+    public Name(@Nullable Name qualifier, final String identifier) {
         this(null, qualifier, identifier);
     }
 
@@ -62,7 +62,7 @@ public class Name extends Node implements NodeWithIdentifier<Name> {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public Name(TokenRange tokenRange, Name qualifier, String identifier) {
+    public Name(TokenRange tokenRange, @Nullable() Name qualifier, String identifier) {
         super(tokenRange);
         setQualifier(qualifier);
         setIdentifier(identifier);

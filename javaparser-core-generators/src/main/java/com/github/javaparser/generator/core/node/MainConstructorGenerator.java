@@ -15,6 +15,7 @@ import com.github.javaparser.metamodel.BaseNodeMetaModel;
 import com.github.javaparser.metamodel.PropertyMetaModel;
 import com.github.javaparser.utils.SeparatedItemStringBuilder;
 import com.github.javaparser.utils.SourceRoot;
+import org.jspecify.annotations.Nullable;
 
 import static com.github.javaparser.StaticJavaParser.parseExplicitConstructorInvocationStmt;
 import static com.github.javaparser.utils.CodeGenerationUtils.f;
@@ -41,7 +42,15 @@ public class MainConstructorGenerator extends NodeGenerator {
         SeparatedItemStringBuilder superCall = new SeparatedItemStringBuilder("super(", ", ", ");");
         superCall.append("tokenRange");
         for (PropertyMetaModel parameter : nodeMetaModel.getConstructorParameters()) {
-            constructor.addParameter(parameter.getTypeNameForSetter(), parameter.getName());
+            var constructorParameter =
+                    constructor.addAndGetParameter(parameter.getTypeNameForSetter(), parameter.getName());
+            if (parameter.isOptional()) {
+                nodeCu.addImport(Nullable.class);
+                var parameterType = constructorParameter.getType();
+                if (parameterType.isClassOrInterfaceType()) {
+                    parameterType.asClassOrInterfaceType().addAnnotation(Nullable.class);
+                }
+            }
             if (nodeMetaModel.getDeclaredPropertyMetaModels().contains(parameter)) {
                 body.addStatement(f("%s(%s);", parameter.getSetterMethodName(), parameter.getName()));
             } else {

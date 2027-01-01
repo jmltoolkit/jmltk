@@ -87,7 +87,7 @@ public class AnnotationMemberDeclaration extends BodyDeclaration<AnnotationMembe
             NodeList<AnnotationExpr> annotations,
             Type type,
             SimpleName name,
-            Expression defaultValue) {
+            @Nullable() Expression defaultValue) {
         super(tokenRange, annotations);
         setModifiers(modifiers);
         setType(type);

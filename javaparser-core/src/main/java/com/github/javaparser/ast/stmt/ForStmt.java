@@ -108,7 +108,7 @@ public class ForStmt extends Statement implements NodeWithBody<ForStmt>, NodeWit
     public ForStmt(
             TokenRange tokenRange,
             NodeList<Expression> initialization,
-            Expression compare,
+            @Nullable() Expression compare,
             NodeList<Expression> update,
             Statement body,
             NodeList<JmlContract> contracts) {

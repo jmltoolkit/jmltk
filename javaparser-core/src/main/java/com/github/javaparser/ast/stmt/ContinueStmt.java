@@ -51,7 +51,7 @@ public class ContinueStmt extends Statement implements NodeWithOptionalLabel<Con
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public ContinueStmt(TokenRange tokenRange, SimpleName label) {
+    public ContinueStmt(TokenRange tokenRange, @Nullable() SimpleName label) {
         super(tokenRange);
         setLabel(label);
         customInitialization();

@@ -49,7 +49,7 @@ public class SuperExpr extends Expression {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public SuperExpr(TokenRange tokenRange, Name typeName) {
+    public SuperExpr(TokenRange tokenRange, @Nullable() Name typeName) {
         super(tokenRange);
         setTypeName(typeName);
         customInitialization();

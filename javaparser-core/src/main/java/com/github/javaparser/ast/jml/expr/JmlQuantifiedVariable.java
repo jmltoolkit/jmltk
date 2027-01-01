@@ -83,7 +83,11 @@ public class JmlQuantifiedVariable extends VariableDeclarator {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlQuantifiedVariable(
-            TokenRange tokenRange, Type type, SimpleName name, Expression initializer, Expression iterable) {
+            TokenRange tokenRange,
+            Type type,
+            SimpleName name,
+            @Nullable() Expression initializer,
+            @Nullable() Expression iterable) {
         super(tokenRange, type, name, initializer);
         setIterable(iterable);
         customInitialization();

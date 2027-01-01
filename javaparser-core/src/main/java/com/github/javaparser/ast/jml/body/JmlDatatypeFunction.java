@@ -71,7 +71,7 @@ public class JmlDatatypeFunction extends Node implements NodeWithSimpleName<JmlD
             Type type,
             SimpleName name,
             NodeList<Parameter> parameters,
-            Expression body,
+            @Nullable() Expression body,
             NodeList<JmlDatatypeFunctionClause> clauses) {
         super(tokenRange);
         setType(type);

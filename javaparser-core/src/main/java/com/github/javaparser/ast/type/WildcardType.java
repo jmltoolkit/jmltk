@@ -64,8 +64,8 @@ public class WildcardType extends Type implements NodeWithAnnotations<WildcardTy
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public WildcardType(
             TokenRange tokenRange,
-            ReferenceType extendedType,
-            ReferenceType superType,
+            @Nullable() ReferenceType extendedType,
+            @Nullable() ReferenceType superType,
             NodeList<AnnotationExpr> annotations) {
         super(tokenRange, annotations);
         setExtendedType(extendedType);

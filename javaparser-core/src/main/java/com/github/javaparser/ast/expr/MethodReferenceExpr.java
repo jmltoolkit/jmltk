@@ -70,7 +70,7 @@ public class MethodReferenceExpr extends Expression
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public MethodReferenceExpr(
-            TokenRange tokenRange, Expression scope, NodeList<Type> typeArguments, String identifier) {
+            TokenRange tokenRange, Expression scope, @Nullable() NodeList<Type> typeArguments, String identifier) {
         super(tokenRange);
         setScope(scope);
         setTypeArguments(typeArguments);

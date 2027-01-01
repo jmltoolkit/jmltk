@@ -255,7 +255,7 @@ public class JmlClassExprDeclaration extends JmlClassLevelDeclaration<JmlClassEx
             NodeList<SimpleName> jmlTags,
             NodeList<Modifier> modifiers,
             JmlBodyClauseKind kind,
-            SimpleName name,
+            @Nullable() SimpleName name,
             Expression invariant) {
         super(tokenRange);
         setJmlTags(jmlTags);

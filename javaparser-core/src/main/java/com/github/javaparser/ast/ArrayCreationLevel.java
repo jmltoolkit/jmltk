@@ -57,7 +57,8 @@ public class ArrayCreationLevel extends Node implements NodeWithAnnotations<Arra
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public ArrayCreationLevel(TokenRange tokenRange, Expression dimension, NodeList<AnnotationExpr> annotations) {
+    public ArrayCreationLevel(
+            TokenRange tokenRange, @Nullable() Expression dimension, NodeList<AnnotationExpr> annotations) {
         super(tokenRange);
         setDimension(dimension);
         setAnnotations(annotations);

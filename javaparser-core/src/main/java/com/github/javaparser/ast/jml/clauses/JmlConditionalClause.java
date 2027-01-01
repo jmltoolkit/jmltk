@@ -19,6 +19,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlConditionalClauseMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -157,7 +158,11 @@ public class JmlConditionalClause extends JmlClause
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlConditionalClause(
-            TokenRange tokenRange, JmlClauseKind kind, SimpleName name, Expression condition, Expression expression) {
+            TokenRange tokenRange,
+            JmlClauseKind kind,
+            @Nullable() SimpleName name,
+            Expression condition,
+            Expression expression) {
         super(tokenRange, kind, name);
         setCondition(condition);
         setExpression(expression);

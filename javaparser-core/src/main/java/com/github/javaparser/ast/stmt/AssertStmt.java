@@ -55,7 +55,7 @@ public class AssertStmt extends Statement {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public AssertStmt(TokenRange tokenRange, Expression check, Expression message) {
+    public AssertStmt(TokenRange tokenRange, Expression check, @Nullable() Expression message) {
         super(tokenRange);
         setCheck(check);
         setMessage(message);

@@ -80,9 +80,9 @@ public class ExplicitConstructorInvocationStmt extends Statement
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ExplicitConstructorInvocationStmt(
             TokenRange tokenRange,
-            NodeList<Type> typeArguments,
+            @Nullable() NodeList<Type> typeArguments,
             boolean isThis,
-            Expression expression,
+            @Nullable() Expression expression,
             NodeList<Expression> arguments) {
         super(tokenRange);
         setTypeArguments(typeArguments);

@@ -48,7 +48,7 @@ public class KeyMethodBodyStatement extends Statement {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyMethodBodyStatement(TokenRange tokenRange, Name name, Expression expr, Type source) {
+    public KeyMethodBodyStatement(TokenRange tokenRange, @Nullable() Name name, Expression expr, Type source) {
         super(tokenRange);
         setName(name);
         setExpr(expr);

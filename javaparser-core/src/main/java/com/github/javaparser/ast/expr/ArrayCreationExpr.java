@@ -66,7 +66,7 @@ public class ArrayCreationExpr extends Expression {
             TokenRange tokenRange,
             Type elementType,
             NodeList<ArrayCreationLevel> levels,
-            ArrayInitializerExpr initializer) {
+            @Nullable() ArrayInitializerExpr initializer) {
         super(tokenRange);
         setElementType(elementType);
         setLevels(levels);

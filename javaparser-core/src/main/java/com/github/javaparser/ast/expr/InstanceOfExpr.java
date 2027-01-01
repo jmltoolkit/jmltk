@@ -110,7 +110,8 @@ public class InstanceOfExpr extends Expression
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public InstanceOfExpr(TokenRange tokenRange, Expression expression, ReferenceType type, PatternExpr pattern) {
+    public InstanceOfExpr(
+            TokenRange tokenRange, Expression expression, ReferenceType type, @Nullable() PatternExpr pattern) {
         super(tokenRange);
         setExpression(expression);
         setType(type);

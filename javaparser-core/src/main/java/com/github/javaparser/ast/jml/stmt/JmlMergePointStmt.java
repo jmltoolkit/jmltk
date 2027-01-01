@@ -92,10 +92,10 @@ public class JmlMergePointStmt extends JmlStatement implements NodeWithJmlTags<J
     public JmlMergePointStmt(
             TokenRange tokenRange,
             NodeList<SimpleName> jmlTags,
-            StringLiteralExpr by,
-            StringLiteralExpr lattice,
-            Parameter predicateVariable,
-            NodeList<Expression> predicates) {
+            @Nullable() StringLiteralExpr by,
+            @Nullable() StringLiteralExpr lattice,
+            @Nullable() Parameter predicateVariable,
+            @Nullable() NodeList<Expression> predicates) {
         super(tokenRange);
         setJmlTags(jmlTags);
         setBy(by);

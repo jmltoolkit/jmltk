@@ -169,8 +169,8 @@ public class JmlMultiExprClause extends JmlClause {
     public JmlMultiExprClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            SimpleName name,
-            NodeList<SimpleName> heaps,
+            @Nullable() SimpleName name,
+            @Nullable() NodeList<SimpleName> heaps,
             NodeList<Expression> expressions) {
         super(tokenRange, kind, name);
         setHeaps(heaps);

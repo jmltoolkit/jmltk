@@ -171,8 +171,8 @@ public class ConstructorDeclaration extends CallableDeclaration<ConstructorDecla
             SimpleName name,
             NodeList<Parameter> parameters,
             NodeList<ReferenceType> thrownExceptions,
-            BlockStmt body,
-            ReceiverParameter receiverParameter,
+            @Nullable() BlockStmt body,
+            @Nullable() ReceiverParameter receiverParameter,
             NodeList<JmlContract> contracts) {
         super(
                 tokenRange,

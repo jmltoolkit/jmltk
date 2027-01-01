@@ -69,7 +69,8 @@ public class FieldAccessExpr extends Expression
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public FieldAccessExpr(TokenRange tokenRange, Expression scope, NodeList<Type> typeArguments, SimpleName name) {
+    public FieldAccessExpr(
+            TokenRange tokenRange, Expression scope, @Nullable() NodeList<Type> typeArguments, SimpleName name) {
         super(tokenRange);
         setScope(scope);
         setTypeArguments(typeArguments);

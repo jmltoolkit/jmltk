@@ -51,7 +51,8 @@ public class KeyExecutionContext extends KeyAbstractExecutionContext {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyExecutionContext(TokenRange tokenRange, Type context, KeyMethodSignature signature, Expression instance) {
+    public KeyExecutionContext(
+            TokenRange tokenRange, Type context, KeyMethodSignature signature, @Nullable() Expression instance) {
         super(tokenRange);
         setContext(context);
         setSignature(signature);

@@ -46,7 +46,7 @@ public class KeyCcatchParameter extends KeyCcatchBranch {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyCcatchParameter(TokenRange tokenRange, Parameter parameter, BlockStmt block) {
+    public KeyCcatchParameter(TokenRange tokenRange, @Nullable() Parameter parameter, @Nullable() BlockStmt block) {
         super(tokenRange);
         setParameter(parameter);
         setBlock(block);

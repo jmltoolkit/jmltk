@@ -218,7 +218,7 @@ public class JmlExpressionStmt extends JmlStatement implements NodeWithJmlTags<J
             NodeList<SimpleName> jmlTags,
             JmlStmtKind kind,
             Expression expression,
-            NodeList<JmlProofStmt> script) {
+            @Nullable() NodeList<JmlProofStmt> script) {
         super(tokenRange);
         setJmlTags(jmlTags);
         setKind(kind);

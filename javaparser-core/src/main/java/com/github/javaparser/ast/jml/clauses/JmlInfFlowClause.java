@@ -20,6 +20,7 @@ import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlInfFlowClauseMetaModel;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
@@ -72,7 +73,7 @@ public class JmlInfFlowClause extends JmlClause {
     public JmlInfFlowClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            SimpleName name,
+            @Nullable() SimpleName name,
             NodeList<Expression> by,
             NodeList<Expression> declassifies,
             NodeList<Expression> erases,

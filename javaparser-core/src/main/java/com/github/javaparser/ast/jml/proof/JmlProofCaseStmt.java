@@ -54,7 +54,8 @@ public class JmlProofCaseStmt extends JmlProofStmt {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlProofCaseStmt(TokenRange tokenRange, StringLiteralExpr label, NodeList<JmlProofStmt> commands) {
+    public JmlProofCaseStmt(
+            TokenRange tokenRange, @Nullable() StringLiteralExpr label, NodeList<JmlProofStmt> commands) {
         super(tokenRange);
         setLabel(label);
         setCommands(commands);

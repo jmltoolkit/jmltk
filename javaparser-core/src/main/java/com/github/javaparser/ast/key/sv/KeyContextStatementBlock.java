@@ -72,10 +72,10 @@ public class KeyContextStatementBlock extends Statement {
     public KeyContextStatementBlock(
             TokenRange tokenRange,
             NodeList<Statement> statements,
-            KeyExecCtxtSV context,
-            KeyTypeSV tr,
-            KeyMethodSignatureSV signature,
-            KeyExpressionSV expression) {
+            @Nullable() KeyExecCtxtSV context,
+            @Nullable() KeyTypeSV tr,
+            @Nullable() KeyMethodSignatureSV signature,
+            @Nullable() KeyExpressionSV expression) {
         super(tokenRange);
         setStatements(statements);
         setContext(context);

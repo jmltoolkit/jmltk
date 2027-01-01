@@ -51,7 +51,7 @@ public class ThisExpr extends Expression implements Resolvable<ResolvedTypeDecla
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public ThisExpr(TokenRange tokenRange, Name typeName) {
+    public ThisExpr(TokenRange tokenRange, @Nullable() Name typeName) {
         super(tokenRange);
         setTypeName(typeName);
         customInitialization();

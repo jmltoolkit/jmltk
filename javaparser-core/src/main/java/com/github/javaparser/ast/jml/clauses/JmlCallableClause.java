@@ -17,6 +17,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlCallableClauseMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -114,7 +115,10 @@ public class JmlCallableClause extends JmlClause {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlCallableClause(
-            TokenRange tokenRange, JmlClauseKind kind, SimpleName name, NodeList<JmlMethodSignature> methodSignatures) {
+            TokenRange tokenRange,
+            JmlClauseKind kind,
+            @Nullable() SimpleName name,
+            NodeList<JmlMethodSignature> methodSignatures) {
         super(tokenRange, kind, name);
         setMethodSignatures(methodSignatures);
         customInitialization();

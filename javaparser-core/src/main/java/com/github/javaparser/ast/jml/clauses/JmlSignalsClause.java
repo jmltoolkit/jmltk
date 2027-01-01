@@ -18,6 +18,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlSignalsClauseMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -51,7 +52,11 @@ public class JmlSignalsClause extends JmlClause {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlSignalsClause(
-            TokenRange tokenRange, JmlClauseKind kind, SimpleName name, Parameter parameter, Expression expression) {
+            TokenRange tokenRange,
+            JmlClauseKind kind,
+            @Nullable() SimpleName name,
+            Parameter parameter,
+            Expression expression) {
         super(tokenRange, kind, name);
         setParameter(parameter);
         setExpression(expression);

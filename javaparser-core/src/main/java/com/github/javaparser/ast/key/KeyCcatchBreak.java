@@ -48,7 +48,7 @@ public class KeyCcatchBreak extends KeyCcatchBranch {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyCcatchBreak(TokenRange tokenRange, Name label, BlockStmt block) {
+    public KeyCcatchBreak(TokenRange tokenRange, @Nullable() Name label, @Nullable() BlockStmt block) {
         super(tokenRange);
         setLabel(label);
         setBlock(block);

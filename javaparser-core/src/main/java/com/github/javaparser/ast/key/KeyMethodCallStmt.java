@@ -51,7 +51,8 @@ public class KeyMethodCallStmt extends Statement {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyMethodCallStmt(TokenRange tokenRange, Name name, KeyAbstractExecutionContext context, BlockStmt block) {
+    public KeyMethodCallStmt(
+            TokenRange tokenRange, @Nullable() Name name, KeyAbstractExecutionContext context, BlockStmt block) {
         super(tokenRange);
         setName(name);
         setContext(context);

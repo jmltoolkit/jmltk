@@ -21,7 +21,12 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 
-@Timeout(5)
+// Hang-guard for the foreach-count transform (a prior version looped forever).
+// A genuine hang must still fail fast, but 5s was exceeded on loaded
+// macos-26-intel CI runners by first-load class loading and JaCoCo
+// instrumentation alone; 60s keeps that margin while staying well below the
+// suite-wide 8-minute method budget.
+@Timeout(60)
 internal class AddForeachCountVariableTest {
     private fun parse(source: String): CompilationUnit {
         val config = ParserConfiguration()

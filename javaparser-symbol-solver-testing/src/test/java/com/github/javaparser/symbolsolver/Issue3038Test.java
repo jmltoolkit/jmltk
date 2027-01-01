@@ -29,9 +29,13 @@ import java.util.concurrent.TimeUnit;
 public class Issue3038Test extends AbstractResolutionTest {
     // The number of declarations to define
     private static final long MAX_ADJACENT_NODES = 500;
-    // In no way should this take more than 2.5 seconds
-    // Realistically this should take much less.
-    private static final long TIME_LIMIT_MS = 2500;
+    // In no way should this take more than 20 seconds.
+    // Realistically this should take much less: a fixed solver resolves in
+    // well under a second. The regression this guards against takes hours,
+    // so the generous bound keeps ~1000x margin. 2.5s was exceeded on loaded
+    // macos-26-intel CI runners by cold-start class loading and JaCoCo
+    // instrumentation alone (repetition 1 of 10 fails, the rest pass).
+    private static final long TIME_LIMIT_MS = 20000;
 
     @RepeatedTest(10)
     @Timeout(value = TIME_LIMIT_MS, unit = TimeUnit.MILLISECONDS)

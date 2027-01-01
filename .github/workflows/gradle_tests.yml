@@ -61,7 +61,7 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 55
 
     steps:
       ## Checkout the current version of the code from the repo.
@@ -107,7 +107,13 @@ jobs:
 
       - &test_vcg
         name: Test tools/vcg with Gradle
-        timeout-minutes: 25
+        # macos-26-intel needs ~9 min of Gradle configuration/compilation before
+        # :tools:vcg:test even starts and then runs the suite roughly 3x slower
+        # than Ubuntu (which finishes the step in ~8 min); 25 min killed the
+        # step mid-suite on macOS every run. A hung test method still fails
+        # after 8 minutes via -PtestMethodTimeout, so the larger bound only
+        # affects total suite runtime.
+        timeout-minutes: 45
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
@@ -141,7 +147,7 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 55
 
     steps:
       - *checkout

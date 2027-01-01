@@ -15,6 +15,7 @@ import com.github.javaparser.metamodel.BaseNodeMetaModel;
 import com.github.javaparser.metamodel.PropertyMetaModel;
 import com.github.javaparser.utils.SeparatedItemStringBuilder;
 import com.github.javaparser.utils.SourceRoot;
+import org.jspecify.annotations.Nullable;
 
 import static com.github.javaparser.StaticJavaParser.parseExplicitConstructorInvocationStmt;
 import static com.github.javaparser.utils.CodeGenerationUtils.f;
@@ -33,15 +34,25 @@ public class MainConstructorGenerator extends NodeGenerator {
         ConstructorDeclaration constructor = new ConstructorDeclaration()
                 .setPublic(true)
                 .setName(nodeCoid.getNameAsString())
-                .addParameter(TokenRange.class, "tokenRange")
                 .setJavadocComment("\n     * This constructor is used by the parser and is considered private.\n     ");
+        var tokenRangeParameter = constructor.addAndGetParameter(TokenRange.class, "tokenRange");
+        tokenRangeParameter.getType().asClassOrInterfaceType().addMarkerAnnotation(Nullable.class);
+        nodeCu.addImport(Nullable.class);
 
         BlockStmt body = constructor.getBody().get(); // only non-existing in KeY world.
 
         SeparatedItemStringBuilder superCall = new SeparatedItemStringBuilder("super(", ", ", ");");
         superCall.append("tokenRange");
         for (PropertyMetaModel parameter : nodeMetaModel.getConstructorParameters()) {
-            constructor.addParameter(parameter.getTypeNameForSetter(), parameter.getName());
+            var constructorParameter =
+                    constructor.addAndGetParameter(parameter.getTypeNameForSetter(), parameter.getName());
+            if (parameter.isOptional()) {
+                nodeCu.addImport(Nullable.class);
+                var parameterType = constructorParameter.getType();
+                if (parameterType.isClassOrInterfaceType()) {
+                    parameterType.asClassOrInterfaceType().addMarkerAnnotation(Nullable.class);
+                }
+            }
             if (nodeMetaModel.getDeclaredPropertyMetaModels().contains(parameter)) {
                 body.addStatement(f("%s(%s);", parameter.getSetterMethodName(), parameter.getName()));
             } else {

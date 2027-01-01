@@ -20,6 +20,7 @@ import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.TypeDeclarationMetaModel;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
@@ -74,7 +75,7 @@ public abstract class TypeDeclaration<T extends TypeDeclaration<?>> extends Body
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public TypeDeclaration(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             NodeList<Modifier> modifiers,
             NodeList<AnnotationExpr> annotations,
             SimpleName name,

@@ -369,7 +369,7 @@ class RecordClassBuilder(
                     }
                 }
                 concatBuilder.addStr("]")
-                toString.body.get().addStatement(ReturnStmt(concatBuilder.expr))
+                toString.body.get().addStatement(ReturnStmt(concatBuilder.expr!!))
             } else {
                 toString.setBody(null)
             }
@@ -488,18 +488,15 @@ class RecordClassBuilder(
     private class ConcatBuilder {
         var expr: Expression? = null
 
-        fun addStr(s: String?): ConcatBuilder = concat(StringLiteralExpr(s))
+        fun addStr(s: String): ConcatBuilder = concat(StringLiteralExpr(s))
 
-        fun concat(expr: Expression?): ConcatBuilder {
-            if (this.expr == null) {
-                this.expr = expr
-            } else {
-                this.expr = BinaryExpr(this.expr, expr, BinaryExpr.Operator.PLUS)
-            }
+        fun concat(expr: Expression): ConcatBuilder {
+            val current = this.expr
+            this.expr = if (current == null) expr else BinaryExpr(current, expr, BinaryExpr.Operator.PLUS)
             return this
         }
 
-        fun addVar(s: String?): ConcatBuilder = concat(NameExpr(s))
+        fun addVar(s: String): ConcatBuilder = concat(NameExpr(s))
     }
 
     private fun equalFieldsEqualRecords(

@@ -12,6 +12,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.generator.NodeGenerator;
 import com.github.javaparser.metamodel.BaseNodeMetaModel;
 import com.github.javaparser.utils.SourceRoot;
+import org.jspecify.annotations.Nullable;
 
 import static com.github.javaparser.StaticJavaParser.parseBodyDeclaration;
 
@@ -22,10 +23,10 @@ public class AcceptGenerator extends NodeGenerator {
     public AcceptGenerator(SourceRoot sourceRoot) {
         super(sourceRoot);
         genericAccept = parseBodyDeclaration(
-                        "@Override public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) { return v.visit(this, arg); }")
+                        "@Override public <R extends @Nullable Object, A extends @Nullable Object> R accept(final GenericVisitor<R, A> v, final A arg) { return v.visit(this, arg); }")
                 .asMethodDeclaration();
         voidAccept = parseBodyDeclaration(
-                        "@Override public <A> void accept(final VoidVisitor<A> v, final A arg) { v.visit(this, arg); }")
+                        "@Override public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) { v.visit(this, arg); }")
                 .asMethodDeclaration();
     }
 
@@ -37,6 +38,7 @@ public class AcceptGenerator extends NodeGenerator {
         }
         nodeCu.addImport(GenericVisitor.class);
         nodeCu.addImport(VoidVisitor.class);
+        nodeCu.addImport(Nullable.class);
         addOrReplaceWhenSameSignature(nodeCoid, genericAccept);
         addOrReplaceWhenSameSignature(nodeCoid, voidAccept);
     }

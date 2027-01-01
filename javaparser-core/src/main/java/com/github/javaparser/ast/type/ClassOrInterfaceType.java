@@ -80,20 +80,22 @@ public class ClassOrInterfaceType extends ReferenceType
         this(null, null, new SimpleName(name), null, new NodeList<>());
     }
 
-    public ClassOrInterfaceType(final ClassOrInterfaceType scope, final String name) {
+    public ClassOrInterfaceType(@Nullable final ClassOrInterfaceType scope, final String name) {
         this(null, scope, new SimpleName(name), null, new NodeList<>());
     }
 
     public ClassOrInterfaceType(
-            final ClassOrInterfaceType scope, final SimpleName name, final NodeList<Type> typeArguments) {
+            @Nullable final ClassOrInterfaceType scope,
+            final SimpleName name,
+            @Nullable final NodeList<Type> typeArguments) {
         this(null, scope, name, typeArguments, new NodeList<>());
     }
 
     @AllFieldsConstructor
     public ClassOrInterfaceType(
-            final ClassOrInterfaceType scope,
+            @Nullable final ClassOrInterfaceType scope,
             final SimpleName name,
-            final NodeList<Type> typeArguments,
+            @Nullable final NodeList<Type> typeArguments,
             final NodeList<AnnotationExpr> annotations) {
         this(null, scope, name, typeArguments, annotations);
     }
@@ -103,10 +105,10 @@ public class ClassOrInterfaceType extends ReferenceType
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ClassOrInterfaceType(
-            TokenRange tokenRange,
-            ClassOrInterfaceType scope,
+            @Nullable TokenRange tokenRange,
+            @Nullable ClassOrInterfaceType scope,
             SimpleName name,
-            NodeList<Type> typeArguments,
+            @Nullable NodeList<Type> typeArguments,
             NodeList<AnnotationExpr> annotations) {
         super(tokenRange, annotations);
         setScope(scope);
@@ -117,13 +119,14 @@ public class ClassOrInterfaceType extends ReferenceType
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

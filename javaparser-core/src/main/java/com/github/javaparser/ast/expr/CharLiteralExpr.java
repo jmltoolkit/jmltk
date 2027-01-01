@@ -14,6 +14,7 @@ import com.github.javaparser.metamodel.CharLiteralExprMetaModel;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.utils.StringEscapeUtils;
 import com.github.javaparser.utils.Utils;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -52,7 +53,7 @@ public class CharLiteralExpr extends LiteralStringValueExpr {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public CharLiteralExpr(TokenRange tokenRange, String value) {
+    public CharLiteralExpr(@Nullable TokenRange tokenRange, String value) {
         super(tokenRange, value);
         customInitialization();
     }
@@ -66,13 +67,14 @@ public class CharLiteralExpr extends LiteralStringValueExpr {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

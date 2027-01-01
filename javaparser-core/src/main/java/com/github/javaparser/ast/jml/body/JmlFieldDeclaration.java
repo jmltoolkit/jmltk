@@ -18,6 +18,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlFieldDeclarationMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -52,7 +53,7 @@ public class JmlFieldDeclaration extends JmlClassLevelDeclaration<JmlFieldDeclar
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlFieldDeclaration(TokenRange tokenRange, NodeList<SimpleName> jmlTags, FieldDeclaration decl) {
+    public JmlFieldDeclaration(@Nullable TokenRange tokenRange, NodeList<SimpleName> jmlTags, FieldDeclaration decl) {
         super(tokenRange);
         setJmlTags(jmlTags);
         setDecl(decl);
@@ -61,13 +62,14 @@ public class JmlFieldDeclaration extends JmlClassLevelDeclaration<JmlFieldDeclar
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

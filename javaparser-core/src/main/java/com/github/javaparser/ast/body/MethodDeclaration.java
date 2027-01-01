@@ -194,7 +194,7 @@ public class MethodDeclaration extends CallableDeclaration<MethodDeclaration>
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public MethodDeclaration(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             NodeList<Modifier> modifiers,
             NodeList<AnnotationExpr> annotations,
             NodeList<TypeParameter> typeParameters,
@@ -202,8 +202,8 @@ public class MethodDeclaration extends CallableDeclaration<MethodDeclaration>
             SimpleName name,
             NodeList<Parameter> parameters,
             NodeList<ReferenceType> thrownExceptions,
-            BlockStmt body,
-            ReceiverParameter receiverParameter,
+            @Nullable BlockStmt body,
+            @Nullable ReceiverParameter receiverParameter,
             NodeList<JmlContract> contracts) {
         super(
                 tokenRange,
@@ -222,13 +222,14 @@ public class MethodDeclaration extends CallableDeclaration<MethodDeclaration>
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

@@ -79,10 +79,10 @@ public class ExplicitConstructorInvocationStmt extends Statement
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ExplicitConstructorInvocationStmt(
-            TokenRange tokenRange,
-            NodeList<Type> typeArguments,
+            @Nullable TokenRange tokenRange,
+            @Nullable NodeList<Type> typeArguments,
             boolean isThis,
-            Expression expression,
+            @Nullable Expression expression,
             NodeList<Expression> arguments) {
         super(tokenRange);
         setTypeArguments(typeArguments);
@@ -94,13 +94,14 @@ public class ExplicitConstructorInvocationStmt extends Statement
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

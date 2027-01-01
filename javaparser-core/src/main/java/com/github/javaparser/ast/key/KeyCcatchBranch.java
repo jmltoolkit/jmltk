@@ -11,6 +11,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.KeyCcatchBranchMetaModel;
+import org.jspecify.annotations.Nullable;
 
 public abstract class KeyCcatchBranch extends Node {
 
@@ -23,7 +24,7 @@ public abstract class KeyCcatchBranch extends Node {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyCcatchBranch(TokenRange tokenRange) {
+    public KeyCcatchBranch(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

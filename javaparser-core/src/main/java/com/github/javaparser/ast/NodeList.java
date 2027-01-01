@@ -11,6 +11,7 @@ import com.github.javaparser.ast.visitor.GenericVisitor;
 import com.github.javaparser.ast.visitor.Visitable;
 import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.InternalProperty;
+import org.jspecify.annotations.Nullable;
 
 import java.util.*;
 import java.util.function.Consumer;
@@ -35,6 +36,7 @@ public class NodeList<N extends Node>
     @InternalProperty
     private final List<N> innerList = new ArrayList<>(0);
 
+    @Nullable
     private Node parentNode;
 
     private final List<AstObserver> observers = new ArrayList<>();
@@ -244,13 +246,14 @@ public class NodeList<N extends Node>
      * @return this, the NodeList
      */
     @Override
-    public NodeList<N> setParentNode(Node parentNode) {
+    public NodeList<N> setParentNode(@Nullable Node parentNode) {
         this.parentNode = parentNode;
         setAsParentNodeOf(innerList);
         return this;
     }
 
     @Override
+    @Nullable
     public Node getParentNodeForChildren() {
         return parentNode;
     }

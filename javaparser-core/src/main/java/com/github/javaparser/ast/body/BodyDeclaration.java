@@ -23,6 +23,7 @@ import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.BodyDeclarationMetaModel;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -53,7 +54,7 @@ public abstract class BodyDeclaration<T extends BodyDeclaration<?>> extends Node
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public BodyDeclaration(TokenRange tokenRange, NodeList<AnnotationExpr> annotations) {
+    public BodyDeclaration(@Nullable TokenRange tokenRange, NodeList<AnnotationExpr> annotations) {
         super(tokenRange);
         setAnnotations(annotations);
         customInitialization();

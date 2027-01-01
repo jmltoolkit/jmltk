@@ -18,6 +18,7 @@ import com.github.javaparser.ast.key.sv.KeyStatementSV;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.StatementMetaModel;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -40,7 +41,7 @@ public abstract class Statement extends Node {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public Statement(TokenRange tokenRange) {
+    public Statement(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

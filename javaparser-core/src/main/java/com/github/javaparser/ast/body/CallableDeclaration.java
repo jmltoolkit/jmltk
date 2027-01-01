@@ -92,14 +92,14 @@ public abstract class CallableDeclaration<T extends CallableDeclaration<?>> exte
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public CallableDeclaration(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             NodeList<Modifier> modifiers,
             NodeList<AnnotationExpr> annotations,
             NodeList<TypeParameter> typeParameters,
             SimpleName name,
             NodeList<Parameter> parameters,
             NodeList<ReferenceType> thrownExceptions,
-            ReceiverParameter receiverParameter,
+            @Nullable ReceiverParameter receiverParameter,
             NodeList<JmlContract> contracts) {
         super(tokenRange, annotations);
         setModifiers(modifiers);

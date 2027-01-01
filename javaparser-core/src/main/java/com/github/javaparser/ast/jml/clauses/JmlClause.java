@@ -77,7 +77,7 @@ public abstract class JmlClause extends Node implements Jmlish, NodeWithOptional
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlClause(TokenRange tokenRange, JmlClauseKind kind, SimpleName name) {
+    public JmlClause(@Nullable TokenRange tokenRange, JmlClauseKind kind, @Nullable SimpleName name) {
         super(tokenRange);
         setKind(kind);
         setName(name);

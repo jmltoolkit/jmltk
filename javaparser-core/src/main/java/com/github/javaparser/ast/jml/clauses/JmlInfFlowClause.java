@@ -20,6 +20,7 @@ import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlInfFlowClauseMetaModel;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
@@ -70,9 +71,9 @@ public class JmlInfFlowClause extends JmlClause {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlInfFlowClause(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             JmlClauseKind kind,
-            SimpleName name,
+            @Nullable SimpleName name,
             NodeList<Expression> by,
             NodeList<Expression> declassifies,
             NodeList<Expression> erases,
@@ -101,13 +102,14 @@ public class JmlInfFlowClause extends JmlClause {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

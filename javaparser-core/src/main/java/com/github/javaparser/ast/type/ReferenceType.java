@@ -12,6 +12,7 @@ import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.ReferenceTypeMetaModel;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -36,7 +37,7 @@ public abstract class ReferenceType extends Type {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public ReferenceType(TokenRange tokenRange, NodeList<AnnotationExpr> annotations) {
+    public ReferenceType(@Nullable TokenRange tokenRange, NodeList<AnnotationExpr> annotations) {
         super(tokenRange, annotations);
         customInitialization();
     }

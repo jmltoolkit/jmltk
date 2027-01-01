@@ -12,6 +12,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlKeywordNodeMetaModel;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Base class for AST nodes that represent a single JML keyword, where the keyword itself is
@@ -31,7 +32,7 @@ public abstract class JmlKeywordNode<S extends Node> extends Node implements Jml
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlKeywordNode(TokenRange tokenRange) {
+    public JmlKeywordNode(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

@@ -4,6 +4,8 @@
  */
 package com.github.javaparser.ast.visitor;
 
+import org.jspecify.annotations.Nullable;
+
 public interface Visitable {
 
     /**
@@ -15,7 +17,7 @@ public interface Visitable {
      * @param arg the argument passed to the visitor (of type A)
      * @return the result of the visit (of type R)
      */
-    <R, A> R accept(GenericVisitor<R, A> v, A arg);
+    <R extends @Nullable Object, A extends @Nullable Object> R accept(GenericVisitor<R, A> v, A arg);
 
     /**
      * Accept method for visitor support.
@@ -24,5 +26,5 @@ public interface Visitable {
      * @param v   the visitor implementation
      * @param arg any value relevant for the visitor (of type A)
      */
-    <A> void accept(VoidVisitor<A> v, A arg);
+    <A extends @Nullable Object> void accept(VoidVisitor<A> v, A arg);
 }

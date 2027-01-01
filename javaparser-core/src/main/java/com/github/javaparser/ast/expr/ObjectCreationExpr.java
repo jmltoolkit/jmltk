@@ -78,17 +78,17 @@ public class ObjectCreationExpr extends Expression
      * @param arguments Any arguments to pass to the constructor
      */
     public ObjectCreationExpr(
-            final Expression scope, final ClassOrInterfaceType type, final NodeList<Expression> arguments) {
+            @Nullable final Expression scope, final ClassOrInterfaceType type, final NodeList<Expression> arguments) {
         this(null, scope, type, null, arguments, null);
     }
 
     @AllFieldsConstructor
     public ObjectCreationExpr(
-            final Expression scope,
+            @Nullable final Expression scope,
             final ClassOrInterfaceType type,
-            final NodeList<Type> typeArguments,
+            @Nullable final NodeList<Type> typeArguments,
             final NodeList<Expression> arguments,
-            final NodeList<BodyDeclaration<?>> anonymousClassBody) {
+            @Nullable final NodeList<BodyDeclaration<?>> anonymousClassBody) {
         this(null, scope, type, typeArguments, arguments, anonymousClassBody);
     }
 
@@ -97,12 +97,12 @@ public class ObjectCreationExpr extends Expression
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ObjectCreationExpr(
-            TokenRange tokenRange,
-            Expression scope,
+            @Nullable TokenRange tokenRange,
+            @Nullable Expression scope,
             ClassOrInterfaceType type,
-            NodeList<Type> typeArguments,
+            @Nullable NodeList<Type> typeArguments,
             NodeList<Expression> arguments,
-            NodeList<BodyDeclaration<?>> anonymousClassBody) {
+            @Nullable NodeList<BodyDeclaration<?>> anonymousClassBody) {
         super(tokenRange);
         setScope(scope);
         setType(type);
@@ -114,13 +114,14 @@ public class ObjectCreationExpr extends Expression
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

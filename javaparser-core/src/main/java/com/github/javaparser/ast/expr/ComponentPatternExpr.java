@@ -10,6 +10,7 @@ import com.github.javaparser.ast.Generated;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.ComponentPatternExprMetaModel;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -95,7 +96,7 @@ public abstract class ComponentPatternExpr extends Expression {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public ComponentPatternExpr(TokenRange tokenRange) {
+    public ComponentPatternExpr(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

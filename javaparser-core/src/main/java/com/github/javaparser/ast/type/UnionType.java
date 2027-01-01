@@ -22,6 +22,7 @@ import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedUnionType;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
@@ -62,7 +63,7 @@ public class UnionType extends Type implements NodeWithAnnotations<UnionType> {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public UnionType(TokenRange tokenRange, NodeList<ReferenceType> elements) {
+    public UnionType(@Nullable TokenRange tokenRange, NodeList<ReferenceType> elements) {
         super(tokenRange);
         setElements(elements);
         customInitialization();
@@ -98,13 +99,14 @@ public class UnionType extends Type implements NodeWithAnnotations<UnionType> {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

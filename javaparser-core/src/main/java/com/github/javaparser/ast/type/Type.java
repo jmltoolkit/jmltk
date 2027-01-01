@@ -19,6 +19,7 @@ import com.github.javaparser.metamodel.TypeMetaModel;
 import com.github.javaparser.resolution.Resolvable;
 import com.github.javaparser.resolution.types.ResolvedType;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -53,7 +54,7 @@ public abstract class Type extends Node implements Resolvable<ResolvedType>, Con
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public Type(TokenRange tokenRange, NodeList<AnnotationExpr> annotations) {
+    public Type(@Nullable TokenRange tokenRange, NodeList<AnnotationExpr> annotations) {
         super(tokenRange);
         setAnnotations(annotations);
         customInitialization();

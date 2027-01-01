@@ -144,12 +144,15 @@ public abstract class Node
             new DefaultPrinterConfiguration().removeOption(new DefaultConfigurationOption(ConfigOption.PRINT_COMMENTS));
 
     @InternalProperty
+    @Nullable
     private Range range;
 
     @InternalProperty
+    @Nullable
     private TokenRange tokenRange;
 
     @InternalProperty
+    @Nullable
     private Node parentNode;
 
     @InternalProperty
@@ -159,9 +162,11 @@ public abstract class Node
     private ArrayList<Comment> orphanComments = new ArrayList<>(0);
 
     @InternalProperty
+    @Nullable
     private IdentityHashMap<DataKey<?>, Object> data = null;
 
     @OptionalProperty
+    @Nullable
     private Comment comment;
 
     @InternalProperty
@@ -170,7 +175,7 @@ public abstract class Node
     @InternalProperty
     private Parsedness parsed = PARSED;
 
-    protected Node(TokenRange tokenRange) {
+    protected Node(@Nullable TokenRange tokenRange) {
         setTokenRange(tokenRange);
     }
 
@@ -240,7 +245,7 @@ public abstract class Node
     }
 
     @Override
-    public Node setTokenRange(TokenRange tokenRange) {
+    public Node setTokenRange(@Nullable TokenRange tokenRange) {
         this.tokenRange = tokenRange;
         if (tokenRange == null
                 || !(tokenRange.getBegin().hasRange() && tokenRange.getEnd().hasRange())) {
@@ -258,7 +263,7 @@ public abstract class Node
      *              no range information is known, or that it is not of interest.
      */
     @Override
-    public Node setRange(Range range) {
+    public Node setRange(@Nullable Range range) {
         if (this.range == range) {
             return this;
         }
@@ -272,7 +277,7 @@ public abstract class Node
      *
      * @param comment to be set
      */
-    public Node setComment(final Comment comment) {
+    public Node setComment(@Nullable final Comment comment) {
         if (this.comment == comment) {
             return this;
         }
@@ -430,7 +435,7 @@ public abstract class Node
      * @param newParentNode node to be set as parent
      */
     @Override
-    public Node setParentNode(Node newParentNode) {
+    public Node setParentNode(@Nullable Node newParentNode) {
         if (newParentNode == parentNode) {
             return this;
         }
@@ -453,7 +458,7 @@ public abstract class Node
         return this;
     }
 
-    protected void setAsParentNodeOf(Node childNode) {
+    protected void setAsParentNodeOf(@Nullable Node childNode) {
         if (childNode != null) {
             childNode.setParentNode(getParentNodeForChildren());
         }

@@ -82,12 +82,12 @@ public class AnnotationMemberDeclaration extends BodyDeclaration<AnnotationMembe
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public AnnotationMemberDeclaration(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             NodeList<Modifier> modifiers,
             NodeList<AnnotationExpr> annotations,
             Type type,
             SimpleName name,
-            Expression defaultValue) {
+            @Nullable Expression defaultValue) {
         super(tokenRange, annotations);
         setModifiers(modifiers);
         setType(type);
@@ -98,13 +98,14 @@ public class AnnotationMemberDeclaration extends BodyDeclaration<AnnotationMembe
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

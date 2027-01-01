@@ -66,34 +66,35 @@ public class MethodCallExpr extends Expression
         this(null, null, null, new SimpleName(name), new NodeList<>(arguments));
     }
 
-    public MethodCallExpr(final Expression scope, final String name) {
+    public MethodCallExpr(@Nullable final Expression scope, final String name) {
         this(null, scope, null, new SimpleName(name), new NodeList<>());
     }
 
-    public MethodCallExpr(final Expression scope, final SimpleName name) {
+    public MethodCallExpr(@Nullable final Expression scope, final SimpleName name) {
         this(null, scope, null, name, new NodeList<>());
     }
 
-    public MethodCallExpr(final Expression scope, final String name, final NodeList<Expression> arguments) {
+    public MethodCallExpr(@Nullable final Expression scope, final String name, final NodeList<Expression> arguments) {
         this(null, scope, null, new SimpleName(name), arguments);
     }
 
     public MethodCallExpr(
-            final Expression scope,
-            final NodeList<Type> typeArguments,
+            @Nullable final Expression scope,
+            @Nullable final NodeList<Type> typeArguments,
             final String name,
             final NodeList<Expression> arguments) {
         this(null, scope, typeArguments, new SimpleName(name), arguments);
     }
 
-    public MethodCallExpr(final Expression scope, final SimpleName name, final NodeList<Expression> arguments) {
+    public MethodCallExpr(
+            @Nullable final Expression scope, final SimpleName name, final NodeList<Expression> arguments) {
         this(null, scope, null, name, arguments);
     }
 
     @AllFieldsConstructor
     public MethodCallExpr(
-            final Expression scope,
-            final NodeList<Type> typeArguments,
+            @Nullable final Expression scope,
+            @Nullable final NodeList<Type> typeArguments,
             final SimpleName name,
             final NodeList<Expression> arguments) {
         this(null, scope, typeArguments, name, arguments);
@@ -104,9 +105,9 @@ public class MethodCallExpr extends Expression
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public MethodCallExpr(
-            TokenRange tokenRange,
-            Expression scope,
-            NodeList<Type> typeArguments,
+            @Nullable TokenRange tokenRange,
+            @Nullable Expression scope,
+            @Nullable NodeList<Type> typeArguments,
             SimpleName name,
             NodeList<Expression> arguments) {
         super(tokenRange);
@@ -119,13 +120,14 @@ public class MethodCallExpr extends Expression
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

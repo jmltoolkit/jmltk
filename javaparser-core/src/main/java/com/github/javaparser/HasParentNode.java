@@ -6,6 +6,7 @@ package com.github.javaparser;
 
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.observer.Observable;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -33,7 +34,7 @@ public interface HasParentNode<T> extends Observable {
      * @param parentNode the parent node, or {@code null} to set no parent.
      * @return {@code this}
      */
-    T setParentNode(Node parentNode);
+    T setParentNode(@Nullable Node parentNode);
 
     /**
      * Returns the parent node from the perspective of the children of this node.

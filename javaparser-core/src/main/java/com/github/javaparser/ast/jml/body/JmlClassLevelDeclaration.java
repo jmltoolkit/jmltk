@@ -13,6 +13,7 @@ import com.github.javaparser.ast.jml.NodeWithJmlTags;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlClassLevelDeclarationMetaModel;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -34,7 +35,7 @@ public abstract class JmlClassLevelDeclaration<T extends BodyDeclaration<?>> ext
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlClassLevelDeclaration(TokenRange tokenRange) {
+    public JmlClassLevelDeclaration(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

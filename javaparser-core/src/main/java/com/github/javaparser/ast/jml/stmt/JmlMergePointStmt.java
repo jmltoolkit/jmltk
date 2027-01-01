@@ -90,12 +90,12 @@ public class JmlMergePointStmt extends JmlStatement implements NodeWithJmlTags<J
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlMergePointStmt(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             NodeList<SimpleName> jmlTags,
-            StringLiteralExpr by,
-            StringLiteralExpr lattice,
-            Parameter predicateVariable,
-            NodeList<Expression> predicates) {
+            @Nullable StringLiteralExpr by,
+            @Nullable StringLiteralExpr lattice,
+            @Nullable Parameter predicateVariable,
+            @Nullable NodeList<Expression> predicates) {
         super(tokenRange);
         setJmlTags(jmlTags);
         setBy(by);
@@ -107,13 +107,14 @@ public class JmlMergePointStmt extends JmlStatement implements NodeWithJmlTags<J
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

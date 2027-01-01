@@ -55,7 +55,7 @@ import java.math.BigInteger
  */
 class WDVisitor : VoidVisitorAdapter<Any?>() {
     override fun visit(n: JmlExpressionStmt, arg: Any?) {
-        n.expression.accept<Any>(this, arg)
+        n.expression.accept(this, arg)
     }
 }
 

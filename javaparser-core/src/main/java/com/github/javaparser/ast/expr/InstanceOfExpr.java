@@ -102,7 +102,7 @@ public class InstanceOfExpr extends Expression
     }
 
     @AllFieldsConstructor
-    public InstanceOfExpr(final Expression expression, final ReferenceType type, final PatternExpr pattern) {
+    public InstanceOfExpr(final Expression expression, final ReferenceType type, @Nullable final PatternExpr pattern) {
         this(null, expression, type, pattern);
     }
 
@@ -110,7 +110,8 @@ public class InstanceOfExpr extends Expression
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public InstanceOfExpr(TokenRange tokenRange, Expression expression, ReferenceType type, PatternExpr pattern) {
+    public InstanceOfExpr(
+            @Nullable TokenRange tokenRange, Expression expression, ReferenceType type, @Nullable PatternExpr pattern) {
         super(tokenRange);
         setExpression(expression);
         setType(type);
@@ -138,13 +139,14 @@ public class InstanceOfExpr extends Expression
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

@@ -18,6 +18,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.ModuleExportsDirectiveMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -48,7 +49,7 @@ public class ModuleExportsDirective extends ModuleDirective implements NodeWithN
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public ModuleExportsDirective(TokenRange tokenRange, Name name, NodeList<Name> moduleNames) {
+    public ModuleExportsDirective(@Nullable TokenRange tokenRange, Name name, NodeList<Name> moduleNames) {
         super(tokenRange);
         setName(name);
         setModuleNames(moduleNames);
@@ -57,13 +58,14 @@ public class ModuleExportsDirective extends ModuleDirective implements NodeWithN
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

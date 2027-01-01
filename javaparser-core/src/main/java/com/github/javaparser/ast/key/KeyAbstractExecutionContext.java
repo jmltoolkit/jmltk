@@ -13,6 +13,7 @@ import com.github.javaparser.ast.visitor.GenericVisitor;
 import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.KeyAbstractExecutionContextMetaModel;
+import org.jspecify.annotations.Nullable;
 
 /**
  * @author Alexander Weigl
@@ -29,7 +30,7 @@ public abstract class KeyAbstractExecutionContext extends Node {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyAbstractExecutionContext(TokenRange tokenRange) {
+    public KeyAbstractExecutionContext(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

@@ -17,6 +17,7 @@ import com.github.javaparser.resolution.Resolvable;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedAnnotationDeclaration;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -47,7 +48,7 @@ public abstract class AnnotationExpr extends Expression
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public AnnotationExpr(TokenRange tokenRange, Name name) {
+    public AnnotationExpr(@Nullable TokenRange tokenRange, Name name) {
         super(tokenRange);
         setName(name);
         customInitialization();

@@ -19,6 +19,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlSimpleExprClauseMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -41,7 +42,8 @@ public class JmlSimpleExprClause extends JmlClause {
     private Expression expression;
 
     @AllFieldsConstructor
-    public JmlSimpleExprClause(JmlClauseKind kind, SimpleName name, NodeList<SimpleName> heaps, Expression expression) {
+    public JmlSimpleExprClause(
+            JmlClauseKind kind, @Nullable SimpleName name, NodeList<SimpleName> heaps, Expression expression) {
         this(null, kind, name, heaps, expression);
     }
 
@@ -53,12 +55,12 @@ public class JmlSimpleExprClause extends JmlClause {
         this(range, kind, (SimpleName) null, expr);
     }
 
-    public JmlSimpleExprClause(TokenRange range, JavaToken kind, SimpleName name, Expression expr) {
+    public JmlSimpleExprClause(TokenRange range, JavaToken kind, @Nullable SimpleName name, Expression expr) {
         this(range, new JmlClauseKind(kind), name, new NodeList<>(), expr);
     }
 
     public JmlSimpleExprClause(
-            TokenRange range, JavaToken kind, SimpleName name, NodeList<SimpleName> heaps, Expression expr) {
+            TokenRange range, JavaToken kind, @Nullable SimpleName name, NodeList<SimpleName> heaps, Expression expr) {
         this(range, new JmlClauseKind(kind), name, heaps, expr);
     }
 
@@ -104,13 +106,14 @@ public class JmlSimpleExprClause extends JmlClause {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 
@@ -160,9 +163,9 @@ public class JmlSimpleExprClause extends JmlClause {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlSimpleExprClause(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             JmlClauseKind kind,
-            SimpleName name,
+            @Nullable SimpleName name,
             NodeList<SimpleName> heaps,
             Expression expression) {
         super(tokenRange, kind, name);

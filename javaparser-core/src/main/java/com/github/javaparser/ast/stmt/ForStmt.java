@@ -106,9 +106,9 @@ public class ForStmt extends Statement implements NodeWithBody<ForStmt>, NodeWit
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ForStmt(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             NodeList<Expression> initialization,
-            Expression compare,
+            @Nullable Expression compare,
             NodeList<Expression> update,
             Statement body,
             NodeList<JmlContract> contracts) {
@@ -123,13 +123,14 @@ public class ForStmt extends Statement implements NodeWithBody<ForStmt>, NodeWit
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

@@ -55,7 +55,8 @@ public class JmlLabeledClause extends JmlClause implements NodeWithExpression<Jm
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlLabeledClause(TokenRange tokenRange, JmlClauseKind kind, SimpleName label, Expression expression) {
+    public JmlLabeledClause(
+            @Nullable TokenRange tokenRange, JmlClauseKind kind, @Nullable SimpleName label, Expression expression) {
         super(tokenRange, kind);
         setLabel(label);
         setExpression(expression);
@@ -68,13 +69,14 @@ public class JmlLabeledClause extends JmlClause implements NodeWithExpression<Jm
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

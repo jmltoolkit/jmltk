@@ -8,6 +8,7 @@ on:
       - main
       - devel
       - 'releases/*'
+      - 'prereleases/*'
     paths-ignore:
       - '**.md'
 
@@ -23,6 +24,10 @@ on:
       - 'gradle/**'
       - 'scripts/**'
       - '.github/workflows/**'
+
+  # Run the macOS and Windows jobs nightly; Ubuntu runs on every trigger.
+  schedule:
+    - cron: '0 3 * * *'
 
   # Enable manual triggering (important for contributors to enable a check on their fork)
   workflow_dispatch:
@@ -44,10 +49,12 @@ jobs:
   # alone. The step bound is below the job bound so a hang fails the step with
   # its log retained instead of cancelling the whole job.
   #
-  # Ubuntu runs first and gates the other platforms. The macOS and Windows VCG
-  # jobs are advisory: they run after Ubuntu passes, but a runner-capacity
-  # cancellation or slow Windows solver test cannot fail the workflow once the
-  # required Ubuntu checks are green.
+  # Ubuntu runs on every trigger and gates the other platforms. The macOS and
+  # Windows jobs only run nightly, on pushes to prerelease/release branches, and
+  # on manual dispatch. The macOS and Windows VCG jobs are advisory: they run
+  # after Ubuntu passes, but a runner-capacity cancellation or slow Windows
+  # solver test cannot fail the workflow once the required Ubuntu checks are
+  # green.
   gradle_test_vcg_ubuntu:
     name: gradle_test_vcg (${{ matrix.os }}, ${{ matrix.jdk }})
     strategy:
@@ -128,6 +135,7 @@ jobs:
 
   gradle_test_vcg_other:
     name: gradle_test_vcg (${{ matrix.os }}, ${{ matrix.jdk }})
+    if: &run_other_os ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (startsWith(github.ref_name, 'releases/') || startsWith(github.ref_name, 'prereleases/'))) }}
     needs: gradle_test_vcg_ubuntu
     continue-on-error: true
     strategy:
@@ -152,12 +160,13 @@ jobs:
       - *test_vcg
       - *upload_vcg_reports
 
-  gradle_test_rest:
+  gradle_test_rest_ubuntu:
+    name: gradle_test_rest (${{ matrix.os }}, ${{ matrix.jdk }})
     strategy:
       ## Optionally cancel all other combinations if one fails
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest , macos-26-intel, windows-latest ]
+        os: [ ubuntu-latest ]
         jdk: [ 21 ]
 
     env:
@@ -175,25 +184,29 @@ jobs:
 
       - *checkz3
 
-      - name: Test remaining modules with Gradle
+      - &test_rest
+        name: Test remaining modules with Gradle
         timeout-minutes: 30
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |
           ./gradlew --continue --parallel -PtestMethodTimeout=8m test -x :tools:vcg:test
 
-      - name: Assemble full version for shell testing
+      - &assemble_cli
+        name: Assemble full version for shell testing
         timeout-minutes: 5
         run: |
           ./gradlew --continue --parallel :tools:cli:installDist
 
-      - name: Run shell scripts
+      - &run_shell_scripts
+        name: Run shell scripts
         timeout-minutes: 10
         # Pass the directory, not a glob: pwsh on Windows does not expand '**' and
         # the script already recurses over the test files itself.
         run: python3 scripts/shelltester.py tools/cli/shell-tests
 
-      - name: Upload test reports and shell diffs
+      - &upload_rest_reports
+        name: Upload test reports and shell diffs
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -205,6 +218,34 @@ jobs:
           if-no-files-found: ignore
           compression-level: '9'
           retention-days: 7
+
+  gradle_test_rest_other:
+    name: gradle_test_rest (${{ matrix.os }}, ${{ matrix.jdk }})
+    if: *run_other_os
+    strategy:
+      ## Optionally cancel all other combinations if one fails
+      fail-fast: false
+      matrix:
+        os: [ macos-26-intel, windows-latest ]
+        jdk: [ 21 ]
+
+    env:
+      OS: ${{ matrix.os }}
+      JDK: ${{ matrix.jdk }}
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+
+    steps:
+      - *checkout
+      - *setupjava
+      - *checkjava
+      - *setupz3
+      - *checkz3
+      - *test_rest
+      - *assemble_cli
+      - *run_shell_scripts
+      - *upload_rest_reports
 
   gradle_test_on_branch:
     # Disabled by request; the merge-queue job still runs the test suite.

@@ -7447,10 +7447,18 @@ JmlContract JmlLoopContract():
   SimpleName name = null;
   JavaToken begin;
   JmlClause clause;
+  NodeList<Modifier> modifiers = new NodeList<>();
   NodeList<JmlClause> clauses = new NodeList<>();
 }
 {
 	<LOOP_CONTRACT> { begin=token(); }
+	(
+	  ( "public"  { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PUBLIC));  }
+	  | "private" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PRIVATE)); }
+	  | "package" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.JML_PACKAGE)); }
+	  | "protected" { add(modifiers, new Modifier(tokenRange(), Modifier.DefaultKeyword.PROTECTED)); }
+	  )
+	)?
 	[ b=JmlBehavior() ]
 	[LOOKAHEAD(2) name=SimpleName() ":"]
 	(
@@ -7459,7 +7467,7 @@ JmlContract JmlLoopContract():
 	    clause=JmlLoopInvClauses() {clauses.add(clause);}
 	)*
 	{ return new JmlContract(range(begin, token()), new NodeList<>(),
-                              ContractType.LOOP, b, name, new NodeList<>(),
+                              ContractType.LOOP, b, name, modifiers,
                               clauses, new NodeList<>());
     }
 }

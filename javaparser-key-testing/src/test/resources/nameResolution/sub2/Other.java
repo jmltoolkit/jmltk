@@ -5,4 +5,7 @@ public class Other {
     public void setOther(int val) {
 	this.other = val;
     }
+    public int getOther() {
+        return other;
+    }
 }

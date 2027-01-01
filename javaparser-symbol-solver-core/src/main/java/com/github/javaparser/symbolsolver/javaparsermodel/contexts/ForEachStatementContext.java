@@ -6,41 +6,21 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.VariableDeclarator;
-import com.github.javaparser.ast.stmt.BlockStmt;
+import com.github.javaparser.ast.jml.clauses.JmlContract;
 import com.github.javaparser.ast.stmt.ForEachStmt;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserSymbolDeclaration;
 
 import java.util.Collections;
 import java.util.List;
-
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 public class ForEachStatementContext extends StatementContext<ForEachStmt> {
 
     public ForEachStatementContext(ForEachStmt wrappedNode, TypeSolver typeSolver) {
         super(wrappedNode, typeSolver);
-    }
-
-    @Override
-    public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
-        if (wrappedNode.getVariable().getVariables().size() != 1) {
-            throw new IllegalStateException();
-        }
-        VariableDeclarator variableDeclarator =
-                wrappedNode.getVariable().getVariables().get(0);
-        if (variableDeclarator.getName().getId().equals(name)) {
-            return SymbolReference.solved(JavaParserSymbolDeclaration.localVar(variableDeclarator, typeSolver));
-        }
-        if (demandParentNode(wrappedNode) instanceof BlockStmt) {
-            return StatementContext.solveInBlock(name, typeSolver, wrappedNode);
-        }
-        return solveSymbolInParentContext(name);
     }
 
     @Override
@@ -53,9 +33,13 @@ public class ForEachStatementContext extends StatementContext<ForEachStmt> {
         return solveMethodInParentContext(name, argumentsTypes, false, invocationContext);
     }
 
+    /**
+     * The scope of the local variable declared in the header of an enhanced for statement is the contained statement
+     * (JLS 6.3). For JML it also includes the loop specification (JML reference manual 11.10).
+     */
     @Override
     public List<VariableDeclarator> localVariablesExposedToChild(Node child) {
-        if (child == wrappedNode.getBody()) {
+        if (child == wrappedNode.getBody() || child instanceof JmlContract) {
             return wrappedNode.getVariable().getVariables();
         }
         return Collections.emptyList();

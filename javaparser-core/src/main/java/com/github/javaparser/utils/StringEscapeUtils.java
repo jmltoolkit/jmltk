@@ -55,14 +55,24 @@ public final class StringEscapeUtils {
      * @return a new unescaped {@code String}, {@code null} if null string input
      */
     public static String unescapeJava(final String input) {
-        return UNESCAPE_JAVA.translate(input);
+        return UNESCAPE_JAVA.translate(unescapeUnicode(input));
     }
 
+    /**
+     * Interprets the escape sequences of a text block whose Unicode escapes are already translated (JLS 3.10.7).
+     */
     public static String unescapeJavaTextBlock(final String input) {
         return UNESCAPE_JAVA_TEXT_BLOCK.translate(input);
     }
 
-    // TODO do we need to integrate /s escape sequence because there is a compilation error?
+    /**
+     * Translates the Unicode escapes of a {@code String}. They are translated before the other escape sequences, and the
+     * second of two backslashes does not begin a Unicode escape (JLS 3.3).
+     */
+    public static String unescapeUnicode(final String input) {
+        return UNESCAPE_UNICODE.translate(input);
+    }
+
     private static final LookupTranslator JAVA_CTRL_CHARS_UNESCAPE = new LookupTranslator(
             new String[][] {{"\\b", "\b"}, {"\\n", "\n"}, {"\\t", "\t"}, {"\\f", "\f"}, {"\\r", "\r"}});
 
@@ -72,19 +82,18 @@ public final class StringEscapeUtils {
     private static final CharSequenceTranslator ESCAPE_JAVA = new AggregateTranslator(
             new LookupTranslator(new String[][] {{"\"", "\\\""}, {"\\", "\\\\"}}), JAVA_CTRL_CHARS_ESCAPE);
 
+    private static final CharSequenceTranslator UNESCAPE_UNICODE =
+            new AggregateTranslator(new LookupTranslator(new String[][] {{"\\\\", "\\\\"}}), new UnicodeUnescaper());
+
     private static final CharSequenceTranslator UNESCAPE_JAVA = new AggregateTranslator(
-            new OctalUnescaper(),
-            new UnicodeUnescaper(),
-            JAVA_CTRL_CHARS_UNESCAPE,
-            new LookupTranslator(new String[][] {{"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}}));
+            new OctalUnescaper(), JAVA_CTRL_CHARS_UNESCAPE, new LookupTranslator(new String[][] {
+                {"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}, {"\\s", " "}
+            }));
 
     private static final CharSequenceTranslator UNESCAPE_JAVA_TEXT_BLOCK = new AggregateTranslator(
-            new OctalUnescaper(),
-            new UnicodeUnescaper(),
-            JAVA_CTRL_CHARS_UNESCAPE,
-            new LookupTranslator(
-                    new String[][] {{"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}, {"\\s", " "}, {"\\\n", ""}
-                    }));
+            new OctalUnescaper(), JAVA_CTRL_CHARS_UNESCAPE, new LookupTranslator(new String[][] {
+                {"\\\\", "\\"}, {"\\\"", "\""}, {"\\'", "'"}, {"\\", ""}, {"\\s", " "}, {"\\\n", ""}
+            }));
 
     /**
      * Adapted from apache commons-lang3 project.

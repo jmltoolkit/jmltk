@@ -293,13 +293,8 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
     }
 
     @Override
-    public ResolvedFieldDeclaration getField(String name) {
-        return reflectionClassAdapter.getField(name);
-    }
-
-    @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        return reflectionClassAdapter.getAllFields();
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        return reflectionClassAdapter.getDeclaredFields();
     }
 
     @Override
@@ -315,11 +310,6 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
     @Override
     public boolean hasDirectlyAnnotation(String canonicalName) {
         return reflectionClassAdapter.hasDirectlyAnnotation(canonicalName);
-    }
-
-    @Override
-    public boolean hasField(String name) {
-        return reflectionClassAdapter.hasField(name);
     }
 
     @Override
@@ -381,6 +371,11 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
     }
 
     @Override
+    public boolean isStatic() {
+        return Modifier.isStatic(clazz.getModifiers());
+    }
+
+    @Override
     public List<ResolvedConstructorDeclaration> getConstructors() {
         return reflectionClassAdapter.getConstructors();
     }
@@ -392,9 +387,7 @@ public class ReflectionClassDeclaration extends AbstractClassDeclaration
 
     @Override
     public Set<ResolvedReferenceTypeDeclaration> internalTypes() {
-        return Arrays.stream(this.clazz.getDeclaredClasses())
-                .map(ic -> ReflectionFactory.typeDeclarationFor(ic, typeSolver))
-                .collect(Collectors.toSet());
+        return reflectionClassAdapter.internalTypes();
     }
 
     ///

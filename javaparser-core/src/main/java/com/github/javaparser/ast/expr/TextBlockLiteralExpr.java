@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static com.github.javaparser.utils.StringEscapeUtils.unescapeJavaTextBlock;
+import static com.github.javaparser.utils.StringEscapeUtils.unescapeUnicode;
 import static java.util.stream.Collectors.joining;
 import static java.util.stream.IntStream.range;
 
@@ -140,10 +141,11 @@ public class TextBlockLiteralExpr extends LiteralStringValueExpr {
     }
 
     /**
-     * @return The algorithm from String::translateEscapes in JDK 13.
+     * @return the content after the translation of the Unicode escapes (JLS 3.3), the removal of the incidental white
+     * space and the interpretation of the escape sequences (JLS 3.10.6).
      */
     public String translateEscapes() {
-        return unescapeJavaTextBlock(stripIndent());
+        return unescapeJavaTextBlock(unescapeUnicode(getValue()).stripIndent());
     }
 
     /**

@@ -9,66 +9,22 @@ import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.VariableDeclarationExpr;
-import com.github.javaparser.ast.stmt.BlockStmt;
 import com.github.javaparser.ast.stmt.TryStmt;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
-import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedType;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserSymbolDeclaration;
 
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Optional;
 import java.util.stream.Collectors;
-
-import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
 public class TryWithResourceContext extends StatementContext<TryStmt> {
 
     public TryWithResourceContext(TryStmt wrappedNode, TypeSolver typeSolver) {
         super(wrappedNode, typeSolver);
-    }
-
-    @Override
-    public Optional<Value> solveSymbolAsValue(String name) {
-        for (Expression expr : wrappedNode.getResources()) {
-            if (expr instanceof VariableDeclarationExpr) {
-                for (VariableDeclarator v : ((VariableDeclarationExpr) expr).getVariables()) {
-                    if (v.getName().getIdentifier().equals(name)) {
-                        ResolvedValueDeclaration decl = JavaParserSymbolDeclaration.localVar(v, typeSolver);
-                        return Optional.of(Value.from(decl));
-                    }
-                }
-            }
-        }
-
-        if (demandParentNode(wrappedNode) instanceof BlockStmt) {
-            return StatementContext.solveInBlockAsValue(name, typeSolver, wrappedNode);
-        }
-        return solveSymbolAsValueInParentContext(name);
-    }
-
-    @Override
-    public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
-        for (Expression expr : wrappedNode.getResources()) {
-            if (expr instanceof VariableDeclarationExpr) {
-                for (VariableDeclarator v : ((VariableDeclarationExpr) expr).getVariables()) {
-                    if (v.getName().getIdentifier().equals(name)) {
-                        return SymbolReference.solved(JavaParserSymbolDeclaration.localVar(v, typeSolver));
-                    }
-                }
-            }
-        }
-
-        if (demandParentNode(wrappedNode) instanceof BlockStmt) {
-            return StatementContext.solveInBlock(name, typeSolver, wrappedNode);
-        }
-        return solveSymbolInParentContext(name);
     }
 
     @Override

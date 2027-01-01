@@ -9,7 +9,7 @@ import java.util.List;
 /**
  * @author Federico Tomassetti
  */
-public interface ResolvedAnnotationDeclaration extends ResolvedReferenceTypeDeclaration {
+public interface ResolvedAnnotationDeclaration extends ResolvedReferenceTypeDeclaration, HasAccessSpecifier {
 
     @Override
     default boolean isAnnotation() {

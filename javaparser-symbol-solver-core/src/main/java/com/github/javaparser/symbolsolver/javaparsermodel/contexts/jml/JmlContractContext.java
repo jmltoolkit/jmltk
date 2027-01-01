@@ -4,6 +4,7 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts.jml;
 
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.jml.clauses.JmlClause;
@@ -25,10 +26,16 @@ public class JmlContractContext extends AbstractJavaParserContext<JmlContract> {
         super(wrappedNode, typeSolver);
     }
 
+    /**
+     * Only old and forall clauses can introduce names in contracts. The scope of such a name begins with the textual
+     * position of its clause (JML reference manual, 8.6.7).
+     */
     @Override
-    public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
-        // Only old and forall clauses can introduce names in contracts!
+    protected SymbolReference<? extends ResolvedValueDeclaration> solveSymbolExposedToChild(String name, Node child) {
         for (JmlClause clause : wrappedNode.getClauses()) {
+            if (clause == child) {
+                break;
+            }
             if (clause instanceof JmlForallClause) {
                 JmlForallClause forall = (JmlForallClause) clause;
                 for (Parameter variable : forall.getBoundedVariables()) {
@@ -48,6 +55,6 @@ public class JmlContractContext extends AbstractJavaParserContext<JmlContract> {
         }
 
         // Fallback to default implementation to find non-here defined names.
-        return super.solveSymbol(name);
+        return super.solveSymbolExposedToChild(name, child);
     }
 }

@@ -7,17 +7,12 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.TypePatternExpr;
-import com.github.javaparser.ast.expr.VariableDeclarationExpr;
 import com.github.javaparser.ast.stmt.BlockStmt;
-import com.github.javaparser.ast.stmt.ExpressionStmt;
-import com.github.javaparser.ast.stmt.Statement;
-import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 
-import java.util.Collections;
-import java.util.LinkedList;
 import java.util.List;
+import java.util.Optional;
 
 public class BlockStmtContext extends StatementContext<BlockStmt> {
 
@@ -26,30 +21,13 @@ public class BlockStmtContext extends StatementContext<BlockStmt> {
     }
 
     @Override
-    public List<VariableDeclarator> localVariablesExposedToChild(Node child) {
-        int position = wrappedNode.getStatements().indexOf(child);
-        if (position == -1) {
-            throw new RuntimeException();
-        }
-        List<VariableDeclarator> variableDeclarators = new LinkedList<>();
-        for (int i = position - 1; i >= 0; i--) {
-            variableDeclarators.addAll(localVariablesDeclaredIn(wrappedNode.getStatement(i)));
-        }
-        return variableDeclarators;
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return localTypeDeclaredBefore(name, child, wrappedNode.getStatements(), typeSolver);
     }
 
-    private List<VariableDeclarator> localVariablesDeclaredIn(Statement statement) {
-        if (statement instanceof ExpressionStmt) {
-            ExpressionStmt expressionStmt = (ExpressionStmt) statement;
-            if (expressionStmt.getExpression() instanceof VariableDeclarationExpr) {
-                VariableDeclarationExpr variableDeclarationExpr =
-                        (VariableDeclarationExpr) expressionStmt.getExpression();
-                List<VariableDeclarator> variableDeclarators = new LinkedList<>();
-                variableDeclarators.addAll(variableDeclarationExpr.getVariables());
-                return variableDeclarators;
-            }
-        }
-        return Collections.emptyList();
+    @Override
+    public List<VariableDeclarator> localVariablesExposedToChild(Node child) {
+        return localVariablesDeclaredBefore(child, wrappedNode.getStatements());
     }
 
     /**
@@ -61,19 +39,6 @@ public class BlockStmtContext extends StatementContext<BlockStmt> {
      */
     @Override
     public List<TypePatternExpr> typePatternExprsExposedToChild(Node child) {
-        int position = wrappedNode.getStatements().indexOf(child);
-        if (position == -1) {
-            throw new RuntimeException();
-        }
-        List<TypePatternExpr> patternExprs = new LinkedList<>();
-        for (int i = position - 1; i >= 0; i--) {
-            Context context = JavaParserFactory.getContext(wrappedNode.getStatement(i), typeSolver);
-            if (!(context instanceof StatementContext)) {
-                throw new IllegalStateException("Got non-statement context for statement");
-            }
-            List<TypePatternExpr> introducedPatterns = ((StatementContext<?>) context).getIntroducedTypePatterns();
-            patternExprs.addAll(introducedPatterns);
-        }
-        return patternExprs;
+        return typePatternExprsIntroducedBefore(child, wrappedNode.getStatements(), typeSolver);
     }
 }

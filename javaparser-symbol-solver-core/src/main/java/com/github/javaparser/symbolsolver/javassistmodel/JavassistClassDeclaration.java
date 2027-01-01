@@ -9,7 +9,6 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.model.LambdaArgumentTypePlaceholder;
 import com.github.javaparser.resolution.model.SymbolReference;
@@ -26,6 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 import javassist.CtClass;
 import javassist.CtField;
+import javassist.Modifier;
 
 /**
  * @author Federico Tomassetti
@@ -96,13 +96,13 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
 
     @Override
     public String getPackageName() {
-        return ctClass.getPackageName();
+        return javassistTypeDeclarationAdapter.getPackageName();
     }
 
     @Override
     public String getClassName() {
         String className = ctClass.getName().replace('$', '.');
-        if (getPackageName() != null) {
+        if (!getPackageName().isEmpty()) {
             return className.substring(getPackageName().length() + 1);
         }
         return className;
@@ -225,7 +225,7 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
     }
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
         return javassistTypeDeclarationAdapter.getDeclaredFields();
     }
 
@@ -286,6 +286,11 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
     }
 
     @Override
+    public boolean isStatic() {
+        return Modifier.isStatic(ctClass.getModifiers());
+    }
+
+    @Override
     public List<ResolvedConstructorDeclaration> getConstructors() {
         return javassistTypeDeclarationAdapter.getConstructors();
     }
@@ -302,22 +307,11 @@ public class JavassistClassDeclaration extends AbstractClassDeclaration
 
     @Override
     public ResolvedReferenceTypeDeclaration getInternalType(String name) {
-        /*
-        The name of the ReferenceTypeDeclaration could be composed of the internal class and the outer class, e.g. A$B. That's why we search the internal type in the ending part.
-        In case the name is composed of the internal type only, i.e. f.getName() returns B, it will also works.
-         */
-        Optional<ResolvedReferenceTypeDeclaration> type = this.internalTypes().stream()
-                .filter(f -> f.getName().endsWith(name))
-                .findFirst();
-        return type.orElseThrow(() -> new UnsolvedSymbolException("Internal type not found: " + name));
+        return javassistTypeDeclarationAdapter.getInternalType(name);
     }
 
     @Override
     public boolean hasInternalType(String name) {
-        /*
-        The name of the ReferenceTypeDeclaration could be composed of the internal class and the outer class, e.g. A$B. That's why we search the internal type in the ending part.
-        In case the name is composed of the internal type only, i.e. f.getName() returns B, it will also works.
-         */
-        return this.internalTypes().stream().anyMatch(f -> f.getName().endsWith(name));
+        return javassistTypeDeclarationAdapter.hasInternalType(name);
     }
 }

@@ -16,7 +16,6 @@ import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 
 import java.util.Optional;
 
-import static com.github.javaparser.ast.Modifier.DefaultKeyword.STATIC;
 import static com.github.javaparser.ast.Modifier.DefaultKeyword.VOLATILE;
 import static com.github.javaparser.resolution.Navigator.demandParentNode;
 
@@ -54,7 +53,7 @@ public class JavaParserFieldDeclaration implements ResolvedFieldDeclaration {
 
     @Override
     public boolean isStatic() {
-        return wrappedNode.hasModifier(STATIC);
+        return wrappedNode.isStatic();
     }
 
     @Override
@@ -87,7 +86,7 @@ public class JavaParserFieldDeclaration implements ResolvedFieldDeclaration {
 
     @Override
     public AccessSpecifier accessSpecifier() {
-        return wrappedNode.getAccessSpecifier();
+        return wrappedNode.isPublic() ? AccessSpecifier.PUBLIC : wrappedNode.getAccessSpecifier();
     }
 
     @Override

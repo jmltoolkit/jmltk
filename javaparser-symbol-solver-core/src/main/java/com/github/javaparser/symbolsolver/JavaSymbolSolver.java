@@ -9,6 +9,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.jml.NodeWithJmlTags;
+import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
 import com.github.javaparser.ast.stmt.CatchClause;
 import com.github.javaparser.ast.stmt.ExplicitConstructorInvocationStmt;
 import com.github.javaparser.ast.type.Type;
@@ -104,7 +105,8 @@ public class JavaSymbolSolver implements SymbolResolver {
     }
 
     private boolean inJml(Node node) {
-        if (node instanceof NodeWithJmlTags) return true;
+        // the statements between the JML markers begin and end are Java statements (JML reference manual, 11.12)
+        if (node instanceof NodeWithJmlTags && !(node instanceof JmlRefiningStmt)) return true;
         if (node.hasParentNode()) return inJml(node.getParentNode().get());
         return false;
     }

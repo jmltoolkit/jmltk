@@ -7,7 +7,9 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.TypePatternExpr;
+import com.github.javaparser.ast.stmt.BlockStmt;
 import com.github.javaparser.ast.stmt.IfStmt;
+import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.NormalCompletionVisitor;
@@ -67,28 +69,47 @@ public class IfStatementContext extends StatementContext<IfStmt> {
      * - A pattern variable is introduced by if (e) S else T iff either:
      *   - It is introduced by e when true, and S can complete normally, and T cannot complete normally; or
      *   - It is introduced by e when false, and S cannot complete normally, and T can complete normally.
+     *
+     * The result also contains the pattern variables for which this cannot be determined.
      */
     @Override
     public List<TypePatternExpr> getIntroducedTypePatterns() {
+        return getIntroducedTypePatterns(true);
+    }
+
+    /**
+     * Returns the pattern variables introduced by this statement. One of its statements can complete normally, since the
+     * statement behind it would be unreachable otherwise.
+     *
+     * @param undetermined whether the result contains the pattern variables if it cannot be determined which of the
+     *     statements can complete normally
+     */
+    List<TypePatternExpr> getIntroducedTypePatterns(boolean undetermined) {
         PatternVariableVisitor variableVisitor = new PatternVariableVisitor();
         Expression condition = wrappedNode.getCondition();
         PatternVariableResult patternsInScope = condition.accept(variableVisitor, null);
 
-        NormalCompletionVisitor completionVisitor = new NormalCompletionVisitor();
-        boolean thenCanCompleteNormally = wrappedNode.getThenStmt().accept(completionVisitor, null);
+        Statement thenStatement = wrappedNode.getThenStmt();
         // If there is no else block, then we can treat it as an empty block which can complete normally by definition
-        boolean elseCanCompleteNormally = !wrappedNode.getElseStmt().isPresent()
-                || wrappedNode.getElseStmt().get().accept(completionVisitor, null);
+        Statement elseStatement = wrappedNode.getElseStmt().orElseGet(BlockStmt::new);
 
-        if (thenCanCompleteNormally && !elseCanCompleteNormally) {
+        if (!patternsInScope.getVariablesIntroducedIfTrue().isEmpty()
+                && canCompleteNormally(thenStatement, false)
+                && !canCompleteNormally(elseStatement, undetermined)) {
             return patternsInScope.getVariablesIntroducedIfTrue();
         }
 
-        if (!thenCanCompleteNormally && elseCanCompleteNormally) {
+        if (!patternsInScope.getVariablesIntroducedIfFalse().isEmpty()
+                && !canCompleteNormally(thenStatement, undetermined)
+                && canCompleteNormally(elseStatement, false)) {
             return patternsInScope.getVariablesIntroducedIfFalse();
         }
 
         return Collections.emptyList();
+    }
+
+    private boolean canCompleteNormally(Statement statement, boolean undetermined) {
+        return statement.accept(new NormalCompletionVisitor(typeSolver, undetermined), null);
     }
 
     /**

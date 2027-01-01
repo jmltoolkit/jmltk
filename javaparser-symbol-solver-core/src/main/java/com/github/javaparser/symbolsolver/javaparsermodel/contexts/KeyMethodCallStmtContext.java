@@ -18,7 +18,6 @@ import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 
@@ -31,7 +30,7 @@ import java.util.Optional;
  * @author Alexander Weigl
  * @version 1 (3/14/26)
  */
-public class KeyMethodCallStmtContext extends AbstractJavaParserContext<KeyMethodCallStmt> {
+public class KeyMethodCallStmtContext extends StatementContext<KeyMethodCallStmt> {
     private final Context context;
     private final String selfName;
     private final ResolvedType selfType;
@@ -77,26 +76,9 @@ public class KeyMethodCallStmtContext extends AbstractJavaParserContext<KeyMetho
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
+    protected SymbolReference<ResolvedTypeDeclaration> solveTypeExposedToChild(
+            String name, List<ResolvedType> typeArguments, Node child, Node node) {
         return context.solveType(name, typeArguments);
-    }
-
-    @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        return context.solveType(name);
-    }
-
-    @Override
-    public Optional<Value> solveSymbolAsValueInParentContext(String name) {
-        return context.solveSymbolAsValueInParentContext(name);
-    }
-
-    @Override
-    public Optional<Value> solveSymbolAsValue(String name) {
-        if (Objects.equals(name, selfName)) {
-            return Optional.of(new Value(selfType, selfName));
-        }
-        return context.solveSymbolAsValue(name);
     }
 
     @Override

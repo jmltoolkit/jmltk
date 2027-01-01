@@ -81,6 +81,26 @@ class FieldDeclarationTest {
         }
     }
 
+    /** The fields of an annotation interface are public, static and final as well (JLS 9.3). */
+    @Test
+    void annotationInterfaceFieldTest() {
+        FieldDeclaration a = parse("@interface A { int a = 1; }")
+                .findFirst(FieldDeclaration.class)
+                .get();
+        assertAll(() -> assertTrue(a.isPublic()), () -> assertTrue(a.isStatic()), () -> assertTrue(a.isFinal()));
+    }
+
+    /** The members of an anonymous class are not members of the enclosing interface. */
+    @Test
+    void anonymousClassFieldInsideInterfaceTest() {
+        FieldDeclaration a = parse("interface A { Object o = new Object() { int a = 1; }; }")
+                .findFirst(
+                        FieldDeclaration.class,
+                        field -> field.getVariable(0).getNameAsString().equals("a"))
+                .get();
+        assertAll(() -> assertFalse(a.isPublic()), () -> assertFalse(a.isStatic()), () -> assertFalse(a.isFinal()));
+    }
+
     /**
      * Regression test for issue #4056.
      */

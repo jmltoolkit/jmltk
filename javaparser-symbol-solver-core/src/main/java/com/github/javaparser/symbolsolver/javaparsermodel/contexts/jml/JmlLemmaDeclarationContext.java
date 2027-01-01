@@ -9,11 +9,8 @@ import com.github.javaparser.ast.jml.body.JmlLemmaDeclaration;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.AbstractJavaParserContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserSymbolDeclaration;
-
-import java.util.Optional;
 
 /**
  * The scope introduced by a JML class-body {@code lemma} declaration: its
@@ -43,15 +40,5 @@ public class JmlLemmaDeclarationContext extends AbstractJavaParserContext<JmlLem
             }
         }
         return solveSymbolInParentContext(name);
-    }
-
-    @Override
-    public Optional<Value> solveSymbolAsValue(String name) {
-        for (Parameter parameter : wrappedNode.getParameters()) {
-            if (parameter.getNameAsString().equals(name)) {
-                return Optional.of(Value.from(JavaParserSymbolDeclaration.parameter(parameter, typeSolver)));
-            }
-        }
-        return solveSymbolAsValueInParentContext(name);
     }
 }

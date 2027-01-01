@@ -14,13 +14,11 @@ import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * @author Fred Lefévère-Laoide
@@ -42,19 +40,6 @@ public class CatchClauseContext extends AbstractJavaParserContext<CatchClause> {
 
         // if nothing is found we should ask the parent context
         return solveSymbolInParentContext(name);
-    }
-
-    @Override
-    public final Optional<Value> solveSymbolAsValue(String name) {
-        SymbolDeclarator sb = JavaParserFactory.getSymbolDeclarator(wrappedNode.getParameter(), typeSolver);
-        Optional<Value> symbolReference = solveWithAsValue(sb, name);
-        if (symbolReference.isPresent()) {
-            // Perform parameter type substitution as needed
-            return symbolReference;
-        }
-
-        // if nothing is found we should ask the parent context
-        return solveSymbolAsValueInParentContext(name);
     }
 
     @Override

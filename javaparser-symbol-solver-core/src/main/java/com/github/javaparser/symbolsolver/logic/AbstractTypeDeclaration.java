@@ -5,6 +5,7 @@
 package com.github.javaparser.symbolsolver.logic;
 
 import com.github.javaparser.resolution.MethodUsage;
+import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
@@ -16,6 +17,7 @@ import com.github.javaparser.utils.Pair;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -26,6 +28,21 @@ import java.util.Set;
  * @author Federico Tomassetti
  */
 public abstract class AbstractTypeDeclaration implements ResolvedReferenceTypeDeclaration {
+
+    /**
+     * Return a list of the declared fields and of all fields of the supertypes. A class that does not override this
+     * method overrides {@link #getDeclaredFields()}.
+     */
+    @Override
+    public List<ResolvedFieldDeclaration> getAllFields() {
+        List<ResolvedFieldDeclaration> fields = new ArrayList<>(getDeclaredFields());
+        for (ResolvedReferenceType ancestor : getAncestors(true)) {
+            ancestor.getTypeDeclaration().get().getAllFields().stream()
+                    .map(ancestor::useThisTypeParametersOnTheGivenField)
+                    .forEach(fields::add);
+        }
+        return fields;
+    }
 
     /*
      * Returns all methods which have distinct "enhanced" signature declared in this type and all members.

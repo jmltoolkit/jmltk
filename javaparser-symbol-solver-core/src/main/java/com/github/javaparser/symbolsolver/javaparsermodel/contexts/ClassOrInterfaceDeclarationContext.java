@@ -10,7 +10,6 @@ import com.github.javaparser.ast.type.TypeParameter;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.Value;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.resolution.types.ResolvedTypeVariable;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
@@ -56,18 +55,6 @@ public class ClassOrInterfaceDeclarationContext extends AbstractJavaParserContex
     }
 
     @Override
-    public Optional<Value> solveSymbolAsValue(String name) {
-        if (typeSolver == null) throw new IllegalArgumentException();
-
-        if (this.getDeclaration().hasField(name)) {
-            return Optional.of(Value.from(this.getDeclaration().getField(name)));
-        }
-
-        // then to parent
-        return solveSymbolAsValueInParentContext(name);
-    }
-
-    @Override
     public Optional<ResolvedType> solveGenericType(String name) {
         // First check if the method-like declaration has type parameters defined.
         // For example: {@code public <T> boolean containsAll(Collection<T> c);}
@@ -82,8 +69,8 @@ public class ClassOrInterfaceDeclarationContext extends AbstractJavaParserContex
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        return javaParserTypeDeclarationAdapter.solveType(name, typeArguments);
+    protected Optional<? extends ResolvedTypeDeclaration> typeExposedToChild(String name, Node child) {
+        return javaParserTypeDeclarationAdapter.typeExposedToChild(name, child);
     }
 
     @Override

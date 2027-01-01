@@ -55,4 +55,20 @@ class CharLiteralExprTest {
                 .asCharLiteralExpr();
         assertEquals("\\'", c.getValue());
     }
+
+    @Test
+    void spaceEscapeIsTranslated() {
+        // JLS 3.10.7: \s is an escape sequence for a space in character literals too
+        CharLiteralExpr c = parseExpression("'\\s'");
+        assertEquals("\\s", c.getValue());
+        assertEquals(' ', c.asChar());
+    }
+
+    @Test
+    void unicodeEscapeIsTranslatedBeforeEscapeSequence() {
+        // JLS 3.3: the Unicode escape of the backslash begins the escape sequence \n
+        CharLiteralExpr c = parseExpression("'\\u005cn'");
+        assertEquals("\\u005cn", c.getValue());
+        assertEquals('\n', c.asChar());
+    }
 }

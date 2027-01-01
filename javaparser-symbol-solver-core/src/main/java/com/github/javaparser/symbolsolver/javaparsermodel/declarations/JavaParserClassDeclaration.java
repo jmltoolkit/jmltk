@@ -14,13 +14,11 @@ import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.model.typesystem.LazyType;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionCapability;
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
-import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.logic.AbstractClassDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
@@ -84,55 +82,8 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
     ///
 
     @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
-        List<ResolvedFieldDeclaration> fields = javaParserTypeAdapter.getFieldsForDeclaredVariables();
-
-        getAncestors(true).stream()
-                .filter(ancestor -> ancestor.getTypeDeclaration().isPresent())
-                .forEach(ancestor -> ancestor.getTypeDeclaration()
-                        .get()
-                        .getAllFields()
-                        .forEach(f -> {
-                            fields.add(new ResolvedFieldDeclaration() {
-
-                                @Override
-                                public AccessSpecifier accessSpecifier() {
-                                    return f.accessSpecifier();
-                                }
-
-                                @Override
-                                public String getName() {
-                                    return f.getName();
-                                }
-
-                                @Override
-                                public ResolvedType getType() {
-                                    return ancestor.useThisTypeParametersOnTheGivenType(f.getType());
-                                }
-
-                                @Override
-                                public boolean isStatic() {
-                                    return f.isStatic();
-                                }
-
-                                @Override
-                                public boolean isVolatile() {
-                                    return f.isVolatile();
-                                }
-
-                                @Override
-                                public ResolvedTypeDeclaration declaringType() {
-                                    return f.declaringType();
-                                }
-
-                                @Override
-                                public Optional<Node> toAst() {
-                                    return f.toAst();
-                                }
-                            });
-                        }));
-
-        return fields;
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
+        return javaParserTypeAdapter.getFieldsForDeclaredVariables();
     }
 
     ///
@@ -183,8 +134,8 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
             // All objects implicitly extend java.lang.Object -- inject it here (only when this isn't java.lang.Object)
             return Optional.of(object());
         }
-        return Optional.of(
-                toReferenceType(wrappedNode.getExtendedTypes().getOFirst().get()));
+        return Optional.of(javaParserTypeAdapter.toReferenceType(
+                wrappedNode.getExtendedTypes().getOFirst().get()));
     }
 
     @Override
@@ -193,7 +144,7 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
         // TODO FIXME: Remove null check -- should be an empty list...
         if (wrappedNode.getImplementedTypes() != null) {
             for (ClassOrInterfaceType t : wrappedNode.getImplementedTypes()) {
-                interfaces.add(toReferenceType(t));
+                interfaces.add(javaParserTypeAdapter.toReferenceType(t));
             }
         }
         return interfaces;
@@ -294,24 +245,7 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
      */
     @Deprecated
     public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        if (this.wrappedNode.getName().getId().equals(name)) {
-            return SymbolReference.solved(this);
-        }
-        SymbolReference<ResolvedTypeDeclaration> ref = javaParserTypeAdapter.solveType(name);
-        if (ref.isSolved()) {
-            return ref;
-        }
-
-        String prefix = wrappedNode.getName().asString() + ".";
-        if (name.startsWith(prefix) && name.length() > prefix.length()) {
-            return new JavaParserClassDeclaration(this.wrappedNode, typeSolver)
-                    .solveType(name.substring(prefix.length()));
-        }
-
-        return getContext()
-                .getParent()
-                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                .solveType(name);
+        return getContext().solveType(name);
     }
 
     @Override
@@ -337,19 +271,9 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
             return ancestors;
         }
 
-        Optional<String> qualifiedName = wrappedNode.getFullyQualifiedName();
-        if (!qualifiedName.isPresent()) {
-            return ancestors;
-        }
-
         try {
             // If a superclass is found, add it as an ancestor
-            Optional<ResolvedReferenceType> superClass = getSuperClass();
-            if (superClass.isPresent()) {
-                if (isAncestor(superClass.get(), qualifiedName.get())) {
-                    ancestors.add(superClass.get());
-                }
-            }
+            getSuperClass().ifPresent(ancestors::add);
         } catch (UnsolvedSymbolException e) {
             // in case we could not resolve the super class, we may still be able to resolve (some of) the
             // implemented interfaces and so we continue gracefully with an (incomplete) list of ancestors
@@ -363,10 +287,7 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
         for (ClassOrInterfaceType implemented : wrappedNode.getImplementedTypes()) {
             try {
                 // If an implemented interface is found, add it as an ancestor
-                ResolvedReferenceType rrt = toReferenceType(implemented);
-                if (isAncestor(rrt, qualifiedName.get())) {
-                    ancestors.add(rrt);
-                }
+                ancestors.add(javaParserTypeAdapter.toReferenceType(implemented));
             } catch (UnsolvedSymbolException e) {
                 // in case we could not resolve some implemented interface, we may still be able to resolve the
                 // extended class or (some of) the other implemented interfaces and so we continue gracefully
@@ -380,17 +301,6 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
         }
 
         return ancestors;
-    }
-
-    private boolean isAncestor(ResolvedReferenceType candidateAncestor, String ownQualifiedName) {
-        Optional<ResolvedReferenceTypeDeclaration> resolvedReferenceTypeDeclaration =
-                candidateAncestor.getTypeDeclaration();
-        if (resolvedReferenceTypeDeclaration.isPresent()) {
-            ResolvedTypeDeclaration rtd = resolvedReferenceTypeDeclaration.get().asType();
-            // do not consider an inner or nested class as an ancestor
-            return !rtd.hasInternalType(ownQualifiedName);
-        }
-        return false;
     }
 
     @Override
@@ -416,7 +326,12 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
 
     @Override
     public AccessSpecifier accessSpecifier() {
-        return wrappedNode.getAccessSpecifier();
+        return javaParserTypeAdapter.accessSpecifier();
+    }
+
+    @Override
+    public boolean isStatic() {
+        return javaParserTypeAdapter.isStatic();
     }
 
     @Override
@@ -442,54 +357,5 @@ public class JavaParserClassDeclaration extends AbstractClassDeclaration
     @Override
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
         return javaParserTypeAdapter.containerType();
-    }
-
-    ///
-    /// Private methods
-    ///
-
-    private ResolvedReferenceType toReferenceType(ClassOrInterfaceType classOrInterfaceType) {
-        String className = classOrInterfaceType.getName().getId();
-        if (classOrInterfaceType.getScope().isPresent()) {
-            // look for the qualified name (for example class of type Rectangle2D.Double)
-            className = classOrInterfaceType.getScope().get().toString() + "." + className;
-        }
-
-        // Since this is used to resolve reference to "extended" and "implemented" types, and since these type
-        // references
-        // should not be resolved against member types of the current type, we resolve based on the context containing
-        // the class declaration.
-        SymbolReference<ResolvedTypeDeclaration> ref = getContext()
-                .getParent()
-                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                .solveType(className);
-
-        // If unable to solve by the class name alone, attempt to qualify it.
-        if (!ref.isSolved()) {
-            Optional<ClassOrInterfaceType> localScope = classOrInterfaceType.getScope();
-            if (localScope.isPresent()) {
-                String localName = localScope.get().getName().getId() + "."
-                        + classOrInterfaceType.getName().getId();
-                ref = getContext()
-                        .getParent()
-                        .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."))
-                        .solveType(localName);
-            }
-        }
-
-        // If still unable to resolve, throw an exception.
-        if (!ref.isSolved()) {
-            throw new UnsolvedSymbolException(classOrInterfaceType.getName().getId());
-        }
-
-        if (!classOrInterfaceType.getTypeArguments().isPresent()) {
-            return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType());
-        }
-
-        List<ResolvedType> superClassTypeParameters = classOrInterfaceType.getTypeArguments().get().stream()
-                .map(ta -> new LazyType(v -> JavaParserFacade.get(typeSolver).convert(ta, ta)))
-                .collect(Collectors.toList());
-
-        return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType(), superClassTypeParameters);
     }
 }

@@ -8,6 +8,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.TypePatternExpr;
+import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.quality.Nullable;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.model.SymbolReference;
@@ -77,27 +78,31 @@ public interface Context {
     }
 
     /**
-     * Method used to solve a name with an expected list of type arguments.
-     * <br>
-     * This method differs from {@link Context#solveType(String)} by taking the type arguments in consideration.
-     * For example, lets imagine that we have a project containing the following classes:
-     * <ul>
-     *     <li>com/example/Alpha.java</li>
-     *     <li>com/example/Beta.java</li>
-     * </ul>
-     * Where Alpha creates a inner interface called CustomInterface and Beta implements Alpha.CustomInterface and
-     * also declares a inner interface called CustomInterface with type arguments. Using this method we can
-     * specify which type arguments we are expecting and will be resolved with the type matching that declaration.
+     * Solves a type name. The type arguments do not select the declaration (JLS 6.4.1). The name is unsolved if the
+     * number of type arguments differs from the number of type parameters of the type that the name denotes.
      *
      * @param name          The name to be solved.
-     * @param typeArguments The list of expected type arguments.
+     * @param typeArguments The list of expected type arguments, or null.
      *
      * @return The declaration associated with the given type name.
+     *
+     * @throws UnsolvedSymbolException if the name can denote several types (JLS 6.5.5)
      */
     default SymbolReference<ResolvedTypeDeclaration> solveType(
             String name, @Nullable List<ResolvedType> typeArguments) {
         // Default to solving within the parent context.
         return solveTypeInParentContext(name, typeArguments);
+    }
+
+    /**
+     * Solves the name of a class or interface type.
+     *
+     * @param type The type whose name is to be solved.
+     *
+     * @return The declaration associated with the name of the type.
+     */
+    default SymbolReference<ResolvedTypeDeclaration> solveType(ClassOrInterfaceType type) {
+        return solveType(type.getNameWithScope(), null);
     }
 
     /**
@@ -208,6 +213,18 @@ public interface Context {
     }
 
     /**
+     * Returns the pattern variable with the given name whose scope includes the given child of the wrapped node.
+     */
+    default Optional<TypePatternExpr> typePatternExprExposedToChild(String name, Node child) {
+        for (TypePatternExpr pattern : typePatternExprsExposedToChild(child)) {
+            if (pattern.getNameAsString().equals(name)) {
+                return Optional.of(pattern);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
      */
     default List<TypePatternExpr> typePatternExprsExposedFromChildren() {
         return Collections.emptyList();
@@ -310,9 +327,7 @@ public interface Context {
         // First check if the pattern is directly declared within this context.
         Node wrappedNode = getWrappedNode();
         Optional<TypePatternExpr> localResolutionResults =
-                parentContext.typePatternExprsExposedToChild(wrappedNode).stream()
-                        .filter(vd -> vd.getNameAsString().equals(name))
-                        .findFirst();
+                parentContext.typePatternExprExposedToChild(name, wrappedNode);
         if (localResolutionResults.isPresent()) {
             return localResolutionResults;
         }

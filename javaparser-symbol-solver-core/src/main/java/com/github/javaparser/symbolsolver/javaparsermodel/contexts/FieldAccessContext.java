@@ -4,6 +4,8 @@
  */
 package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
+import com.github.javaparser.ast.Jmlish;
+import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.FieldAccessExpr;
 import com.github.javaparser.ast.expr.ThisExpr;
@@ -37,7 +39,7 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
 
     @Override
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
-        if (wrappedNode.getName().toString().equals(name)) {
+        if (wrappedNode.getNameAsString().equals(name)) {
             if (wrappedNode.getScope() instanceof ThisExpr) {
                 ThisExpr scope = (ThisExpr) wrappedNode.getScope();
                 // a qualified this (MyClass.this) has the type of the enclosing class it names
@@ -59,11 +61,6 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
     }
 
     @Override
-    public SymbolReference<ResolvedTypeDeclaration> solveType(String name, List<ResolvedType> typeArguments) {
-        return solveTypeInParentContext(name, typeArguments);
-    }
-
-    @Override
     public SymbolReference<ResolvedMethodDeclaration> solveMethod(
             String name,
             List<ResolvedType> parameterTypes,
@@ -76,27 +73,32 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
     @Override
     public Optional<Value> solveSymbolAsValue(String name) {
         Expression scope = wrappedNode.getScope();
-        if (wrappedNode.getName().toString().equals(name)) {
-            ResolvedType typeOfScope = JavaParserFacade.get(typeSolver).getType(scope);
-            if (typeOfScope.isArray() && ARRAY_LENGTH_FIELD_NAME.equals(name)) {
-                return Optional.of(new Value(ResolvedPrimitiveType.INT, ARRAY_LENGTH_FIELD_NAME));
-            }
-            if (typeOfScope.isReferenceType()) {
-                return solveSymbolAsValue(name, typeOfScope.asReferenceType());
-            }
-            if (typeOfScope.isConstraint()) {
-                return solveSymbolAsValue(
-                        name, typeOfScope.asConstraintType().getBound().asReferenceType());
-            }
-            return Optional.empty();
+        if (wrappedNode.getNameAsString().equals(name)) {
+            return solveFieldAsValue(name, JavaParserFacade.get(typeSolver).getType(scope));
         }
         return super.solveSymbolAsValue(name);
+    }
+
+    /**
+     * Returns the field with the given name of an expression with the given type.
+     */
+    public static Optional<Value> solveFieldAsValue(String name, ResolvedType typeOfScope) {
+        if (typeOfScope.isArray() && ARRAY_LENGTH_FIELD_NAME.equals(name)) {
+            return Optional.of(new Value(ResolvedPrimitiveType.INT, ARRAY_LENGTH_FIELD_NAME));
+        }
+        if (typeOfScope.isReferenceType()) {
+            return solveSymbolAsValue(name, typeOfScope.asReferenceType());
+        }
+        if (typeOfScope.isConstraint()) {
+            return solveFieldAsValue(name, typeOfScope.asConstraintType().getBound());
+        }
+        return Optional.empty();
     }
 
     /*
      * Try to resolve the name parameter as a field of the reference type
      */
-    private Optional<Value> solveSymbolAsValue(String name, ResolvedReferenceType type) {
+    private static Optional<Value> solveSymbolAsValue(String name, ResolvedReferenceType type) {
         Optional<ResolvedReferenceTypeDeclaration> optionalTypeDeclaration = type.getTypeDeclaration();
         if (optionalTypeDeclaration.isPresent()) {
             ResolvedReferenceTypeDeclaration typeDeclaration = optionalTypeDeclaration.get();
@@ -124,11 +126,25 @@ public class FieldAccessContext extends ExpressionContext<FieldAccessExpr> {
                 }
             }
             try {
-                return SymbolReference.solved(
-                        rrtd.getField(wrappedNode.getName().getId()));
+                if (denotesField(name, rrtd, wrappedNode)) {
+                    return SymbolReference.solved(rrtd.getField(name));
+                }
             } catch (Throwable t) {
             }
         }
         return SymbolReference.unsolved();
+    }
+
+    /**
+     * Checks whether a name that is qualified by the given type denotes a field. The field is a member of the type (JLS
+     * 6.5.6.2, 15.11.1). In a JML annotation, it can also be a field that is not inherited, because a private field can
+     * be spec_public.
+     *
+     * @param node the node that contains the name
+     */
+    public static boolean denotesField(String name, ResolvedReferenceTypeDeclaration type, Node node) {
+        return type.isEnum() && type.asEnum().hasEnumConstant(name)
+                || type.hasVisibleField(name)
+                || node.findAncestor(Jmlish.class).isPresent() && type.hasField(name);
     }
 }

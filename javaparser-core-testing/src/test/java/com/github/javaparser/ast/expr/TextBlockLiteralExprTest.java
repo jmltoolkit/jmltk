@@ -176,10 +176,31 @@ class TextBlockLiteralExprTest {
 
     @Test
     void whiteSpaceLineShorterThanMiniumCommonPrefix() {
-        TextBlockLiteralExpr textBlock = parseStatement("String text = \"\"\" \n" + "  Hello\n" + "  World\"\"\";")
+        TextBlockLiteralExpr textBlock = parseStatement(
+                        "String text = \"\"\"\n" + " \n" + "  Hello\n" + "  World\"\"\";")
                 .findFirst(TextBlockLiteralExpr.class)
                 .get();
         assertEquals("\nHello\n" + "World", textBlock.translateEscapes());
+    }
+
+    @Test
+    void unicodeEscapesAreTranslatedBeforeWhiteSpaceIsRemoved() {
+        // JLS 3.3, 3.10.6: the incidental white space can contain a Unicode escape
+        TextBlockLiteralExpr textBlock = parseExpression("\"\"\"\n\\u0020 a\\u0020\n  b\\u005cn\"\"\"");
+        assertEquals("a\nb\n", textBlock.asString());
+    }
+
+    @Test
+    void whiteSpaceBehindOpeningDelimiter() {
+        TextBlockLiteralExpr textBlock = parseExpression("\"\"\" \t\f\n  a\"\"\"");
+        assertEquals("a", textBlock.asString());
+    }
+
+    @Test
+    void onlyCarriageReturnAndLineFeedAreLineTerminators() {
+        // JLS 3.4
+        TextBlockLiteralExpr textBlock = parseExpression("\"\"\"\n  a\f\u2028 b\r\n  c\"\"\"");
+        assertEquals("a\f\u2028 b\nc", textBlock.asString());
     }
 
     /**

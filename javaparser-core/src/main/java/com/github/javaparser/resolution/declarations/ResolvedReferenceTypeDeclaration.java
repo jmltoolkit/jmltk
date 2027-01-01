@@ -166,24 +166,28 @@ public interface ResolvedReferenceTypeDeclaration extends ResolvedTypeDeclaratio
      * <p>
      * When calling getField("field") on Foo I should get a FieldDeclaration with type E, while calling it on
      * Bar I should get a FieldDeclaration with type String.
+     * <p>
+     * If several fields have this name, a field that is a member of this type has precedence over a field of a supertype
+     * that is not inherited, for example a private one.
      */
     default ResolvedFieldDeclaration getField(String name) {
-        Optional<ResolvedFieldDeclaration> field = this.getAllFields().stream()
-                .filter(f -> f.getName().equals(name))
-                .findFirst();
-        if (field.isPresent()) {
-            return field.get();
+        if (hasVisibleField(name)) {
+            return getVisibleField(name);
         }
-        throw new UnsolvedSymbolException("Field not found: " + name);
+        return getAllFields().stream()
+                .filter(f -> f.getName().equals(name))
+                .findFirst()
+                .orElseThrow(() -> new UnsolvedSymbolException("Field not found: " + name));
     }
 
     /**
-     * Consider only field or inherited field which is not private.
+     * Consider only field or inherited field which is not private. If this type inherits a field of a class and a field
+     * of an interface with this name, the result is the field of the interface. It is accessible everywhere, and a name
+     * can denote a field only if no other field with this name is accessible (JLS 6.5.6.2).
      */
     default ResolvedFieldDeclaration getVisibleField(String name) {
-        Optional<ResolvedFieldDeclaration> field = getVisibleFields().stream()
-                .filter(f -> f.getName().equals(name))
-                .findFirst();
+        Optional<ResolvedFieldDeclaration> field = getVisibleFields(name).stream()
+                .max(Comparator.comparing(f -> f.accessSpecifier() == AccessSpecifier.PUBLIC));
         if (field.isPresent()) {
             return field.get();
         }
@@ -201,7 +205,7 @@ public interface ResolvedReferenceTypeDeclaration extends ResolvedTypeDeclaratio
      * Either a declared field or inherited field which is not private.
      */
     default boolean hasVisibleField(String name) {
-        return getVisibleFields().stream().anyMatch(f -> f.getName().equals(name));
+        return !getVisibleFields(name).isEmpty();
     }
 
     /**
@@ -216,55 +220,92 @@ public interface ResolvedReferenceTypeDeclaration extends ResolvedTypeDeclaratio
      * modifier is accessible only from types in the same package.
      */
     default List<ResolvedFieldDeclaration> getVisibleFields() {
-        Set<String> members = new HashSet<>();
-        Set<String> declaredNames = new HashSet<>();
-        for (ResolvedFieldDeclaration f : getDeclaredFields()) {
-            members.add(f.declaringType().getQualifiedName() + "." + f.getName());
-            declaredNames.add(f.getName());
-        }
-        if (!isJavaLangObject()) {
-            for (ResolvedReferenceType ancestor : getAncestors(true)) {
-                Optional<ResolvedReferenceTypeDeclaration> declaration = ancestor.getTypeDeclaration();
-                if (!declaration.isPresent() || declaration.get() == this) {
-                    continue;
-                }
-                for (ResolvedFieldDeclaration f : declaration.get().getVisibleFields()) {
-                    if (!declaredNames.contains(f.getName()) && isInheritedBy(f.accessSpecifier(), f.declaringType())) {
-                        members.add(f.declaringType().getQualifiedName() + "." + f.getName());
-                    }
-                }
-            }
-        }
         return getAllFields().stream()
-                .filter(f -> members.contains(f.declaringType().getQualifiedName() + "." + f.getName()))
+                .map(ResolvedFieldDeclaration::getName)
+                .distinct()
+                .flatMap(name -> getVisibleFields(name).stream())
                 .collect(Collectors.toList());
     }
 
     /**
+     * Return a list of the fields of {@link #getVisibleFields()} with the given name: the declared field or, if this type
+     * declares no field with this name, the inherited ones.
+     */
+    default List<ResolvedFieldDeclaration> getVisibleFields(String name) {
+        List<ResolvedFieldDeclaration> fields = getDeclaredFields().stream()
+                .filter(f -> f.getName().equals(name))
+                .collect(Collectors.toList());
+        if (fields.isEmpty()) {
+            for (ResolvedReferenceType ancestor : getAncestors(true)) {
+                ancestor.getTypeDeclaration().get().getVisibleFields(name).stream()
+                        .filter(f -> inheritsFromSupertype(f.accessSpecifier(), f.declaringType()))
+                        .map(ancestor::useThisTypeParametersOnTheGivenField)
+                        .forEach(fields::add);
+            }
+        }
+        return fields;
+    }
+
+    /**
+     * Returns the member types with the given simple name: the declared one or, if this type declares none, the inherited
+     * ones (JLS 8.5, 9.5).
+     */
+    default List<ResolvedReferenceTypeDeclaration> getMemberTypes(String name) {
+        return hasInternalType(name) ? List.of(getInternalType(name)) : getInheritedMemberTypes(name);
+    }
+
+    /**
+     * Returns the member types with the given simple name that this type inherits if it declares none. A type that is
+     * inherited on several paths occurs several times.
+     */
+    default List<ResolvedReferenceTypeDeclaration> getInheritedMemberTypes(String name) {
+        return getAncestors(true).stream()
+                .flatMap(ancestor -> ancestor.getTypeDeclaration().get().getMemberTypes(name).stream())
+                .filter(type -> inheritsFromSupertype(
+                        ((HasAccessSpecifier) type).accessSpecifier(),
+                        type.containerType().get()))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * Returns whether this type is static if it is a member type. Member interfaces, enums and records and the member
+     * types of an interface are implicitly static (JLS 8.5.1, 8.9, 8.10, 9.5).
+     */
+    default boolean isStatic() {
+        return !isClass();
+    }
+
+    /**
+     * Returns whether this type inherits a member of a direct supertype. The arguments are the access of the member and
+     * the type that declares it (JLS 8.2). A private member is not inherited. A member without access modifier is
+     * inherited only in the package of the type that declares it. A member of an interface is implicitly public (JLS
+     * 9.3, 9.4, 9.5).
+     */
+    private boolean inheritsFromSupertype(AccessSpecifier access, ResolvedTypeDeclaration declaringType) {
+        return isPackageAccess(access, declaringType)
+                ? declaringType.getPackageName().equals(getPackageName())
+                : access != AccessSpecifier.PRIVATE;
+    }
+
+    private static boolean isPackageAccess(AccessSpecifier access, ResolvedTypeDeclaration declaringType) {
+        return access == AccessSpecifier.NONE && !declaringType.isInterface() && !declaringType.isAnnotation();
+    }
+
+    /**
      * Returns whether a member of {@code declaringType} with the given access is inherited by this type, assuming
-     * that this type is a subtype of {@code declaringType} (JLS 8.2). A private member is not inherited. A member
-     * without access modifier is inherited only if this type and all types between it and {@code declaringType} are
-     * in the package of {@code declaringType}. A member of an interface is implicitly public (JLS 9.3, 9.4).
+     * that this type is a subtype of {@code declaringType} (JLS 8.2). A member without access modifier is inherited
+     * only if this type and all types between it and {@code declaringType} are in the package of {@code declaringType}.
      */
     default boolean isInheritedBy(AccessSpecifier access, ResolvedTypeDeclaration declaringType) {
-        switch (access) {
-            case PRIVATE:
-                return false;
-            case NONE:
-                if (declaringType.isInterface() || declaringType.isAnnotation()) {
-                    return true;
-                }
-                return declaringType.getPackageName().equals(getPackageName())
-                        && getAncestors(true).stream()
+        return inheritsFromSupertype(access, declaringType)
+                && (!isPackageAccess(access, declaringType)
+                        || getAncestors(true).stream()
                                 .map(ResolvedReferenceType::getTypeDeclaration)
                                 .filter(Optional::isPresent)
                                 .map(Optional::get)
-                                .anyMatch(d -> d.getQualifiedName().equals(declaringType.getQualifiedName())
+                                .anyMatch(d -> Objects.equals(d.getQualifiedName(), declaringType.getQualifiedName())
                                         || d.canBeAssignedTo(declaringType.asReferenceType())
-                                                && d.isInheritedBy(access, declaringType));
-            default:
-                return true;
-        }
+                                                && d.isInheritedBy(access, declaringType)));
     }
 
     /**

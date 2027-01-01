@@ -264,15 +264,12 @@ public class FieldDeclaration extends BodyDeclaration<FieldDeclaration>
     }
 
     /*
-     * Returns true if the field is declared in an interface
+     * Returns true if the field is declared in an interface or in an annotation interface (JLS 9.3)
      */
     private boolean isDeclaredInInterface() {
-        Optional<TypeDeclaration> parentType = findAncestor(TypeDeclaration.class);
-        return parentType
-                .filter(BodyDeclaration::isClassOrInterfaceDeclaration)
-                .map(BodyDeclaration::asClassOrInterfaceDeclaration)
-                .map(ClassOrInterfaceDeclaration::isInterface)
-                .orElse(false);
+        Node parent = getParentNode().orElse(null);
+        return parent instanceof AnnotationDeclaration
+                || parent instanceof ClassOrInterfaceDeclaration declaration && declaration.isInterface();
     }
 
     @Override

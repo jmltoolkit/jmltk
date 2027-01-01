@@ -6,10 +6,12 @@ package com.github.javaparser.symbolsolver.reflectionmodel;
 
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.*;
+import com.github.javaparser.symbolsolver.javassistmodel.JavassistFactory;
 
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Modifier;
@@ -18,6 +20,9 @@ import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import javassist.ClassClassPath;
+import javassist.ClassPool;
+import javassist.NotFoundException;
 
 import static com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration.isRecordType;
 
@@ -48,6 +53,21 @@ public class ReflectionFactory {
             return new ReflectionRecordDeclaration(clazz, typeSolver);
         }
         return new ReflectionClassDeclaration(clazz, typeSolver);
+    }
+
+    /**
+     * Returns the declaration of the given class in its class file.
+     *
+     * @throws UnsolvedSymbolException if the class file is not found
+     */
+    static ResolvedReferenceTypeDeclaration declarationInClassFile(Class<?> clazz, TypeSolver typeSolver) {
+        ClassPool classPool = new ClassPool();
+        classPool.appendClassPath(new ClassClassPath(clazz));
+        try {
+            return JavassistFactory.toTypeDeclaration(classPool.get(clazz.getName()), typeSolver);
+        } catch (NotFoundException e) {
+            throw new UnsolvedSymbolException(clazz.getName(), e);
+        }
     }
 
     public static ResolvedType typeUsageFor(java.lang.reflect.Type type, TypeSolver typeSolver) {

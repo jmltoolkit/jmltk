@@ -29,7 +29,6 @@ import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.javaparsermodel.contexts.FieldAccessContext;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserAnonymousClassDeclaration;
-import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserEnumDeclaration;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import com.github.javaparser.utils.Log;
@@ -227,7 +226,7 @@ public class JavaParserFacade {
             String className = node.getTypeName().get().asString();
             // The class name denotes a lexically enclosing class (JLS 15.8.4)
             try {
-                return solved(getTypeDeclaration(findContainingTypeDeclOrObjectCreationExpr(node, className)));
+                return solved(getTypeDeclaration(findContainingTypeDecl(node, className)));
             } catch (IllegalStateException e) {
                 // no enclosing declaration has this name, try the other approaches
             }
@@ -263,8 +262,7 @@ public class JavaParserFacade {
         if (objectCreationExpr.getAnonymousClassBody().isPresent()) {
             typeDecl = new JavaParserAnonymousClassDeclaration(objectCreationExpr, typeSolver);
         } else {
-            ResolvedType classDecl =
-                    JavaParserFacade.get(typeSolver).convert(objectCreationExpr.getType(), objectCreationExpr);
+            ResolvedType classDecl = convertToUsage(objectCreationExpr.getType());
             if (classDecl.isReferenceType()
                     && classDecl.asReferenceType().getTypeDeclaration().isPresent()) {
                 typeDecl = classDecl.asReferenceType().getTypeDeclaration().get();
@@ -384,6 +382,77 @@ public class JavaParserFacade {
     public SymbolReference<ResolvedValueDeclaration> solve(FieldAccessExpr fieldAccessExpr) {
         return ((FieldAccessContext) JavaParserFactory.getContext(fieldAccessExpr, typeSolver))
                 .solveField(fieldAccessExpr.getName().getId());
+    }
+
+    /**
+     * Returns the type that an expression in front of a dot or {@code ::} denotes. The result is empty if the expression
+     * denotes a value.
+     *
+     * @throws UnsolvedSymbolException if the expression is a name that denotes neither a variable nor a type
+     */
+    public Optional<ResolvedReferenceTypeDeclaration> typeDenotedBy(Expression expr) {
+        if (expr instanceof TypeExpr typeExpr && typeExpr.getType() instanceof ClassOrInterfaceType type) {
+            String name = type.getNameWithScope();
+            boolean isConstructorReference = demandParentNode(expr) instanceof MethodReferenceExpr reference
+                    && reference.getIdentifier().equals("new");
+            if (isConstructorReference || !type.asString().equals(name)) {
+                // a name in front of ::new and a name with type arguments do not denote a variable (JLS 15.13)
+                return Optional.of(convertToUsage(type)
+                        .asReferenceType()
+                        .getTypeDeclaration()
+                        .get());
+            }
+            return typeDenotedBy(name, type);
+        }
+        return nameOf(expr).flatMap(name -> typeDenotedBy(name, expr));
+    }
+
+    private static Optional<String> nameOf(Expression expr) {
+        if (expr.isFieldAccessExpr()) {
+            FieldAccessExpr name = expr.asFieldAccessExpr();
+            return nameOf(name.getScope()).map(qualifier -> qualifier + "." + name.getNameAsString());
+        }
+        return expr.toNameExpr().map(NameExpr::getNameAsString);
+    }
+
+    /**
+     * Returns the type that a name denotes. The result is empty if the name denotes a variable. The meaning of the
+     * identifiers is determined from left to right. A variable has precedence over a type and a type over a package.
+     * Behind the name of a type, a field has precedence over a member type (JLS 6.4.2, 6.5.2).
+     *
+     * @param name the simple or qualified name
+     * @param node the node that contains the name
+     * @throws UnsolvedSymbolException if the name denotes neither a variable nor a type
+     */
+    public Optional<ResolvedReferenceTypeDeclaration> typeDenotedBy(String name, Node node) {
+        Context context = JavaParserFactory.getContext(node, typeSolver);
+        String[] identifiers = name.split("\\.");
+        if (context.solveSymbol(identifiers[0]).isSolved()) {
+            return Optional.empty();
+        }
+        Optional<ResolvedReferenceTypeDeclaration> type =
+                context.solveType(identifiers[0], null).getDeclaration().map(ResolvedTypeDeclaration::asReferenceType);
+        String qualifiedName = identifiers[0];
+        for (int i = 1; i < identifiers.length; i++) {
+            qualifiedName += "." + identifiers[i];
+            if (!type.isPresent()) {
+                // the identifiers in front of this one denote a package
+                type = typeSolver.tryToSolveType(qualifiedName).getDeclaration();
+            } else if (FieldAccessContext.denotesField(identifiers[i], type.get(), node)) {
+                return Optional.empty();
+            } else {
+                type = context.solveType(qualifiedName, null)
+                        .getDeclaration()
+                        .map(ResolvedTypeDeclaration::asReferenceType);
+                if (!type.isPresent()) {
+                    break;
+                }
+            }
+        }
+        if (!type.isPresent()) {
+            throw new UnsolvedSymbolException(name);
+        }
+        return type;
     }
 
     /**
@@ -534,7 +603,7 @@ public class JavaParserFacade {
         //            → The receiver is foo (already bound at reference creation time)
         Optional<MethodUsage> result;
 
-        if (scope.isTypeExpr() && typeOfScope.isReferenceType() && !methodReferenceExpr.isScopePrimaryExpr()) {
+        if (typeDenotedBy(scope).isPresent()) {
             // JLS §15.13.1: "If the method reference expression has the form ReferenceType ::
             // [TypeArguments] Identifier, the potentially applicable methods are:"
             //
@@ -787,31 +856,15 @@ public class JavaParserFacade {
     }
 
     /**
-     * Where a node has an interface/class/enum declaration -- or an object creation expression in an inner class
-     * references an outer class -- as its ancestor, return the declaration corresponding to the class name specified.
+     * Return the nearest type declaration with the given name that encloses the node. This is the type of a qualified this
+     * expression (JLS 15.8.4). An anonymous class {@code new A() { ... }} does not have the name {@code A}.
      */
-    protected Node findContainingTypeDeclOrObjectCreationExpr(Node node, String className) {
-        Node parent = node;
-        boolean detachFlag = false;
-        while (true) {
-            parent = demandParentNode(parent);
-            if (parent instanceof BodyDeclaration) {
-                if (parent instanceof TypeDeclaration && isNamed((TypeDeclaration<?>) parent, className)) {
-                    return parent;
-                }
-                detachFlag = true;
-            }
-            if (parent instanceof ObjectCreationExpr
-                    && ((ObjectCreationExpr) parent)
-                            .getType()
-                            .getName()
-                            .asString()
-                            .equals(className)) {
-                if (detachFlag) {
-                    return parent;
-                }
-            }
+    protected TypeDeclaration<?> findContainingTypeDecl(Node node, String typeName) {
+        TypeDeclaration<?> declaration = findContainingTypeDecl(node);
+        while (!isNamed(declaration, typeName)) {
+            declaration = findContainingTypeDecl(declaration);
         }
+        return declaration;
     }
 
     /**
@@ -906,24 +959,8 @@ public class JavaParserFacade {
      */
     public ResolvedType getTypeOfThisIn(Node node) {
         // TODO consider static methods
-        if (node instanceof ClassOrInterfaceDeclaration) {
-            return new ReferenceTypeImpl(getTypeDeclaration((ClassOrInterfaceDeclaration) node));
-        }
-        if (node instanceof RecordDeclaration) {
-            return new ReferenceTypeImpl(getTypeDeclaration((RecordDeclaration) node));
-        }
-        if (node instanceof EnumDeclaration) {
-            JavaParserEnumDeclaration enumDeclaration =
-                    new JavaParserEnumDeclaration((EnumDeclaration) node, typeSolver);
-            return new ReferenceTypeImpl(enumDeclaration);
-        }
-        if (node instanceof ObjectCreationExpr
-                && ((ObjectCreationExpr) node).getAnonymousClassBody().isPresent()) {
-            JavaParserAnonymousClassDeclaration anonymousDeclaration =
-                    new JavaParserAnonymousClassDeclaration((ObjectCreationExpr) node, typeSolver);
-            return new ReferenceTypeImpl(anonymousDeclaration);
-        }
-        return getTypeOfThisIn(demandParentNode(node));
+        return new ReferenceTypeImpl(getTypeDeclaration(
+                node instanceof TypeDeclaration ? node : findContainingTypeDeclOrObjectCreationExpr(node)));
     }
 
     public ResolvedReferenceTypeDeclaration getTypeDeclaration(TypeDeclaration<?> typeDeclaration) {

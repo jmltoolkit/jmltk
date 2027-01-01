@@ -6,9 +6,11 @@ package com.github.javaparser.symbolsolver.reflectionmodel;
 
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.TypeSolver;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
 import com.github.javaparser.resolution.types.ResolvedType;
+import com.github.javaparser.symbolsolver.javassistmodel.JavassistFieldDeclaration;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -20,26 +22,14 @@ public class ReflectionFieldDeclaration implements ResolvedFieldDeclaration {
 
     private Field field;
     private TypeSolver typeSolver;
-    private ResolvedType type;
 
     public ReflectionFieldDeclaration(Field field, TypeSolver typeSolver) {
         this.field = field;
         this.typeSolver = typeSolver;
-        this.type = calcType();
-    }
-
-    private ReflectionFieldDeclaration(Field field, TypeSolver typeSolver, ResolvedType type) {
-        this.field = field;
-        this.typeSolver = typeSolver;
-        this.type = type;
     }
 
     @Override
     public ResolvedType getType() {
-        return type;
-    }
-
-    private ResolvedType calcType() {
         // TODO consider interfaces, enums, primitive types, arrays
         return ReflectionFactory.typeUsageFor(field.getGenericType(), typeSolver);
     }
@@ -59,6 +49,19 @@ public class ReflectionFieldDeclaration implements ResolvedFieldDeclaration {
         return Modifier.isVolatile(field.getModifiers());
     }
 
+    /**
+     * Returns the value of this field in the class file.
+     *
+     * @throws UnsolvedSymbolException if the class file is not found
+     * @see JavassistFieldDeclaration#getConstantValue()
+     */
+    public Object getConstantValue() {
+        ResolvedFieldDeclaration declaration = ReflectionFactory.declarationInClassFile(
+                        field.getDeclaringClass(), typeSolver)
+                .getField(field.getName());
+        return ((JavassistFieldDeclaration) declaration).getConstantValue();
+    }
+
     @Override
     public boolean isField() {
         return true;
@@ -67,10 +70,6 @@ public class ReflectionFieldDeclaration implements ResolvedFieldDeclaration {
     @Override
     public ResolvedTypeDeclaration declaringType() {
         return ReflectionFactory.typeDeclarationFor(field.getDeclaringClass(), typeSolver);
-    }
-
-    public ResolvedFieldDeclaration replaceType(ResolvedType fieldType) {
-        return new ReflectionFieldDeclaration(field, typeSolver, fieldType);
     }
 
     @Override

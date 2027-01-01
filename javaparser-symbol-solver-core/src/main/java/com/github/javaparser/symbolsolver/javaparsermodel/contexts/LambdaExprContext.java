@@ -270,7 +270,7 @@ public class LambdaExprContext extends ExpressionContext<LambdaExpr> {
             }
         }
 
-        // if nothing is found we should check for patterns and ask the parent context
+        // if nothing is found we should ask the parent context
         return super.solveSymbolAsValue(name);
     }
 
@@ -312,7 +312,7 @@ public class LambdaExprContext extends ExpressionContext<LambdaExpr> {
             }
         }
 
-        // if nothing is found we should check for patterns and ask the parent context
+        // if nothing is found we should ask the parent context
         return super.solveSymbol(name);
     }
 
@@ -334,21 +334,5 @@ public class LambdaExprContext extends ExpressionContext<LambdaExpr> {
             return wrappedNode.getParameters();
         }
         return Collections.emptyList();
-    }
-
-    ///
-    /// Protected methods
-    ///
-
-    @Override
-    protected final Optional<Value> solveWithAsValue(SymbolDeclarator symbolDeclarator, String name) {
-        for (ResolvedValueDeclaration decl : symbolDeclarator.getSymbolDeclarations()) {
-            if (decl.getName().equals(name)) {
-
-                throw new UnsupportedOperationException(
-                        "Symbol with name " + name + " already exists in symbol declarator");
-            }
-        }
-        return Optional.empty();
     }
 }

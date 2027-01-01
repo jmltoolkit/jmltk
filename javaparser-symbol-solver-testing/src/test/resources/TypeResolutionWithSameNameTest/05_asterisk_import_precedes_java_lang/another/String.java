@@ -1,4 +1,4 @@
 package another;
 
-class String {
+public class String {
 }

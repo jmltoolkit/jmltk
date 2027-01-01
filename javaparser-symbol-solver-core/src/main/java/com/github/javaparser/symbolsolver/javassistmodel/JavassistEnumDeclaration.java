@@ -8,7 +8,6 @@ import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
@@ -62,13 +61,13 @@ public class JavassistEnumDeclaration extends AbstractTypeDeclaration
 
     @Override
     public String getPackageName() {
-        return ctClass.getPackageName();
+        return javassistTypeDeclarationAdapter.getPackageName();
     }
 
     @Override
     public String getClassName() {
         String name = ctClass.getName().replace('$', '.');
-        if (getPackageName() != null) {
+        if (!getPackageName().isEmpty()) {
             return name.substring(getPackageName().length() + 1);
         }
         return name;
@@ -85,23 +84,7 @@ public class JavassistEnumDeclaration extends AbstractTypeDeclaration
     }
 
     @Override
-    public ResolvedFieldDeclaration getField(String name) {
-        Optional<ResolvedFieldDeclaration> field = javassistTypeDeclarationAdapter.getDeclaredFields().stream()
-                .filter(f -> f.getName().equals(name))
-                .findFirst();
-
-        return field.orElseThrow(
-                () -> new RuntimeException("Field " + name + " does not exist in " + ctClass.getName() + "."));
-    }
-
-    @Override
-    public boolean hasField(String name) {
-        return javassistTypeDeclarationAdapter.getDeclaredFields().stream()
-                .anyMatch(f -> f.getName().equals(name));
-    }
-
-    @Override
-    public List<ResolvedFieldDeclaration> getAllFields() {
+    public List<ResolvedFieldDeclaration> getDeclaredFields() {
         return javassistTypeDeclarationAdapter.getDeclaredFields();
     }
 
@@ -189,23 +172,12 @@ public class JavassistEnumDeclaration extends AbstractTypeDeclaration
 
     @Override
     public ResolvedReferenceTypeDeclaration getInternalType(String name) {
-        /*
-        The name of the ReferenceTypeDeclaration could be composed on the internal class and the outer class, e.g. A$B. That's why we search the internal type in the ending part.
-        In case the name is composed of the internal type only, i.e. f.getName() returns B, it will also works.
-         */
-        Optional<ResolvedReferenceTypeDeclaration> type = this.internalTypes().stream()
-                .filter(f -> f.getName().endsWith(name))
-                .findFirst();
-        return type.orElseThrow(() -> new UnsolvedSymbolException("Internal type not found: " + name));
+        return javassistTypeDeclarationAdapter.getInternalType(name);
     }
 
     @Override
     public boolean hasInternalType(String name) {
-        /*
-        The name of the ReferenceTypeDeclaration could be composed on the internal class and the outer class, e.g. A$B. That's why we search the internal type in the ending part.
-        In case the name is composed of the internal type only, i.e. f.getName() returns B, it will also works.
-         */
-        return this.internalTypes().stream().anyMatch(f -> f.getName().endsWith(name));
+        return javassistTypeDeclarationAdapter.hasInternalType(name);
     }
 
     @Override

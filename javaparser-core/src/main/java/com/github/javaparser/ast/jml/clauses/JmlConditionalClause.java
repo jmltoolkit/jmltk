@@ -160,7 +160,7 @@ public class JmlConditionalClause extends JmlClause
     public JmlConditionalClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            @Nullable() SimpleName name,
+            @Nullable SimpleName name,
             Expression condition,
             Expression expression) {
         super(tokenRange, kind, name);

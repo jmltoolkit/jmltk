@@ -90,7 +90,7 @@ public class VariableDeclarator extends Node
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public VariableDeclarator(TokenRange tokenRange, Type type, SimpleName name, @Nullable() Expression initializer) {
+    public VariableDeclarator(TokenRange tokenRange, Type type, SimpleName name, @Nullable Expression initializer) {
         super(tokenRange);
         setType(type);
         setName(name);

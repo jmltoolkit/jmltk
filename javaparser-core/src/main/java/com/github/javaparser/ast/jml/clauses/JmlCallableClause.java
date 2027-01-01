@@ -117,7 +117,7 @@ public class JmlCallableClause extends JmlClause {
     public JmlCallableClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            @Nullable() SimpleName name,
+            @Nullable SimpleName name,
             NodeList<JmlMethodSignature> methodSignatures) {
         super(tokenRange, kind, name);
         setMethodSignatures(methodSignatures);

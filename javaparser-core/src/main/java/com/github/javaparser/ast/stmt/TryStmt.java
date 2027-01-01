@@ -121,7 +121,7 @@ public class TryStmt extends Statement {
             NodeList<Expression> resources,
             BlockStmt tryBlock,
             NodeList<CatchClause> catchClauses,
-            @Nullable() BlockStmt finallyBlock) {
+            @Nullable BlockStmt finallyBlock) {
         super(tokenRange);
         setResources(resources);
         setTryBlock(tryBlock);

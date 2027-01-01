@@ -202,8 +202,8 @@ public class MethodDeclaration extends CallableDeclaration<MethodDeclaration>
             SimpleName name,
             NodeList<Parameter> parameters,
             NodeList<ReferenceType> thrownExceptions,
-            @Nullable() BlockStmt body,
-            @Nullable() ReceiverParameter receiverParameter,
+            @Nullable BlockStmt body,
+            @Nullable ReceiverParameter receiverParameter,
             NodeList<JmlContract> contracts) {
         super(
                 tokenRange,

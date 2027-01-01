@@ -70,7 +70,7 @@ public class FieldAccessExpr extends Expression
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public FieldAccessExpr(
-            TokenRange tokenRange, Expression scope, @Nullable() NodeList<Type> typeArguments, SimpleName name) {
+            TokenRange tokenRange, Expression scope, @Nullable NodeList<Type> typeArguments, SimpleName name) {
         super(tokenRange);
         setScope(scope);
         setTypeArguments(typeArguments);

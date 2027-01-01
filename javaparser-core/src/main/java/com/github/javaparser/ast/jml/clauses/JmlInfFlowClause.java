@@ -73,7 +73,7 @@ public class JmlInfFlowClause extends JmlClause {
     public JmlInfFlowClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            @Nullable() SimpleName name,
+            @Nullable SimpleName name,
             NodeList<Expression> by,
             NodeList<Expression> declassifies,
             NodeList<Expression> erases,

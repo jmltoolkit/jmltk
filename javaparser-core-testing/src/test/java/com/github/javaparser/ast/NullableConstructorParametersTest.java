@@ -5,6 +5,7 @@
 package com.github.javaparser.ast;
 
 import com.github.javaparser.TokenRange;
+import com.github.javaparser.ast.body.RecordDeclaration;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.Name;
@@ -15,18 +16,37 @@ import com.github.javaparser.ast.stmt.IfStmt;
 import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.ast.stmt.TryStmt;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
+import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Constructor;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NullableConstructorParametersTest {
+
+    @Test
+    void astConstructorPackagesAreNullMarked() {
+        var types = List.of(
+                MethodCallExpr.class,
+                Name.class,
+                ObjectCreationExpr.class,
+                IfStmt.class,
+                TryStmt.class,
+                ClassOrInterfaceType.class,
+                RecordDeclaration.class);
+        for (var type : types) {
+            assertTrue(
+                    type.getPackage().isAnnotationPresent(NullMarked.class),
+                    () -> type.getPackageName() + " should be @NullMarked");
+        }
+    }
 
     @Test
     void methodCallExprConstructorsAnnotateOptionalScopeAndTypeArguments() throws NoSuchMethodException {

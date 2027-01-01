@@ -86,8 +86,8 @@ public class JmlQuantifiedVariable extends VariableDeclarator {
             TokenRange tokenRange,
             Type type,
             SimpleName name,
-            @Nullable() Expression initializer,
-            @Nullable() Expression iterable) {
+            @Nullable Expression initializer,
+            @Nullable Expression iterable) {
         super(tokenRange, type, name, initializer);
         setIterable(iterable);
         customInitialization();

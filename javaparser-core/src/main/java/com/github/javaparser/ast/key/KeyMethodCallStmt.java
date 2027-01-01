@@ -52,7 +52,7 @@ public class KeyMethodCallStmt extends Statement {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public KeyMethodCallStmt(
-            TokenRange tokenRange, @Nullable() Name name, KeyAbstractExecutionContext context, BlockStmt block) {
+            TokenRange tokenRange, @Nullable Name name, KeyAbstractExecutionContext context, BlockStmt block) {
         super(tokenRange);
         setName(name);
         setContext(context);

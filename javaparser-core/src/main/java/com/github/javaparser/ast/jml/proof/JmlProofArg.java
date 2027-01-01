@@ -54,7 +54,7 @@ public class JmlProofArg extends Node {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlProofArg(TokenRange tokenRange, @Nullable() SimpleName label, Expression expr) {
+    public JmlProofArg(TokenRange tokenRange, @Nullable SimpleName label, Expression expr) {
         super(tokenRange);
         setLabel(label);
         setExpr(expr);

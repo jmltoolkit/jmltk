@@ -57,7 +57,7 @@ public class IfStmt extends Statement implements NodeWithCondition<IfStmt> {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public IfStmt(TokenRange tokenRange, Expression condition, Statement thenStmt, @Nullable() Statement elseStmt) {
+    public IfStmt(TokenRange tokenRange, Expression condition, Statement thenStmt, @Nullable Statement elseStmt) {
         super(tokenRange);
         setCondition(condition);
         setThenStmt(thenStmt);

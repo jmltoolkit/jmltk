@@ -96,7 +96,7 @@ public class JmlProofObtainStmt extends JmlProofStmt {
             Type type,
             SimpleName var,
             ObtainKind kind,
-            @Nullable() Expression value,
+            @Nullable Expression value,
             NodeList<JmlProofStmt> suffix) {
         super(tokenRange);
         setType(type);

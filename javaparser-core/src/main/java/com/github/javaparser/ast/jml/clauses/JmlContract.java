@@ -405,8 +405,8 @@ public class JmlContract extends Node
             TokenRange tokenRange,
             NodeList<SimpleName> jmlTags,
             ContractType type,
-            @Nullable() JmlContractBehavior behavior,
-            @Nullable() SimpleName name,
+            @Nullable JmlContractBehavior behavior,
+            @Nullable SimpleName name,
             NodeList<Modifier> modifiers,
             NodeList<JmlClause> clauses,
             NodeList<JmlContract> subContracts) {

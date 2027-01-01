@@ -45,7 +45,7 @@ public class KeyEscapeExpression extends Expression {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyEscapeExpression(TokenRange tokenRange, Name callee, @Nullable() NodeList<Expression> arguments) {
+    public KeyEscapeExpression(TokenRange tokenRange, Name callee, @Nullable NodeList<Expression> arguments) {
         super(tokenRange);
         setCallee(callee);
         setArguments(arguments);

@@ -56,7 +56,7 @@ public class JmlLabeledClause extends JmlClause implements NodeWithExpression<Jm
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlLabeledClause(
-            TokenRange tokenRange, JmlClauseKind kind, @Nullable() SimpleName label, Expression expression) {
+            TokenRange tokenRange, JmlClauseKind kind, @Nullable SimpleName label, Expression expression) {
         super(tokenRange, kind);
         setLabel(label);
         setExpression(expression);

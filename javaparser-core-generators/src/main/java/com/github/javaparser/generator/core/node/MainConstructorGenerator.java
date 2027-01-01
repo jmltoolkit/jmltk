@@ -48,7 +48,7 @@ public class MainConstructorGenerator extends NodeGenerator {
                 nodeCu.addImport(Nullable.class);
                 var parameterType = constructorParameter.getType();
                 if (parameterType.isClassOrInterfaceType()) {
-                    parameterType.asClassOrInterfaceType().addAnnotation(Nullable.class);
+                    parameterType.asClassOrInterfaceType().addMarkerAnnotation(Nullable.class);
                 }
             }
             if (nodeMetaModel.getDeclaredPropertyMetaModels().contains(parameter)) {

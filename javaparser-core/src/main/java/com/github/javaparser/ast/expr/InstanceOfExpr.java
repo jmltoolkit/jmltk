@@ -111,7 +111,7 @@ public class InstanceOfExpr extends Expression
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public InstanceOfExpr(
-            TokenRange tokenRange, Expression expression, ReferenceType type, @Nullable() PatternExpr pattern) {
+            TokenRange tokenRange, Expression expression, ReferenceType type, @Nullable PatternExpr pattern) {
         super(tokenRange);
         setExpression(expression);
         setType(type);

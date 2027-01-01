@@ -50,7 +50,7 @@ public class KeyCcatchContinue extends KeyCcatchBranch {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyCcatchContinue(TokenRange tokenRange, @Nullable() Name label, @Nullable() BlockStmt block) {
+    public KeyCcatchContinue(TokenRange tokenRange, @Nullable Name label, @Nullable BlockStmt block) {
         super(tokenRange);
         setLabel(label);
         setBlock(block);

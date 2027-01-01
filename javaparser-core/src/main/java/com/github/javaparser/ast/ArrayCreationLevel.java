@@ -58,7 +58,7 @@ public class ArrayCreationLevel extends Node implements NodeWithAnnotations<Arra
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ArrayCreationLevel(
-            TokenRange tokenRange, @Nullable() Expression dimension, NodeList<AnnotationExpr> annotations) {
+            TokenRange tokenRange, @Nullable Expression dimension, NodeList<AnnotationExpr> annotations) {
         super(tokenRange);
         setDimension(dimension);
         setAnnotations(annotations);

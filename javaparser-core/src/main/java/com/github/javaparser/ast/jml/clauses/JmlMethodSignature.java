@@ -174,7 +174,7 @@ public class JmlMethodSignature extends Node {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlMethodSignature(
-            TokenRange tokenRange, @Nullable() Type receiver, SimpleName name, NodeList<Type> argumentTypes) {
+            TokenRange tokenRange, @Nullable Type receiver, SimpleName name, NodeList<Type> argumentTypes) {
         super(tokenRange);
         setReceiver(receiver);
         setName(name);

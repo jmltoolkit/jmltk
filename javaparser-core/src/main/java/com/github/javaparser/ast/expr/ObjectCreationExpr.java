@@ -98,11 +98,11 @@ public class ObjectCreationExpr extends Expression
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ObjectCreationExpr(
             TokenRange tokenRange,
-            @Nullable() Expression scope,
+            @Nullable Expression scope,
             ClassOrInterfaceType type,
-            @Nullable() NodeList<Type> typeArguments,
+            @Nullable NodeList<Type> typeArguments,
             NodeList<Expression> arguments,
-            @Nullable() NodeList<BodyDeclaration<?>> anonymousClassBody) {
+            @Nullable NodeList<BodyDeclaration<?>> anonymousClassBody) {
         super(tokenRange);
         setScope(scope);
         setType(type);

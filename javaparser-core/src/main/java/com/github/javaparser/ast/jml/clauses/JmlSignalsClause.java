@@ -54,7 +54,7 @@ public class JmlSignalsClause extends JmlClause {
     public JmlSignalsClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            @Nullable() SimpleName name,
+            @Nullable SimpleName name,
             Parameter parameter,
             Expression expression) {
         super(tokenRange, kind, name);

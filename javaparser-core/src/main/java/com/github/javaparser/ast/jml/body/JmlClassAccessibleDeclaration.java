@@ -76,7 +76,7 @@ public class JmlClassAccessibleDeclaration extends JmlClassLevelDeclaration<JmlC
             NodeList<SimpleName> heaps,
             Expression variable,
             NodeList<Expression> expressions,
-            @Nullable() Expression measuredBy) {
+            @Nullable Expression measuredBy) {
         super(tokenRange);
         setJmlTags(jmlTags);
         setModifiers(modifiers);

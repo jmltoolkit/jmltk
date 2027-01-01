@@ -163,7 +163,7 @@ public class JmlSimpleExprClause extends JmlClause {
     public JmlSimpleExprClause(
             TokenRange tokenRange,
             JmlClauseKind kind,
-            @Nullable() SimpleName name,
+            @Nullable SimpleName name,
             NodeList<SimpleName> heaps,
             Expression expression) {
         super(tokenRange, kind, name);

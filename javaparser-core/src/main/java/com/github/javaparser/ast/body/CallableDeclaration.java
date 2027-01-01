@@ -99,7 +99,7 @@ public abstract class CallableDeclaration<T extends CallableDeclaration<?>> exte
             SimpleName name,
             NodeList<Parameter> parameters,
             NodeList<ReferenceType> thrownExceptions,
-            @Nullable() ReceiverParameter receiverParameter,
+            @Nullable ReceiverParameter receiverParameter,
             NodeList<JmlContract> contracts) {
         super(tokenRange, annotations);
         setModifiers(modifiers);

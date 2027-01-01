@@ -154,7 +154,7 @@ public class RecordDeclaration extends TypeDeclaration<RecordDeclaration>
             NodeList<TypeParameter> typeParameters,
             NodeList<ClassOrInterfaceType> implementedTypes,
             NodeList<BodyDeclaration<?>> members,
-            @Nullable() ReceiverParameter receiverParameter) {
+            @Nullable ReceiverParameter receiverParameter) {
         super(tokenRange, modifiers, annotations, name, members);
         setParameters(parameters);
         setTypeParameters(typeParameters);

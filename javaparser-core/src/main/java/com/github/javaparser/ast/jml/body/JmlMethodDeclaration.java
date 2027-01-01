@@ -62,7 +62,7 @@ public class JmlMethodDeclaration extends JmlClassLevelDeclaration<JmlMethodDecl
             TokenRange tokenRange,
             NodeList<SimpleName> jmlTags,
             MethodDeclaration methodDeclaration,
-            @Nullable() JmlContract contract) {
+            @Nullable JmlContract contract) {
         super(tokenRange);
         setJmlTags(jmlTags);
         setMethodDeclaration(methodDeclaration);

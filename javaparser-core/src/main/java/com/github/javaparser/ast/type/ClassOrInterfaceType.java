@@ -106,9 +106,9 @@ public class ClassOrInterfaceType extends ReferenceType
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public ClassOrInterfaceType(
             TokenRange tokenRange,
-            @Nullable() ClassOrInterfaceType scope,
+            @Nullable ClassOrInterfaceType scope,
             SimpleName name,
-            @Nullable() NodeList<Type> typeArguments,
+            @Nullable NodeList<Type> typeArguments,
             NodeList<AnnotationExpr> annotations) {
         super(tokenRange, annotations);
         setScope(scope);

@@ -152,7 +152,7 @@ public class SwitchEntry extends Node implements NodeWithStatements<SwitchEntry>
             Type type,
             NodeList<Statement> statements,
             boolean isDefault,
-            @Nullable() Expression guard) {
+            @Nullable Expression guard) {
         super(tokenRange);
         setLabels(labels);
         setType(type);

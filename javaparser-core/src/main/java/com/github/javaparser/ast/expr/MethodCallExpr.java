@@ -106,8 +106,8 @@ public class MethodCallExpr extends Expression
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public MethodCallExpr(
             TokenRange tokenRange,
-            @Nullable() Expression scope,
-            @Nullable() NodeList<Type> typeArguments,
+            @Nullable Expression scope,
+            @Nullable NodeList<Type> typeArguments,
             SimpleName name,
             NodeList<Expression> arguments) {
         super(tokenRange);

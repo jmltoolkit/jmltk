@@ -171,7 +171,9 @@ jobs:
       JDK: ${{ matrix.jdk }}
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Job bound above the sum of the step bounds: setup ~6m + test 45m +
+    # assemble 5m + shell 10m + upload.
+    timeout-minutes: 75
 
     steps:
       - *checkout
@@ -182,7 +184,12 @@ jobs:
       - *checkz3
 
       - name: Test remaining modules with Gradle
-        timeout-minutes: 30
+        # macOS is the binding case: the step took 21m45s (passing) on
+        # 2026-12-24 and 26m38s (with two test failures) on 2026-12-27, and
+        # burned its full 30-minute budget on 2026-12-28, after which
+        # assemble + shell steps pushed the job to exactly 45m. A hung test
+        # method still fails after 8 minutes via -PtestMethodTimeout.
+        timeout-minutes: 45
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
         run: |

@@ -43,7 +43,7 @@ public class JmlSignalsClause extends JmlClause {
     private Expression expression;
 
     @AllFieldsConstructor
-    public JmlSignalsClause(JmlClauseKind kind, SimpleName name, Parameter parameter, Expression expression) {
+    public JmlSignalsClause(JmlClauseKind kind, @Nullable SimpleName name, Parameter parameter, Expression expression) {
         this(null, kind, name, parameter, expression);
     }
 
@@ -52,7 +52,7 @@ public class JmlSignalsClause extends JmlClause {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlSignalsClause(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             JmlClauseKind kind,
             @Nullable SimpleName name,
             Parameter parameter,
@@ -69,13 +69,14 @@ public class JmlSignalsClause extends JmlClause {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

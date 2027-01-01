@@ -70,7 +70,7 @@ public class VariableDeclarator extends Node
         this(null, type, name, null);
     }
 
-    public VariableDeclarator(Type type, String variableName, Expression initializer) {
+    public VariableDeclarator(Type type, String variableName, @Nullable Expression initializer) {
         this(null, type, new SimpleName(variableName), initializer);
     }
 
@@ -82,7 +82,7 @@ public class VariableDeclarator extends Node
      * is unnecessary as the {@code =} operator is already added.
      */
     @AllFieldsConstructor
-    public VariableDeclarator(Type type, SimpleName name, Expression initializer) {
+    public VariableDeclarator(Type type, SimpleName name, @Nullable Expression initializer) {
         this(null, type, name, initializer);
     }
 
@@ -90,7 +90,8 @@ public class VariableDeclarator extends Node
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public VariableDeclarator(TokenRange tokenRange, Type type, SimpleName name, @Nullable Expression initializer) {
+    public VariableDeclarator(
+            @Nullable TokenRange tokenRange, Type type, SimpleName name, @Nullable Expression initializer) {
         super(tokenRange);
         setType(type);
         setName(name);
@@ -137,13 +138,14 @@ public class VariableDeclarator extends Node
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

@@ -105,7 +105,7 @@ public class MethodCallExpr extends Expression
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public MethodCallExpr(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             @Nullable Expression scope,
             @Nullable NodeList<Type> typeArguments,
             SimpleName name,
@@ -120,13 +120,14 @@ public class MethodCallExpr extends Expression
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

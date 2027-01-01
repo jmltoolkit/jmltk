@@ -18,6 +18,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlDocDeclarationMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Objects;
@@ -44,13 +45,14 @@ public class JmlDocDeclaration extends BodyDeclaration<JmlDocDeclaration> implem
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 
@@ -136,7 +138,7 @@ public class JmlDocDeclaration extends BodyDeclaration<JmlDocDeclaration> implem
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlDocDeclaration(TokenRange tokenRange, NodeList<JmlDoc> jmlComments) {
+    public JmlDocDeclaration(@Nullable TokenRange tokenRange, NodeList<JmlDoc> jmlComments) {
         super(tokenRange);
         setJmlComments(jmlComments);
         customInitialization();

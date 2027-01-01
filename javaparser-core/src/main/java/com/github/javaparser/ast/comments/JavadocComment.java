@@ -11,6 +11,7 @@ import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.javadoc.Javadoc;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JavadocCommentMetaModel;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -32,7 +33,7 @@ public abstract class JavadocComment extends Comment {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JavadocComment(TokenRange tokenRange, String content) {
+    public JavadocComment(@Nullable TokenRange tokenRange, String content) {
         super(tokenRange, content);
         customInitialization();
     }

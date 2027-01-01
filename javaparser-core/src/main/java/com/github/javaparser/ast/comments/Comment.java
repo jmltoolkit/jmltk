@@ -14,6 +14,7 @@ import com.github.javaparser.metamodel.CommentMetaModel;
 import com.github.javaparser.metamodel.InternalProperty;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -47,7 +48,7 @@ public abstract class Comment extends Node {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public Comment(TokenRange tokenRange, String content) {
+    public Comment(@Nullable TokenRange tokenRange, String content) {
         super(tokenRange);
         setContent(content);
         customInitialization();

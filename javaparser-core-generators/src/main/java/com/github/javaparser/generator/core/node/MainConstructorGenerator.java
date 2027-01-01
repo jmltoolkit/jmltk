@@ -34,8 +34,10 @@ public class MainConstructorGenerator extends NodeGenerator {
         ConstructorDeclaration constructor = new ConstructorDeclaration()
                 .setPublic(true)
                 .setName(nodeCoid.getNameAsString())
-                .addParameter(TokenRange.class, "tokenRange")
                 .setJavadocComment("\n     * This constructor is used by the parser and is considered private.\n     ");
+        var tokenRangeParameter = constructor.addAndGetParameter(TokenRange.class, "tokenRange");
+        tokenRangeParameter.getType().asClassOrInterfaceType().addMarkerAnnotation(Nullable.class);
+        nodeCu.addImport(Nullable.class);
 
         BlockStmt body = constructor.getBody().get(); // only non-existing in KeY world.
 

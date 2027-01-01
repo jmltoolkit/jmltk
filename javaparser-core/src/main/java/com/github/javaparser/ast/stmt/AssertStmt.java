@@ -47,7 +47,7 @@ public class AssertStmt extends Statement {
     }
 
     @AllFieldsConstructor
-    public AssertStmt(final Expression check, final Expression message) {
+    public AssertStmt(final Expression check, @Nullable final Expression message) {
         this(null, check, message);
     }
 
@@ -55,7 +55,7 @@ public class AssertStmt extends Statement {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public AssertStmt(TokenRange tokenRange, Expression check, @Nullable Expression message) {
+    public AssertStmt(@Nullable TokenRange tokenRange, Expression check, @Nullable Expression message) {
         super(tokenRange);
         setCheck(check);
         setMessage(message);
@@ -64,13 +64,14 @@ public class AssertStmt extends Statement {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

@@ -42,7 +42,7 @@ object Jml2JavaContractFacade {
 
     fun assumeStatement(e: Expression): Statement = ExpressionStmt(MethodCallExpr(NameExpr("CProver"), "assume", NodeList(e)))
 
-    fun assertStatement(e: Expression?): Statement = AssertStmt(e)
+    fun assertStatement(e: Expression): Statement = AssertStmt(e)
 
     fun assume(ensures: Expression): Statement {
         val r = translate(ensures, TranslationMode.ASSUME)
@@ -77,7 +77,7 @@ object Jml2JavaContractFacade {
     }
 
     // Returns a list of statements that save expressions under "\old"
-    fun storeOlds(requires: Expression, maxArraySize: Int): MutableList<Statement?> = OldVisitor(maxArraySize).run(requires)
+    fun storeOlds(requires: Expression, maxArraySize: Int): MutableList<Statement> = OldVisitor(maxArraySize).run(requires)
 
     fun isSubNode(parent: Node, child: Node?): Boolean {
         val res = AtomicBoolean(false)
@@ -90,11 +90,10 @@ object Jml2JavaContractFacade {
     }
 
     fun storeOld(
-        expression: Expression, relevantQuantifiers: MutableList<JmlQuantifiedExpr>?, maxArraySize: Int
-    ): NodeList<Statement?> {
-        var relevantQuantifiers: MutableList<JmlQuantifiedExpr>? = relevantQuantifiers
-        relevantQuantifiers = NodeList(relevantQuantifiers)
-        relevantQuantifiers.removeIf { v: JmlQuantifiedExpr ->
+        expression: Expression, relevantQuantifiers: MutableList<JmlQuantifiedExpr>, maxArraySize: Int
+    ): NodeList<Statement> {
+        val quantifiers: MutableList<JmlQuantifiedExpr> = NodeList(relevantQuantifiers)
+        quantifiers.removeIf { v: JmlQuantifiedExpr ->
             !isSubNode(
                 expression,
                 QuantifierSplitter.getVariable(v).name
@@ -103,11 +102,11 @@ object Jml2JavaContractFacade {
         val translatedExpression = translate(expression.clone(), TranslationMode.JAVA)
         expression.setParentNode(expression.parentNode.get())
         val exprCopy = translatedExpression.value
-        val res: NodeList<Statement?> = NodeList()
+        val res: NodeList<Statement> = NodeList()
         res.addAll(translatedExpression.necessaryVars)
         res.addAll(translatedExpression.statements)
 
-        if (relevantQuantifiers.isEmpty()) {
+        if (quantifiers.isEmpty()) {
             // save references to old variables
             val decl =
                 VariableDeclarator(VarType(), "old_" + Math.abs(expression.hashCode()), exprCopy)
@@ -122,7 +121,7 @@ object Jml2JavaContractFacade {
         var type: Type = VarType()
 
         var resolvedType: ResolvedType?
-        var realType: Type? = null
+        var realType: Type = VarType()
         try {
             setCurrentNode0(expression)
             resolvedType = expression.calculateResolvedType()
@@ -134,7 +133,7 @@ object Jml2JavaContractFacade {
             e.printStackTrace()
         }
 
-        for (i in relevantQuantifiers.indices) {
+        for (i in quantifiers.indices) {
             type = ArrayType(realType)
         }
         val varDecl = VariableDeclarator(
@@ -147,12 +146,12 @@ object Jml2JavaContractFacade {
             )
         )
         res.add(ExpressionStmt(VariableDeclarationExpr(varDecl, Modifier.finalModifier())))
-        var e: Expression? = varDecl.nameAsExpression
-        for (i in relevantQuantifiers.indices.reversed()) {
+        var e: Expression = varDecl.nameAsExpression
+        for (i in quantifiers.indices.reversed()) {
             e = ArrayAccessExpr(
                 e,
                 BinaryExpr(
-                    QuantifierSplitter.getVariable(relevantQuantifiers[i])
+                    QuantifierSplitter.getVariable(quantifiers[i])
                         .nameAsExpression,
                     IntegerLiteralExpr(maxArraySize.toString()),
                     BinaryExpr.Operator.REMAINDER
@@ -163,7 +162,7 @@ object Jml2JavaContractFacade {
         e = AssignExpr(e, exprCopy, AssignExpr.Operator.ASSIGN)
         st.addStatement(ExpressionStmt(e))
 
-        for (quantifiedExpr in relevantQuantifiers) {
+        for (quantifiedExpr in quantifiers) {
             var lowerBound = QuantifierSplitter.getLowerBound(quantifiedExpr)!!
             val translatedLowerBound = translate(
                 lowerBound.clone().also { it.setParentNode(quantifiedExpr) }, TranslationMode.DEMONIC
@@ -185,7 +184,7 @@ object Jml2JavaContractFacade {
             val forLoop = ForStmt(
                 NodeList(AssignExpr(loopVarDecl, lowerBound, AssignExpr.Operator.ASSIGN)),
                 BinaryExpr(loopVar, upperBound, BinaryExpr.Operator.LESS_EQUALS),
-                NodeList<Expression?>(UnaryExpr(loopVar, UnaryExpr.Operator.POSTFIX_INCREMENT)),
+                NodeList(UnaryExpr(loopVar, UnaryExpr.Operator.POSTFIX_INCREMENT)),
                 st
             )
             st = BlockStmt()
@@ -401,7 +400,7 @@ object Jml2JavaContractFacade {
         return r
     }
 
-    fun resolvedType2Type(type: ResolvedType): Type? {
+    fun resolvedType2Type(type: ResolvedType): Type {
         if (type.isPrimitive) {
             val rType = type.asPrimitive()
             val t = when (rType) {

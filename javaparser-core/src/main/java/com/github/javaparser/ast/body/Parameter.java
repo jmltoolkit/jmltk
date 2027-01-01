@@ -23,6 +23,7 @@ import com.github.javaparser.metamodel.ParameterMetaModel;
 import com.github.javaparser.resolution.Resolvable;
 import com.github.javaparser.resolution.declarations.ResolvedParameterDeclaration;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
@@ -103,7 +104,7 @@ public class Parameter extends Node
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public Parameter(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             NodeList<Modifier> modifiers,
             NodeList<AnnotationExpr> annotations,
             Type type,
@@ -122,13 +123,14 @@ public class Parameter extends Node
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

@@ -12,6 +12,7 @@ import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.LiteralStringValueExprMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -35,7 +36,7 @@ public abstract class LiteralStringValueExpr extends LiteralExpr {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public LiteralStringValueExpr(TokenRange tokenRange, String value) {
+    public LiteralStringValueExpr(@Nullable TokenRange tokenRange, String value) {
         super(tokenRange);
         setValue(value);
         customInitialization();

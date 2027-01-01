@@ -44,28 +44,32 @@ public class JmlMultiExprClause extends JmlClause {
 
     @AllFieldsConstructor
     public JmlMultiExprClause(
-            JmlClauseKind kind, SimpleName name, NodeList<SimpleName> heaps, NodeList<Expression> expressions) {
+            JmlClauseKind kind,
+            @Nullable SimpleName name,
+            @Nullable NodeList<SimpleName> heaps,
+            NodeList<Expression> expressions) {
         this(null, kind, name, heaps, expressions);
     }
 
     public JmlMultiExprClause(
             TokenRange range,
             JavaToken begin,
-            SimpleName label,
-            NodeList<SimpleName> heaps,
+            @Nullable SimpleName label,
+            @Nullable NodeList<SimpleName> heaps,
             NodeList<Expression> exprs) {
         this(range, new JmlClauseKind(begin), label, heaps, exprs);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 
@@ -167,7 +171,7 @@ public class JmlMultiExprClause extends JmlClause {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public JmlMultiExprClause(
-            TokenRange tokenRange,
+            @Nullable TokenRange tokenRange,
             JmlClauseKind kind,
             @Nullable SimpleName name,
             @Nullable NodeList<SimpleName> heaps,

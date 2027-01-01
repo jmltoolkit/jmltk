@@ -160,8 +160,8 @@ class Jml2JavaExpressionTranslator {
             b.setParentNode(n.parentNodeForChildren)
             val boolVar = "b" + counter.getAndIncrement()
             val loopVar = "i" + counter.getAndIncrement()
-            val lowerBound = QuantifierSplitter.getLowerBound(n)
-            val upperBound = QuantifierSplitter.getUpperBound(n)
+            val lowerBound = QuantifierSplitter.getLowerBound(n)!!
+            val upperBound = QuantifierSplitter.getUpperBound(n)!!
             // add: boolean bN = false
             val varDefs: NodeList<Statement> =
                 NodeList(
@@ -345,7 +345,7 @@ class Jml2JavaExpressionTranslator {
             return Jml2JavaContractFacade.Result(expr, n, n1)
         }
 
-        fun negate(value: Expression?): Expression = UnaryExpr(value, UnaryExpr.Operator.LOGICAL_COMPLEMENT)
+        fun negate(value: Expression): Expression = UnaryExpr(value, UnaryExpr.Operator.LOGICAL_COMPLEMENT)
 
         fun combine(before: NodeList<Statement>, combination: Statement, expr: BinaryExpr): Jml2JavaContractFacade.Result {
             val n = NodeList(before)
@@ -456,7 +456,7 @@ class Jml2JavaExpressionTranslator {
                 statements.addAll(s.statements)
             }
 
-            val args: NodeList<Expression?> = NodeList<Expression?>()
+            val args: NodeList<Expression> = NodeList()
             for (argument in n.arguments) {
                 val a =
                     argument.accept(this, arg)
@@ -548,7 +548,7 @@ class Jml2JavaExpressionTranslator {
                 object : ModifierVisitor<Any>() {
                     override fun visit(n: NameExpr, arg: Any): Visitable {
                         if (replaceStack.containsKey(n.nameAsString)) {
-                            return NameExpr(replaceStack[n.nameAsString])
+                            return NameExpr(replaceStack.getValue(n.nameAsString))
                         }
                         return n
                     }

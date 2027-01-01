@@ -12,6 +12,7 @@ import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlStatementMetaModel;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -32,7 +33,7 @@ public abstract class JmlStatement extends Statement implements Jmlish {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlStatement(TokenRange tokenRange) {
+    public JmlStatement(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

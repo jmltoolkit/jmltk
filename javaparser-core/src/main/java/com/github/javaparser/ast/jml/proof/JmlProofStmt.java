@@ -11,6 +11,7 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.visitor.CloneVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.JmlProofStmtMetaModel;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A single statement of a JML/KeY proof script, i.e. of the {@code \by} script attached to
@@ -38,7 +39,7 @@ public abstract class JmlProofStmt extends Node {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public JmlProofStmt(TokenRange tokenRange) {
+    public JmlProofStmt(@Nullable TokenRange tokenRange) {
         super(tokenRange);
         customInitialization();
     }

@@ -63,8 +63,8 @@ class Pattern<T : Node?>(private val pattern: T) {
             val childTree = prop.getValue(tree)
 
             if (prop.isNodeList) {
-                val a = childPattern as NodeList<out Node?>
-                val b = childTree as NodeList<out Node?>
+                val a = childPattern as NodeList<out Node>
+                val b = childTree as NodeList<out Node>
                 if (a.size != b.size) return null
 
                 for (i in 0 until a.size) {

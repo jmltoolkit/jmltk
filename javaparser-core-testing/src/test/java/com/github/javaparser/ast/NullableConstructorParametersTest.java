@@ -67,6 +67,7 @@ class NullableConstructorParametersTest {
         assertNullableParameters(
                 MethodCallExpr.class.getConstructor(
                         TokenRange.class, Expression.class, NodeList.class, SimpleName.class, NodeList.class),
+                0,
                 1,
                 2);
     }
@@ -74,7 +75,7 @@ class NullableConstructorParametersTest {
     @Test
     void nameConstructorsAnnotateOptionalQualifier() throws NoSuchMethodException {
         assertNullableParameters(Name.class.getConstructor(Name.class, String.class), 0);
-        assertNullableParameters(Name.class.getConstructor(TokenRange.class, Name.class, String.class), 1);
+        assertNullableParameters(Name.class.getConstructor(TokenRange.class, Name.class, String.class), 0, 1);
     }
 
     @Test
@@ -96,6 +97,7 @@ class NullableConstructorParametersTest {
                         NodeList.class,
                         NodeList.class,
                         NodeList.class),
+                0,
                 1,
                 3,
                 5);
@@ -105,7 +107,9 @@ class NullableConstructorParametersTest {
     void ifStmtConstructorsAnnotateOptionalElseStmt() throws NoSuchMethodException {
         assertNullableParameters(IfStmt.class.getConstructor(Expression.class, Statement.class, Statement.class), 2);
         assertNullableParameters(
-                IfStmt.class.getConstructor(TokenRange.class, Expression.class, Statement.class, Statement.class), 3);
+                IfStmt.class.getConstructor(TokenRange.class, Expression.class, Statement.class, Statement.class),
+                0,
+                3);
     }
 
     @Test
@@ -116,6 +120,7 @@ class NullableConstructorParametersTest {
         assertNullableParameters(
                 TryStmt.class.getConstructor(
                         TokenRange.class, NodeList.class, BlockStmt.class, NodeList.class, BlockStmt.class),
+                0,
                 4);
     }
 
@@ -135,6 +140,7 @@ class NullableConstructorParametersTest {
         assertNullableParameters(
                 ClassOrInterfaceType.class.getConstructor(
                         TokenRange.class, ClassOrInterfaceType.class, SimpleName.class, NodeList.class, NodeList.class),
+                0,
                 1,
                 3);
     }

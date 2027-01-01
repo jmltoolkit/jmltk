@@ -21,6 +21,7 @@ import com.github.javaparser.metamodel.KeyMetaConstructTypeMetaModel;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.types.ResolvedType;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -48,7 +49,7 @@ public class KeyMetaConstructType extends Type {
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
     public KeyMetaConstructType(
-            TokenRange tokenRange, NodeList<AnnotationExpr> annotations, String kind, Expression expr) {
+            @Nullable TokenRange tokenRange, NodeList<AnnotationExpr> annotations, String kind, Expression expr) {
         super(tokenRange, annotations);
         setKind(kind);
         setExpr(expr);
@@ -67,13 +68,14 @@ public class KeyMetaConstructType extends Type {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

@@ -15,6 +15,7 @@ import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.PatternExprMetaModel;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -41,7 +42,7 @@ public abstract class PatternExpr extends ComponentPatternExpr implements NodeWi
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public PatternExpr(TokenRange tokenRange, Type type) {
+    public PatternExpr(@Nullable TokenRange tokenRange, Type type) {
         super(tokenRange);
         setType(type);
         customInitialization();

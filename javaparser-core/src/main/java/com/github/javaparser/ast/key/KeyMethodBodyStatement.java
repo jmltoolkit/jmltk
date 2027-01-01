@@ -48,7 +48,7 @@ public class KeyMethodBodyStatement extends Statement {
      * This constructor is used by the parser and is considered private.
      */
     @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
-    public KeyMethodBodyStatement(TokenRange tokenRange, @Nullable Name name, Expression expr, Type source) {
+    public KeyMethodBodyStatement(@Nullable TokenRange tokenRange, @Nullable Name name, Expression expr, Type source) {
         super(tokenRange);
         setName(name);
         setExpr(expr);
@@ -58,13 +58,14 @@ public class KeyMethodBodyStatement extends Statement {
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <R, A> R accept(final GenericVisitor<R, A> v, final A arg) {
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
         return v.visit(this, arg);
     }
 
     @Override
     @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
-    public <A> void accept(final VoidVisitor<A> v, final A arg) {
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
         v.visit(this, arg);
     }
 

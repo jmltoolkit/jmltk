@@ -27,7 +27,7 @@ class NormalizeBinaryExpressions : ModifierVisitor<Any?>() {
 
     private fun addNot(expr: Expression): Expression {
         val oldParentNode: Node = expr.parentNode.get()
-        val inner: Expression? = expr.accept(this, Any()) as Expression?
+        val inner: Expression = expr.accept(this, Any()) as Expression
         val newExpr: Expression = UnaryExpr(EnclosedExpr(inner), UnaryExpr.Operator.LOGICAL_COMPLEMENT)
         newExpr.setParentNode(oldParentNode)
         return newExpr

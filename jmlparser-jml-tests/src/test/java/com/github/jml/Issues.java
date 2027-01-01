@@ -7,9 +7,12 @@ package com.github.jml;
 import com.github.javaparser.JavaParser;
 import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ast.CompilationUnit;
+import com.github.javaparser.ast.Modifier;
 import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.jml.body.JmlClassLevelDeclaration;
+import com.github.javaparser.ast.jml.clauses.ContractType;
+import com.github.javaparser.ast.stmt.WhileStmt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 
@@ -141,5 +144,67 @@ public class Issues {
         assertThat(type.getMembers()).anyMatch(it -> it instanceof JmlClassLevelDeclaration<?>);
         MethodDeclaration method = type.getMethodsByName("one").getFirst();
         assertThat(method.getContracts()).isEmpty();
+    }
+
+    /**
+     * A loop contract with a visibility modifier and a {@code decreases} clause must parse as a
+     * single loop contract carrying the modifier.
+     */
+    @Test
+    void issue210LoopContractWithVisibilityAndDecreases() {
+        var source = """
+                class A {
+                    void m(int n) {
+                        /*@ loop_contract public normal_behavior
+                          @ requires n >= 0;
+                          @ ensures true;
+                          @ decreases n;
+                          @*/
+                        while (n > 0) {
+                            n--;
+                        }
+                    }
+                }
+                """;
+        var cu = (CompilationUnit) parse(source);
+        var whileStmt = cu.findFirst(WhileStmt.class).orElseThrow();
+        assertThat(whileStmt.getContracts()).hasSize(1);
+        var contract = whileStmt.getContracts().get(0);
+        assertThat(contract.getType()).isEqualTo(ContractType.LOOP);
+        assertThat(contract.getModifiers())
+                .extracting(Modifier::getKeyword)
+                .containsExactly(Modifier.DefaultKeyword.PUBLIC);
+        assertThat(contract.getBehavior()).isPresent();
+        assertThat(contract.getClauses()).hasSize(3);
+    }
+
+    /**
+     * Without a {@code decreases} clause, the visibility modifier must still belong to the loop
+     * contract rather than producing a separate contract.
+     */
+    @Test
+    void issue210LoopContractWithVisibilityOnly() {
+        var source = """
+                class A {
+                    void m(int n) {
+                        /*@ loop_contract public normal_behavior
+                          @ requires n >= 0;
+                          @ ensures true;
+                          @*/
+                        while (n > 0) {
+                            n--;
+                        }
+                    }
+                }
+                """;
+        var cu = (CompilationUnit) parse(source);
+        var whileStmt = cu.findFirst(WhileStmt.class).orElseThrow();
+        assertThat(whileStmt.getContracts()).hasSize(1);
+        var contract = whileStmt.getContracts().get(0);
+        assertThat(contract.getType()).isEqualTo(ContractType.LOOP);
+        assertThat(contract.getModifiers())
+                .extracting(Modifier::getKeyword)
+                .containsExactly(Modifier.DefaultKeyword.PUBLIC);
+        assertThat(contract.getClauses()).hasSize(2);
     }
 }

@@ -18,6 +18,7 @@ dependencies {
     implementation(libs.vanniktech.maven)
     implementation(libs.gradle.versions)
     implementation(libs.jacoco.cobertura)
+    implementation(libs.errorprone)
 
     // Dokka 2.3.0 is the latest release and still depends on Jackson 2.22.2, which is affected by
     // the Dependabot alerts for jackson-core and jackson-databind; pin the patched release for the

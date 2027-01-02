@@ -25,7 +25,7 @@ on:
       - 'scripts/**'
       - '.github/workflows/**'
 
-  # Run the macOS and Windows jobs nightly; Ubuntu runs on every trigger.
+  # Run the macOS and Windows VCG job nightly; Ubuntu runs on every trigger.
   schedule:
     - cron: '0 3 * * *'
 
@@ -50,11 +50,10 @@ jobs:
   # its log retained instead of cancelling the whole job.
   #
   # Ubuntu runs on every trigger and gates the other platforms. The macOS and
-  # Windows jobs only run nightly, on pushes to prerelease/release branches, and
-  # on manual dispatch. The macOS and Windows VCG jobs are advisory: they run
-  # after Ubuntu passes, but a runner-capacity cancellation or slow Windows
-  # solver test cannot fail the workflow once the required Ubuntu checks are
-  # green.
+  # Windows VCG job only runs nightly, on pushes to prerelease/release branches,
+  # and on manual dispatch. It is advisory: it runs after Ubuntu passes, but a
+  # runner-capacity cancellation or slow Windows solver test cannot fail the
+  # workflow once the required Ubuntu checks are green.
   gradle_test_vcg_ubuntu:
     name: gradle_test_vcg (${{ matrix.os }}, ${{ matrix.jdk }})
     strategy:
@@ -218,103 +217,3 @@ jobs:
           if-no-files-found: ignore
           compression-level: '9'
           retention-days: 7
-
-  gradle_test_rest_other:
-    name: gradle_test_rest (${{ matrix.os }}, ${{ matrix.jdk }})
-    if: *run_other_os
-    strategy:
-      ## Optionally cancel all other combinations if one fails
-      fail-fast: false
-      matrix:
-        os: [ macos-26-intel, windows-latest ]
-        jdk: [ 21 ]
-
-    env:
-      OS: ${{ matrix.os }}
-      JDK: ${{ matrix.jdk }}
-
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-
-    steps:
-      - *checkout
-      - *setupjava
-      - *checkjava
-      - *setupz3
-      - *checkz3
-      - *test_rest
-      - *assemble_cli
-      - *run_shell_scripts
-      - *upload_rest_reports
-
-  gradle_test_on_branch:
-    # Disabled by request; the merge-queue job still runs the test suite.
-    if: ${{ false }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ ubuntu-latest ] #, macos-26-intel, windows-latest ]
-        jdk: [ 21 ]
-
-    env:
-      OS: ${{ matrix.os }}
-      JDK: ${{ matrix.jdk }}
-
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout latest code
-        uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: "0"
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - *setupjava
-      - *checkjava
-      - *setupz3
-
-      - *checkz3
-
-      - name: Test with Gradle and generate coverage
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ./gradlew --continue --parallel test aggregateCoverageReport aggregateTestReport
-
-      - run: python scripts/cover2cover.py build/reports/jacoco/aggregateCoverageReport/aggregateCoverageReport.xml **/src/main/java > cov-report.xml
-        if: success() || failure()
-
-
-      - name: Upload coverage report
-        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/upload-code-coverage@v1
-        with:
-          file: cov-report.xml
-          language: Java
-          label: code-coverage/jacoco-${{matrix.os}}-${{matrix.jdk}}
-
-      - name: Upload Test Report
-        if: success() || failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: aggregated-results
-          path: build/reports/tests/test/aggregated-results
-          compression-level: '9'
-          retention-days: 7
-
-
-      - name: Upload Coverage Report
-        if: success() || failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: aggregated-coverage
-          path:  build/reports/jacoco/aggregateCoverageReport/html/
-          compression-level: '9'
-          retention-days: 7
-
-      - name: Test reporting
-        uses: dorny/test-reporter@v3
-        if: success() || failure()
-        with:
-          name: Test Report
-          path: "*/build/test-results/test/*.xml"
-          reporter: java-junit

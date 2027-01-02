@@ -20,7 +20,7 @@ class TestsWorkflowTest(unittest.TestCase):
         cls.jobs = cls.data["jobs"]
 
     VCG_JOBS = ("gradle_test_vcg_ubuntu", "gradle_test_vcg_other")
-    REST_JOBS = ("gradle_test_rest_ubuntu", "gradle_test_rest_other")
+    REST_JOBS = ("gradle_test_rest_ubuntu",)
     TEST_JOBS = VCG_JOBS + REST_JOBS
 
     def test_vcg_and_rest_are_separate_jobs(self):
@@ -38,17 +38,14 @@ class TestsWorkflowTest(unittest.TestCase):
         for job in (ubuntu, other):
             self.assertEqual(job["name"], "gradle_test_vcg (${{ matrix.os }}, ${{ matrix.jdk }})")
         self.assertEqual(self.jobs["gradle_test_rest_ubuntu"]["strategy"]["matrix"]["os"], ["ubuntu-latest"])
-        self.assertEqual(
-            self.jobs["gradle_test_rest_other"]["strategy"]["matrix"]["os"],
-            ["macos-26-intel", "windows-latest"],
-        )
+        self.assertNotIn("gradle_test_rest_other", self.jobs)
 
     def test_other_platforms_only_run_nightly_and_on_release_branch_pushes(self):
         triggers = self.data.get("on", self.data.get(True))
         self.assertIn("schedule", triggers)
         self.assertIn("releases/*", triggers["push"]["branches"])
         self.assertIn("prereleases/*", triggers["push"]["branches"])
-        for name in ("gradle_test_vcg_other", "gradle_test_rest_other"):
+        for name in ("gradle_test_vcg_other",):
             with self.subTest(job=name):
                 condition = self.jobs[name]["if"]
                 self.assertIn("github.event_name == 'schedule'", condition)

@@ -7,20 +7,24 @@ orbs:
 
 # Define reusable executors for different OS and JDK combinations
 executors:
-  ubuntu-jdk21:
-    docker:
-      - image: cimg/openjdk:21.0
-    resource_class: large
   ubuntu-jdk25:
     docker:
       - image: cimg/openjdk:25.0
     resource_class: large
+  macos-jdk21:
+    macos:
+      xcode: "16.4.0"
+    resource_class: m4pro.medium
+  windows-jdk21:
+    machine:
+      image: windows-server-2022-gui:current
+      shell: bash.exe -eo pipefail
+    resource_class: windows.medium
 
 # Define a job for running tests
 # See: https://circleci.com/docs/guides/orchestrate/jobs-steps/#jobs-overview & https://circleci.com/docs/reference/configuration-reference/#jobs
 jobs:
   gradle_test:
-    resource_class: large
     parameters:
       executor_name:
         type: string
@@ -41,7 +45,9 @@ jobs:
 
       - run:
           name: Download dependencies
-          command: ./gradlew dependencies --no-daemon
+          command: |
+            chmod +x ./gradlew
+            ./gradlew dependencies --no-daemon
 
       - save_cache:
           paths:
@@ -81,8 +87,14 @@ jobs:
 workflows:
   gradle_tests_workflow:
     jobs:
-      # Ubuntu runners
+      # macOS runners
       - gradle_test:
-          name: "test-ubuntu-jdk21"
-          executor_name: ubuntu-jdk21
+          name: "test-macos-jdk21"
+          executor_name: macos-jdk21
+          jdk_version: "21"
+
+      # Windows runners
+      - gradle_test:
+          name: "test-windows-jdk21"
+          executor_name: windows-jdk21
           jdk_version: "21"

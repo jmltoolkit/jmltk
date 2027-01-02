@@ -20,7 +20,8 @@ class TestsWorkflowTest(unittest.TestCase):
         cls.jobs = cls.data["jobs"]
 
     VCG_JOBS = ("gradle_test_vcg_ubuntu", "gradle_test_vcg_other")
-    TEST_JOBS = VCG_JOBS + ("gradle_test_rest",)
+    REST_JOBS = ("gradle_test_rest_ubuntu", "gradle_test_rest_other")
+    TEST_JOBS = VCG_JOBS + REST_JOBS
 
     def test_vcg_and_rest_are_separate_jobs(self):
         for name in self.TEST_JOBS:
@@ -36,10 +37,26 @@ class TestsWorkflowTest(unittest.TestCase):
         self.assertTrue(other["continue-on-error"])
         for job in (ubuntu, other):
             self.assertEqual(job["name"], "gradle_test_vcg (${{ matrix.os }}, ${{ matrix.jdk }})")
+        self.assertEqual(self.jobs["gradle_test_rest_ubuntu"]["strategy"]["matrix"]["os"], ["ubuntu-latest"])
         self.assertEqual(
-            self.jobs["gradle_test_rest"]["strategy"]["matrix"]["os"],
-            ["ubuntu-latest", "macos-26-intel", "windows-latest"],
+            self.jobs["gradle_test_rest_other"]["strategy"]["matrix"]["os"],
+            ["macos-26-intel", "windows-latest"],
         )
+
+    def test_other_platforms_only_run_nightly_and_on_release_branch_pushes(self):
+        triggers = self.data.get("on", self.data.get(True))
+        self.assertIn("schedule", triggers)
+        self.assertIn("releases/*", triggers["push"]["branches"])
+        self.assertIn("prereleases/*", triggers["push"]["branches"])
+        for name in ("gradle_test_vcg_other", "gradle_test_rest_other"):
+            with self.subTest(job=name):
+                condition = self.jobs[name]["if"]
+                self.assertIn("github.event_name == 'schedule'", condition)
+                self.assertIn("github.event_name == 'workflow_dispatch'", condition)
+                self.assertIn("startsWith(github.ref_name, 'releases/')", condition)
+                self.assertIn("startsWith(github.ref_name, 'prereleases/')", condition)
+        for name in ("gradle_test_vcg_ubuntu", "gradle_test_rest_ubuntu"):
+            self.assertNotIn("if", self.jobs[name])
 
     def test_job_timeout_exceeds_setup_plus_all_step_timeouts(self):
         # Leave at least 2 minutes for checkout/JDK/Z3 setup and 1 minute for
@@ -86,15 +103,17 @@ class TestsWorkflowTest(unittest.TestCase):
                     self.assertEqual(upload.get("with", {}).get("if-no-files-found"), "ignore")
 
     def test_rest_artifacts_include_root_module_test_reports(self):
-        uploads = [
-            step for step in self.jobs["gradle_test_rest"]["steps"]
-            if str(step.get("uses", "")).startswith("actions/upload-artifact")
-        ]
-        self.assertEqual(len(uploads), 1)
-        paths = [line.strip() for line in uploads[0]["with"]["path"].splitlines()]
-        self.assertIn("**/build/test-results/test/*.xml", paths)
-        self.assertIn("**/build/reports/tests/test/", paths)
-        self.assertIn("tools/cli/shell-tests/**/*.actual", paths)
+        for job_name in self.REST_JOBS:
+            uploads = [
+                step for step in self.jobs[job_name]["steps"]
+                if str(step.get("uses", "")).startswith("actions/upload-artifact")
+            ]
+            with self.subTest(job=job_name):
+                self.assertEqual(len(uploads), 1)
+                paths = [line.strip() for line in uploads[0]["with"]["path"].splitlines()]
+                self.assertIn("**/build/test-results/test/*.xml", paths)
+                self.assertIn("**/build/reports/tests/test/", paths)
+                self.assertIn("tools/cli/shell-tests/**/*.actual", paths)
 
 
 if __name__ == "__main__":

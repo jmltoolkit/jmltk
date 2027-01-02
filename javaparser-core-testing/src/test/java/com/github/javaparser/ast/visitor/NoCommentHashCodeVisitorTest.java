@@ -4,6 +4,8 @@
  */
 package com.github.javaparser.ast.visitor;
 
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.*;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.comments.BlockComment;
@@ -15,7 +17,6 @@ import com.github.javaparser.ast.stmt.*;
 import com.github.javaparser.ast.type.*;
 import org.junit.jupiter.api.Test;
 
-import static com.github.javaparser.StaticJavaParser.parse;
 import static com.github.javaparser.ast.type.PrimitiveType.intType;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -23,17 +24,19 @@ import static org.mockito.Mockito.*;
 
 class NoCommentHashCodeVisitorTest {
 
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void testEquals() {
-        CompilationUnit p1 = parse("class X { }");
-        CompilationUnit p2 = parse("class X { }");
+        CompilationUnit p1 = parser.parse("class X { }");
+        CompilationUnit p2 = parser.parse("class X { }");
         assertEquals(p1.hashCode(), p2.hashCode());
     }
 
     @Test
     void testEqualsWithDifferentComments() {
-        CompilationUnit p1 = parse("/* a */ class X { /** b */} //c");
-        CompilationUnit p2 = parse("/* b */ class X { }  //c");
+        CompilationUnit p1 = parser.parse("/* a */ class X { /** b */} //c");
+        CompilationUnit p2 = parser.parse("/* b */ class X { }  //c");
         assertEquals(p1.hashCode(), p2.hashCode());
         assertEquals(3, p1.getAllComments().size());
         assertEquals(2, p2.getAllComments().size());
@@ -41,8 +44,8 @@ class NoCommentHashCodeVisitorTest {
 
     @Test
     void testNotEquals() {
-        CompilationUnit p1 = parse("class X { }");
-        CompilationUnit p2 = parse("class Y { }");
+        CompilationUnit p1 = parser.parse("class X { }");
+        CompilationUnit p2 = parser.parse("class Y { }");
         assertNotEquals(p1.hashCode(), p2.hashCode());
     }
 
@@ -548,6 +551,15 @@ class NoCommentHashCodeVisitorTest {
         NoCommentHashCodeVisitor.hashCode(node);
 
         verify(node, times(1)).getRecordDeclaration();
+        verify(node, never()).getComment();
+    }
+
+    @Test
+    void testVisitLocalEnumDeclarationStmt() {
+        LocalEnumDeclarationStmt node = spy(new LocalEnumDeclarationStmt());
+        NoCommentHashCodeVisitor.hashCode(node);
+
+        verify(node, times(1)).getEnumDeclaration();
         verify(node, never()).getComment();
     }
 

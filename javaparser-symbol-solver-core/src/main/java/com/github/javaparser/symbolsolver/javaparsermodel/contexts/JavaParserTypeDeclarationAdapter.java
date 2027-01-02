@@ -20,14 +20,13 @@ import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.ConstructorResolutionLogic;
 import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
-import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserTypeParameter;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 /**
  * @author Federico Tomassetti
@@ -106,44 +105,9 @@ public class JavaParserTypeDeclarationAdapter {
             boolean staticOnly,
             ResolvedReferenceTypeDeclaration invocationContext) {
 
-        // Begin by locating methods declared "here"
-        List<ResolvedMethodDeclaration> candidateMethods = typeDeclaration.getDeclaredMethods().stream()
-                .filter(m -> m.getName().equals(name))
-                .filter(m -> !staticOnly || m.isStatic())
-                .collect(Collectors.toList());
-
-        // Next, consider methods declared within ancestors.
-        // Note that we only consider ancestors when we are not currently at java.lang.Object (avoiding infinite
-        // recursion).
-        if (!typeDeclaration.isJavaLangObject()) {
-            for (ResolvedReferenceType ancestor : typeDeclaration.getAncestors(true)) {
-                Optional<ResolvedReferenceTypeDeclaration> ancestorTypeDeclaration = ancestor.getTypeDeclaration();
-
-                // Avoid recursion on self
-                if (ancestor.getTypeDeclaration().isPresent() && typeDeclaration != ancestorTypeDeclaration.get()) {
-                    // Consider methods declared on self
-                    candidateMethods.addAll(ancestor.getAllMethodsVisibleToInheritors().stream()
-                            .filter(m -> m.getName().equals(name))
-                            .filter(m -> typeDeclaration.isInheritedBy(m.accessSpecifier(), m.declaringType()))
-                            .collect(Collectors.toList()));
-
-                    // consider methods from superclasses and only default methods from interfaces :
-                    // not true, we should keep abstract as a valid candidate
-                    // abstract are removed in MethodResolutionLogic.isApplicable is necessary
-                    SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
-                            ancestorTypeDeclaration.get(), name, argumentsTypes, staticOnly, invocationContext);
-                    // a private method, or a method without access modifier of another package, is not inherited;
-                    // a method of a class that encloses the ancestor is no member of the ancestor
-                    if (res.isSolved()
-                            && isMemberOf(ancestorTypeDeclaration.get(), res.getCorrespondingDeclaration())
-                            && typeDeclaration.isInheritedBy(
-                                    res.getCorrespondingDeclaration().accessSpecifier(),
-                                    res.getCorrespondingDeclaration().declaringType())) {
-                        candidateMethods.add(res.getCorrespondingDeclaration());
-                    }
-                }
-            }
-        }
+        // Begin by locating the methods this type declares or inherits.
+        List<ResolvedMethodDeclaration> candidateMethods =
+                MemberResolutionLogic.collectCandidateMembers(typeDeclaration, name, argumentsTypes, staticOnly);
 
         // If we haven't located any candidates that are declared on this type or its ancestors, consider the parent
         // context.
@@ -160,6 +124,8 @@ public class JavaParserTypeDeclarationAdapter {
         }
 
         // if is interface and candidate method list is empty, we should check the Object Methods
+        // Limitation: this includes the protected ones, e.g. clone(), which are not members of an interface (JLS 9.2),
+        // so an unqualified clone() in an interface resolves to Object.clone().
         if (candidateMethods.isEmpty() && typeDeclaration.isInterface()) {
             SymbolReference<ResolvedMethodDeclaration> res = MethodResolutionLogic.solveMethodInType(
                     typeSolver.getSolvedJavaLangObject(), name, argumentsTypes, false, invocationContext);
@@ -169,15 +135,12 @@ public class JavaParserTypeDeclarationAdapter {
         }
 
         return MethodResolutionLogic.findMostApplicable(
-                candidateMethods, name, argumentsTypes, typeSolver, invocationContext);
-    }
-
-    /**
-     * Returns whether a method is a member of a type: the type declares it or a supertype of the type declares it.
-     */
-    private static boolean isMemberOf(ResolvedReferenceTypeDeclaration type, ResolvedMethodDeclaration method) {
-        ResolvedReferenceTypeDeclaration declaring = method.declaringType();
-        return declaring.getQualifiedName().equals(type.getQualifiedName()) || type.canBeAssignedTo(declaring);
+                candidateMethods,
+                name,
+                argumentsTypes,
+                typeSolver,
+                MemberResolutionLogic.parameterTypesSeenFrom(typeDeclaration),
+                invocationContext);
     }
 
     public SymbolReference<ResolvedConstructorDeclaration> solveConstructor(List<ResolvedType> argumentsTypes) {

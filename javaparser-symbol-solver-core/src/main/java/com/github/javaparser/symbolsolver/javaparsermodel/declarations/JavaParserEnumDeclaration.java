@@ -7,11 +7,9 @@ package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.EnumDeclaration;
-import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
@@ -25,6 +23,7 @@ import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapabi
 import com.github.javaparser.symbolsolver.core.resolution.TypeVariableResolutionCapability;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.github.javaparser.symbolsolver.reflectionmodel.ReflectionFactory;
 
 import java.util.*;
@@ -184,7 +183,8 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
                 return Optional.of(new MethodUsage(new JavaParserEnumDeclaration.ValueOfMethod(this, typeSolver)));
             }
         }
-        return getContext().solveMethodAsUsage(name, argumentTypes, callContext);
+        return MemberResolutionLogic.solveMethodAsUsageInMembers(
+                this, name, argumentTypes, getContext(), typeParameters, typeSolver, callContext);
     }
 
     @Override
@@ -203,12 +203,29 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
                 return SymbolReference.solved(new JavaParserEnumDeclaration.ValueOfMethod(this, typeSolver));
             }
         }
-        return getContext().solveMethod(name, argumentsTypes, staticOnly, invocationContext);
+        return MemberResolutionLogic.solveMethodInMembers(
+                this, name, argumentsTypes, staticOnly, Collections.emptyList(), typeSolver, invocationContext);
+    }
+
+    @Override
+    public SymbolReference<ResolvedMethodDeclaration> solveMethod(
+            String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+        if (VALUES.equals(name) && argumentsTypes.isEmpty()) {
+            return SymbolReference.solved(new JavaParserEnumDeclaration.ValuesMethod(this, typeSolver));
+        }
+        if (VALUE_OF.equals(name) && argumentsTypes.size() == 1) {
+            ResolvedType argument = argumentsTypes.get(0);
+            if (argument.isReferenceType()
+                    && "java.lang.String".equals(argument.asReferenceType().getQualifiedName())) {
+                return SymbolReference.solved(new JavaParserEnumDeclaration.ValueOfMethod(this, typeSolver));
+            }
+        }
+        return MemberResolutionLogic.solveMethodInMembers(this, name, argumentsTypes, staticOnly, typeSolver);
     }
 
     @Override
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name, TypeSolver typeSolver) {
-        return getContext().solveSymbol(name);
+        return MemberResolutionLogic.solveSymbolInMembers(this, name);
     }
 
     @Override
@@ -246,19 +263,8 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
             // Consider IllegalStateException or similar?
         }
 
-        // TODO FIXME: Remove null check -- should be an empty list...
-        if (wrappedNode.getImplementedTypes() != null) {
-            for (ClassOrInterfaceType implementedType : wrappedNode.getImplementedTypes()) {
-                try {
-                    ancestors.add(javaParserTypeAdapter.toReferenceType(implementedType));
-                } catch (UnsolvedSymbolException e) {
-                    if (!acceptIncompleteList) {
-                        throw e;
-                    }
-                }
-            }
-        }
-
+        ancestors.addAll(
+                javaParserTypeAdapter.toReferenceTypes(wrappedNode.getImplementedTypes(), acceptIncompleteList));
         return ancestors;
     }
 
@@ -272,7 +278,7 @@ public class JavaParserEnumDeclaration extends AbstractTypeDeclaration
      */
     @Deprecated
     public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        return getContext().solveType(name);
+        return javaParserTypeAdapter.solveType(name, this);
     }
 
     @Override

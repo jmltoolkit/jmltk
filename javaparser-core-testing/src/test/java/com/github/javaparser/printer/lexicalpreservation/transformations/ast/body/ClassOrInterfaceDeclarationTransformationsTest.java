@@ -5,7 +5,6 @@
 package com.github.javaparser.printer.lexicalpreservation.transformations.ast.body;
 
 import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
@@ -16,9 +15,10 @@ import com.github.javaparser.printer.lexicalpreservation.AbstractLexicalPreservi
 import com.github.javaparser.utils.LineSeparator;
 import org.junit.jupiter.api.Test;
 
-import static com.github.javaparser.StaticJavaParser.parseClassOrInterfaceType;
+import static com.github.javaparser.ast.Modifier.DefaultKeyword.NON_SEALED;
 import static com.github.javaparser.ast.Modifier.DefaultKeyword.PROTECTED;
 import static com.github.javaparser.ast.Modifier.DefaultKeyword.PUBLIC;
+import static com.github.javaparser.ast.Modifier.DefaultKeyword.SEALED;
 import static com.github.javaparser.ast.Modifier.createModifierList;
 
 /**
@@ -98,7 +98,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
     @Test
     void replacingExtendedTypes() {
         ClassOrInterfaceDeclaration cid = consider("public class A extends Foo {}");
-        cid.getExtendedTypes().set(0, parseClassOrInterfaceType("Bar"));
+        cid.getExtendedTypes().set(0, parser.parseClassOrInterfaceType("Bar"));
         assertTransformedToString("public class A extends Bar {}", cid);
     }
 
@@ -121,7 +121,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
     @Test
     void replacingImplementedTypes() {
         ClassOrInterfaceDeclaration cid = consider("public class A implements Foo {}");
-        cid.getImplementedTypes().set(0, parseClassOrInterfaceType("Bar"));
+        cid.getImplementedTypes().set(0, parser.parseClassOrInterfaceType("Bar"));
         assertTransformedToString("public class A implements Bar {}", cid);
     }
 
@@ -146,6 +146,25 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
         ClassOrInterfaceDeclaration cid = consider("public class A {}");
         cid.setModifiers(createModifierList(PROTECTED));
         assertTransformedToString("protected class A {}", cid);
+    }
+
+    /**
+     * Modifiers used to be mapped to their token by a hand-written switch that predated the sealed
+     * classes: {@code sealed}, {@code non-sealed} and {@code default} all threw
+     * {@link UnsupportedOperationException} instead of being printed.
+     */
+    @Test
+    void addingSealedModifier() {
+        ClassOrInterfaceDeclaration cid = consider("class A {}");
+        cid.setModifiers(createModifierList(SEALED));
+        assertTransformedToString("sealed class A {}", cid);
+    }
+
+    @Test
+    void addingNonSealedModifier() {
+        ClassOrInterfaceDeclaration cid = consider("class A {}");
+        cid.setModifiers(createModifierList(NON_SEALED));
+        assertTransformedToString("non-sealed class A {}", cid);
     }
 
     // members
@@ -194,7 +213,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void addingFieldToCompactClass() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("void main() { }");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
         cid.addField("int", "count");
@@ -203,7 +222,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void addingMethodToCompactClass() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("void main() { }");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
         cid.addMethod("greet", PUBLIC);
@@ -215,7 +234,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void modifyingFieldInCompactClass() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("int count = 0;" + LineSeparator.SYSTEM + LineSeparator.SYSTEM + "void main() { }");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
         cid.getFields().get(0).getVariables().get(0).setType(PrimitiveType.longType());
@@ -225,7 +244,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void modifyingMethodInCompactClass() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("int add(int a, int b) { return a + b; }" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                 + "void main() { }");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
@@ -238,7 +257,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void removingFieldFromCompactClass() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("int count = 0;" + LineSeparator.SYSTEM + LineSeparator.SYSTEM + "void main() { }");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
         cid.getMembers().remove(0);
@@ -247,7 +266,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void removingMethodFromCompactClass() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("int add(int a, int b) { return a + b; }" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                 + "void main() { }");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
@@ -257,7 +276,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void makingNonCompactClassCompact() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("class Foo {" + LineSeparator.SYSTEM + "    void main() { }" + LineSeparator.SYSTEM + "}");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
         cid.setCompact(true);
@@ -266,7 +285,7 @@ class ClassOrInterfaceDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void makingCompactClassNonCompact() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_25);
         considerCode("void main() { }");
         ClassOrInterfaceDeclaration cid = cu.getType(0).asClassOrInterfaceDeclaration();
         cid.setCompact(false);

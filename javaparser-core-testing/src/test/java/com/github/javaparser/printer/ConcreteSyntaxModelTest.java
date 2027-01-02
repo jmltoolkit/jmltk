@@ -4,15 +4,20 @@
  */
 package com.github.javaparser.printer;
 
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.ast.Modifier;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.expr.ClassExpr;
 import com.github.javaparser.utils.LineSeparator;
 import org.junit.jupiter.api.Test;
 
-import static com.github.javaparser.StaticJavaParser.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ConcreteSyntaxModelTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
 
     private String print(Node node) {
         return ConcreteSyntaxModel.genericPrettyPrint(node);
@@ -20,31 +25,31 @@ class ConcreteSyntaxModelTest {
 
     @Test
     void printSimpleClassExpr() {
-        ClassExpr expr = parseExpression("Foo.class");
+        ClassExpr expr = parser.parseExpression("Foo.class");
         assertEquals("Foo.class", print(expr));
     }
 
     @Test
     void printArrayClassExpr() {
-        ClassExpr expr = parseExpression("Foo[].class");
+        ClassExpr expr = parser.parseExpression("Foo[].class");
         assertEquals("Foo[].class", print(expr));
     }
 
     @Test
     void printGenericClassExpr() {
-        ClassExpr expr = parseExpression("Foo<String>.class");
+        ClassExpr expr = parser.parseExpression("Foo<String>.class");
         assertEquals("Foo<String>.class", print(expr));
     }
 
     @Test
     void printSimplestClass() {
-        Node node = parse("class A {}");
+        Node node = parser.parse("class A {}");
         assertEquals("class A {" + LineSeparator.SYSTEM + "}" + LineSeparator.SYSTEM, print(node));
     }
 
     @Test
     void printAClassWithField() {
-        Node node = parse("class A { int a; }");
+        Node node = parser.parse("class A { int a; }");
         assertEquals(
                 "class A {" + LineSeparator.SYSTEM
                         + LineSeparator.SYSTEM + "    int a;"
@@ -55,25 +60,38 @@ class ConcreteSyntaxModelTest {
 
     @Test
     void printParameters() {
-        Node node = parseBodyDeclaration("int x(int y, int z) {}");
+        Node node = parser.parseBodyDeclaration("int x(int y, int z) {}");
         assertEquals("int x(int y, int z) {" + LineSeparator.SYSTEM + "}", print(node));
     }
 
     @Test
     void printReceiverParameter() {
-        Node node = parseBodyDeclaration("int x(X A.B.this, int y, int z) {}");
+        Node node = parser.parseBodyDeclaration("int x(X A.B.this, int y, int z) {}");
         assertEquals("int x(X A.B.this, int y, int z) {" + LineSeparator.SYSTEM + "}", print(node));
     }
 
     @Test
     void printAnEmptyInterface() {
-        Node node = parse("interface A {}");
+        Node node = parser.parse("interface A {}");
         assertEquals("interface A {" + LineSeparator.SYSTEM + "}" + LineSeparator.SYSTEM, print(node));
     }
 
     @Test
     void printAnEmptyInterfaceWithModifier() {
-        Node node = parse("public interface A {}");
+        Node node = parser.parse("public interface A {}");
         assertEquals("public interface A {" + LineSeparator.SYSTEM + "}" + LineSeparator.SYSTEM, print(node));
+    }
+
+    /**
+     * The keyword text must come from {@link Modifier.Keyword#asString()}, not from the constant's
+     * name: {@code NON_SEALED} spells out as {@code non-sealed}, and lower-casing the name produced
+     * the illegal {@code non_sealed}.
+     */
+    @Test
+    void printAClassWithATwoWordModifier() {
+        ClassOrInterfaceDeclaration node = new ClassOrInterfaceDeclaration();
+        node.setName("A");
+        node.setModifiers(Modifier.DefaultKeyword.NON_SEALED);
+        assertEquals("non-sealed class A {" + LineSeparator.SYSTEM + "}", print(node));
     }
 }

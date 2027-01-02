@@ -19,7 +19,10 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.Buffer;
 import java.nio.CharBuffer;
-import java.util.*;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import static java.util.Comparator.comparing;
@@ -63,7 +66,8 @@ class ReflectionInterfaceDeclarationTest extends AbstractSymbolResolutionTest {
         ResolvedInterfaceDeclaration list = new ReflectionInterfaceDeclaration(List.class, typeResolver);
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         list.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(3, ancestors.size());
+        // SequencedCollection sits between List and Collection when the JRE exposes it
+        assertEquals(hasSequencedCollection() ? 3 : 2, ancestors.size());
 
         // Since List is an interface, Object cannot be an ancestor of List
         ResolvedTypeVariable typeVariable =
@@ -78,11 +82,6 @@ class ReflectionInterfaceDeclarationTest extends AbstractSymbolResolutionTest {
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver),
                         ImmutableList.of(typeVariable)),
                 ancestors.get("java.lang.Iterable"));
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(typeVariable)),
-                ancestors.get("java.util.SequencedCollection"));
     }
 
     @Test
@@ -90,25 +89,28 @@ class ReflectionInterfaceDeclarationTest extends AbstractSymbolResolutionTest {
         TypeSolver typeResolver = new ReflectionTypeSolver();
         ResolvedInterfaceDeclaration list = new ReflectionInterfaceDeclaration(List.class, typeResolver);
         List<ResolvedReferenceType> ancestors = list.getAllAncestors(ResolvedReferenceTypeDeclaration.breadthFirstFunc);
-        assertEquals(3, ancestors.size());
+        List<String> names =
+                ancestors.stream().map(ResolvedReferenceType::getQualifiedName).collect(Collectors.toList());
+        List<String> expectedNames = hasSequencedCollection()
+                ? ImmutableList.of("java.util.SequencedCollection", "java.util.Collection", "java.lang.Iterable")
+                : ImmutableList.of("java.util.Collection", "java.lang.Iterable");
+        assertEquals(expectedNames, names);
+
+        Map<String, ResolvedReferenceType> byName = new HashMap<>();
+        ancestors.forEach(a -> byName.put(a.getQualifiedName(), a));
 
         ResolvedTypeVariable typeVariable =
                 new ResolvedTypeVariable(list.getTypeParameters().get(0));
         assertEquals(
                 new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(typeVariable)),
-                ancestors.get(0));
-        assertEquals(
-                new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Collection.class, typeResolver),
                         ImmutableList.of(typeVariable)),
-                ancestors.get(1));
+                byName.get("java.util.Collection"));
         assertEquals(
                 new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver),
                         ImmutableList.of(typeVariable)),
-                ancestors.get(2));
+                byName.get("java.lang.Iterable"));
     }
 
     @Test

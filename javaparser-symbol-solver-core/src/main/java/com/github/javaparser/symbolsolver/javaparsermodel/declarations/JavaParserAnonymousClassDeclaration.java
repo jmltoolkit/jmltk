@@ -22,6 +22,7 @@ import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionC
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.logic.AbstractClassDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 
@@ -36,17 +37,19 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
 
     private final TypeSolver typeSolver;
     private final ObjectCreationExpr wrappedNode;
+    private final ResolvedTypeDeclaration superTypeDeclaration;
     private final String name = "Anonymous-" + UUID.randomUUID();
 
     public JavaParserAnonymousClassDeclaration(ObjectCreationExpr wrappedNode, TypeSolver typeSolver) {
         this.typeSolver = typeSolver;
         this.wrappedNode = wrappedNode;
+        this.superTypeDeclaration = JavaParserFactory.getContext(wrappedNode.getType(), typeSolver)
+                .solveType(wrappedNode.getType())
+                .getCorrespondingDeclaration();
     }
 
     public ResolvedTypeDeclaration getSuperTypeDeclaration() {
-        return JavaParserFactory.getContext(wrappedNode.getType(), typeSolver)
-                .solveType(wrappedNode.getType())
-                .getCorrespondingDeclaration();
+        return superTypeDeclaration;
     }
 
     public <T extends Node> List<T> findMembersOfKind(final Class<T> memberClass) {
@@ -69,7 +72,14 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
             List<ResolvedType> argumentsTypes,
             boolean staticOnly,
             ResolvedReferenceTypeDeclaration invocationContext) {
-        return getContext().solveMethod(name, argumentsTypes, staticOnly, invocationContext);
+        return MemberResolutionLogic.solveMethodInMembers(
+                this, name, argumentsTypes, staticOnly, Collections.emptyList(), typeSolver, invocationContext);
+    }
+
+    @Override
+    public SymbolReference<ResolvedMethodDeclaration> solveMethod(
+            String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+        return MemberResolutionLogic.solveMethodInMembers(this, name, argumentsTypes, staticOnly, typeSolver);
     }
 
     @Override
@@ -79,7 +89,8 @@ public class JavaParserAnonymousClassDeclaration extends AbstractClassDeclaratio
             Context invocationContext,
             List<ResolvedType> typeParameters,
             ResolvedReferenceTypeDeclaration callContext) {
-        return getContext().solveMethodAsUsage(name, argumentTypes, callContext);
+        return MemberResolutionLogic.solveMethodAsUsageInMembers(
+                this, name, argumentTypes, getContext(), typeParameters, typeSolver, callContext);
     }
 
     @Override

@@ -4,6 +4,8 @@
  */
 package com.github.javaparser.ast.observer;
 
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.FieldDeclaration;
@@ -12,16 +14,19 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
-import static com.github.javaparser.StaticJavaParser.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PropagatingAstObserverTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void verifyPropagation() {
         String code = "class A {  }";
-        CompilationUnit cu = parse(code);
+        CompilationUnit cu = parser.parse(code);
         List<String> changes = new ArrayList<>();
         AstObserver observer = new PropagatingAstObserver() {
             @Override
@@ -29,7 +34,10 @@ class PropagatingAstObserverTest {
                     Node observedNode, ObservableProperty property, Object oldValue, Object newValue) {
                 changes.add(String.format(
                         "%s.%s changed from %s to %s",
-                        observedNode.getClass().getSimpleName(), property.name().toLowerCase(), oldValue, newValue));
+                        observedNode.getClass().getSimpleName(),
+                        property.name().toLowerCase(Locale.ROOT),
+                        oldValue,
+                        newValue));
             }
         };
         cu.registerForSubtree(observer);

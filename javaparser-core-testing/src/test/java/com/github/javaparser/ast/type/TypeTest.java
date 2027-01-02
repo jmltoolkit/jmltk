@@ -5,9 +5,11 @@
 package com.github.javaparser.ast.type;
 
 import com.github.javaparser.JavaParser;
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ParseProblemException;
 import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.expr.VariableDeclarationExpr;
 import com.github.javaparser.ast.validator.language_level_validations.Java5Validator;
 import org.junit.jupiter.api.Test;
@@ -15,11 +17,12 @@ import org.junit.jupiter.api.Test;
 import static com.github.javaparser.ParseStart.VARIABLE_DECLARATION_EXPR;
 import static com.github.javaparser.ParserConfiguration.LanguageLevel.RAW;
 import static com.github.javaparser.Providers.provider;
-import static com.github.javaparser.StaticJavaParser.parseType;
-import static com.github.javaparser.StaticJavaParser.parseVariableDeclarationExpr;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TypeTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void asString() {
         assertEquals("int", typeAsString("int x"));
@@ -52,12 +55,12 @@ class TypeTest {
     }
 
     private String typeAsString(String s) {
-        return parseVariableDeclarationExpr(s).getVariable(0).getType().asString();
+        return parser.parseVariableDeclarationExpr(s).getVariable(0).getType().asString();
     }
 
     @Test
     void arrayType() {
-        Type type = parseType("int[]");
+        Type type = parser.parseType("int[]");
         assertTrue(type.isArrayType());
         ArrayType arrayType = type.asArrayType();
         final ArrayType[] s = new ArrayType[1];
@@ -67,7 +70,7 @@ class TypeTest {
 
     @Test
     void issue1251() {
-        final Type type = parseType("TypeUtilsTest<String>.Tester");
+        final Type type = parser.parseType("TypeUtilsTest<String>.Tester");
         assertEquals("TypeUtilsTest<String>.Tester", type.toString());
     }
 }

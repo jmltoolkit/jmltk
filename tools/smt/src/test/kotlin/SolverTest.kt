@@ -435,6 +435,7 @@ class SolverTest {
         assertTrue(answer.isSymbol("sat"))
         assertTrue(answer.status == SolverAnswer.Status.COMPLETE, "${answer.status}")
         assertTrue(answer.stderr.contains(marker), "stderr must be drained and captured")
+        stderrWriter.join(1_000)
         assertTrue(!stderrWriter.isAlive, "the stderr writer must not remain blocked")
     }
 

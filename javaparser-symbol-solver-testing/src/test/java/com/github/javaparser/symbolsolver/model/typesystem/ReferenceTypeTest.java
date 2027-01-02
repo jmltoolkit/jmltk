@@ -632,7 +632,8 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         rawArrayList.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(10, ancestors.size());
+        // SequencedCollection sits between List and Collection when the JRE exposes it
+        assertEquals(hasSequencedCollection() ? 10 : 9, ancestors.size());
 
         ResolvedTypeVariable tv =
                 new ResolvedTypeVariable(arraylist.getTypeParameters().get(0));
@@ -668,9 +669,6 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
         assertEquals(
                 new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(Serializable.class, typeResolver)),
                 ancestors.get("java.io.Serializable"));
-        assertEquals(
-                new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver)),
-                ancestors.get("java.util.SequencedCollection"));
     }
 
     @Test
@@ -682,7 +680,8 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         listOfString.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(3, ancestors.size());
+        // SequencedCollection sits between List and Collection when the JRE exposes it
+        assertEquals(hasSequencedCollection() ? 3 : 2, ancestors.size());
 
         assertEquals(
                 new ReferenceTypeImpl(
@@ -692,11 +691,6 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
                 new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver), ImmutableList.of(string)),
                 ancestors.get("java.lang.Iterable"));
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(string)),
-                ancestors.get("java.util.SequencedCollection"));
     }
 
     @Test
@@ -734,6 +728,8 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         abstractListOfString.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
+        // SequencedCollection sits between List and Collection when the JRE exposes it
+        assertEquals(hasSequencedCollection() ? 6 : 5, ancestors.size());
 
         assertEquals(
                 new ReferenceTypeImpl(
@@ -755,13 +751,6 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
                 new ReferenceTypeImpl(
                         new ReflectionInterfaceDeclaration(Iterable.class, typeResolver), ImmutableList.of(string)),
                 ancestors.get("java.lang.Iterable"));
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(string)),
-                ancestors.get("java.util.SequencedCollection"));
-
-        assertEquals(6, ancestors.size());
     }
 
     @Test
@@ -773,13 +762,9 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         Map<String, ResolvedReferenceType> ancestors = new HashMap<>();
         arrayListOfString.getAllAncestors().forEach(a -> ancestors.put(a.getQualifiedName(), a));
-        assertEquals(10, ancestors.size());
+        // SequencedCollection sits between List and Collection when the JRE exposes it
+        assertEquals(hasSequencedCollection() ? 10 : 9, ancestors.size());
 
-        assertEquals(
-                new ReferenceTypeImpl(
-                        new ReflectionInterfaceDeclaration(SequencedCollection.class, typeResolver),
-                        ImmutableList.of(string)),
-                ancestors.get("java.util.SequencedCollection"));
         assertEquals(
                 new ReferenceTypeImpl(new ReflectionInterfaceDeclaration(RandomAccess.class, typeResolver)),
                 ancestors.get("java.util.RandomAccess"));
@@ -949,17 +934,7 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
 
         // FIXME: Remove this temporary fix which varies the test based on the detected JDK which is running these
         // tests.
-        TestJdk currentJdk = TestJdk.getCurrentHostJdk();
-        if (currentJdk.getMajorVersion() < 12) {
-            // JDK 12 introduced "java.lang.constant.Constable"
-            assertThat(
-                    ancestors,
-                    containsInAnyOrder(
-                            "java.lang.CharSequence",
-                            "java.lang.Object",
-                            "java.lang.Comparable<java.lang.String>",
-                            "java.io.Serializable"));
-        } else {
+        if (hasConstable()) {
             // JDK 12 introduced "java.lang.constant.Constable"
             assertThat(
                     ancestors,
@@ -970,6 +945,14 @@ class ReferenceTypeTest extends AbstractSymbolResolutionTest {
                             "java.io.Serializable",
                             "java.lang.constant.Constable",
                             "java.lang.constant.ConstantDesc"));
+        } else {
+            assertThat(
+                    ancestors,
+                    containsInAnyOrder(
+                            "java.lang.CharSequence",
+                            "java.lang.Object",
+                            "java.lang.Comparable<java.lang.String>",
+                            "java.io.Serializable"));
         }
     }
 

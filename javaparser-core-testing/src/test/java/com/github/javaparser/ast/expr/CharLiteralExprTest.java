@@ -5,42 +5,46 @@
 package com.github.javaparser.ast.expr;
 
 import com.github.javaparser.JavaParser;
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ParseStart;
 import com.github.javaparser.ParserConfiguration;
+import com.github.javaparser.StaticJavaParser;
 import org.junit.jupiter.api.Test;
 
 import static com.github.javaparser.Providers.provider;
-import static com.github.javaparser.StaticJavaParser.parseExpression;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CharLiteralExprTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void parseSimpleChar() {
-        CharLiteralExpr c = parseExpression("'a'");
+        CharLiteralExpr c = parser.parseExpression("'a'");
         assertEquals("a", c.getValue());
     }
 
     @Test
     void parseSimpleEscape() {
-        CharLiteralExpr c = parseExpression("'\\t'");
+        CharLiteralExpr c = parser.parseExpression("'\\t'");
         assertEquals("\\t", c.getValue());
     }
 
     @Test
     void parseUnicode() {
-        CharLiteralExpr c = parseExpression("'Ω'");
+        CharLiteralExpr c = parser.parseExpression("'Ω'");
         assertEquals("Ω", c.getValue());
     }
 
     @Test
     void parseNumericEscape() {
-        CharLiteralExpr c = parseExpression("'\\177'");
+        CharLiteralExpr c = parser.parseExpression("'\\177'");
         assertEquals("\\177", c.getValue());
     }
 
     @Test
     void parseUnicodeEscape() {
-        CharLiteralExpr c = parseExpression("'\\u03a9'");
+        CharLiteralExpr c = parser.parseExpression("'\\u03a9'");
         assertEquals("\\u03a9", c.getValue());
     }
 
@@ -59,7 +63,7 @@ class CharLiteralExprTest {
     @Test
     void spaceEscapeIsTranslated() {
         // JLS 3.10.7: \s is an escape sequence for a space in character literals too
-        CharLiteralExpr c = parseExpression("'\\s'");
+        CharLiteralExpr c = parser.parseExpression("'\\s'");
         assertEquals("\\s", c.getValue());
         assertEquals(' ', c.asChar());
     }
@@ -67,8 +71,64 @@ class CharLiteralExprTest {
     @Test
     void unicodeEscapeIsTranslatedBeforeEscapeSequence() {
         // JLS 3.3: the Unicode escape of the backslash begins the escape sequence \n
-        CharLiteralExpr c = parseExpression("'\\u005cn'");
+        CharLiteralExpr c = parser.parseExpression("'\\u005cn'");
         assertEquals("\\u005cn", c.getValue());
         assertEquals('\n', c.asChar());
+    }
+
+    @Test
+    void charLiteralConstructorEscapesSpecialChars() {
+        CharLiteralExpr singleQuote = new CharLiteralExpr('\'');
+        assertEquals("\\'", singleQuote.getValue());
+        assertEquals('\'', singleQuote.asChar());
+        assertEquals("'\\''", singleQuote.toString());
+        assertEquals(singleQuote, StaticJavaParser.parseExpression(singleQuote.toString()));
+
+        CharLiteralExpr backslash = new CharLiteralExpr('\\');
+        assertEquals("\\\\", backslash.getValue());
+        assertEquals('\\', backslash.asChar());
+        assertEquals("'\\\\'", backslash.toString());
+        assertEquals(backslash, StaticJavaParser.parseExpression(backslash.toString()));
+
+        CharLiteralExpr newline = new CharLiteralExpr('\n');
+        assertEquals("\\n", newline.getValue());
+        assertEquals('\n', newline.asChar());
+        assertEquals("'\\n'", newline.toString());
+        assertEquals(newline, StaticJavaParser.parseExpression(newline.toString()));
+
+        CharLiteralExpr tab = new CharLiteralExpr('\t');
+        assertEquals("\\t", tab.getValue());
+        assertEquals('\t', tab.asChar());
+        assertEquals("'\\t'", tab.toString());
+        assertEquals(tab, StaticJavaParser.parseExpression(tab.toString()));
+    }
+
+    @Test
+    void charLiteralSetterEscapesSpecialChars() {
+        CharLiteralExpr c = new CharLiteralExpr('a');
+
+        c.setChar('\'');
+        assertEquals("\\'", c.getValue());
+        assertEquals('\'', c.asChar());
+        assertEquals("'\\''", c.toString());
+        assertEquals(c, StaticJavaParser.parseExpression(c.toString()));
+
+        c.setChar('\\');
+        assertEquals("\\\\", c.getValue());
+        assertEquals('\\', c.asChar());
+        assertEquals("'\\\\'", c.toString());
+        assertEquals(c, StaticJavaParser.parseExpression(c.toString()));
+
+        c.setChar('\n');
+        assertEquals("\\n", c.getValue());
+        assertEquals('\n', c.asChar());
+        assertEquals("'\\n'", c.toString());
+        assertEquals(c, StaticJavaParser.parseExpression(c.toString()));
+
+        c.setChar('\t');
+        assertEquals("\\t", c.getValue());
+        assertEquals('\t', c.asChar());
+        assertEquals("'\\t'", c.toString());
+        assertEquals(c, StaticJavaParser.parseExpression(c.toString()));
     }
 }

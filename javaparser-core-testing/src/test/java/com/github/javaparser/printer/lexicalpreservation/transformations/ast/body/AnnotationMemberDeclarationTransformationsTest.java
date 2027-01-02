@@ -5,7 +5,6 @@
 package com.github.javaparser.printer.lexicalpreservation.transformations.ast.body;
 
 import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.AnnotationMemberDeclaration;
 import com.github.javaparser.ast.body.RecordDeclaration;
@@ -14,8 +13,6 @@ import com.github.javaparser.ast.expr.Name;
 import com.github.javaparser.ast.expr.NormalAnnotationExpr;
 import com.github.javaparser.printer.lexicalpreservation.AbstractLexicalPreservingTest;
 import com.github.javaparser.utils.LineSeparator;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static com.github.javaparser.ast.Modifier.DefaultKeyword.PROTECTED;
@@ -27,19 +24,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Transforming AnnotationMemberDeclaration and verifying the LexicalPreservation works as expected.
  */
 class AnnotationMemberDeclarationTransformationsTest extends AbstractLexicalPreservingTest {
-
-    private static final ParserConfiguration.LanguageLevel storedLanguageLevel =
-            StaticJavaParser.getParserConfiguration().getLanguageLevel();
-
-    @BeforeEach
-    public void setLanguageLevel() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
-    }
-
-    @AfterEach
-    public void resetLanguageLevel() {
-        StaticJavaParser.getParserConfiguration().setLanguageLevel(storedLanguageLevel);
-    }
 
     protected AnnotationMemberDeclaration consider(String code) {
         considerCode("@interface AD { " + code + " }");
@@ -179,6 +163,8 @@ class AnnotationMemberDeclarationTransformationsTest extends AbstractLexicalPres
 
     @Test
     void modifyingRecord() {
+        // Records nested in an annotation type require a language level >= Java 16 (the default is JAVA_11).
+        parser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.BLEEDING_EDGE);
         considerCode("@interface AD { record Bar(String s) {} }");
         RecordDeclaration recordDecl =
                 cu.getAnnotationDeclarationByName("AD").get().getMember(0).asRecordDeclaration();

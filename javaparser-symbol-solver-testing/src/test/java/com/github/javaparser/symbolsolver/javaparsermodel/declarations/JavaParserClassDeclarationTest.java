@@ -31,7 +31,6 @@ import com.github.javaparser.symbolsolver.utils.LeanParserConfiguration;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Lists;
-import com.google.common.truth.Truth;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -41,6 +40,8 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 import static com.github.javaparser.StaticJavaParser.parse;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.junit.jupiter.api.Assertions.*;
 
 class JavaParserClassDeclarationTest extends AbstractResolutionTest {
@@ -1088,13 +1089,16 @@ class JavaParserClassDeclarationTest extends AbstractResolutionTest {
                 "java.lang.Object.wait(long)",
                 "java.lang.Object.wait(long, int)"));
 
-        // Temporary workaround to allow tests to pass on JDK14
-        if (TestJdk.getCurrentHostJdk().getMajorVersion() >= 14) {
+        // Object.registerNatives() is absent on JREs that dropped it
+        if (!hasRegisterNatives()) {
             expected.remove("java.lang.Object.registerNatives()");
         }
-        // weigl: relax new JDKs
-        // assertEquals(expected.size(), signatures.size());
-        Truth.assertThat(signatures).containsAtLeastElementsIn(expected);
+        // Object.wait0(long) is present on JREs that split wait(long)
+        if (hasWait0()) {
+            expected.add("java.lang.Object.wait0(long)");
+        }
+        assertEquals(expected.size(), signatures.size());
+        assertThat(signatures, containsInAnyOrder(expected.toArray()));
     }
 
     ///
@@ -1133,28 +1137,27 @@ class JavaParserClassDeclarationTest extends AbstractResolutionTest {
 
         SymbolReference<ResolvedMethodDeclaration> res;
 
-        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of(), null);
+        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of());
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithModifiers.isStatic()",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
 
         res = constructorDeclaration.solveMethod(
                 "isThrows",
-                ImmutableList.of(ReflectionFactory.typeUsageFor(RuntimeException.class.getClass(), typeSolverNewCode)),
-                null);
+                ImmutableList.of(ReflectionFactory.typeUsageFor(RuntimeException.class.getClass(), typeSolverNewCode)));
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithThrowable.isThrows(java.lang.Class<? extends java.lang.Throwable>)",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
 
         res = constructorDeclaration.solveMethod(
-                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(String.class, typeSolverNewCode)), null);
+                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(String.class, typeSolverNewCode)));
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithThrowable.isThrows(java.lang.String)",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
 
         // This is solved because it is raw
         res = constructorDeclaration.solveMethod(
-                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(Class.class, typeSolverNewCode)), null);
+                "isThrows", ImmutableList.of(ReflectionFactory.typeUsageFor(Class.class, typeSolverNewCode)));
         assertEquals(
                 "com.github.javaparser.ast.nodeTypes.NodeWithThrowable.isThrows(java.lang.Class<? extends java.lang.Throwable>)",
                 res.getCorrespondingDeclaration().getQualifiedSignature());
@@ -1167,10 +1170,10 @@ class JavaParserClassDeclarationTest extends AbstractResolutionTest {
 
         SymbolReference<ResolvedMethodDeclaration> res;
 
-        res = constructorDeclaration.solveMethod("unexistingMethod", ImmutableList.of(), null);
+        res = constructorDeclaration.solveMethod("unexistingMethod", ImmutableList.of());
         assertFalse(res.isSolved());
 
-        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of(ResolvedPrimitiveType.BOOLEAN), null);
+        res = constructorDeclaration.solveMethod("isStatic", ImmutableList.of(ResolvedPrimitiveType.BOOLEAN));
         assertFalse(res.isSolved());
     }
 
@@ -1187,7 +1190,7 @@ class JavaParserClassDeclarationTest extends AbstractResolutionTest {
                 (ResolvedReferenceType) ReflectionFactory.typeUsageFor(Class.class, typeSolverNewCode);
         ResolvedReferenceType classOfStringType = (ResolvedReferenceType) rawClassType.replaceTypeVariables(
                 rawClassType.getTypeDeclaration().get().getTypeParameters().get(0), stringType);
-        res = constructorDeclaration.solveMethod("isThrows", ImmutableList.of(classOfStringType), null);
+        res = constructorDeclaration.solveMethod("isThrows", ImmutableList.of(classOfStringType));
         assertFalse(res.isSolved());
     }
 

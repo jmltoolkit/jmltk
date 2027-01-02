@@ -4,6 +4,7 @@
  */
 package com.github.javaparser.ast.type;
 
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.expr.AnnotationExpr;
@@ -18,6 +19,8 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClassOrInterfaceTypeTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
 
     @Test
     void testSetName() {
@@ -52,7 +55,7 @@ class ClassOrInterfaceTypeTest {
 
     @Test
     void testWithAnnotations() {
-        AnnotationExpr annotationExpr = StaticJavaParser.parseAnnotation("@Override");
+        AnnotationExpr annotationExpr = parser.parseAnnotation("@Override");
         ClassOrInterfaceType classA =
                 new ClassOrInterfaceType(null, new SimpleName("A"), null, new NodeList<>(annotationExpr));
 

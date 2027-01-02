@@ -31,7 +31,7 @@ public enum JmlBodyClauseKeyword implements JmlKeyword {
 
     JmlBodyClauseKeyword(int tokenType) {
         this.tokenType = tokenType;
-        jmlSymbol = name().toLowerCase();
+        jmlSymbol = name().toLowerCase(java.util.Locale.ROOT);
     }
 
     JmlBodyClauseKeyword(String jmlSymbol, int tokenType) {

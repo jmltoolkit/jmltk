@@ -4,9 +4,7 @@
  */
 package com.github.javaparser.printer.lexicalpreservation;
 
-import com.github.javaparser.ParserConfiguration;
 import com.github.javaparser.ParserConfiguration.LanguageLevel;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import org.junit.jupiter.api.Test;
@@ -18,9 +16,7 @@ class Issue4829Test extends AbstractLexicalPreservingTest {
     @Test
     public void test() {
 
-        ParserConfiguration parserConfiguration = new ParserConfiguration();
-        parserConfiguration.setLanguageLevel(LanguageLevel.JAVA_17);
-        StaticJavaParser.setConfiguration(parserConfiguration);
+        parser.getParserConfiguration().setLanguageLevel(LanguageLevel.JAVA_17);
         considerCode("public sealed interface Foo permits A,B,C,D,E,F,G,H,I {}");
 
         cu.findAll(ClassOrInterfaceDeclaration.class)

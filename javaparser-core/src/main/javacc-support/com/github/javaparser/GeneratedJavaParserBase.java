@@ -19,6 +19,7 @@ import com.github.javaparser.utils.Pair;
 import java.util.*;
 import java.util.Set;
 
+import static com.github.javaparser.GeneratedJavaParserConstants.ARROW;
 import static com.github.javaparser.GeneratedJavaParserConstants.EOF;
 import static com.github.javaparser.ast.type.ArrayType.unwrapArrayTypes;
 import static com.github.javaparser.ast.type.ArrayType.wrapInArrayTypes;
@@ -290,8 +291,16 @@ abstract class GeneratedJavaParserBase {
     /* Called from within a catch block to skip forward to a known token,
     and report the occurred exception as a problem. */
     TokenRange recoverStatement(int recoveryTokenType, int lBraceType, int rBraceType, ParseException p) {
+        return recoverStatement(recoveryTokenType, lBraceType, rBraceType, p, null);
+    }
+
+    /* beginToken is the offending token. Null keeps the historical begin: the last consumed token. */
+    TokenRange recoverStatement(
+            int recoveryTokenType, int lBraceType, int rBraceType, ParseException p, Token beginToken) {
         JavaToken begin = null;
-        if (p.currentToken != null) {
+        if (beginToken != null) {
+            begin = beginToken.javaToken;
+        } else if (p.currentToken != null) {
             begin = token();
         }
         int level = 0;
@@ -299,7 +308,8 @@ abstract class GeneratedJavaParserBase {
         do {
             Token nextToken = getToken(1);
             if (nextToken != null && nextToken.kind == rBraceType && level == 0) {
-                TokenRange tokenRange = range(begin, token());
+                JavaToken end = token();
+                TokenRange tokenRange = range(begin, end);
                 problems.add(new Problem(makeMessageForParseException(p), tokenRange, p));
                 return tokenRange;
             }
@@ -389,6 +399,17 @@ abstract class GeneratedJavaParserBase {
                 }
             });
             node.setTokenRange(range(node, endNode));
+        }
+    }
+
+    /**
+     * The parameters of a lambda are matched before its "->", which completes it later, see generateLambda.
+     * Without "->" they are not a lambda (JLS 15.27), so report it rather than keep a lambda with an empty body.
+     * https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.27
+     */
+    void requireLambdaArrow() {
+        if (getToken(1).kind != ARROW) {
+            addProblem("Expected \"->\" after lambda parameters");
         }
     }
 

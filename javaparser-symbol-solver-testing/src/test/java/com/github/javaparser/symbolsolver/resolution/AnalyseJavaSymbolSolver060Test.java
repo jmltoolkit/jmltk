@@ -5,7 +5,6 @@
 package com.github.javaparser.symbolsolver.resolution;
 
 import com.github.javaparser.SlowTest;
-import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.symbolsolver.SourceFileInfoExtractor;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
@@ -74,7 +73,7 @@ class AnalyseJavaSymbolSolver060Test extends AbstractResolutionTest {
         PrintStream outErr = new PrintStream(outErrStream);
 
         // set configuration to ignore comment
-        StaticJavaParser.getParserConfiguration().setAttributeComments(false);
+        sourceFileInfoExtractor.getParserConfiguration().setAttributeComments(false);
 
         sourceFileInfoExtractor.setOut(outErr);
         sourceFileInfoExtractor.setErr(outErr);

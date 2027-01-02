@@ -8,7 +8,6 @@ import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.types.ResolvedReferenceType;
-import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
 
 import java.lang.annotation.Inherited;
@@ -63,19 +62,8 @@ public class JavassistAnnotationDeclaration extends AbstractTypeDeclaration impl
     }
 
     @Override
-    public boolean isAssignableBy(ResolvedType type) {
-        // TODO #1836
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
     public List<ResolvedFieldDeclaration> getDeclaredFields() {
         return javassistTypeDeclarationAdapter.getDeclaredFields();
-    }
-
-    @Override
-    public boolean isAssignableBy(ResolvedReferenceTypeDeclaration other) {
-        throw new UnsupportedOperationException();
     }
 
     @Override

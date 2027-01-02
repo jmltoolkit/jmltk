@@ -228,20 +228,72 @@ public class JavaSymbolSolver implements SymbolResolver {
             }
         }
         if (node instanceof NameExpr) {
+            NameExpr nameExpr = (NameExpr) node;
             SymbolReference<? extends ResolvedValueDeclaration> result =
-                    JavaParserFacade.get(typeSolver).solve((NameExpr) node);
+                    JavaParserFacade.get(typeSolver).solve(nameExpr);
             if (result.isSolved()) {
                 if (resultClass.isInstance(result.getCorrespondingDeclaration())) {
                     return resultClass.cast(result.getCorrespondingDeclaration());
                 }
             } else {
+                // Per JLS §6.5, a simple name is contextually ambiguous: it may denote a type
+                // rather than a value (e.g., "System" in "System.out.println()").
+                // solveSymbol only searches value declarations (variables, fields, parameters)
+                // and never checks implicitly imported packages such as java.lang.
+                // We therefore attempt a fallback resolution as a type declaration before giving up.
+                // This fallback is reached when the caller requests ResolvedDeclaration (the normal
+                // path via NameExpr#resolve()) or ResolvedTypeDeclaration (direct API call).
+                // Callers that still pass a narrower resultClass such as ResolvedValueDeclaration
+                // will hit the exception below with a clear migration message.
+                SymbolReference<ResolvedTypeDeclaration> typeResult =
+                        JavaParserFactory.getContext(node, typeSolver).solveType(nameExpr.getNameAsString());
+                if (typeResult.isSolved()) {
+                    ResolvedTypeDeclaration typeDeclaration = typeResult.getCorrespondingDeclaration();
+                    if (resultClass.isInstance(typeDeclaration)) {
+                        // The caller requested ResolvedTypeDeclaration or ResolvedDeclaration,
+                        // which this type satisfies directly — return it without any wrapping.
+                        return resultClass.cast(typeDeclaration);
+                    }
+                    // The name resolves to a type, but the caller explicitly requested a
+                    // ResolvedValueDeclaration (or a subtype of it). Since NameExpr#resolve()
+                    // now passes ResolvedDeclaration.class, this branch is only reachable when
+                    // resolveDeclaration() is called directly with a narrower resultClass.
+                    throw new UnsolvedSymbolException(
+                            "\"" + nameExpr.getNameAsString() + "\" is a type name, not a value. "
+                                    + "Use resolveDeclaration(node, ResolvedDeclaration.class) or "
+                                    + "NameExpr#resolve() to handle both value and type names.");
+                }
                 throw new UnsolvedSymbolException(
                         "We are unable to find the value declaration corresponding to " + node);
             }
         }
         if (node instanceof MethodReferenceExpr) {
+            MethodReferenceExpr methodReferenceExpr = (MethodReferenceExpr) node;
+            if (methodReferenceExpr.isConstructorReference()) {
+                // A constructor reference denotes a ResolvedConstructorDeclaration, which is not a
+                // ResolvedMethodDeclaration. Callers asking for the latter -- MethodReferenceExpr#resolve()
+                // among them -- cannot be served, so point them at the constructor-specific entry point.
+                if (!resultClass.isAssignableFrom(ResolvedConstructorDeclaration.class)) {
+                    throw new UnsolvedSymbolException("\"" + node + "\" is a constructor reference, not a method "
+                            + "reference. Use MethodReferenceExpr#resolveInvokedConstructor() or "
+                            + "resolveDeclaration(node, ResolvedConstructorDeclaration.class).");
+                }
+                SymbolReference<ResolvedConstructorDeclaration> result =
+                        JavaParserFacade.get(typeSolver).solveConstructorReference(methodReferenceExpr);
+                if (result.isSolved()) {
+                    return resultClass.cast(result.getCorrespondingDeclaration());
+                }
+                throw new UnsolvedSymbolException(
+                        "We are unable to find the constructor declaration corresponding to " + node);
+            }
+            // Conversely, an ordinary method reference cannot produce a ResolvedConstructorDeclaration.
+            if (!resultClass.isAssignableFrom(ResolvedMethodDeclaration.class)) {
+                throw new UnsolvedSymbolException("\"" + node + "\" is a method reference, not a constructor "
+                        + "reference. Use MethodReferenceExpr#resolve() or "
+                        + "resolveDeclaration(node, ResolvedMethodDeclaration.class).");
+            }
             SymbolReference<ResolvedMethodDeclaration> result =
-                    JavaParserFacade.get(typeSolver).solve((MethodReferenceExpr) node);
+                    JavaParserFacade.get(typeSolver).solve(methodReferenceExpr);
             if (result.isSolved()) {
                 if (resultClass.isInstance(result.getCorrespondingDeclaration())) {
                     return resultClass.cast(result.getCorrespondingDeclaration());

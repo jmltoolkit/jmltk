@@ -11,6 +11,7 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.NameExpr;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
+import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.symbolsolver.JavaSymbolSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.ReflectionTypeSolver;
 import org.junit.jupiter.api.Test;
@@ -318,7 +319,7 @@ class ScopeOfDeclarationTest {
                     "java.lang.String",
                     "int[]");
         }
-        assertTypes("java.util.Optional.of(\"\").map((var x) -> x);", "? super java.lang.String");
+        assertTypes("java.util.Optional.of(\"\").map((var x) -> x);", "java.lang.String");
     }
 
     /** The scope of a member of an anonymous class is the class body, not the arguments of the creation. */
@@ -442,7 +443,9 @@ class ScopeOfDeclarationTest {
         String body = "if (!(o instanceof Integer x)) { return;\n//@ unreachable;\n } use(x);";
         assertTypes(body, "java.lang.Integer");
         NameExpr name = names(parse(body, false)).get(0);
-        assertEquals("java.lang.Integer", name.resolve().getType().describe());
+        assertEquals(
+                "java.lang.Integer",
+                ((ResolvedValueDeclaration) name.resolve()).getType().describe());
     }
 
     /** The scope of a variable declared in a let expression ends with the let expression. */
@@ -471,7 +474,11 @@ class ScopeOfDeclarationTest {
         List<NameExpr> names = names(body);
         assertEquals(
                 Arrays.asList(expected),
-                names.stream().map(name -> name.resolve().getType().describe()).collect(Collectors.toList()),
+                names.stream()
+                        .map(name -> ((ResolvedValueDeclaration) name.resolve())
+                                .getType()
+                                .describe())
+                        .collect(Collectors.toList()),
                 body);
         assertEquals(
                 Arrays.asList(expected),

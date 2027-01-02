@@ -4,6 +4,8 @@
  */
 package com.github.javaparser.builders;
 
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
 import com.github.javaparser.ast.Modifier;
@@ -21,12 +23,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
-import static com.github.javaparser.StaticJavaParser.parseImport;
 import static com.github.javaparser.ast.Modifier.DefaultKeyword.PRIVATE;
 import static com.github.javaparser.ast.Modifier.DefaultKeyword.PUBLIC;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CompilationUnitBuildersTest {
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
     private final CompilationUnit cu = new CompilationUnit();
 
     @Test
@@ -203,7 +205,7 @@ class CompilationUnitBuildersTest {
     @Test
     void doNotAddDuplicateImportsByImportDeclaration() {
         cu.addImport(Map.class);
-        cu.addImport(parseImport("import java.util.Map;"));
+        cu.addImport(parser.parseImport("import java.util.Map;"));
         assertEquals(1, cu.getImports().size());
     }
 

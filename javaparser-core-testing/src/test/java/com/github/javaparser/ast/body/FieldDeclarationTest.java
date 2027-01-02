@@ -4,6 +4,7 @@
  */
 package com.github.javaparser.ast.body;
 
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Modifier;
@@ -11,14 +12,15 @@ import com.github.javaparser.ast.NodeList;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import static com.github.javaparser.StaticJavaParser.parse;
-import static com.github.javaparser.StaticJavaParser.parseBodyDeclaration;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FieldDeclarationTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void wofjweoifj() {
-        CompilationUnit compilationUnit = parse("" + "class A {\n" + "    int a, b;\n" + "}");
+        CompilationUnit compilationUnit = parser.parse("" + "class A {\n" + "    int a, b;\n" + "}");
 
         BodyDeclaration<?> declaration = compilationUnit.getType(0).getMembers().get(0);
         FieldDeclaration fieldDeclaration = declaration.asFieldDeclaration();
@@ -31,14 +33,14 @@ class FieldDeclarationTest {
     @Test
     void setModifiersPrimitiveType() {
         FieldDeclaration field =
-                parseBodyDeclaration("public static final int var = 1;").asFieldDeclaration();
+                parser.parseBodyDeclaration("public static final int var = 1;").asFieldDeclaration();
         testChangingModifiers(field);
     }
 
     @Test
     void setModifiersNonPrimitiveType() {
-        FieldDeclaration field =
-                parseBodyDeclaration("public static final String var = \"a\";").asFieldDeclaration();
+        FieldDeclaration field = parser.parseBodyDeclaration("public static final String var = \"a\";")
+                .asFieldDeclaration();
         testChangingModifiers(field);
     }
 
@@ -62,7 +64,7 @@ class FieldDeclarationTest {
 
     @Test
     void interfaceFieldTest() {
-        CompilationUnit compilationUnit = parse("" + "interface A {\n"
+        CompilationUnit compilationUnit = parser.parse("" + "interface A {\n"
                 + "    int a = 1;\n"
                 + "    static int a_s = 1;\n"
                 + "    final int a_f = 1;\n"
@@ -84,7 +86,7 @@ class FieldDeclarationTest {
     /** The fields of an annotation interface are public, static and final as well (JLS 9.3). */
     @Test
     void annotationInterfaceFieldTest() {
-        FieldDeclaration a = parse("@interface A { int a = 1; }")
+        FieldDeclaration a = parser.parse("@interface A { int a = 1; }")
                 .findFirst(FieldDeclaration.class)
                 .get();
         assertAll(() -> assertTrue(a.isPublic()), () -> assertTrue(a.isStatic()), () -> assertTrue(a.isFinal()));
@@ -93,7 +95,7 @@ class FieldDeclarationTest {
     /** The members of an anonymous class are not members of the enclosing interface. */
     @Test
     void anonymousClassFieldInsideInterfaceTest() {
-        FieldDeclaration a = parse("interface A { Object o = new Object() { int a = 1; }; }")
+        FieldDeclaration a = parser.parse("interface A { Object o = new Object() { int a = 1; }; }")
                 .findFirst(
                         FieldDeclaration.class,
                         field -> field.getVariable(0).getNameAsString().equals("a"))
@@ -118,7 +120,7 @@ class FieldDeclarationTest {
                 + "    private int i;\n"
                 + "  }\n"
                 + "}";
-        CompilationUnit cu = StaticJavaParser.parse(source);
+        CompilationUnit cu = parser.parse(source);
         FieldDeclaration i = cu.getTypes()
                 .get(0)
                 .asClassOrInterfaceDeclaration()

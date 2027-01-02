@@ -19,10 +19,7 @@ public class TreeVisitorValidator implements Validator {
 
     @Override
     public final void accept(Node node, ProblemReporter reporter) {
-        validateNode(node, reporter);
-        for (Node child : node.getChildNodes()) {
-            accept(child, reporter);
-        }
+        node.walk(n -> validateNode(n, reporter));
     }
 
     void validateNode(Node node, ProblemReporter reporter) {

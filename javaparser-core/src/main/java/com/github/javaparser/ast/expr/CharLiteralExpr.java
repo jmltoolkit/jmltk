@@ -46,7 +46,7 @@ public class CharLiteralExpr extends LiteralStringValueExpr {
      * @param value a char
      */
     public CharLiteralExpr(char value) {
-        this(null, StringEscapeUtils.escapeJava(String.valueOf(value)));
+        this(null, StringEscapeUtils.escapeJavaCharLiteral(value));
     }
 
     /**
@@ -92,7 +92,7 @@ public class CharLiteralExpr extends LiteralStringValueExpr {
      * @return this expression
      */
     public CharLiteralExpr setChar(char value) {
-        this.value = String.valueOf(value);
+        setValue(StringEscapeUtils.escapeJavaCharLiteral(value));
         return this;
     }
 

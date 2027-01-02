@@ -939,11 +939,12 @@ class LambdaReplacer(private val nameGenerator: NameGenerator = NameGenerator())
                 if (declaration.isField || declaration.isEnumConstant || declaration.isType || declaration.isArrayLength) {
                     continue
                 }
+                val valueDeclaration = declaration as? ResolvedValueDeclaration ?: continue
                 val ast = runCatching { declaration.toAst().orElse(null) }.getOrNull()
                 if (ast != null && isInside(ast, body)) continue
-                val type = captureType(declaration, ast, name)
+                val type = captureType(valueDeclaration, ast, name)
                 if (type != null) {
-                    captures[name] = Capture(name, type, runCatching { declaration.type }.getOrNull())
+                    captures[name] = Capture(name, type, runCatching { valueDeclaration.type }.getOrNull())
                 }
             } else {
                 val lexicalType = findLexicalVariableType(lambdaExpr, name, body)

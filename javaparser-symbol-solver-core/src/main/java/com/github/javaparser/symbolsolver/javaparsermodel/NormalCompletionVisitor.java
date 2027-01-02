@@ -7,7 +7,9 @@ package com.github.javaparser.symbolsolver.javaparsermodel;
 import com.github.javaparser.ast.DataKey;
 import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.NodeList;
+import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.expr.Expression;
+import com.github.javaparser.ast.expr.LambdaExpr;
 import com.github.javaparser.ast.expr.SimpleName;
 import com.github.javaparser.ast.jml.doc.JmlDocStmt;
 import com.github.javaparser.ast.jml.stmt.JmlRefiningStmt;
@@ -126,7 +128,8 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      * An empty block that is not a switch block can complete normally iff it is reachable.
      *
      * A non-empty block that is not a switch block can complete normally iff the last statement in it can complete
-     * normally.
+     * normally (we assume the last statement is reachable. If it weren't, the code wouldn't compile and
+     * would therefore be unsupported).
      *
      * The first statement in a non-empty block that is not a switch block is reachable iff the block is reachable.
      *
@@ -395,13 +398,14 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      * innermost enclosing switch, while, do, or for statement (JLS 14.15).
      */
     private static Statement getBreakTarget(BreakStmt breakStmt) {
-        return breakStmt
+        Statement target = breakStmt
                 .findAncestor(
                         ancestor -> breakStmt.getLabel().isPresent()
                                 ? hasLabel(ancestor, breakStmt.getLabel().get())
                                 : ancestor.isSwitchStmt() || ancestor instanceof NodeWithBody,
                         Statement.class)
                 .orElse(null);
+        return target != null && crossesBoundary(breakStmt, target) ? null : target;
     }
 
     /**
@@ -409,7 +413,7 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
      * is the innermost enclosing one (JLS 14.16).
      */
     private static Statement getContinueTarget(ContinueStmt continueStmt) {
-        return continueStmt
+        Statement target = continueStmt
                 .findAncestor(
                         ancestor -> ancestor instanceof NodeWithBody
                                 && (!continueStmt.getLabel().isPresent()
@@ -418,6 +422,23 @@ public class NormalCompletionVisitor extends GenericVisitorWithDefaults<Boolean,
                                                 continueStmt.getLabel().get())),
                         Statement.class)
                 .orElse(null);
+        return target != null && crossesBoundary(continueStmt, target) ? null : target;
+    }
+
+    /**
+     * A break or continue cannot leave a lambda body or a method, constructor or initializer of a local or anonymous
+     * class (JLS 14.15, 14.16), so it cannot target a statement outside of it.
+     */
+    private static boolean crossesBoundary(Node node, Node target) {
+        Optional<Node> parent = node.getParentNode();
+        while (parent.isPresent() && parent.get() != target) {
+            Node current = parent.get();
+            if (current instanceof LambdaExpr || current instanceof BodyDeclaration) {
+                return true;
+            }
+            parent = current.getParentNode();
+        }
+        return false;
     }
 
     private static boolean hasLabel(Node node, SimpleName label) {

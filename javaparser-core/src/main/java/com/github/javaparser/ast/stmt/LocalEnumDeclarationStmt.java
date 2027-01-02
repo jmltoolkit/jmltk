@@ -1,0 +1,141 @@
+/* This file is part of jmltoolkit project - https://github.com/jmltoolkit
+ * jmltk is licensed under the Lesser GNU General Public License Version 2 and Apache License
+ * SPDX-License-Identifier: LGPL-3.0-or-later Apache-2.0
+ */
+package com.github.javaparser.ast.stmt;
+
+import com.github.javaparser.TokenRange;
+import com.github.javaparser.ast.AllFieldsConstructor;
+import com.github.javaparser.ast.Generated;
+import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.body.EnumDeclaration;
+import com.github.javaparser.ast.observer.ObservableProperty;
+import com.github.javaparser.ast.visitor.CloneVisitor;
+import com.github.javaparser.ast.visitor.GenericVisitor;
+import com.github.javaparser.ast.visitor.VoidVisitor;
+import com.github.javaparser.metamodel.JavaParserMetaModel;
+import com.github.javaparser.metamodel.LocalEnumDeclarationStmtMetaModel;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Consumer;
+
+import static com.github.javaparser.utils.Utils.assertNotNull;
+
+/**
+ * <h1>An enum declaration inside a method.</h1>
+ *
+ * @author mbarjaktarovic
+ * @see EnumDeclaration
+ */
+public class LocalEnumDeclarationStmt extends Statement {
+
+    private EnumDeclaration enumDeclaration;
+
+    public LocalEnumDeclarationStmt() {
+        this(null, new EnumDeclaration());
+    }
+
+    @AllFieldsConstructor
+    public LocalEnumDeclarationStmt(final EnumDeclaration enumDeclaration) {
+        this(null, enumDeclaration);
+    }
+
+    /**
+     * This constructor is used by the parser and is considered private.
+     */
+    @Generated("com.github.javaparser.generator.core.node.MainConstructorGenerator")
+    public LocalEnumDeclarationStmt(@Nullable TokenRange tokenRange, EnumDeclaration enumDeclaration) {
+        super(tokenRange);
+        setEnumDeclaration(enumDeclaration);
+        customInitialization();
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
+    public <R extends @Nullable Object, A extends @Nullable Object> R accept(
+            final GenericVisitor<R, A> v, final A arg) {
+        return v.visit(this, arg);
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.AcceptGenerator")
+    public <A extends @Nullable Object> void accept(final VoidVisitor<A> v, final A arg) {
+        v.visit(this, arg);
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public EnumDeclaration getEnumDeclaration() {
+        return enumDeclaration;
+    }
+
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public LocalEnumDeclarationStmt setEnumDeclaration(final @NonNull() EnumDeclaration enumDeclaration) {
+        assertNotNull(enumDeclaration);
+        if (enumDeclaration == this.enumDeclaration) {
+            return this;
+        }
+        notifyPropertyChange(ObservableProperty.ENUM_DECLARATION, this.enumDeclaration, enumDeclaration);
+        if (this.enumDeclaration != null) this.enumDeclaration.setParentNode(null);
+        this.enumDeclaration = enumDeclaration;
+        setAsParentNodeOf(enumDeclaration);
+        return this;
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.CloneGenerator")
+    public LocalEnumDeclarationStmt clone() {
+        return (LocalEnumDeclarationStmt) accept(new CloneVisitor(), null);
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.GetMetaModelGenerator")
+    public LocalEnumDeclarationStmtMetaModel getMetaModel() {
+        return JavaParserMetaModel.localEnumDeclarationStmtMetaModel;
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.ReplaceMethodGenerator")
+    public boolean replace(Node node, Node replacementNode) {
+        if (node == null) {
+            return false;
+        }
+        if (node == enumDeclaration) {
+            setEnumDeclaration((EnumDeclaration) replacementNode);
+            return true;
+        }
+        return super.replace(node, replacementNode);
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
+    public boolean isLocalEnumDeclarationStmt() {
+        return true;
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
+    public LocalEnumDeclarationStmt asLocalEnumDeclarationStmt() {
+        return this;
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
+    public void ifLocalEnumDeclarationStmt(Consumer<LocalEnumDeclarationStmt> action) {
+        action.accept(this);
+    }
+
+    @Override
+    @Generated("com.github.javaparser.generator.core.node.TypeCastingGenerator")
+    public Optional<LocalEnumDeclarationStmt> toLocalEnumDeclarationStmt() {
+        return Optional.of(this);
+    }
+
+    @com.github.javaparser.ast.key.IgnoreLexPrinting()
+    @Generated("com.github.javaparser.generator.core.node.PropertyGenerator")
+    public @NonNull() EnumDeclaration enumDeclaration() {
+        return Objects.requireNonNull(enumDeclaration);
+    }
+}

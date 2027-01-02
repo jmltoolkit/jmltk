@@ -7,8 +7,11 @@ package com.github.javaparser.symbolsolver.javaparsermodel.declarations;
 import com.github.javaparser.ast.AccessSpecifier;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.Node;
+import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.*;
+import com.github.javaparser.ast.nodeTypes.NodeWithTypeParameters;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
+import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.TypeSolver;
 import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
@@ -97,24 +100,148 @@ public class JavaParserTypeAdapter<T extends TypeDeclaration<T>> {
     }
 
     /**
-     * Converts a type of the header, {@code extends} or {@code implements}, into a reference type. The type arguments are
-     * solved when they are used.
+     * Resolution should move out of declarations, so that they are pure declarations and the resolution should
+     * work for JavaParser, Reflection and Javassist classes in the same way and not be specific to the three
+     * implementations.
      */
-    ResolvedReferenceType toReferenceType(ClassOrInterfaceType type) {
-        SymbolReference<ResolvedTypeDeclaration> ref =
-                JavaParserFactory.getContext(type, typeSolver).solveType(type);
-        // a supertype is a class or interface type, not a type variable (JLS 8.1.4, 8.1.5)
-        if (!ref.isSolved() || ref.getCorrespondingDeclaration().isTypeParameter()) {
-            throw new UnsolvedSymbolException(type.getName().getId());
+    @Deprecated
+    public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
+        if (wrappedNode instanceof NodeWithTypeParameters<?>) {
+            NodeList<com.github.javaparser.ast.type.TypeParameter> typeParameters =
+                    ((NodeWithTypeParameters<?>) wrappedNode).getTypeParameters();
+            for (com.github.javaparser.ast.type.TypeParameter typeParameter : typeParameters) {
+                if (typeParameter.getName().getId().equals(name)) {
+                    return SymbolReference.solved(new JavaParserTypeVariableDeclaration(typeParameter, typeSolver));
+                }
+            }
         }
-        if (!type.getTypeArguments().isPresent()) {
+
+        // Member classes & interfaces
+        for (BodyDeclaration<?> member : this.wrappedNode.getMembers()) {
+            if (member instanceof com.github.javaparser.ast.body.TypeDeclaration) {
+                com.github.javaparser.ast.body.TypeDeclaration<?> internalType =
+                        (com.github.javaparser.ast.body.TypeDeclaration<?>) member;
+                String prefix = internalType.getName().asString() + ".";
+                if (internalType.getName().getId().equals(name)) {
+                    if (internalType instanceof ClassOrInterfaceDeclaration) {
+                        if (((ClassOrInterfaceDeclaration) internalType).isInterface()) {
+                            return SymbolReference.solved(new JavaParserInterfaceDeclaration(
+                                    (com.github.javaparser.ast.body.ClassOrInterfaceDeclaration) internalType,
+                                    typeSolver));
+                        }
+                        return SymbolReference.solved(new JavaParserClassDeclaration(
+                                (com.github.javaparser.ast.body.ClassOrInterfaceDeclaration) internalType, typeSolver));
+                    }
+                    if (internalType instanceof EnumDeclaration) {
+                        return SymbolReference.solved(new JavaParserEnumDeclaration(
+                                (com.github.javaparser.ast.body.EnumDeclaration) internalType, typeSolver));
+                    }
+                    if (internalType instanceof AnnotationDeclaration) {
+                        return SymbolReference.solved(new JavaParserAnnotationDeclaration(
+                                (com.github.javaparser.ast.body.AnnotationDeclaration) internalType, typeSolver));
+                    }
+                    if (internalType instanceof RecordDeclaration) {
+                        return SymbolReference.solved(new JavaParserRecordDeclaration(
+                                (com.github.javaparser.ast.body.RecordDeclaration) internalType, typeSolver));
+                    }
+                    throw new UnsupportedOperationException();
+                }
+                if (name.startsWith(prefix) && name.length() > prefix.length()) {
+                    // The rest of the name denotes a member type of the member type, whatever its kind (JLS 6.5.5.2,
+                    // issue #5272), declared or inherited (JLS 8.5, JLS 9.5, issue #5273): resolve it in the context
+                    // of the member type
+                    return JavaParserFactory.getContext(internalType, typeSolver)
+                            .solveType(name.substring(prefix.length()));
+                }
+            }
+        }
+        return SymbolReference.unsolved();
+    }
+
+    /**
+     * Resolves a type name from the body of the wrapped declaration: the declaration itself, its type parameters
+     * and member types, a member type qualified by the name of the declaration, then the types in scope in the
+     * context containing the declaration.
+     *
+     * @param declaration the declaration of the wrapped node
+     */
+    SymbolReference<ResolvedTypeDeclaration> solveType(String name, ResolvedTypeDeclaration declaration) {
+        if (wrappedNode.getName().getId().equals(name)) {
+            return SymbolReference.solved(declaration);
+        }
+        SymbolReference<ResolvedTypeDeclaration> ref = solveType(name);
+        if (ref.isSolved()) {
+            return ref;
+        }
+
+        String prefix = wrappedNode.getName().asString() + ".";
+        if (name.startsWith(prefix) && name.length() > prefix.length()) {
+            return solveType(name.substring(prefix.length()), declaration);
+        }
+
+        return enclosingContext().solveType(name);
+    }
+
+    /**
+     * Resolves the types of a supertype clause of the wrapped declaration, see
+     * {@link #toReferenceType(ClassOrInterfaceType)}.
+     *
+     * @param acceptIncompleteList whether a type that cannot be resolved is left out instead of failing
+     * @throws UnsolvedSymbolException if a type cannot be resolved and an incomplete list is not accepted
+     */
+    List<ResolvedReferenceType> toReferenceTypes(NodeList<ClassOrInterfaceType> clause, boolean acceptIncompleteList) {
+        List<ResolvedReferenceType> types = new ArrayList<>();
+        for (ClassOrInterfaceType type : clause) {
+            try {
+                types.add(toReferenceType(type));
+            } catch (UnsolvedSymbolException e) {
+                if (!acceptIncompleteList) {
+                    throw e;
+                }
+            }
+        }
+        return types;
+    }
+
+    /**
+     * Resolves a type of a supertype clause (extends, implements) of the wrapped declaration.
+     *
+     * @throws UnsolvedSymbolException if the type cannot be resolved
+     */
+    ResolvedReferenceType toReferenceType(ClassOrInterfaceType classOrInterfaceType) {
+        // Resolve the supertype in the context of the supertype clause. The context of the declaration does not
+        // expose its member types there (JLS 6.3), it exposes the declaration's type parameters and then the
+        // enclosing scopes (issues #5254, #5264, #5268). The TypeContext caches the lookup, so the supertypes of
+        // nested classes are solved only once for each name.
+        SymbolReference<ResolvedTypeDeclaration> ref =
+                JavaParserFactory.getContext(classOrInterfaceType, typeSolver).solveType(classOrInterfaceType);
+
+        // A qualified name is never retried with its leading segments dropped: "a.b.C" and "b.C" may
+        // denote different types, the declared type itself included (issue #4190).
+        // A supertype is a class or interface type, not a type variable (JLS 8.1.4, 8.1.5).
+        if (!ref.isSolved() || ref.getCorrespondingDeclaration().isTypeParameter()) {
+            throw new UnsolvedSymbolException(classOrInterfaceType.getName().getId());
+        }
+
+        if (!classOrInterfaceType.getTypeArguments().isPresent()) {
             return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType());
         }
-        List<ResolvedType> arguments = type.getTypeArguments().get().stream()
-                .map(argument ->
-                        new LazyType(v -> JavaParserFacade.get(typeSolver).convert(argument, argument)))
+
+        List<ResolvedType> typeArguments = classOrInterfaceType.getTypeArguments().get().stream()
+                .map(ta -> new LazyType(v -> JavaParserFacade.get(typeSolver).convert(ta, ta)))
                 .collect(Collectors.toList());
-        return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType(), arguments);
+
+        return new ReferenceTypeImpl(ref.getCorrespondingDeclaration().asReferenceType(), typeArguments);
+    }
+
+    /**
+     * The context containing the wrapped declaration, which resolves its supertypes (JLS 6.3) and the type names its
+     * body does not declare.
+     */
+    private Context enclosingContext() {
+        return JavaParserFactory.getContext(wrappedNode, typeSolver)
+                .getParent()
+                .orElseThrow(() -> new RuntimeException("Parent context unexpectedly empty."));
     }
 
     public Optional<ResolvedReferenceTypeDeclaration> containerType() {
@@ -144,7 +271,8 @@ public class JavaParserTypeAdapter<T extends TypeDeclaration<T>> {
      */
     public Set<ResolvedAnnotationDeclaration> getDeclaredAnnotations() {
         return wrappedNode.getAnnotations().stream()
-                .map(annotation -> annotation.resolve())
+                .map(annotation -> new JavaSymbolSolver(typeSolver)
+                        .resolveDeclaration(annotation, ResolvedAnnotationDeclaration.class))
                 .collect(Collectors.toSet());
     }
 

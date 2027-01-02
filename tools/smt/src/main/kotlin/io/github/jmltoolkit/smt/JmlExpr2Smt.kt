@@ -23,6 +23,7 @@ import com.github.javaparser.ast.type.UnknownType
 import com.github.javaparser.ast.type.VarType
 import com.github.javaparser.ast.visitor.GenericVisitorAdapter
 import com.github.javaparser.jml.JmlQuantifierDesugarer
+import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType
 import com.github.javaparser.resolution.types.ResolvedType
 import io.github.jmltoolkit.smt.model.SAtom
@@ -345,7 +346,7 @@ class JmlExpr2Smt(
             return termFactory.variable(sort, javaType, name)
         }
         val resolved = try {
-            n.resolve()
+            n.resolve() as? ResolvedValueDeclaration
         } catch (e: Exception) {
             null
         }

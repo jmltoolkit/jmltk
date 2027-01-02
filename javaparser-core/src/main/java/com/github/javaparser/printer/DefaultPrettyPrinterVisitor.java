@@ -38,7 +38,6 @@ import com.github.javaparser.printer.configuration.imports.DefaultImportOrdering
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static com.github.javaparser.ast.Node.Parsedness.UNPARSABLE;
@@ -50,8 +49,6 @@ import static java.util.stream.Collectors.joining;
  * Outputs the AST as formatted Java source code.
  */
 public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
-
-    private static Pattern RTRIM = Pattern.compile("\\s+$");
 
     /**
      * The printer configuration.
@@ -2087,6 +2084,9 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         printComment(n.getComment(), arg);
         if (n.getOperator().isPrefix()) {
             printer.print(n.getOperator().asString());
+            if (UnaryOperatorSeparation.isRequired(n)) {
+                printer.print(" ");
+            }
         }
         n.getExpression().accept(this, arg);
         if (n.getOperator().isPostfix()) {
@@ -2307,6 +2307,13 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         printOrphanCommentsBeforeThisChildNode(n);
         printComment(n.getComment(), arg);
         n.getClassDeclaration().accept(this, arg);
+    }
+
+    @Override
+    public void visit(final LocalEnumDeclarationStmt n, final Void arg) {
+        printOrphanCommentsBeforeThisChildNode(n);
+        printComment(n.getComment(), arg);
+        n.getEnumDeclaration().accept(this, arg);
     }
 
     @Override
@@ -2811,8 +2818,7 @@ public class DefaultPrettyPrinterVisitor implements VoidVisitor<Void> {
         if (!getOption(ConfigOption.PRINT_COMMENTS).isPresent()) {
             return;
         }
-        printer.print(n.getHeader())
-                .println(normalizeEolInTextBlock(RTRIM.matcher(n.getContent()).replaceAll(""), ""));
+        printer.print(n.getHeader()).println(trimTrailingSpaces(normalizeEolInTextBlock(n.getContent(), "")));
     }
 
     @Override

@@ -11,7 +11,12 @@ import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.expr.Name;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.declarations.*;
+import com.github.javaparser.resolution.declarations.HasAccessSpecifier;
+import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedTypeDeclaration;
+import com.github.javaparser.resolution.declarations.ResolvedValueDeclaration;
 import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedType;
@@ -50,7 +55,6 @@ public class CompilationUnitContext extends AbstractJavaParserContext<Compilatio
 
     @Override
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name) {
-
         // solve absolute references
         String itName = name;
         while (itName.contains(".")) {
@@ -126,8 +130,7 @@ public class CompilationUnitContext extends AbstractJavaParserContext<Compilatio
             return imported;
         }
         String packageName = packageNameOf(wrappedNode);
-        Optional<ResolvedReferenceTypeDeclaration> inPackage =
-                typeNamed(packageName.isEmpty() ? name : packageName + "." + name);
+        Optional<ResolvedReferenceTypeDeclaration> inPackage = solveTypeInPackage(packageName, name);
         if (inPackage.isPresent()) {
             return inPackage;
         }
@@ -228,6 +231,22 @@ public class CompilationUnitContext extends AbstractJavaParserContext<Compilatio
                 ? type
                 : solveQualifiedTypeName(name.substring(0, dot), node)
                         .flatMap(qualifier -> memberTypeDenotedBy(name.substring(dot + 1), qualifier, node));
+    }
+
+    /**
+     * Solves a name among the types of a package. A package only makes its types visible, not its subpackages
+     * (JLS 6.5.2, 7.5.2), so the first identifier of a composite name must denote a type of that package.
+     */
+    private Optional<ResolvedReferenceTypeDeclaration> solveTypeInPackage(String packageName, String name) {
+        if (isCompositeName(name)) {
+            String prefix = name.substring(0, name.indexOf('.'));
+            SymbolReference<ResolvedReferenceTypeDeclaration> outerMostRef =
+                    typeSolver.tryToSolveType(packageName.isEmpty() ? prefix : packageName + "." + prefix);
+            if (outerMostRef == null || !outerMostRef.isSolved()) {
+                return Optional.empty();
+            }
+        }
+        return packageName.isEmpty() ? typeNamed(name) : typeNamed(packageName + "." + name);
     }
 
     /*

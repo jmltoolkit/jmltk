@@ -6,17 +6,17 @@ package com.github.javaparser.ast.visitor;
 
 import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.BodyDeclaration;
+import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.IntegerLiteralExpr;
 import com.github.javaparser.ast.expr.StringLiteralExpr;
+import com.github.javaparser.ast.stmt.LocalEnumDeclarationStmt;
 import com.github.javaparser.printer.lexicalpreservation.AbstractLexicalPreservingTest;
 import com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinter;
 import com.github.javaparser.utils.LineSeparator;
 import org.junit.jupiter.api.Test;
 
-import static com.github.javaparser.StaticJavaParser.parseBodyDeclaration;
-import static com.github.javaparser.StaticJavaParser.parseExpression;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -61,7 +61,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void binaryExprReturnsLeftExpressionWhenRightSideIsRemoved() {
-        Expression expression = parseExpression("1+2");
+        Expression expression = parser.parseExpression("1+2");
         Visitable result = expression.accept(
                 new ModifierVisitor<Void>() {
                     public Visitable visit(IntegerLiteralExpr integerLiteralExpr, Void arg) {
@@ -77,7 +77,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void binaryExprReturnsRightExpressionWhenLeftSideIsRemoved() {
-        final Expression expression = parseExpression("1+2");
+        final Expression expression = parser.parseExpression("1+2");
         final Visitable result = expression.accept(
                 new ModifierVisitor<Void>() {
                     public Visitable visit(IntegerLiteralExpr integerLiteralExpr, Void arg) {
@@ -93,7 +93,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void fieldDeclarationCantSurviveWithoutVariables() {
-        final BodyDeclaration<?> bodyDeclaration = parseBodyDeclaration("int x=1;");
+        final BodyDeclaration<?> bodyDeclaration = parser.parseBodyDeclaration("int x=1;");
 
         final Visitable result = bodyDeclaration.accept(
                 new ModifierVisitor<Void>() {
@@ -108,7 +108,7 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
 
     @Test
     void variableDeclarationCantSurviveWithoutVariables() {
-        final BodyDeclaration<?> bodyDeclaration = parseBodyDeclaration("void x() {int x=1;}");
+        final BodyDeclaration<?> bodyDeclaration = parser.parseBodyDeclaration("void x() {int x=1;}");
 
         final Visitable result = bodyDeclaration.accept(
                 new ModifierVisitor<Void>() {
@@ -119,6 +119,31 @@ class ModifierVisitorTest extends AbstractLexicalPreservingTest {
                 null);
 
         assertEquals("void x() {" + LineSeparator.SYSTEM + "}", result.toString());
+    }
+
+    @Test
+    void localEnumDeclarationStmtSurvivesNoOpModifierVisitor() {
+        LocalEnumDeclarationStmt stmt = new LocalEnumDeclarationStmt(new EnumDeclaration().setName("E"));
+        ModifierVisitor<Void> modifier = new ModifierVisitor<>();
+
+        Visitable result = stmt.accept(modifier, null);
+
+        assertEquals(stmt, result);
+    }
+
+    @Test
+    void localEnumDeclarationStmtCantSurviveWithoutItsEnumDeclaration() {
+        LocalEnumDeclarationStmt stmt = new LocalEnumDeclarationStmt(new EnumDeclaration().setName("E"));
+        ModifierVisitor<Void> modifier = new ModifierVisitor<Void>() {
+            @Override
+            public Visitable visit(final EnumDeclaration n, final Void arg) {
+                return null;
+            }
+        };
+
+        Visitable result = stmt.accept(modifier, null);
+
+        assertNull(result);
     }
 
     @Test

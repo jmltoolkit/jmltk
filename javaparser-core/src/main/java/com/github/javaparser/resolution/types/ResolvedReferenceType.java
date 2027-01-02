@@ -233,6 +233,16 @@ public abstract class ResolvedReferenceType
      */
     public abstract List<ResolvedReferenceType> getDirectAncestors();
 
+    /**
+     * Same as {@link #getDirectAncestors()}, but when {@code acceptIncompleteList} is {@code true} the ancestors
+     * that cannot be resolved are left out instead of raising an {@code UnsolvedSymbolException}, as
+     * {@link ResolvedReferenceTypeDeclaration#getAncestors(boolean)} does. Subclasses that cannot leave them out
+     * inherit this implementation, which always raises the exception.
+     */
+    public List<ResolvedReferenceType> getDirectAncestors(boolean acceptIncompleteList) {
+        return getDirectAncestors();
+    }
+
     public final List<ResolvedReferenceType> getAllInterfacesAncestors() {
         return getAllAncestors().stream()
                 .filter(it -> it.getTypeDeclaration().isPresent())
@@ -444,30 +454,83 @@ public abstract class ResolvedReferenceType
     /**
      * Get a list of all the methods available on this type. This list includes methods declared in this type and
      * methods inherited. This list includes methods of all sort of visibility. However it does not include methods
-     * that have been overwritten.
+     * that have been overwritten. The methods of the ancestors that cannot be resolved are missing from it.
      */
     public List<ResolvedMethodDeclaration> getAllMethods() {
+        return getAllMethods(new HashSet<>());
+    }
+
+    // Guard against infinite recursion caused by self-referential generic types (e.g. Builder<B extends Builder<B>>)
+    private List<ResolvedMethodDeclaration> getAllMethods(Set<String> visitedTypeIds) {
         if (!this.getTypeDeclaration().isPresent()) {
-            // empty list -- consider IllegalStateException or similar
             return new ArrayList<>();
         }
-        // Get the methods declared directly on this.
+        // If this type has already been visited, stop recursion to avoid StackOverflowError
+        if (!visitedTypeIds.add(this.getId())) {
+            return new ArrayList<>();
+        }
         List<ResolvedMethodDeclaration> allMethods =
                 new LinkedList<>(this.getTypeDeclaration().get().getDeclaredMethods());
-        // Also get methods inherited from ancestors.
-        getDirectAncestors().forEach(a -> allMethods.addAll(a.getAllMethods()));
+        // An ancestor that cannot be resolved hides its own methods only, not those of the rest of the hierarchy
+        getDirectAncestors(true).forEach(a -> allMethods.addAll(a.getAllMethods(visitedTypeIds)));
         return allMethods;
     }
 
     /**
+     * All methods available on this type — declared here and inherited — as {@link MethodUsage}s whose
+     * parameter, return and exception types carry this type's (and each ancestor's) type arguments. This is
+     * the {@link MethodUsage} counterpart of {@link #getAllMethods()} (which returns raw declarations) and
+     * the whole-hierarchy extension of {@link #getFieldType(String)}. Methods overridden further down the
+     * hierarchy shadow the inherited ones and are not duplicated.
+     */
+    public Set<MethodUsage> getAllMethodsAsUsages() {
+        Set<MethodUsage> methods = new HashSet<>();
+        Set<String> visitedSignatures = new HashSet<>();
+        // Methods declared on this type, already substituted with this type's own arguments.
+        for (MethodUsage methodUsage : getDeclaredMethods()) {
+            if (visitedSignatures.add(enhancedSignature(methodUsage))) {
+                methods.add(methodUsage);
+            }
+        }
+        // Inherited methods: getAllAncestors() expresses each ancestor's arguments in terms of this type,
+        // so ancestor.getDeclaredMethods() yields usages already substituted relative to this type.
+        for (ResolvedReferenceType ancestor : getAllAncestors()) {
+            for (MethodUsage methodUsage : ancestor.getDeclaredMethods()) {
+                if (visitedSignatures.add(enhancedSignature(methodUsage))) {
+                    methods.add(methodUsage);
+                }
+            }
+        }
+        return methods;
+    }
+
+    // Deduplication key used to drop overridden methods: the declared return type plus the (substituted)
+    // signature. Mirrors the key historically used by AbstractTypeDeclaration#getAllMethods.
+    private static String enhancedSignature(MethodUsage methodUsage) {
+        return String.format(
+                "%s %s", methodUsage.getDeclaration().getReturnType().describe(), methodUsage.getSignature());
+    }
+
+    /**
      * Fields which are visible to inheritors. They include all inherited fields which are visible to this
-     * type plus all declared fields which are not private.
+     * type plus all declared fields which are not private. The fields of the ancestors that cannot be resolved are
+     * missing from them.
      */
     public List<ResolvedFieldDeclaration> getAllFieldsVisibleToInheritors() {
+        return getAllFieldsVisibleToInheritors(new HashSet<>());
+    }
+
+    // Guard against infinite recursion caused by self-referential generic types (e.g. Builder<B extends Builder<B>>)
+    private List<ResolvedFieldDeclaration> getAllFieldsVisibleToInheritors(Set<String> visitedTypeIds) {
+        // If this type has already been visited, stop recursion to avoid StackOverflowError
+        if (!visitedTypeIds.add(this.getId())) {
+            return new ArrayList<>();
+        }
         List<ResolvedFieldDeclaration> res = new LinkedList<>(this.getDeclaredFields().stream()
                 .filter(f -> f.accessSpecifier() != AccessSpecifier.PRIVATE)
                 .collect(Collectors.toList()));
-        getDirectAncestors().forEach(a -> res.addAll(a.getAllFieldsVisibleToInheritors()));
+        // An ancestor that cannot be resolved hides its own fields only, not those of the rest of the hierarchy
+        getDirectAncestors(true).forEach(a -> res.addAll(a.getAllFieldsVisibleToInheritors(visitedTypeIds)));
         return res;
     }
 

@@ -4,21 +4,25 @@
  */
 package com.github.javaparser.ast;
 
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.StaticJavaParser;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
-import static com.github.javaparser.StaticJavaParser.parse;
 import static com.github.javaparser.utils.CodeGenerationUtils.mavenModuleRoot;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CompilationUnitTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
+
     @Test
     void issue578TheFirstCommentIsWithinTheCompilationUnit() {
         CompilationUnit compilationUnit =
-                parse("// This is my class, with my comment\n" + "class A {\n" + "    static int a;\n" + "}");
+                parser.parse("// This is my class, with my comment\n" + "class A {\n" + "    static int a;\n" + "}");
 
         assertEquals(1, compilationUnit.getAllContainedComments().size());
     }
@@ -30,7 +34,7 @@ class CompilationUnitTest {
                 .normalize();
         Path testFile = sourceRoot.resolve(Paths.get("com", "github", "javaparser", "storage", "Z.java"));
 
-        CompilationUnit cu = parse(testFile);
+        CompilationUnit cu = parser.parse(testFile);
         Path sourceRoot1 = cu.getStorage().get().getSourceRoot();
         assertEquals(sourceRoot, sourceRoot1);
     }
@@ -42,7 +46,7 @@ class CompilationUnitTest {
                     .resolve(Paths.get("src", "test", "resources"))
                     .normalize();
             Path testFile = sourceRoot.resolve(Paths.get("com", "github", "javaparser", "storage", "A.java"));
-            CompilationUnit cu = parse(testFile);
+            CompilationUnit cu = parser.parse(testFile);
             cu.getStorage().get().getSourceRoot();
         });
     }
@@ -54,7 +58,7 @@ class CompilationUnitTest {
                 .normalize();
         Path testFile = sourceRoot.resolve(Paths.get("B.java"));
 
-        CompilationUnit cu = parse(testFile);
+        CompilationUnit cu = parser.parse(testFile);
         Path sourceRoot1 = cu.getStorage().get().getSourceRoot();
         assertEquals(sourceRoot, sourceRoot1);
     }
@@ -65,14 +69,14 @@ class CompilationUnitTest {
                 .resolve(Paths.get("src", "test", "resources"))
                 .normalize();
         Path testFile = sourceRoot.resolve(Paths.get("com", "github", "javaparser", "storage", "PrimaryType.java"));
-        CompilationUnit cu = parse(testFile);
+        CompilationUnit cu = parser.parse(testFile);
 
         assertEquals("PrimaryType", cu.getPrimaryTypeName().get());
     }
 
     @Test
     void testNoPrimaryTypeName() {
-        CompilationUnit cu = parse("class PrimaryType{}");
+        CompilationUnit cu = parser.parse("class PrimaryType{}");
 
         assertFalse(cu.getPrimaryTypeName().isPresent());
     }
@@ -83,7 +87,7 @@ class CompilationUnitTest {
                 .resolve(Paths.get("src", "test", "resources"))
                 .normalize();
         Path testFile = sourceRoot.resolve(Paths.get("com", "github", "javaparser", "storage", "PrimaryType.java"));
-        CompilationUnit cu = parse(testFile);
+        CompilationUnit cu = parser.parse(testFile);
 
         assertEquals("PrimaryType", cu.getPrimaryType().get().getNameAsString());
     }
@@ -94,7 +98,7 @@ class CompilationUnitTest {
                 .resolve(Paths.get("src", "test", "resources"))
                 .normalize();
         Path testFile = sourceRoot.resolve(Paths.get("com", "github", "javaparser", "storage", "PrimaryType2.java"));
-        CompilationUnit cu = parse(testFile);
+        CompilationUnit cu = parser.parse(testFile);
 
         assertFalse(cu.getPrimaryType().isPresent());
     }

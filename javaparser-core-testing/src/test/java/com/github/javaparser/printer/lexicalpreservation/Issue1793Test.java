@@ -4,19 +4,11 @@
  */
 package com.github.javaparser.printer.lexicalpreservation;
 
-import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.StaticJavaParser;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class Issue1793Test extends AbstractLexicalPreservingTest {
-
-    @AfterEach
-    public void reset() {
-        StaticJavaParser.setConfiguration(new ParserConfiguration());
-    }
 
     @Test
     void importIsAddedOnTheSameLine() {

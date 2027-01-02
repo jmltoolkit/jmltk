@@ -11,6 +11,7 @@ import com.github.javaparser.ast.visitor.GenericVisitor;
 import com.github.javaparser.ast.visitor.VoidVisitor;
 import com.github.javaparser.metamodel.JavaParserMetaModel;
 import com.github.javaparser.metamodel.ModifierMetaModel;
+import com.github.javaparser.printer.Stringable;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
@@ -118,7 +119,7 @@ public class Modifier extends Node {
         return new Modifier(DefaultKeyword.NON_SEALED);
     }
 
-    public interface Keyword {
+    public interface Keyword extends Stringable {
 
         String name();
 

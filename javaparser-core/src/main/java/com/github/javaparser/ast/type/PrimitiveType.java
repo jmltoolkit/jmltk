@@ -74,14 +74,14 @@ public class PrimitiveType extends Type implements NodeWithAnnotations<Primitive
     }
 
     public enum Primitive implements Stringable {
-        BOOLEAN("Boolean", "Z"),
-        CHAR("Character", "C"),
-        BYTE("Byte", "B"),
-        SHORT("Short", "S"),
-        INT("Integer", "I"),
-        LONG("Long", "J"),
-        FLOAT("Float", "F"),
-        DOUBLE("Double", "D");
+        BOOLEAN("boolean", "Boolean", "Z"),
+        CHAR("char", "Character", "C"),
+        BYTE("byte", "Byte", "B"),
+        SHORT("short", "Short", "S"),
+        INT("int", "Integer", "I"),
+        LONG("long", "Long", "J"),
+        FLOAT("float", "Float", "F"),
+        DOUBLE("double", "Double", "D");
 
         final String nameOfBoxedType;
 
@@ -95,7 +95,7 @@ public class PrimitiveType extends Type implements NodeWithAnnotations<Primitive
          */
         public static Optional<Primitive> byTypeName(String name) {
             for (Primitive primitive : values()) {
-                if (primitive.name().toLowerCase().equals(name)) {
+                if (primitive.asString().equals(name)) {
                     return Optional.of(primitive);
                 }
             }
@@ -122,9 +122,9 @@ public class PrimitiveType extends Type implements NodeWithAnnotations<Primitive
             return descriptor;
         }
 
-        Primitive(String nameOfBoxedType, String descriptor) {
+        Primitive(String codeRepresentation, String nameOfBoxedType, String descriptor) {
             this.nameOfBoxedType = nameOfBoxedType;
-            this.codeRepresentation = name().toLowerCase();
+            this.codeRepresentation = codeRepresentation;
             this.descriptor = descriptor;
         }
     }

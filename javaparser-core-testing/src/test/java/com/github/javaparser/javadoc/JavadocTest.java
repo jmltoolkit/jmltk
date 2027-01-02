@@ -4,6 +4,8 @@
  */
 package com.github.javaparser.javadoc;
 
+import com.github.javaparser.JavaParserAdapter;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.comments.TraditionalJavadocComment;
 import com.github.javaparser.javadoc.description.JavadocDescription;
@@ -12,11 +14,12 @@ import com.github.javaparser.javadoc.description.JavadocInlineTag;
 import com.github.javaparser.javadoc.description.JavadocSnippet;
 import com.github.javaparser.utils.LineSeparator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
-import static com.github.javaparser.StaticJavaParser.parse;
-import static com.github.javaparser.StaticJavaParser.parseJavadoc;
 import static com.github.javaparser.javadoc.description.JavadocInlineTag.Type.*;
 import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
 import static java.util.stream.Collectors.toList;
@@ -24,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JavadocTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
 
     @Test
     void toTextForEmptyJavadoc() {
@@ -79,7 +84,7 @@ class JavadocTest {
 
     @Test
     void descriptionAndBlockTagsAreRetrievable() {
-        Javadoc javadoc = parseJavadoc(
+        Javadoc javadoc = parser.parseJavadoc(
                 "first line" + LineSeparator.SYSTEM + "second line" + LineSeparator.SYSTEM + LineSeparator.SYSTEM
                         + "@param node a node" + LineSeparator.SYSTEM + "@return result the result",
                 false);
@@ -99,7 +104,7 @@ class JavadocTest {
                 + LineSeparator.SYSTEM
                 + "@throws InvalidIDException if the {@link IPersistence} doesn't recognize the given versionID."
                 + LineSeparator.SYSTEM;
-        Javadoc javadoc = parseJavadoc(docText, false);
+        Javadoc javadoc = parser.parseJavadoc(docText, false);
 
         List<JavadocInlineTag> inlineTags = javadoc.getDescription().getElements().stream()
                 .filter(element -> element instanceof JavadocInlineTag)
@@ -120,6 +125,66 @@ class JavadocTest {
         assertTrue(javadocText.contains("{@link TOVersion}"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"{x}", "{{x}}", "x{y}", "{x}\n{y}", "{@literal x}"})
+    void inlineCodeRetainsBalancedBraces(String code) {
+        String text = "Before {@code " + code + "} after.";
+        JavadocDescription description = parser.parseJavadoc(text, false).getDescription();
+        List<JavadocDescriptionElement> elements = description.getElements();
+
+        assertEquals(3, elements.size());
+        assertEquals(new JavadocSnippet("Before "), elements.get(0));
+        JavadocInlineTag inlineTag = (JavadocInlineTag) elements.get(1);
+        assertEquals("code", inlineTag.getName());
+        assertEquals(CODE, inlineTag.getType());
+        assertEqualsStringIgnoringEol(" " + code, inlineTag.getContent());
+        assertEquals(new JavadocSnippet(" after."), elements.get(2));
+        assertEqualsStringIgnoringEol(text, description.toText());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"literal, LITERAL", "link, LINK", "custom, UNKNOWN"})
+    void otherInlineTagsRetainBalancedBraces(String name, JavadocInlineTag.Type type) {
+        String text = "{@" + name + " {x}}";
+        JavadocDescription description = JavadocDescription.parseText(text);
+
+        assertEquals(1, description.getElements().size());
+        assertEquals(
+                new JavadocInlineTag(name, type, " {x}"),
+                description.getElements().get(0));
+        assertEquals(text, description.toText());
+    }
+
+    @Test
+    void adjacentInlineTagsRetainBalancedBraces() {
+        String text = "Before {@code {a}}{@literal {b}} after.";
+        JavadocDescription description = JavadocDescription.parseText(text);
+        List<JavadocDescriptionElement> elements = description.getElements();
+
+        assertEquals(4, elements.size());
+        assertEquals(new JavadocSnippet("Before "), elements.get(0));
+        assertEquals(new JavadocInlineTag("code", CODE, " {a}"), elements.get(1));
+        assertEquals(new JavadocInlineTag("literal", LITERAL, " {b}"), elements.get(2));
+        assertEquals(new JavadocSnippet(" after."), elements.get(3));
+        assertEquals(text, description.toText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "Plain {x} text",
+                "Before {@code x",
+                "Before {@code {x}",
+                "Use {@code if (x) {} then {@link Foo}."
+            })
+    void incompleteInlineTagsRemainText(String text) {
+        JavadocDescription description = JavadocDescription.parseText(text);
+
+        assertEquals(1, description.getElements().size());
+        assertEquals(new JavadocSnippet(text), description.getElements().get(0));
+        assertEquals(text, description.toText());
+    }
+
     @Test
     void emptyLinesBetweenBlockTagsGetsFiltered() {
         String comment = " * The type of the Object to be mapped." + LineSeparator.SYSTEM
@@ -130,7 +195,7 @@ class JavadocTest {
                 + LineSeparator.SYSTEM + " * "
                 + LineSeparator.SYSTEM + " * @param <T>"
                 + LineSeparator.SYSTEM;
-        Javadoc javadoc = parseJavadoc(comment, false);
+        Javadoc javadoc = parser.parseJavadoc(comment, false);
         assertEquals(2, javadoc.getBlockTags().size());
     }
 
@@ -144,7 +209,7 @@ class JavadocTest {
                 + LineSeparator.SYSTEM + "    /// "
                 + LineSeparator.SYSTEM + "    /// @param <T>"
                 + LineSeparator.SYSTEM;
-        Javadoc javadoc = parseJavadoc(comment, true);
+        Javadoc javadoc = parser.parseJavadoc(comment, true);
         assertEqualsStringIgnoringEol(
                 "The type of the Object to be mapped.\n"
                         + "This interface maps the given Objects to existing ones in the database and\n"
@@ -189,7 +254,7 @@ class JavadocTest {
     @Test
     void issue1533() {
         CompilationUnit compilationUnit =
-                parse("/** hallo {@link Foo} welt */ public interface Foo extends Comparable { }");
+                parser.parse("/** hallo {@link Foo} welt */ public interface Foo extends Comparable { }");
         List<JavadocDescriptionElement> elements =
                 compilationUnit.getType(0).getJavadoc().get().getDescription().getElements();
         assertEquals(3, elements.size());

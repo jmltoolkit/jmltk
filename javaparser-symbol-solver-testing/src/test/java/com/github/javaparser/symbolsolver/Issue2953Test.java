@@ -14,6 +14,7 @@ import com.github.javaparser.ast.stmt.Statement;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.types.ResolvedPrimitiveType;
+import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javassistmodel.JavassistEnumDeclaration;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver;
 import com.github.javaparser.symbolsolver.resolution.typesolvers.JarTypeSolver;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,8 +35,8 @@ public class Issue2953Test {
         typeResolver.add(new JarTypeSolver("src/test/resources/issue2953/a.jar"));
 
         JavassistEnumDeclaration enumA = (JavassistEnumDeclaration) typeResolver.solveType("foo.A");
-        SymbolReference<ResolvedMethodDeclaration> method =
-                enumA.solveMethod("equalByCode", Arrays.asList(ResolvedPrimitiveType.INT), false, null);
+        SymbolReference<ResolvedMethodDeclaration> method = enumA.solveMethod(
+                "equalByCode", Arrays.asList(ResolvedPrimitiveType.INT), false, (List<ResolvedType>) null);
         assertTrue(method.isSolved());
     }
 

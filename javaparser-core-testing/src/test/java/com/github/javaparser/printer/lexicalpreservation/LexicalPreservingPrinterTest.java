@@ -6,13 +6,15 @@ package com.github.javaparser.printer.lexicalpreservation;
 
 import com.github.javaparser.GeneratedJavaParserConstants;
 import com.github.javaparser.JavaParser;
+import com.github.javaparser.ParseResult;
 import com.github.javaparser.ParserConfiguration;
-import com.github.javaparser.StaticJavaParser;
+import com.github.javaparser.TokenRange;
 import com.github.javaparser.ast.*;
 import com.github.javaparser.ast.body.*;
 import com.github.javaparser.ast.comments.LineComment;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.*;
+import com.github.javaparser.ast.type.PrimitiveType;
 import com.github.javaparser.ast.type.Type;
 import com.github.javaparser.ast.type.UnionType;
 import com.github.javaparser.ast.type.VoidType;
@@ -27,7 +29,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
-import static com.github.javaparser.StaticJavaParser.parseClassOrInterfaceType;
 import static com.github.javaparser.ast.Modifier.DefaultKeyword.PUBLIC;
 import static com.github.javaparser.printer.lexicalpreservation.LexicalPreservingPrinter.NODE_TEXT_DATA;
 import static com.github.javaparser.utils.TestUtils.assertEqualsStringIgnoringEol;
@@ -212,8 +213,12 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         Node t2 = field.getVariable(0).getType();
         NodeText nodeText = LexicalPreservingPrinter.getOrCreateNodeText(field);
         assertEquals(
-                Arrays.asList("ParseResult", "<", "T", ">", " ", "result", ";"),
+                Arrays.asList("ParseResult<T>", " ", "result", ";"),
                 nodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
+        NodeText typeNodeText = LexicalPreservingPrinter.getOrCreateNodeText(t);
+        assertEquals(
+                Arrays.asList("ParseResult", "<", "T", ">"),
+                typeNodeText.getElements().stream().map(TextElement::expand).collect(Collectors.toList()));
     }
 
     @Test
@@ -963,7 +968,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
                 .get()
                 .getStatements()
                 .add(new ExpressionStmt(new VariableDeclarationExpr(new VariableDeclarator(
-                        parseClassOrInterfaceType("String"), "test2", new StringLiteralExpr("")))));
+                        parser.parseClassOrInterfaceType("String"), "test2", new StringLiteralExpr("")))));
         TestUtils.assertEqualsStringIgnoringEol(
                 "public void someMethod() {" + LineSeparator.SYSTEM
                         + "        String test = \"\";" + LineSeparator.SYSTEM
@@ -1329,14 +1334,14 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
         considerExample("IndentOfInsertedCodeBlocks");
 
         IfStmt ifStmt = new IfStmt();
-        ifStmt.setCondition(StaticJavaParser.parseExpression("name.equals(\"foo\")"));
+        ifStmt.setCondition(parser.parseExpression("name.equals(\"foo\")"));
         BlockStmt blockStmt = new BlockStmt();
-        blockStmt.addStatement(StaticJavaParser.parseStatement("int i = 0;"));
-        blockStmt.addStatement(StaticJavaParser.parseStatement("System.out.println(i);"));
+        blockStmt.addStatement(parser.parseStatement("int i = 0;"));
+        blockStmt.addStatement(parser.parseStatement("System.out.println(i);"));
         blockStmt.addStatement(new IfStmt()
-                .setCondition(StaticJavaParser.parseExpression("i < 0"))
-                .setThenStmt(new BlockStmt().addStatement(StaticJavaParser.parseStatement("i = 0;"))));
-        blockStmt.addStatement(StaticJavaParser.parseStatement("new Object(){};"));
+                .setCondition(parser.parseExpression("i < 0"))
+                .setThenStmt(new BlockStmt().addStatement(parser.parseStatement("i = 0;"))));
+        blockStmt.addStatement(parser.parseStatement("new Object(){};"));
         ifStmt.setThenStmt(blockStmt);
         ifStmt.setElseStmt(new BlockStmt());
 
@@ -1817,7 +1822,7 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     @Test
     void checkLPPIsAvailableOnNode() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        CompilationUnit cu = parser.parse(code);
         MethodDeclaration md = cu.findFirst(MethodDeclaration.class).get();
         LexicalPreservingPrinter.setup(md);
 
@@ -1857,16 +1862,16 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     @Test
     void checkLPPIsDefaultPrinter() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        StaticJavaParser.getParserConfiguration().setLexicalPreservationEnabled(true);
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        parser.getParserConfiguration().setLexicalPreservationEnabled(true);
+        CompilationUnit cu = parser.parse(code);
         assertEquals(code, cu.toString());
     }
 
     @Test
     void checkLegacyLPPExecution() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        StaticJavaParser.getParserConfiguration().setLexicalPreservationEnabled(true);
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        parser.getParserConfiguration().setLexicalPreservationEnabled(true);
+        CompilationUnit cu = parser.parse(code);
         LexicalPreservingPrinter.setup(cu);
         assertEquals(cu.toString(), LexicalPreservingPrinter.print(cu));
     }
@@ -1874,7 +1879,168 @@ class LexicalPreservingPrinterTest extends AbstractLexicalPreservingTest {
     @Test
     void checkLPPIsNotDefaultPrinter() {
         String code = "class A {void foo(int p1, float p2) { }}";
-        CompilationUnit cu = StaticJavaParser.parse(code);
+        CompilationUnit cu = parser.parse(code);
         assertNotEquals(code, cu.toString());
+    }
+
+    // issue 4781: PrimitiveType keyword omitted when adding a field programmatically with LPP active.
+    // Before the fix, addField(PrimitiveType.intType(), "foo") produced "foo;" instead of "int foo;":
+    // prettyPrintingTextNode() called node.toString() which re-entered LPP and returned the
+    // still-empty pre-stored NodeText, making toString() return "" (empty string) as token content.
+    @Test
+    void issue4781_addIntFieldPreservesTypeKeyword() {
+        considerCode("class Foo {}");
+        cu.getClassByName("Foo").get().addField(PrimitiveType.intType(), "foo");
+        String printed = LexicalPreservingPrinter.print(cu);
+        assertTrue(printed.contains("int foo"), "Type keyword 'int' missing — got: " + printed);
+    }
+
+    @Test
+    void issue4781_addFieldPreservesKeywordForAllPrimitiveTypes() {
+        for (PrimitiveType.Primitive primitive : PrimitiveType.Primitive.values()) {
+            considerCode("class Foo {}");
+            cu.getClassByName("Foo").get().addField(new PrimitiveType(primitive), "field");
+            String printed = LexicalPreservingPrinter.print(cu);
+            assertTrue(
+                    printed.contains(primitive.asString() + " field"),
+                    "Type keyword '" + primitive.asString() + "' missing — got: " + printed);
+        }
+    }
+
+    // Variant: LPP configured as default printer via ParserConfiguration (the path from issue #1821
+    // that, combined with issue #4781, caused toString() to re-enter LPP during PrimitiveType init)
+    @Test
+    void issue4781_addIntFieldWithLPPAsDefaultPrinterPreservesTypeKeyword() {
+        parser.getParserConfiguration().setLexicalPreservationEnabled(true);
+        CompilationUnit cu = parser.parse("class Foo {}");
+        cu.getClassByName("Foo").get().addField(PrimitiveType.intType(), "foo");
+        String printed = LexicalPreservingPrinter.print(cu);
+        assertTrue(printed.contains("int foo"), "Type keyword 'int' missing — got: " + printed);
+    }
+
+    @Test
+    void recoveredMethodBodyRoundTripsSourceAndExcludesParameters() {
+        String code = "class A { void before() {} int size(int count) /* keep */ "
+                + "-> new Runnable() { public void run() { a(); } }; void after() {} }";
+        ParseResult<CompilationUnit> result = new JavaParser().parse(code);
+        CompilationUnit parsed = result.getResult().get();
+        LexicalPreservingPrinter.setup(parsed);
+
+        assertEquals(code, LexicalPreservingPrinter.print(parsed));
+
+        MethodDeclaration size =
+                parsed.getClassByName("A").get().getMethodsByName("size").get(0);
+        TokenRange bodyRange = size.getBody().get().getTokenRange().get();
+        String bodyText = bodyRange.toString();
+        int innerSemicolon = bodyText.indexOf("a();");
+        assertEquals("->", bodyRange.getBegin().getText());
+        assertFalse(bodyRange.getBegin().getCategory().isWhitespaceOrComment());
+        assertTrue(size.getParameter(0)
+                .getEnd()
+                .get()
+                .isBefore(bodyRange.getBegin().getRange().get().begin));
+        assertTrue(innerSemicolon >= 0);
+        assertTrue(bodyText.indexOf('}', innerSemicolon) > innerSemicolon);
+        assertTrue(bodyText.trim().endsWith(";"));
+
+        size.setName("length");
+        assertEquals(code.replace("int size(", "int length("), LexicalPreservingPrinter.print(parsed));
+    }
+
+    @Test
+    void methodHeaderClosedByBraceRoundTrips() {
+        String code = "class A { int m() }";
+        ParseResult<CompilationUnit> result = new JavaParser().parse(code);
+        CompilationUnit parsed = result.getResult().get();
+        assertEquals(Node.Parsedness.UNPARSABLE, parsed.getParsed());
+        assertTrue(result.getProblems().get(0).getLocation().isPresent());
+        LexicalPreservingPrinter.setup(parsed);
+        assertEquals(code, LexicalPreservingPrinter.print(parsed));
+    }
+
+    // issue 5174: an added member that carries an annotation is printed at column zero, because the
+    // elements of the CsmMix holding the annotation and the modifiers were interpreted one at a
+    // time and the indentation pending after the annotation was lost.
+    @Test
+    void issue5174_addedAnnotatedMemberKeepsIndentation() {
+        considerCode("class Foo {\n\n    void existing() {\n    }\n}\n");
+        MethodDeclaration added = new MethodDeclaration();
+        added.setName("added");
+        added.setType("void");
+        added.addModifier(Modifier.DefaultKeyword.PUBLIC);
+        added.addMarkerAnnotation("Deprecated");
+        added.setBody(new BlockStmt());
+        cu.getClassByName("Foo").get().addMember(added);
+
+        assertEqualsStringIgnoringEol(
+                String.join(
+                        "\n",
+                        "class Foo {",
+                        "",
+                        "    void existing() {",
+                        "    }",
+                        // The blank line in front of the new member keeps the indentation of the type.
+                        "    ",
+                        "    @Deprecated",
+                        "    public void added() {",
+                        "    }",
+                        "}",
+                        ""),
+                LexicalPreservingPrinter.print(cu));
+    }
+
+    // Same cause: the prologue of interpret ran once per element of the mix, so the comment of an
+    // added member was inserted once per element instead of once.
+    @Test
+    void issue5174_addedMemberWithCommentKeepsTheCommentOnce() {
+        considerCode("class Foo {\n\n    void existing() {\n    }\n}\n");
+        MethodDeclaration added = new MethodDeclaration();
+        added.setName("added");
+        added.setType("void");
+        added.setBody(new BlockStmt());
+        added.addModifier(Modifier.DefaultKeyword.PUBLIC);
+        added.setComment(new LineComment(" hello"));
+        cu.getClassByName("Foo").get().addMember(added);
+
+        assertEqualsStringIgnoringEol(
+                String.join(
+                        "\n",
+                        "class Foo {",
+                        "",
+                        "    void existing() {",
+                        "    }",
+                        // The blank line in front of the new member keeps the indentation of the type.
+                        "    ",
+                        "    // hello",
+                        "    public void added() {",
+                        "    }",
+                        "}",
+                        ""),
+                LexicalPreservingPrinter.print(cu));
+    }
+
+    // A field declaration also goes through a mix, so an annotated field is affected as well.
+    @Test
+    void issue5174_addedAnnotatedFieldKeepsIndentation() {
+        considerCode("class Foo {\n\n    void existing() {\n    }\n}\n");
+        FieldDeclaration added = new FieldDeclaration();
+        added.addModifier(Modifier.DefaultKeyword.PRIVATE);
+        added.addMarkerAnnotation("Deprecated");
+        added.addVariable(new VariableDeclarator(PrimitiveType.intType(), "added"));
+        cu.getClassByName("Foo").get().addMember(added);
+
+        assertEqualsStringIgnoringEol(
+                String.join(
+                        "\n",
+                        "class Foo {",
+                        "",
+                        "    void existing() {",
+                        "    }",
+                        "    ",
+                        "    @Deprecated",
+                        "    private int added;",
+                        "}",
+                        ""),
+                LexicalPreservingPrinter.print(cu));
     }
 }

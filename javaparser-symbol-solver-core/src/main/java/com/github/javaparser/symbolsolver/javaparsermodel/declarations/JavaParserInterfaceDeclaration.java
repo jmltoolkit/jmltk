@@ -11,7 +11,6 @@ import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.github.javaparser.resolution.Context;
 import com.github.javaparser.resolution.MethodUsage;
 import com.github.javaparser.resolution.TypeSolver;
-import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.*;
 import com.github.javaparser.resolution.logic.MethodResolutionCapability;
 import com.github.javaparser.resolution.model.SymbolReference;
@@ -21,6 +20,7 @@ import com.github.javaparser.symbolsolver.core.resolution.MethodUsageResolutionC
 import com.github.javaparser.symbolsolver.core.resolution.SymbolResolutionCapability;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFactory;
 import com.github.javaparser.symbolsolver.logic.AbstractTypeDeclaration;
+import com.github.javaparser.symbolsolver.logic.MemberResolutionLogic;
 import com.github.javaparser.symbolsolver.resolution.SymbolSolver;
 
 import java.util.*;
@@ -106,11 +106,7 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
 
     @Override
     public List<ResolvedReferenceType> getInterfacesExtended() {
-        List<ResolvedReferenceType> interfaces = new ArrayList<>();
-        for (ClassOrInterfaceType t : wrappedNode.getExtendedTypes()) {
-            interfaces.add(javaParserTypeAdapter.toReferenceType(t));
-        }
-        return interfaces;
+        return javaParserTypeAdapter.toReferenceTypes(wrappedNode.getExtendedTypes(), false);
     }
 
     @Override
@@ -193,7 +189,7 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
      */
     @Deprecated
     public SymbolReference<ResolvedTypeDeclaration> solveType(String name) {
-        return getContext().solveType(name);
+        return javaParserTypeAdapter.solveType(name, this);
     }
 
     @Override
@@ -202,7 +198,34 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
             List<ResolvedType> argumentsTypes,
             boolean staticOnly,
             ResolvedReferenceTypeDeclaration invocationContext) {
-        return getContext().solveMethod(name, argumentsTypes, staticOnly, invocationContext);
+        return MemberResolutionLogic.solveMethodInMembers(
+                this, name, argumentsTypes, staticOnly, Collections.emptyList(), typeSolver, invocationContext);
+    }
+
+    @Override
+    public SymbolReference<ResolvedMethodDeclaration> solveMethod(
+            String name, List<ResolvedType> argumentsTypes, boolean staticOnly) {
+        return MemberResolutionLogic.solveMethodInMembers(this, name, argumentsTypes, staticOnly, typeSolver);
+    }
+
+    @Override
+    public SymbolReference<ResolvedMethodDeclaration> solveMethod(
+            String name, List<ResolvedType> argumentsTypes, boolean staticOnly, List<ResolvedType> typeArguments) {
+        // The receiver's type arguments tell apart the overloads that only differ by type variables of this type
+        // or of its ancestors, see MemberResolutionLogic.parameterTypesSeenFrom
+        return MemberResolutionLogic.solveMethodInMembers(
+                this, name, argumentsTypes, staticOnly, typeArguments, typeSolver);
+    }
+
+    @Override
+    public SymbolReference<ResolvedMethodDeclaration> solveMethod(
+            String name,
+            List<ResolvedType> argumentsTypes,
+            boolean staticOnly,
+            List<ResolvedType> typeArguments,
+            ResolvedReferenceTypeDeclaration invocationContext) {
+        return MemberResolutionLogic.solveMethodInMembers(
+                this, name, argumentsTypes, staticOnly, typeArguments, typeSolver, invocationContext);
     }
 
     @Override
@@ -212,45 +235,22 @@ public class JavaParserInterfaceDeclaration extends AbstractTypeDeclaration
             Context invocationContext,
             List<ResolvedType> typeParameters,
             ResolvedReferenceTypeDeclaration callContext) {
-        return getContext().solveMethodAsUsage(name, argumentTypes, callContext);
+        // typeParameters are the type arguments of the receiver, which select among overloads as in solveMethod
+        return MemberResolutionLogic.solveMethodAsUsageInMembers(
+                this, name, argumentTypes, getContext(), typeParameters, typeSolver, callContext);
     }
 
     @Override
     public SymbolReference<? extends ResolvedValueDeclaration> solveSymbol(String name, TypeSolver typeSolver) {
-        return getContext().solveSymbol(name);
+        return MemberResolutionLogic.solveSymbolInMembers(this, name);
     }
 
     @Override
     public List<ResolvedReferenceType> getAncestors(boolean acceptIncompleteList) {
         List<ResolvedReferenceType> ancestors = new ArrayList<>();
-        if (wrappedNode.getExtendedTypes() != null) {
-            for (ClassOrInterfaceType extended : wrappedNode.getExtendedTypes()) {
-                try {
-                    ancestors.add(javaParserTypeAdapter.toReferenceType(extended));
-                } catch (UnsolvedSymbolException e) {
-                    if (!acceptIncompleteList) {
-                        // we only throw an exception if we require a complete list; otherwise, we attempt to continue
-                        // gracefully
-                        throw e;
-                    }
-                }
-            }
-        }
-
-        // TODO FIXME: Remove null check -- should be an empty list...
-        if (wrappedNode.getImplementedTypes() != null) {
-            for (ClassOrInterfaceType implemented : wrappedNode.getImplementedTypes()) {
-                try {
-                    ancestors.add(javaParserTypeAdapter.toReferenceType(implemented));
-                } catch (UnsolvedSymbolException e) {
-                    if (!acceptIncompleteList) {
-                        // we only throw an exception if we require a complete list; otherwise, we attempt to continue
-                        // gracefully
-                        throw e;
-                    }
-                }
-            }
-        }
+        ancestors.addAll(javaParserTypeAdapter.toReferenceTypes(wrappedNode.getExtendedTypes(), acceptIncompleteList));
+        ancestors.addAll(
+                javaParserTypeAdapter.toReferenceTypes(wrappedNode.getImplementedTypes(), acceptIncompleteList));
         return ancestors;
     }
 

@@ -5,6 +5,7 @@
 package com.github.javaparser.resolution.model.typesystem;
 
 import com.github.javaparser.resolution.MethodUsage;
+import com.github.javaparser.resolution.UnsolvedSymbolException;
 import com.github.javaparser.resolution.declarations.ResolvedFieldDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
@@ -103,7 +104,18 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
             if (compareConsideringTypeParameters(otherRef)) {
                 return true;
             }
-            for (ResolvedReferenceType otherAncestor : otherRef.getAllAncestors()) {
+            List<ResolvedReferenceType> otherAncestors;
+            try {
+                otherAncestors = otherRef.getAllAncestors();
+            } catch (UnsolvedSymbolException e) {
+                // The ancestors that cannot be resolved cannot disprove assignability, but the resolvable ones
+                // can still prove it (see issue #4985).
+                if (getResolvableAncestors(otherRef).stream().anyMatch(this::compareConsideringTypeParameters)) {
+                    return true;
+                }
+                throw e;
+            }
+            for (ResolvedReferenceType otherAncestor : otherAncestors) {
                 if (compareConsideringTypeParameters(otherAncestor)) {
                     return true;
                 }
@@ -151,15 +163,33 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
 
     @Override
     public Set<MethodUsage> getDeclaredMethods() {
-        // TODO replace variables
         Set<MethodUsage> methods = new HashSet<>();
         getTypeDeclaration().ifPresent(referenceTypeDeclaration -> {
             for (ResolvedMethodDeclaration methodDeclaration : referenceTypeDeclaration.getDeclaredMethods()) {
-                MethodUsage methodUsage = new MethodUsage(methodDeclaration);
-                methods.add(methodUsage);
+                methods.add(substituteTypeParameters(new MethodUsage(methodDeclaration)));
             }
         });
         return methods;
+    }
+
+    /**
+     * Applies this type's type arguments to the given method usage's parameter, return and exception
+     * types, mirroring what {@link #getFieldType(String)} does for fields. For a parameterized type such
+     * as {@code List<String>}, the usage of {@code get(int)} thus reports {@code String} rather than the
+     * raw type variable {@code E}. Only type variables declared on the type are replaced (not those
+     * declared on the method), and they are resolved against ancestors (see issue #5080).
+     */
+    private MethodUsage substituteTypeParameters(MethodUsage methodUsage) {
+        MethodUsage result = methodUsage;
+        List<ResolvedType> paramTypes = result.getParamTypes();
+        for (int i = 0; i < paramTypes.size(); i++) {
+            result = result.replaceParamType(i, useThisTypeParametersOnTheGivenType(paramTypes.get(i)));
+        }
+        List<ResolvedType> exceptionTypes = result.exceptionTypes();
+        for (int i = 0; i < exceptionTypes.size(); i++) {
+            result = result.replaceExceptionType(i, useThisTypeParametersOnTheGivenType(exceptionTypes.get(i)));
+        }
+        return result.replaceReturnType(useThisTypeParametersOnTheGivenType(result.returnType()));
     }
 
     @Override
@@ -215,10 +245,34 @@ public class ReferenceTypeImpl extends ResolvedReferenceType {
         return ancestors;
     }
 
+    /**
+     * All the ancestors of {@code type}, direct and indirect, leaving out the ones that cannot be resolved
+     * together with their own ancestors.
+     */
+    private static List<ResolvedReferenceType> getResolvableAncestors(ResolvedReferenceType type) {
+        List<ResolvedReferenceType> ancestors = new ArrayList<>();
+        Set<String> visitedTypeIds = new HashSet<>();
+        Deque<ResolvedReferenceType> queuedAncestors = new ArrayDeque<>(type.getDirectAncestors(true));
+        while (!queuedAncestors.isEmpty()) {
+            ResolvedReferenceType ancestor = queuedAncestors.removeFirst();
+            // Guard against cyclic hierarchies, which incomplete or erroneous sources may contain
+            if (visitedTypeIds.add(ancestor.getId())) {
+                ancestors.add(ancestor);
+                queuedAncestors.addAll(ancestor.getDirectAncestors(true));
+            }
+        }
+        return ancestors;
+    }
+
     @Override
     public List<ResolvedReferenceType> getDirectAncestors() {
+        return getDirectAncestors(false);
+    }
+
+    @Override
+    public List<ResolvedReferenceType> getDirectAncestors(boolean acceptIncompleteList) {
         // We need to go through the inheritance line and propagate the type parameters
-        List<ResolvedReferenceType> ancestors = typeDeclaration.getAncestors();
+        List<ResolvedReferenceType> ancestors = typeDeclaration.getAncestors(acceptIncompleteList);
         ancestors = ancestors.stream()
                 .map(a -> typeParametersMap().replaceAll(a).asReferenceType())
                 .collect(Collectors.toList());

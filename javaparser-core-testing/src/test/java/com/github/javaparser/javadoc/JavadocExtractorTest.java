@@ -4,7 +4,9 @@
  */
 package com.github.javaparser.javadoc;
 
+import com.github.javaparser.JavaParserAdapter;
 import com.github.javaparser.ParseProblemException;
+import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.comments.TraditionalJavadocComment;
 import com.github.javaparser.ast.visitor.VoidVisitorAdapter;
@@ -14,10 +16,10 @@ import org.junit.jupiter.api.Test;
 import java.io.File;
 import java.io.FileNotFoundException;
 
-import static com.github.javaparser.StaticJavaParser.parse;
-
 @Disabled
 class JavadocExtractorTest {
+
+    private final JavaParserAdapter parser = StaticJavaParser.newParserAdapter();
 
     @Test
     void canParseAllJavadocsInJavaParser() throws FileNotFoundException {
@@ -26,7 +28,7 @@ class JavadocExtractorTest {
 
     private void processFile(File file) throws FileNotFoundException {
         try {
-            CompilationUnit cu = parse(file);
+            CompilationUnit cu = parser.parse(file);
             new VoidVisitorAdapter<Object>() {
                 @Override
                 public void visit(TraditionalJavadocComment n, Object arg) {

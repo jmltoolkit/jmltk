@@ -6,6 +6,7 @@ package com.github.javaparser.symbolsolver.javaparsermodel.contexts;
 
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.Expression;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.MethodReferenceExpr;
 import com.github.javaparser.ast.expr.ObjectCreationExpr;
@@ -16,14 +17,17 @@ import com.github.javaparser.resolution.declarations.ResolvedConstructorDeclarat
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration;
 import com.github.javaparser.resolution.declarations.ResolvedTypeParameterDeclaration;
+import com.github.javaparser.resolution.logic.ConstructorResolutionLogic;
 import com.github.javaparser.resolution.logic.FunctionalInterfaceLogic;
 import com.github.javaparser.resolution.logic.InferenceContext;
 import com.github.javaparser.resolution.logic.MethodResolutionLogic;
 import com.github.javaparser.resolution.model.SymbolReference;
 import com.github.javaparser.resolution.model.typesystem.ReferenceTypeImpl;
 import com.github.javaparser.resolution.types.ResolvedLambdaConstraintType;
+import com.github.javaparser.resolution.types.ResolvedReferenceType;
 import com.github.javaparser.resolution.types.ResolvedType;
 import com.github.javaparser.symbolsolver.javaparsermodel.JavaParserFacade;
+import com.github.javaparser.symbolsolver.javaparsermodel.declarations.ArrayCloneMethodDeclaration;
 
 import java.util.*;
 
@@ -49,32 +53,87 @@ public class MethodReferenceExprContext extends ExpressionContext<MethodReferenc
             List<ResolvedType> argumentsTypes,
             boolean staticOnly,
             ResolvedReferenceTypeDeclaration invocationContext) {
-        if ("new".equals(name)) {
-            throw new UnsupportedOperationException("Constructor calls not yet resolvable");
+        // A constructor reference does not denote a method; it is resolved by solveConstructor().
+        if (MethodReferenceExpr.CONSTRUCTOR_REFERENCE_IDENTIFIER.equals(name)) {
+            return SymbolReference.unsolved();
         }
 
         argumentsTypes.addAll(inferArgumentTypes());
 
-        Collection<ResolvedReferenceTypeDeclaration> rrtds = findTypeDeclarations(Optional.of(wrappedNode.getScope()));
-
-        if (rrtds.isEmpty()) {
-            // if the bounds of a type parameter are empty, then the bound is implicitly "extends Object"
-            // we don't make this _ex_plicit in the data representation because that would affect codegen
-            // and make everything generate like <T extends Object> instead of <T>
-            // https://github.com/javaparser/javaparser/issues/2044
-            rrtds = Collections.singleton(typeSolver.getSolvedJavaLangObject());
-        }
+        Collection<ResolvedReferenceType> receiverTypes = findReceiverTypes(Optional.of(wrappedNode.getScope()));
+        Collection<ResolvedReferenceTypeDeclaration> rrtds = toTypeDeclarations(receiverTypes);
 
         for (ResolvedReferenceTypeDeclaration rrtd : rrtds) {
             SymbolReference<ResolvedMethodDeclaration> firstResAttempt =
                     MethodResolutionLogic.solveMethodInType(rrtd, name, argumentsTypes, false, invocationContext);
-            if (firstResAttempt.isSolved()) {
-                return firstResAttempt;
+            // The declarations of an interface look up the methods of Object too, the protected ones included
+            if (firstResAttempt.isSolved()
+                    && JavaParserFacade.isMemberOfReceivers(
+                            firstResAttempt.getCorrespondingDeclaration(), receiverTypes)) {
+                return toMemberOfScope(firstResAttempt);
             }
             SymbolReference<ResolvedMethodDeclaration> secondResAttempt = MethodResolutionLogic.solveMethodInType(
                     rrtd, name, Collections.emptyList(), false, invocationContext);
-            if (secondResAttempt.isSolved()) {
-                return secondResAttempt;
+            if (secondResAttempt.isSolved()
+                    && JavaParserFacade.isMemberOfReceivers(
+                            secondResAttempt.getCorrespondingDeclaration(), receiverTypes)) {
+                return toMemberOfScope(secondResAttempt);
+            }
+        }
+
+        return SymbolReference.unsolved();
+    }
+
+    /**
+     * On an array, {@code Object.clone()} stands for the clone() method of the array type (JLS 10.7).
+     */
+    private SymbolReference<ResolvedMethodDeclaration> toMemberOfScope(
+            SymbolReference<ResolvedMethodDeclaration> solved) {
+        return SymbolReference.solved(ArrayCloneMethodDeclaration.forReceiver(
+                solved.getCorrespondingDeclaration(),
+                () -> JavaParserFacade.get(typeSolver).getType(wrappedNode.getScope())));
+    }
+
+    /**
+     * Given a constructor reference (e.g. {@code Foo::new}) find out to which constructor declaration it
+     * corresponds. The candidate constructors are those of the scope type, and they are matched against the
+     * parameter types of the functional interface method the reference is assigned to, so that
+     * {@code Supplier<Foo>} selects {@code Foo()} while {@code Function<String, Foo>} selects
+     * {@code Foo(String)}.
+     *
+     * @param argumentsTypes an empty, mutable list which is populated with the inferred argument types.
+     * @return the referenced constructor, or an unsolved reference when this is not a constructor reference,
+     *         when it is an array constructor reference, or when no constructor is applicable.
+     */
+    public SymbolReference<ResolvedConstructorDeclaration> solveConstructor(List<ResolvedType> argumentsTypes) {
+        if (!wrappedNode.isConstructorReference()) {
+            return SymbolReference.unsolved();
+        }
+        // JLS 15.13.1: an array constructor reference such as String[]::new denotes array creation, for
+        // which no constructor declaration exists. It has to be rejected here because
+        // findTypeDeclarations() maps an array scope to java.lang.Object, which would otherwise make
+        // String[]::new resolve to a constructor of Object.
+        if (isArrayConstructorReference()) {
+            return SymbolReference.unsolved();
+        }
+
+        argumentsTypes.addAll(inferArgumentTypes());
+
+        // Unlike MethodResolutionLogic, ConstructorResolutionLogic does not know about the lambda
+        // constraint types that inferArgumentTypes() produces, so they are replaced by their bound.
+        List<ResolvedType> boundArgumentsTypes = new ArrayList<>(argumentsTypes.size());
+        for (ResolvedType argumentType : argumentsTypes) {
+            boundArgumentsTypes.add(
+                    argumentType.isConstraint()
+                            ? argumentType.asConstraintType().getBound()
+                            : argumentType);
+        }
+
+        for (ResolvedReferenceTypeDeclaration rrtd : findTypeDeclarations(Optional.of(wrappedNode.getScope()))) {
+            SymbolReference<ResolvedConstructorDeclaration> resAttempt = ConstructorResolutionLogic.findMostApplicable(
+                    rrtd.getConstructors(), boundArgumentsTypes, typeSolver);
+            if (resAttempt.isSolved()) {
+                return resAttempt;
             }
         }
 
@@ -84,6 +143,11 @@ public class MethodReferenceExprContext extends ExpressionContext<MethodReferenc
     ///
     /// Private methods
     ///
+
+    private boolean isArrayConstructorReference() {
+        Expression scope = wrappedNode.getScope();
+        return scope.isTypeExpr() && scope.asTypeExpr().getType().isArrayType();
+    }
 
     private List<ResolvedType> inferArgumentTypes() {
         if (demandParentNode(wrappedNode) instanceof MethodCallExpr) {

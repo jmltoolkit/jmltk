@@ -47,7 +47,8 @@ class FormulaEvaluatorTest {
 
     @Test
     fun `nan comparisons follow java semantics`() {
-        val nan = DoubleLiteralExpr(Double.NaN)
+        // Non-finite values are rejected by the double constructor because they have no Java literal syntax.
+        val nan = DoubleLiteralExpr("NaN")
         assertEquals(
             BoolAbsValue.INVALID,
             evaluator.eval(BinaryExpr(nan.clone(), nan.clone(), BinaryExpr.Operator.EQUALS)),
